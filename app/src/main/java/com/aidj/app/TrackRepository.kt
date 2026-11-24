@@ -23,28 +23,42 @@ data class Track(
     val lufs: Float = -14f,
     val cueInMs: Long = 0L,
     val cueOutMs: Long = 0L,
+    val waveform: String = "",
 )
 
 object TrackRepository {
+    fun importIndexFromUri(context: Context, uri: Uri): Int {
+        val text = context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() } ?: return 0
+        val root = JSONObject(text)
+        File(context.filesDir, "dj_index.json").writeText(text)
+        return root.length()
+    }
+
     fun scanTracks(context: Context): List<Track> {
-        val indexMap = loadIndex()
+        val indexMap = loadIndex(context)
         val spotify = queryAudio(context, onlySpotifyFlac = true, indexMap = indexMap)
         return spotify.ifEmpty { queryAudio(context, onlySpotifyFlac = false, indexMap = indexMap) }
     }
 
-    private fun loadIndex(): Map<String, JSONObject> {
+    private fun loadIndex(context: Context): Map<String, JSONObject> {
         val map = HashMap<String, JSONObject>()
-        try {
-            val f = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MUSIC), "SpotifyFLAC/dj_index.json")
-            if (f.exists() && f.canRead()) {
-                val root = JSONObject(f.readText())
-                val keys = root.keys()
-                while (keys.hasNext()) {
-                    val k = keys.next()
-                    root.optJSONObject(k)?.let { map[k] = it }
+        val candidates = listOf(
+            File(context.filesDir, "dj_index.json"),
+            File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MUSIC), "SpotifyFLAC/dj_index.json")
+        )
+        for (f in candidates) {
+            try {
+                if (f.exists() && f.canRead()) {
+                    val root = JSONObject(f.readText())
+                    val keys = root.keys()
+                    while (keys.hasNext()) {
+                        val k = keys.next()
+                        root.optJSONObject(k)?.let { map[k] = it }
+                    }
+                    if (map.isNotEmpty()) break
                 }
-            }
-        } catch (_: Exception) {}
+            } catch (_: Exception) {}
+        }
         return map
     }
 
@@ -94,6 +108,7 @@ object TrackRepository {
                         lufs = meta?.optDouble("lufs", -14.0)?.toFloat() ?: -14f,
                         cueInMs = ((meta?.optDouble("cue_in", 0.0) ?: 0.0) * 1000).toLong(),
                         cueOutMs = ((meta?.optDouble("cue_out", 0.0) ?: 0.0) * 1000).toLong(),
+                        waveform = meta?.optString("peaks", "") ?: "",
                     )
                 )
             }
@@ -101,12 +116,33 @@ object TrackRepository {
         return list
     }
 
+    private fun parseCamelot(k: String): Pair<Int, Char>? {
+        if (k.length < 2) return null
+        val letter = k.last().uppercaseChar()
+        if (letter != 'A' && letter != 'B') return null
+        val num = k.dropLast(1).toIntOrNull() ?: return null
+        return if (num in 1..12) num to letter else null
+    }
+
+    private fun camelotScore(k1: String, k2: String): Float {
+        val c1 = parseCamelot(k1) ?: return 0f
+        val c2 = parseCamelot(k2) ?: return 0f
+        val step = (c2.first - c1.first + 12) % 12
+        return when {
+            c1.first == c2.first && c1.second == c2.second -> 28f
+            (step == 1 || step == 11) && c1.second == c2.second -> 24f
+            c1.first == c2.first && c1.second != c2.second -> 20f
+            step == 2 && c1.second == c2.second -> 11f
+            else -> 0f
+        }
+    }
+
     fun pickNext(current: Track?, pool: List<Track>, recent: Set<Long>, vibeShift: Boolean): Track? {
         if (pool.isEmpty()) return null
         val fresh = pool.filter { it.id !in recent }.ifEmpty { pool }
         if (current == null || vibeShift) {
             val diff = if (current != null) fresh.filter {
-                !it.artist.equals(current.artist, true) && (current.bpm <= 0f || it.bpm <= 0f || abs(it.bpm - current.bpm) > 12f)
+                !it.artist.equals(current.artist, true) && (current.bpm <= 0f || it.bpm <= 0f || abs(it.bpm - current.bpm) > 14f)
             } else fresh
             return (diff.ifEmpty { fresh }).random()
         }
@@ -118,12 +154,12 @@ object TrackRepository {
                     val diff = minOf(abs(ratio - 1f), abs(ratio - 0.5f), abs(ratio - 2f))
                     score += (1f - (diff / 0.12f).coerceIn(0f, 1f)) * 70f
                 }
+                score += camelotScore(current.key, t.key)
                 score += (1f - abs(t.energy - current.energy)) * 25f
                 if (!t.artist.equals(current.artist, true)) score += 10f
-                if (current.key.isNotEmpty() && t.key == current.key) score += 15f
-                t to (score + (Math.random() * 12.0).toFloat())
+                t to (score + (Math.random() * 10.0).toFloat())
             }.sortedByDescending { it.second }
-            if (scored.isNotEmpty()) return scored.take(5).random().first
+            if (scored.isNotEmpty()) return scored.take(6).random().first
         }
         return fresh.filter { !it.artist.equals(current.artist, true) }.ifEmpty { fresh }.random()
     }

@@ -42,6 +42,14 @@ import androidx.compose.ui.unit.sp
 import kotlin.math.absoluteValue
 
 class MainActivity : ComponentActivity() {
+    private val indexPicker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            val cnt = runCatching { TrackRepository.importIndexFromUri(this, uri) }.getOrDefault(0)
+            Toast.makeText(this, if (cnt > 0) "Загружен индекс: $cnt треков" else "Не удалось прочитать JSON", Toast.LENGTH_SHORT).show()
+            if (cnt > 0) DjEngine.loadLibrary(this)
+        }
+    }
+
     private val permLauncher = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
         DjEngine.loadLibrary(this)
     }
@@ -70,7 +78,8 @@ class MainActivity : ComponentActivity() {
                     onMix = { DjService.send(this, DjService.ACT_MIX) },
                     onVibe = { DjService.send(this, DjService.ACT_VIBE) },
                     onSeek = { DjEngine.seekTo(it) },
-                    onRescan = { DjEngine.loadLibrary(this) }
+                    onRescan = { DjEngine.loadLibrary(this) },
+                    onImportIndex = { indexPicker.launch(arrayOf("application/json", "*/*")) }
                 )
             }
         }
@@ -81,7 +90,7 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun DjScreen(
     onToggle: () -> Unit, onPrev: () -> Unit, onNextQuick: () -> Unit,
-    onMix: () -> Unit, onVibe: () -> Unit, onSeek: (Long) -> Unit, onRescan: () -> Unit
+    onMix: () -> Unit, onVibe: () -> Unit, onSeek: (Long) -> Unit, onRescan: () -> Unit, onImportIndex: () -> Unit
 ) {
     val st by DjEngine.state.collectAsState()
     val theme by ThemeStore.config.collectAsState()
@@ -224,9 +233,9 @@ private fun DjScreen(
             }
 
             if (theme.waveformStyle == WaveformStyle.TAPE) {
-                PowerampTapeWaveform(st.current?.id ?: 0L, st.positionMs, st.durationMs, st.isPlaying, st.isMixing, accent, theme.showRemaining, onToggle, onPrev, onNextQuick, onSeek)
+                PowerampTapeWaveform(st.current?.id ?: 0L, st.current?.waveform ?: "", st.positionMs, st.durationMs, st.isPlaying, st.isMixing, accent, theme.showRemaining, onToggle, onPrev, onNextQuick, onSeek)
             } else {
-                StaticWaveformControls(st.current?.id ?: 0L, st.positionMs, st.durationMs, st.isPlaying, st.isMixing, accent, theme.showRemaining, onToggle, onPrev, onNextQuick, onSeek)
+                StaticWaveformControls(st.current?.id ?: 0L, st.current?.waveform ?: "", st.positionMs, st.durationMs, st.isPlaying, st.isMixing, accent, theme.showRemaining, onToggle, onPrev, onNextQuick, onSeek)
             }
 
             Spacer(Modifier.height(4.dp))
@@ -264,7 +273,7 @@ private fun DjScreen(
         }
     }
 
-    settingsTab?.let { t -> SettingsModalSheet(st, theme, accent, t, onRescan) { settingsTab = null } }
+    settingsTab?.let { t -> SettingsModalSheet(st, theme, accent, t, onRescan, onImportIndex) { settingsTab = null } }
     libraryTab?.let { t ->
         LibraryModalSheet(
             st = st, accent = accent, initialTab = t,

@@ -1,4 +1,4 @@
-import argparse, json, os, subprocess, sys, time
+import argparse, json, os, subprocess, time
 from concurrent.futures import ProcessPoolExecutor, as_completed
 from pathlib import Path
 import numpy as np
@@ -9,6 +9,7 @@ MIN_PROF = np.array([6.33,2.68,3.52,5.38,2.60,3.53,2.54,4.75,3.98,2.69,3.34,3.17
 MAJ_CAM = ["8B","3B","10B","5B","12B","7B","2B","9B","4B","11B","6B","1B"]
 MIN_CAM = ["5A","12A","7A","2A","9A","4A","11A","6A","1A","8A","3A","10A"]
 EXTS = {".flac", ".mp3", ".m4a", ".ogg", ".opus", ".wav"}
+B36 = "0123456789abcdefghijklmnopqrstuvwxyz"
 
 def decode_mono(path: str) -> np.ndarray:
     cmd = ["ffmpeg", "-v", "error", "-i", path, "-vn", "-ac", "1", "-ar", str(SR), "-f", "f32le", "-"]
@@ -17,11 +18,11 @@ def decode_mono(path: str) -> np.ndarray:
         return np.array([], dtype=np.float32)
     return np.frombuffer(p.stdout, dtype=np.float32)
 
-def calc_lufs_and_cues(y: np.ndarray):
+def calc_lufs_cues_peaks(y: np.ndarray, n_peaks: int = 130):
     hop = SR // 4
     n = len(y) // hop
     if n < 20:
-        return -14.0, 0.0, len(y) / SR
+        return -14.0, 0.0, len(y) / SR, "i" * n_peaks
     frames = y[:n * hop].reshape(n, hop)
     rms = np.sqrt(np.mean(frames * frames, axis=1) + 1e-12)
     db = 20.0 * np.log10(rms + 1e-9)
@@ -31,14 +32,21 @@ def calc_lufs_and_cues(y: np.ndarray):
     lufs = round(max(-24.0, min(-4.0, lufs)), 2)
 
     above_in = np.where(db > peak - 22.0)[0]
-    cue_in = float(above_in[0] * 0.25) if len(above_in) else 0.0
-    cue_in = round(min(cue_in, 25.0), 2)
+    cue_in = round(min(float(above_in[0] * 0.25) if len(above_in) else 0.0, 25.0), 2)
 
     dur = len(y) / SR
     above_out = np.where(db > peak - 18.0)[0]
     cue_out = float(above_out[-1] * 0.25 + 0.5) if len(above_out) else dur
     cue_out = round(max(cue_in + 20.0, min(dur, max(dur - 35.0, cue_out))), 2)
-    return lufs, cue_in, cue_out
+
+    # 130 реальных столбиков волны (нормализованные по 98-му перцентилю)
+    seg_len = max(1, len(y) // n_peaks)
+    trimmed = y[:seg_len * n_peaks].reshape(n_peaks, seg_len)
+    bar_rms = np.sqrt(np.mean(trimmed * trimmed, axis=1) + 1e-12)
+    ref = float(np.percentile(bar_rms, 98)) + 1e-9
+    norm = np.clip(bar_rms / ref, 0.08, 1.0)
+    peaks = "".join(B36[int(round(v * 35))] for v in norm)
+    return lufs, cue_in, cue_out, peaks
 
 def analyze_spectrum(y: np.ndarray, lufs: float):
     dur = len(y) / SR
@@ -51,7 +59,6 @@ def analyze_spectrum(y: np.ndarray, lufs: float):
     win = np.hanning(n_fft).astype(np.float32)
     S = np.abs(np.fft.rfft(frames * win, axis=1))
 
-    # 1. BPM через спектральный флюкс + автокорреляцию
     log_s = np.log1p(10.0 * S)
     flux = np.maximum(0.0, np.diff(log_s, axis=0)).sum(axis=1)
     flux -= np.mean(flux)
@@ -69,7 +76,6 @@ def analyze_spectrum(y: np.ndarray, lufs: float):
     if bpm < 80.0:
         bpm = round(bpm * 2.0, 1)
 
-    # 2. Тональность (Camelot Wheel)
     freqs = np.fft.rfftfreq(n_fft, 1.0 / SR)
     mask = (freqs >= 65.0) & (freqs <= 2100.0)
     spec_avg = np.mean(S[:, mask] ** 2, axis=0)
@@ -85,7 +91,6 @@ def analyze_spectrum(y: np.ndarray, lufs: float):
         if c_min > best_corr:
             best_corr, best_key = c_min, MIN_CAM[r]
 
-    # 3. Энергичность (громкость + яркость высоких частот)
     hi_ratio = float(np.mean(S[:, freqs > 2000.0]) / (np.mean(S) + 1e-9))
     energy = round(max(0.05, min(0.99, 0.65 * ((lufs + 20.0) / 14.0) + 0.35 * min(1.0, hi_ratio * 1.4))), 2)
     return bpm, best_key, energy
@@ -96,63 +101,30 @@ def process_one(path_str: str):
         y = decode_mono(path_str)
         if len(y) == 0:
             return name, None
-        lufs, cue_in, cue_out = calc_lufs_and_cues(y)
+        lufs, cue_in, cue_out, peaks = calc_lufs_cues_peaks(y)
         bpm, key, energy = analyze_spectrum(y, lufs)
-        return name, {"bpm": bpm, "key": key, "energy": energy, "lufs": lufs, "cue_in": cue_in, "cue_out": cue_out}
+        return name, {"bpm": bpm, "key": key, "energy": energy, "lufs": lufs, "cue_in": cue_in, "cue_out": cue_out, "peaks": peaks}
     except Exception:
         return name, None
 
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--dir", default=os.path.expanduser("~/storage/shared/Music/SpotifyFLAC"))
-    ap.add_argument("--workers", type=int, default=4)
+    ap.add_argument("--workers", type=int, default=2)
     ap.add_argument("--limit", type=int, default=0)
     args = ap.parse_args()
 
     folder = Path(args.dir)
     out_file = folder / "dj_index.json"
     db = json.loads(out_file.read_text("utf-8")) if out_file.exists() else {}
-    files = sorted(str(p) for p in folder.iterdir() if p.is_file() and p.suffix.lower() in EXTS and p.name not in db)
+    files = sorted(
+        str(p) for p in folder.iterdir()
+        if p.is_file() and p.suffix.lower() in EXTS and (p.name not in db or "peaks" not in db[p.name])
+    )
     if args.limit > 0:
         files = files[:args.limit]
     if not files:
-        print(f"✅ Все треки уже в индексе ({len(db)} шт.)!")
-        return
-
-    print(f"🎧 В работе: {len(files)} треков (в базе уже {len(db)}), потоков: {args.workers}")
-    t0, done, ok = time.time(), 0, 0
-    with ProcessPoolExecutor(max_workers=args.workers) as ex:
-        futs = [ex.submit(process_one, f) for f in files]
-        for fut in as_completed(futs):
-            name, res = fut.result()
-            done += 1
-            if res:
-                db[name] = res
-                ok += 1
-            if done % 10 == 0 or done == len(files):
-                out_file.write_text(json.dumps(db, ensure_ascii=False), "utf-8")
-                spd = done / max(0.1, time.time() - t0)
-                eta = int((len(files) - done) / max(0.01, spd))
-                print(f"[{done}/{len(files)}] ok={ok} · {spd:.1f} тр/сек · ETA {eta//60}м {eta%60}с | {name[:32]} -> {res['bpm'] if res else 'ERR'} BPM {res['key'] if res else ''}")
-
-if __name__ == "__main__":
-    main()
-
-def main():
-    ap = argparse.ArgumentParser()
-    ap.add_argument("--dir", default=os.path.expanduser("~/storage/shared/Music/SpotifyFLAC"))
-    ap.add_argument("--workers", type=int, default=4)
-    ap.add_argument("--limit", type=int, default=0)
-    args = ap.parse_args()
-
-    folder = Path(args.dir)
-    out_file = folder / "dj_index.json"
-    db = json.loads(out_file.read_text("utf-8")) if out_file.exists() else {}
-    files = sorted(str(p) for p in folder.iterdir() if p.is_file() and p.suffix.lower() in EXTS and p.name not in db)
-    if args.limit > 0:
-        files = files[:args.limit]
-    if not files:
-        print(f"✅ Все треки уже в индексе ({len(db)} шт.)!")
+        print(f"✅ Все треки уже в индексе с волнами ({len(db)} шт.)!")
         return
 
     print(f"🎧 В работе: {len(files)} треков (в базе уже {len(db)}), потоков: {args.workers}")

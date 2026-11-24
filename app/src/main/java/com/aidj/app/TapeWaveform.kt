@@ -48,13 +48,29 @@ internal fun synthBars(trackId: Long, n: Int): FloatArray {
     }
 }
 
+internal fun decodeBars(trackId: Long, peaks: String, n: Int): FloatArray {
+    if (peaks.length < 16) return synthBars(trackId, n)
+    val src = FloatArray(peaks.length) { i ->
+        val ch = peaks[i]
+        val v = when (ch) {
+            in '0'..'9' -> ch - '0'
+            in 'a'..'z' -> 10 + (ch - 'a')
+            in 'A'..'Z' -> 10 + (ch - 'A')
+            else -> 12
+        }
+        (v / 35f).coerceIn(0.10f, 1.0f)
+    }
+    if (src.size == n) return src
+    return FloatArray(n) { i -> src[(i.toFloat() / n * src.size).toInt().coerceIn(0, src.lastIndex)] }
+}
+
 @Composable
 fun PowerampTapeWaveform(
-    trackId: Long, positionMs: Long, durationMs: Long, isPlaying: Boolean,
+    trackId: Long, peaks: String = "", positionMs: Long, durationMs: Long, isPlaying: Boolean,
     isMixing: Boolean, accent: Color, showRemaining: Boolean,
     onToggle: () -> Unit, onPrev: () -> Unit, onNext: () -> Unit, onSeek: (Long) -> Unit
 ) {
-    val bars = remember(trackId) { synthBars(trackId, 130) }
+    val bars = remember(trackId, peaks) { decodeBars(trackId, peaks, 130) }
     var dragMs by remember { mutableStateOf<Long?>(null) }
     val curDur by rememberUpdatedState(durationMs)
     val curPos by rememberUpdatedState(positionMs)
@@ -143,11 +159,11 @@ private fun TimePill(text: String) {
 
 @Composable
 fun StaticWaveformControls(
-    trackId: Long, positionMs: Long, durationMs: Long, isPlaying: Boolean,
+    trackId: Long, peaks: String = "", positionMs: Long, durationMs: Long, isPlaying: Boolean,
     isMixing: Boolean, accent: Color, showRemaining: Boolean,
     onToggle: () -> Unit, onPrev: () -> Unit, onNext: () -> Unit, onSeek: (Long) -> Unit
 ) {
-    val bars = remember(trackId) { synthBars(trackId, 54) }
+    val bars = remember(trackId, peaks) { decodeBars(trackId, peaks, 54) }
     var widthPx by remember { mutableFloatStateOf(1f) }
     var dragFrac by remember { mutableStateOf<Float?>(null) }
     val curDur by rememberUpdatedState(durationMs); val curSeek by rememberUpdatedState(onSeek)

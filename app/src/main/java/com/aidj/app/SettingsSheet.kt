@@ -23,7 +23,7 @@ import androidx.compose.ui.unit.sp
 @Composable
 fun SettingsModalSheet(
     st: DjUiState, theme: ThemeConfig, accent: Color, initialTab: Int,
-    onRescan: () -> Unit, onDismiss: () -> Unit
+    onRescan: () -> Unit, onImportIndex: () -> Unit, onDismiss: () -> Unit
 ) {
     var tab by remember { mutableIntStateOf(initialTab) }
     ModalBottomSheet(
@@ -49,7 +49,10 @@ fun SettingsModalSheet(
                     Spacer(Modifier.height(8.dp))
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
                         Text("EQ: ${if (st.eqSessionCount > 0) "активен" else "ожидание"} · BPM: ${st.indexedCount}", color = Color.White.copy(alpha = 0.6f), fontSize = 12.sp)
-                        TextButton(onClick = { onRescan(); onDismiss() }) { Text("Обновить треки", color = accent, fontWeight = FontWeight.Bold) }
+                        Row {
+                            TextButton(onClick = { onImportIndex() }) { Text("Индекс JSON", color = Color.White.copy(alpha = 0.85f), fontSize = 12.sp) }
+                            TextButton(onClick = { onRescan(); onDismiss() }) { Text("Обновить", color = accent, fontWeight = FontWeight.Bold, fontSize = 12.sp) }
+                        }
                     }
                 } else {
                     SectionLabel("Цветовая палитра")
