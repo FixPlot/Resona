@@ -15,6 +15,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.*
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.*
@@ -46,11 +47,14 @@ import kotlin.math.abs
 import kotlin.math.absoluteValue
 import kotlin.math.roundToInt
 
+private enum class ActiveScreen { PLAYER, LIBRARY, EQUALIZER, SEARCH, LYRICS }
+
 class MainActivity : ComponentActivity() {
     private val indexPicker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
             val cnt = runCatching { TrackRepository.importIndexFromUri(this, uri) }.getOrDefault(0)
-            val s = AppStrings.current(); Toast.makeText(this, if (cnt > 0) String.format(s.indexLoadedFmt, cnt) else s.indexReadError, Toast.LENGTH_SHORT).show()
+            val s = AppStrings.current()
+            Toast.makeText(this, if (cnt > 0) String.format(s.indexLoadedFmt, cnt) else s.indexReadError, Toast.LENGTH_SHORT).show()
             if (cnt > 0) DjEngine.loadLibrary(this)
         }
     }
@@ -164,7 +168,6 @@ private fun PlayerBackground(
     }
 }
 
-
 @Composable
 private fun OnAirCoverOverlay(accent: Color, modifier: Modifier = Modifier) {
     val s = LocalStrings.current
@@ -245,41 +248,56 @@ private fun DjScreen(
     val eqCfg by EqStore.config.collectAsState()
     val s = remember(theme.appLanguage) { stringsFor(theme.appLanguage) }
     val ctx = LocalContext.current
-    var settingsTab by remember { mutableStateOf<Int?>(null) }
-    var libraryTab by remember { mutableStateOf<Int?>(null) }
-    var showSearch by remember { mutableStateOf(false) }
-    var showTrackInfo by remember { mutableStateOf(false) }
-    var showLyrics by remember { mutableStateOf(false) }
-    var showFolders by remember { mutableStateOf(false) }
-    var showEqualizer by remember { mutableStateOf(false) }
 
-    BackHandler(enabled = showLyrics) { showLyrics = false }
+    var activeScreen by remember { mutableStateOf(ActiveScreen.PLAYER) }
+    var libraryTab by remember { mutableIntStateOf(1) }
+    var settingsTab by remember { mutableStateOf<Int?>(null) }
+    var showTrackInfo by remember { mutableStateOf(false) }
+    var showFolders by remember { mutableStateOf(false) }
+
+    BackHandler(enabled = activeScreen != ActiveScreen.PLAYER) {
+        activeScreen = ActiveScreen.PLAYER
+    }
 
     val pageCount = st.queue.size.coerceAtLeast(1)
     val pagerState = rememberPagerState(initialPage = st.queueIndex.coerceIn(0, pageCount - 1), pageCount = { pageCount })
     var syncing by remember { mutableStateOf(false) }
     val hasQueue = st.queue.isNotEmpty()
-    LaunchedEffect(st.queueIndex, hasQueue) {
+    val curScreenState by rememberUpdatedState(activeScreen)
+
+    LaunchedEffect(st.queueIndex, hasQueue, activeScreen) {
         if (hasQueue && st.queueIndex in st.queue.indices &&
             (pagerState.currentPage != st.queueIndex || abs(pagerState.currentPageOffsetFraction) > 0.001f)
         ) {
             syncing = true
             try {
-                if (abs(pagerState.currentPage - st.queueIndex) > 2) pagerState.scrollToPage(st.queueIndex)
-                else pagerState.animateScrollToPage(st.queueIndex)
-            } finally { syncing = false }
-        }
-    }
-    LaunchedEffect(pagerState) {
-        snapshotFlow { pagerState.settledPage }.collect { page ->
-            if (!syncing) {
-                val cur = DjEngine.state.value
-                if (cur.queue.isNotEmpty() && page in cur.queue.indices && page != cur.queueIndex) DjEngine.skipToIndex(page)
+                if (activeScreen != ActiveScreen.PLAYER || abs(pagerState.currentPage - st.queueIndex) > 2) {
+                    pagerState.scrollToPage(st.queueIndex)
+                } else {
+                    pagerState.animateScrollToPage(st.queueIndex)
+                }
+            } finally {
+                syncing = false
             }
         }
     }
 
-    val shownTrack = st.queue.getOrNull(pagerState.currentPage) ?: st.current
+    LaunchedEffect(pagerState) {
+        snapshotFlow { pagerState.settledPage }.collect { page ->
+            if (!syncing && curScreenState == ActiveScreen.PLAYER) {
+                val cur = DjEngine.state.value
+                if (cur.queue.isNotEmpty() && page in cur.queue.indices && page != cur.queueIndex) {
+                    DjEngine.skipToIndex(page)
+                }
+            }
+        }
+    }
+
+    val shownTrack = if (activeScreen == ActiveScreen.PLAYER) {
+        st.queue.getOrNull(pagerState.currentPage) ?: st.current
+    } else {
+        st.current
+    }
     var visuals by remember(shownTrack?.id) { mutableStateOf(shownTrack?.let { ArtworkLoader.getCached(it.id) } ?: TrackVisuals()) }
     var lyrics by remember(shownTrack?.id) { mutableStateOf(shownTrack?.let { LyricsLoader.getCached(it.id) } ?: TrackLyrics()) }
 
@@ -290,10 +308,10 @@ private fun DjScreen(
             visuals = visDef.await()
             val lyr = lyrDef.await()
             lyrics = lyr
-            if (!lyr.hasLyrics) showLyrics = false
+            if (!lyr.hasLyrics && activeScreen == ActiveScreen.LYRICS) activeScreen = ActiveScreen.PLAYER
         } else {
             lyrics = TrackLyrics()
-            showLyrics = false
+            if (activeScreen == ActiveScreen.LYRICS) activeScreen = ActiveScreen.PLAYER
         }
     }
 
@@ -310,243 +328,387 @@ private fun DjScreen(
     val bgTop by animateColorAsState(palette.first, tween(420), label = "top")
     val bgMid by animateColorAsState(palette.second, tween(420), label = "mid")
     val accent by animateColorAsState(palette.third, tween(420), label = "acc")
-    val playerAlpha by animateFloatAsState(if (showLyrics) 0f else 1f, tween(200), label = "pa")
+    val dockBg by animateColorAsState(
+        if (activeScreen == ActiveScreen.PLAYER) Color.Black.copy(alpha = 0.28f)
+        else Color(0xFF0A0D14).copy(alpha = 0.96f),
+        tween(220), label = "dockbg"
+    )
 
     CompositionLocalProvider(LocalStrings provides s) {
-    Box(Modifier.fillMaxSize()) {
-        PlayerBackground(shownTrack?.id ?: 0L, visuals.bgBitmap, visuals.defaultBlurBg, theme, bgTop, bgMid, accent)
+        Box(Modifier.fillMaxSize()) {
+            PlayerBackground(shownTrack?.id ?: 0L, visuals.bgBitmap, visuals.defaultBlurBg, theme, bgTop, bgMid, accent)
 
-        BoxWithConstraints(
-            Modifier.fillMaxSize().graphicsLayer { alpha = playerAlpha }.systemBarsPadding().padding(top = 6.dp, bottom = 10.dp)
-        ) {
-            val coverSize = (maxWidth - 24.dp).coerceAtMost(maxHeight * 0.49f)
-            val horizPad = ((maxWidth - coverSize) / 2f).coerceAtLeast(12.dp)
-
-            Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
-                // Zero-recomposition Cover Carousel
-                HorizontalPager(
-                    state = pagerState,
-                    contentPadding = PaddingValues(horizontal = horizPad),
-                    pageSpacing = 12.dp,
-                    beyondViewportPageCount = 1,
-                    modifier = Modifier.fillMaxWidth().height(coverSize).pointerInput(Unit) {
-                        var dy = 0f
-                        detectVerticalDragGestures(
-                            onDragStart = { dy = 0f },
-                            onVerticalDrag = { _, a -> dy += a },
-                            onDragEnd = { if (dy < -100f || dy > 100f) libraryTab = 1 }
-                        )
-                    }
-                ) { page ->
-                    val pageTrack = st.queue.getOrNull(page)
-                    var pageVis by remember(pageTrack?.id) { mutableStateOf(pageTrack?.let { ArtworkLoader.getCached(it.id) } ?: TrackVisuals()) }
-                    LaunchedEffect(pageTrack?.id) { if (pageTrack != null) pageVis = ArtworkLoader.load(ctx, pageTrack) }
-                    val shape = RoundedCornerShape(theme.coverCornerDp.dp)
-                    Box(
-                        Modifier.fillMaxSize().graphicsLayer {
-                            val off = ((pagerState.currentPage - page) + pagerState.currentPageOffsetFraction).absoluteValue.coerceIn(0f, 1f)
-                            val sc = 1f - 0.05f * off
-                            scaleX = sc; scaleY = sc; alpha = 1f - 0.22f * off
+            Column(Modifier.fillMaxSize()) {
+                // Main screen area above Mini-Player + Bottom Bar
+                Box(Modifier.weight(1f).fillMaxWidth()) {
+                    AnimatedContent(
+                        targetState = activeScreen,
+                        transitionSpec = {
+                            (fadeIn(tween(210, easing = FastOutSlowInEasing))) togetherWith
+                                (fadeOut(tween(150, easing = FastOutSlowInEasing)))
                         },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Box(
-                            modifier = Modifier.fillMaxSize()
-                                .shadow(14.dp, shape, ambientColor = Color.Black, spotColor = Color.Black).clip(shape)
-                                .border(
-                                    if (st.isMixing && page == st.queueIndex) 2.dp else 0.5.dp,
-                                    if (st.isMixing && page == st.queueIndex) accent else Color.White.copy(alpha = 0.14f),
-                                    shape
-                                )
-                                .background(Color(0xFF161A25))
-                        ) {
-                            val img = pageVis.imageBitmap
-                            if (img != null) Image(img, "Cover", contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
-                            else Box(Modifier.fillMaxSize().background(Brush.linearGradient(listOf(bgTop, Color(0xFF10131C)))), contentAlignment = Alignment.Center) {
-                                Text("AI DJ", color = Color.White.copy(alpha = 0.25f), fontSize = 36.sp, fontWeight = FontWeight.Black, letterSpacing = 4.sp)
-                            }
-
-                            if (page == st.queueIndex) {
-                                OnAirCoverOverlay(accent, Modifier.align(Alignment.TopStart))
-                            }
-                            if (st.isMixing && page == st.queueIndex) {
-                                MixBadge(accent, Modifier.align(Alignment.BottomStart).padding(12.dp))
-                            }
-
-                            Row(
-                                modifier = Modifier.align(Alignment.BottomEnd).padding(10.dp),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                AnimatedVisibility(
-                                    visible = page == pagerState.currentPage && lyrics.hasLyrics,
-                                    enter = fadeIn(tween(200)) + scaleIn(tween(200), initialScale = 0.85f),
-                                    exit = fadeOut(tween(140)) + scaleOut(tween(140), targetScale = 0.85f)
+                        label = "mainScreen"
+                    ) { screen ->
+                        when (screen) {
+                            ActiveScreen.PLAYER -> {
+                                BoxWithConstraints(
+                                    Modifier.fillMaxSize().statusBarsPadding().padding(top = 6.dp, bottom = 6.dp)
                                 ) {
-                                    Box(
-                                        modifier = Modifier.size(34.dp).clip(CircleShape)
-                                            .background(Color.Black.copy(alpha = 0.30f))
-                                            .clickable { showLyrics = true },
-                                        contentAlignment = Alignment.Center
-                                    ) { IconLyrics(Color.White, 17.dp) }
+                                    val coverSize = (maxWidth - 24.dp).coerceAtMost(maxHeight * 0.54f)
+                                    val horizPad = ((maxWidth - coverSize) / 2f).coerceAtLeast(12.dp)
+
+                                    Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
+                                        HorizontalPager(
+                                            state = pagerState,
+                                            contentPadding = PaddingValues(horizontal = horizPad),
+                                            pageSpacing = 12.dp,
+                                            beyondViewportPageCount = 1,
+                                            modifier = Modifier.fillMaxWidth().height(coverSize).pointerInput(Unit) {
+                                                var dy = 0f
+                                                detectVerticalDragGestures(
+                                                    onDragStart = { dy = 0f },
+                                                    onVerticalDrag = { _, a -> dy += a },
+                                                    onDragEnd = {
+                                                        if (dy < -100f || dy > 100f) {
+                                                            libraryTab = 1
+                                                            activeScreen = ActiveScreen.LIBRARY
+                                                        }
+                                                    }
+                                                )
+                                            }
+                                        ) { page ->
+                                            val pageTrack = st.queue.getOrNull(page)
+                                            var pageVis by remember(pageTrack?.id) { mutableStateOf(pageTrack?.let { ArtworkLoader.getCached(it.id) } ?: TrackVisuals()) }
+                                            LaunchedEffect(pageTrack?.id) { if (pageTrack != null) pageVis = ArtworkLoader.load(ctx, pageTrack) }
+                                            val shape = RoundedCornerShape(theme.coverCornerDp.dp)
+                                            Box(
+                                                Modifier.fillMaxSize().graphicsLayer {
+                                                    val off = ((pagerState.currentPage - page) + pagerState.currentPageOffsetFraction).absoluteValue.coerceIn(0f, 1f)
+                                                    val sc = 1f - 0.05f * off
+                                                    scaleX = sc; scaleY = sc; alpha = 1f - 0.22f * off
+                                                },
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Box(
+                                                    modifier = Modifier.fillMaxSize()
+                                                        .shadow(14.dp, shape, ambientColor = Color.Black, spotColor = Color.Black).clip(shape)
+                                                        .border(
+                                                            if (st.isMixing && page == st.queueIndex) 2.dp else 0.5.dp,
+                                                            if (st.isMixing && page == st.queueIndex) accent else Color.White.copy(alpha = 0.14f),
+                                                            shape
+                                                        )
+                                                        .background(Color(0xFF161A25))
+                                                ) {
+                                                    val img = pageVis.imageBitmap
+                                                    if (img != null) Image(img, "Cover", contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                                                    else Box(Modifier.fillMaxSize().background(Brush.linearGradient(listOf(bgTop, Color(0xFF10131C)))), contentAlignment = Alignment.Center) {
+                                                        Text("AI DJ", color = Color.White.copy(alpha = 0.25f), fontSize = 36.sp, fontWeight = FontWeight.Black, letterSpacing = 4.sp)
+                                                    }
+
+                                                    if (page == st.queueIndex) {
+                                                        OnAirCoverOverlay(accent, Modifier.align(Alignment.TopStart))
+                                                    }
+                                                    if (st.isMixing && page == st.queueIndex) {
+                                                        MixBadge(accent, Modifier.align(Alignment.BottomStart).padding(12.dp))
+                                                    }
+
+                                                    Row(
+                                                        modifier = Modifier.align(Alignment.BottomEnd).padding(10.dp),
+                                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                                        verticalAlignment = Alignment.CenterVertically
+                                                    ) {
+                                                        AnimatedVisibility(
+                                                            visible = page == pagerState.currentPage && lyrics.hasLyrics,
+                                                            enter = fadeIn(tween(200)) + scaleIn(tween(200), initialScale = 0.85f),
+                                                            exit = fadeOut(tween(140)) + scaleOut(tween(140), targetScale = 0.85f)
+                                                        ) {
+                                                            Box(
+                                                                modifier = Modifier.size(34.dp).clip(CircleShape)
+                                                                    .background(Color.Black.copy(alpha = 0.30f))
+                                                                    .clickable { activeScreen = ActiveScreen.LYRICS },
+                                                                contentAlignment = Alignment.Center
+                                                            ) { IconLyrics(Color.White, 17.dp) }
+                                                        }
+                                                        Box(
+                                                            modifier = Modifier.size(34.dp).clip(CircleShape)
+                                                                .background(Color.Black.copy(alpha = 0.30f))
+                                                                .clickable { showTrackInfo = true },
+                                                            contentAlignment = Alignment.Center
+                                                        ) { IconMoreVert(Color.White, 18.dp) }
+                                                    }
+                                                }
+                                            }
+                                        }
+
+                                        Spacer(Modifier.height(14.dp))
+
+                                        Column(Modifier.fillMaxWidth().padding(horizontal = 22.dp)) {
+                                            Text(shownTrack?.title ?: s.readyToPlay, color = Color.White, fontSize = 21.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            Spacer(Modifier.height(2.dp))
+                                            Text(shownTrack?.artist ?: st.status, color = Color.White.copy(alpha = 0.78f), fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        }
+
+                                        Spacer(Modifier.height(10.dp))
+
+                                        Row(
+                                            Modifier.fillMaxWidth().padding(horizontal = 18.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween
+                                        ) {
+                                            Box(
+                                                modifier = Modifier.size(44.dp).clip(CircleShape).combinedClickable(
+                                                    onClick = onVibe,
+                                                    onLongClick = {
+                                                        if (AiDjStore.config.value.enabled) {
+                                                            DjEngine.summonDjNow()
+                                                            Toast.makeText(ctx, s.summoningDj, Toast.LENGTH_SHORT).show()
+                                                        } else {
+                                                            settingsTab = 2
+                                                        }
+                                                    }
+                                                ),
+                                                contentAlignment = Alignment.Center
+                                            ) { IconSparkle(accent, 22.dp) }
+                                            IconButton(onClick = onMix) { IconCrossfade(if (st.isMixing) accent else Color.White.copy(alpha = 0.85f), 22.dp) }
+                                            Box(Modifier.clip(RoundedCornerShape(50)).clickable { libraryTab = 0; activeScreen = ActiveScreen.LIBRARY }.padding(horizontal = 10.dp, vertical = 4.dp)) {
+                                                Text("${st.queueIndex + 1} / ${st.tracksCount}", color = Color.White.copy(alpha = 0.9f), fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                            }
+                                            IconButton(onClick = { DjEngine.toggleRepeat() }) {
+                                                IconRepeat(if (st.repeatMode == DjRepeatMode.ONE) accent else Color.White.copy(alpha = 0.65f), one = st.repeatMode == DjRepeatMode.ONE, size = 21.dp)
+                                            }
+                                            IconButton(onClick = { DjEngine.toggleSmartDj() }) {
+                                                IconShuffle(if (st.smartDj) Color.White.copy(alpha = 0.92f) else Color.White.copy(alpha = 0.45f), 21.dp)
+                                            }
+                                        }
+
+                                        Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                                            if (theme.waveformStyle == WaveformStyle.TAPE) {
+                                                PowerampTapeWaveform(
+                                                    trackId = st.current?.id ?: 0L,
+                                                    peaks = st.current?.waveform ?: "",
+                                                    durationMs = st.durationMs,
+                                                    isPlaying = st.isPlaying,
+                                                    isMixing = st.isMixing,
+                                                    accent = accent,
+                                                    showRemaining = theme.showRemaining,
+                                                    onToggle = onToggle, onPrev = onPrev, onNext = onNextQuick, onSeek = onSeek
+                                                )
+                                            } else {
+                                                StaticWaveformControls(
+                                                    trackId = st.current?.id ?: 0L,
+                                                    peaks = st.current?.waveform ?: "",
+                                                    durationMs = st.durationMs,
+                                                    isPlaying = st.isPlaying,
+                                                    isMixing = st.isMixing,
+                                                    accent = accent,
+                                                    showRemaining = theme.showRemaining,
+                                                    onToggle = onToggle, onPrev = onPrev, onNext = onNextQuick, onSeek = onSeek
+                                                )
+                                            }
+                                        }
+
+                                        val specLine = buildString {
+                                            if (st.mode == OutputMode.POWERAMP) append("POWERAMP · ")
+                                            if (visuals.audioSpec.isNotEmpty()) append(visuals.audioSpec) else append("32-BIT FLOAT · MEDIA3")
+                                            if (st.bassSwap && st.mode == OutputMode.MIXER) append(" · BASS SWAP")
+                                            if (eqCfg.enabled && st.mode == OutputMode.MIXER) append(" · 64-BIT EQ")
+                                        }
+                                        Text(
+                                            text = specLine, color = Color.White.copy(alpha = 0.72f), fontSize = 10.sp, fontWeight = FontWeight.Bold,
+                                            letterSpacing = 1.2.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.clickable { settingsTab = 0 }.padding(horizontal = 16.dp, vertical = 4.dp)
+                                        )
+                                    }
                                 }
-                                Box(
-                                    modifier = Modifier.size(34.dp).clip(CircleShape)
-                                        .background(Color.Black.copy(alpha = 0.30f))
-                                        .clickable { showTrackInfo = true },
-                                    contentAlignment = Alignment.Center
-                                ) { IconMoreVert(Color.White, 18.dp) }
+                            }
+
+                            ActiveScreen.LIBRARY -> {
+                                LibraryScreenContent(
+                                    st = st,
+                                    accent = accent,
+                                    tab = libraryTab,
+                                    onTabChange = { libraryTab = it },
+                                    onJumpQueue = { DjEngine.skipToIndex(it, autoPlayIfPaused = true) },
+                                    onRemoveQueue = { DjEngine.removeFromQueue(it) },
+                                    onPlayTrack = { DjEngine.playTrackFromLibrary(it) },
+                                    onEnqueueNext = { tr ->
+                                        DjEngine.enqueueNext(tr)
+                                        Toast.makeText(ctx, "${s.upNextPrefix}${tr.title}", Toast.LENGTH_SHORT).show()
+                                    },
+                                    onVibe = onVibe,
+                                    onRegenQueue = { DjEngine.regenerateQueue() },
+                                    onOpenPlayer = { activeScreen = ActiveScreen.PLAYER }
+                                )
+                            }
+
+                            ActiveScreen.EQUALIZER -> {
+                                EqualizerScreenContent(
+                                    accent = accent,
+                                    onOpenExternalEq = { openEqualizer(ctx) }
+                                )
+                            }
+
+                            ActiveScreen.SEARCH -> {
+                                SearchScreenContent(
+                                    allTracks = st.allTracks,
+                                    currentId = st.current?.id,
+                                    accent = accent,
+                                    onPlayTrack = { DjEngine.playTrackFromLibrary(it) },
+                                    onEnqueueNext = { tr ->
+                                        DjEngine.enqueueNext(tr)
+                                        Toast.makeText(ctx, "${s.upNextPrefix}${tr.title}", Toast.LENGTH_SHORT).show()
+                                    },
+                                    onOpenPlayer = { activeScreen = ActiveScreen.PLAYER }
+                                )
+                            }
+
+                            ActiveScreen.LYRICS -> {
+                                val tr = shownTrack ?: st.current
+                                if (tr != null) {
+                                    LyricsOverlay(
+                                        track = tr,
+                                        lyrics = lyrics,
+                                        isPlaying = st.isPlaying,
+                                        onSeek = onSeek
+                                    )
+                                }
                             }
                         }
                     }
                 }
 
-                Spacer(Modifier.height(14.dp))
-
-                Column(Modifier.fillMaxWidth().padding(horizontal = 22.dp)) {
-                    Text(shownTrack?.title ?: s.readyToPlay, color = Color.White, fontSize = 21.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Spacer(Modifier.height(2.dp))
-                    Text(shownTrack?.artist ?: st.status, color = Color.White.copy(alpha = 0.78f), fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                // Persistent swipeable Mini-Player above the bottom bar on all non-player screens
+                AnimatedVisibility(
+                    visible = activeScreen != ActiveScreen.PLAYER && st.current != null,
+                    enter = expandVertically(tween(220, easing = FastOutSlowInEasing)) + fadeIn(tween(180)),
+                    exit = shrinkVertically(tween(180, easing = FastOutSlowInEasing)) + fadeOut(tween(130))
+                ) {
+                    MiniPlayerBar(
+                        st = st,
+                        accent = accent,
+                        onToggle = onToggle,
+                        onExpand = { activeScreen = ActiveScreen.PLAYER }
+                    )
                 }
 
-                Spacer(Modifier.height(10.dp))
-
-                Row(
-                    Modifier.fillMaxWidth().padding(horizontal = 18.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
+                // Full-width permanent Poweramp-style Bottom Navigation Bar
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(dockBg)
+                        .navigationBarsPadding()
                 ) {
-                    Box(
-                        modifier = Modifier.size(44.dp).clip(CircleShape).combinedClickable(
-                            onClick = onVibe,
-                            onLongClick = {
-                                if (AiDjStore.config.value.enabled) {
-                                    DjEngine.summonDjNow()
-                                    Toast.makeText(ctx, s.summoningDj, Toast.LENGTH_SHORT).show()
+                    Box(Modifier.fillMaxWidth().height(0.6.dp).background(Color.White.copy(alpha = 0.09f)))
+                    Row(
+                        modifier = Modifier.fillMaxWidth().height(56.dp).padding(horizontal = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceEvenly
+                    ) {
+                        BottomNavItem(
+                            selected = activeScreen == ActiveScreen.LIBRARY,
+                            accent = accent,
+                            modifier = Modifier.weight(1f),
+                            onClick = {
+                                if (activeScreen == ActiveScreen.LIBRARY) {
+                                    activeScreen = ActiveScreen.PLAYER
                                 } else {
-                                    settingsTab = 2
+                                    libraryTab = 1
+                                    activeScreen = ActiveScreen.LIBRARY
                                 }
                             }
-                        ),
-                        contentAlignment = Alignment.Center
-                    ) { IconSparkle(accent, 22.dp) }
-                    IconButton(onClick = onMix) { IconCrossfade(if (st.isMixing) accent else Color.White.copy(alpha = 0.85f), 22.dp) }
-                    Box(Modifier.clip(RoundedCornerShape(50)).clickable { libraryTab = 0 }.padding(horizontal = 10.dp, vertical = 4.dp)) {
-                        Text("${st.queueIndex + 1} / ${st.tracksCount}", color = Color.White.copy(alpha = 0.9f), fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                    }
-                    IconButton(onClick = { DjEngine.toggleRepeat() }) {
-                        IconRepeat(if (st.repeatMode == DjRepeatMode.ONE) accent else Color.White.copy(alpha = 0.65f), one = st.repeatMode == DjRepeatMode.ONE, size = 21.dp)
-                    }
-                    IconButton(onClick = { DjEngine.toggleSmartDj() }) {
-                        IconShuffle(if (st.smartDj) Color.White.copy(alpha = 0.92f) else Color.White.copy(alpha = 0.45f), 21.dp)
-                    }
-                }
+                        ) { tint -> IconGrid(tint, 22.dp) }
 
-                Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                    if (theme.waveformStyle == WaveformStyle.TAPE) {
-                        PowerampTapeWaveform(
-                            trackId = st.current?.id ?: 0L,
-                            peaks = st.current?.waveform ?: "",
-                            durationMs = st.durationMs,
-                            isPlaying = st.isPlaying,
-                            isMixing = st.isMixing,
+                        BottomNavItem(
+                            selected = activeScreen == ActiveScreen.EQUALIZER,
+                            showDot = eqCfg.enabled && activeScreen != ActiveScreen.EQUALIZER,
                             accent = accent,
-                            showRemaining = theme.showRemaining,
-                            onToggle = onToggle, onPrev = onPrev, onNext = onNextQuick, onSeek = onSeek
-                        )
-                    } else {
-                        StaticWaveformControls(
-                            trackId = st.current?.id ?: 0L,
-                            peaks = st.current?.waveform ?: "",
-                            durationMs = st.durationMs,
-                            isPlaying = st.isPlaying,
-                            isMixing = st.isMixing,
-                            accent = accent,
-                            showRemaining = theme.showRemaining,
-                            onToggle = onToggle, onPrev = onPrev, onNext = onNextQuick, onSeek = onSeek
-                        )
-                    }
-                }
-
-                val specLine = buildString {
-                    if (st.mode == OutputMode.POWERAMP) append("POWERAMP · ")
-                    if (visuals.audioSpec.isNotEmpty()) append(visuals.audioSpec) else append("32-BIT FLOAT · MEDIA3")
-                    if (st.bassSwap && st.mode == OutputMode.MIXER) append(" · BASS SWAP")
-                    if (eqCfg.enabled && st.mode == OutputMode.MIXER) append(" · 64-BIT EQ")
-                }
-                Text(
-                    text = specLine, color = Color.White.copy(alpha = 0.72f), fontSize = 10.sp, fontWeight = FontWeight.Bold,
-                    letterSpacing = 1.2.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.clickable { settingsTab = 0 }.padding(horizontal = 16.dp, vertical = 4.dp)
-                )
-
-                Spacer(Modifier.height(6.dp))
-
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).height(54.dp)
-                        .clip(RoundedCornerShape(27.dp)).background(Color.Black.copy(alpha = 0.26f))
-                        .border(0.6.dp, Color.White.copy(alpha = 0.09f), RoundedCornerShape(27.dp)),
-                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceEvenly
-                ) {
-                    Box(Modifier.weight(1f).fillMaxHeight().clickable { libraryTab = 1 }, contentAlignment = Alignment.Center) { IconGrid(Color.White.copy(alpha = 0.88f), 22.dp) }
-                    Box(
-                        Modifier.weight(1f).fillMaxHeight().combinedClickable(
-                            onClick = { showEqualizer = true },
+                            modifier = Modifier.weight(1f),
+                            onClick = {
+                                activeScreen = if (activeScreen == ActiveScreen.EQUALIZER) ActiveScreen.PLAYER else ActiveScreen.EQUALIZER
+                            },
                             onLongClick = {
                                 val nm = if (st.mode == OutputMode.MIXER) OutputMode.POWERAMP else OutputMode.MIXER
-                                DjEngine.setMode(nm); Toast.makeText(ctx, if (nm == OutputMode.MIXER) s.modeMixerToast else s.modePowerampToast, Toast.LENGTH_SHORT).show()
+                                DjEngine.setMode(nm)
+                                Toast.makeText(ctx, if (nm == OutputMode.MIXER) s.modeMixerToast else s.modePowerampToast, Toast.LENGTH_SHORT).show()
                             }
-                        ), contentAlignment = Alignment.Center
-                    ) { IconEqBars(if (eqCfg.enabled) accent else Color.White.copy(alpha = 0.88f), 22.dp) }
-                    Box(Modifier.weight(1f).fillMaxHeight().clickable { showSearch = true }, contentAlignment = Alignment.Center) { IconSearch(Color.White.copy(alpha = 0.88f), 22.dp) }
-                    Box(
-                        Modifier.weight(1f).fillMaxHeight().combinedClickable(
+                        ) { tint -> IconEqBars(tint, 22.dp) }
+
+                        BottomNavItem(
+                            selected = activeScreen == ActiveScreen.SEARCH,
+                            accent = accent,
+                            modifier = Modifier.weight(1f),
+                            onClick = {
+                                activeScreen = if (activeScreen == ActiveScreen.SEARCH) ActiveScreen.PLAYER else ActiveScreen.SEARCH
+                            }
+                        ) { tint -> IconSearch(tint, 22.dp) }
+
+                        BottomNavItem(
+                            selected = settingsTab != null,
+                            accent = accent,
+                            modifier = Modifier.weight(1f),
                             onClick = { settingsTab = 0 },
                             onLongClick = { settingsTab = 1 }
-                        ), contentAlignment = Alignment.Center
-                    ) { IconMenu(Color.White.copy(alpha = 0.88f), 22.dp) }
+                        ) { tint -> IconMenu(tint, 22.dp) }
+                    }
                 }
             }
         }
 
-        AnimatedVisibility(
-            visible = showLyrics && shownTrack != null && lyrics.hasLyrics,
-            enter = fadeIn(tween(220)) + slideInVertically(tween(240)) { it / 12 },
-            exit = fadeOut(tween(170)) + slideOutVertically(tween(180)) { it / 12 }
-        ) {
-            if (shownTrack != null) {
-                LyricsOverlay(
-                    track = shownTrack, visuals = visuals, lyrics = lyrics,
-                    isPlaying = st.isPlaying, accent = accent,
-                    onToggle = onToggle, onNext = onNextQuick, onSeek = onSeek,
-                    onClose = { showLyrics = false }
-                )
-            }
+        settingsTab?.let { t ->
+            SettingsModalSheet(
+                st, theme, accent, t, onRescan, onImportIndex,
+                onOpenFolders = { settingsTab = null; showFolders = true }
+            ) { settingsTab = null }
+        }
+        if (showFolders) {
+            FoldersModalSheet(accent = accent, onApplied = { DjEngine.loadLibrary(ctx, resetQueue = true) }) { showFolders = false }
+        }
+        if (showTrackInfo && shownTrack != null) {
+            TrackInfoSheet(shownTrack, visuals.audioSpec, accent, onMix, onVibe) { showTrackInfo = false }
         }
     }
+}
 
-    settingsTab?.let { t -> SettingsModalSheet(st, theme, accent, t, onRescan, onImportIndex, onOpenFolders = { settingsTab = null; showFolders = true }) { settingsTab = null } }
-    if (showFolders) FoldersModalSheet(accent = accent, onApplied = { DjEngine.loadLibrary(ctx, resetQueue = true) }) { showFolders = false }
-    if (showEqualizer) EqualizerModalSheet(accent = accent, onOpenExternalEq = { openEqualizer(ctx) }) { showEqualizer = false }
-    libraryTab?.let { t ->
-        LibraryModalSheet(
-            st = st, accent = accent, initialTab = t,
-            onJumpQueue = { DjEngine.skipToIndex(it, autoPlayIfPaused = true) },
-            onRemoveQueue = { DjEngine.removeFromQueue(it) },
-            onPlayTrack = { DjEngine.playTrackFromLibrary(it) },
-            onEnqueueNext = { tr -> DjEngine.enqueueNext(tr); Toast.makeText(ctx, "${s.upNextPrefix}${tr.title}", Toast.LENGTH_SHORT).show() },
-            onVibe = onVibe, onRegenQueue = { DjEngine.regenerateQueue() }, onDismiss = { libraryTab = null }
-        )
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun BottomNavItem(
+    selected: Boolean,
+    accent: Color,
+    modifier: Modifier = Modifier,
+    showDot: Boolean = false,
+    onClick: () -> Unit,
+    onLongClick: (() -> Unit)? = null,
+    icon: @Composable (Color) -> Unit
+) {
+    val pillBg by animateColorAsState(
+        if (selected) accent.copy(alpha = 0.16f) else Color.Transparent,
+        tween(180), label = "navpill"
+    )
+    val tint by animateColorAsState(
+        if (selected) accent else Color.White.copy(alpha = 0.84f),
+        tween(180), label = "navtint"
+    )
+    val clickMod = if (onLongClick != null) {
+        Modifier.combinedClickable(onClick = onClick, onLongClick = onLongClick)
+    } else {
+        Modifier.clickable(onClick = onClick)
     }
-    if (showSearch) {
-        SearchModalSheet(
-            allTracks = st.allTracks, currentId = st.current?.id, accent = accent,
-            onPlayTrack = { DjEngine.playTrackFromLibrary(it) },
-            onEnqueueNext = { tr -> DjEngine.enqueueNext(tr); Toast.makeText(ctx, "${s.upNextPrefix}${tr.title}", Toast.LENGTH_SHORT).show() },
-            onDismiss = { showSearch = false }
-        )
-    }
-    if (showTrackInfo && shownTrack != null) TrackInfoSheet(shownTrack, visuals.audioSpec, accent, onMix, onVibe) { showTrackInfo = false }
+    Box(
+        modifier = modifier
+            .fillMaxHeight()
+            .padding(horizontal = 6.dp, vertical = 7.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .background(pillBg)
+            .then(clickMod),
+        contentAlignment = Alignment.Center
+    ) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+            icon(tint)
+            if (showDot) {
+                Spacer(Modifier.height(3.dp))
+                Box(Modifier.size(4.dp).clip(CircleShape).background(accent))
+            }
+        }
     }
 }
 

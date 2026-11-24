@@ -1,0 +1,213 @@
+package com.aidj.app
+
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.Text
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.isActive
+import kotlin.math.abs
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+fun MiniPlayerBar(
+    st: DjUiState,
+    accent: Color,
+    onToggle: () -> Unit,
+    onExpand: () -> Unit
+) {
+    val aiUi by AiDjController.uiState.collectAsState()
+    val pageCount = st.queue.size.coerceAtLeast(1)
+    val pagerState = rememberPagerState(
+        initialPage = st.queueIndex.coerceIn(0, pageCount - 1),
+        pageCount = { pageCount }
+    )
+    var syncing by remember { mutableStateOf(false) }
+    val hasQueue = st.queue.isNotEmpty()
+    val curExpand by rememberUpdatedState(onExpand)
+
+    LaunchedEffect(st.queueIndex, hasQueue) {
+        if (hasQueue && st.queueIndex in st.queue.indices &&
+            (pagerState.currentPage != st.queueIndex || abs(pagerState.currentPageOffsetFraction) > 0.001f)
+        ) {
+            syncing = true
+            try {
+                if (abs(pagerState.currentPage - st.queueIndex) > 2) pagerState.scrollToPage(st.queueIndex)
+                else pagerState.animateScrollToPage(st.queueIndex)
+            } finally {
+                syncing = false
+            }
+        }
+    }
+
+    LaunchedEffect(pagerState) {
+        snapshotFlow { pagerState.settledPage }.collect { page ->
+            if (!syncing) {
+                val cur = DjEngine.state.value
+                if (cur.queue.isNotEmpty() && page in cur.queue.indices && page != cur.queueIndex) {
+                    DjEngine.skipToIndex(page)
+                }
+            }
+        }
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(Color(0xFF0E111A).copy(alpha = 0.94f))
+            .pointerInput(Unit) {
+                var dy = 0f
+                detectVerticalDragGestures(
+                    onDragStart = { dy = 0f },
+                    onVerticalDrag = { _, a -> dy += a },
+                    onDragEnd = { if (dy < -55f) curExpand() }
+                )
+            }
+    ) {
+        // Subtle top separator
+        Box(Modifier.fillMaxWidth().height(0.6.dp).background(Color.White.copy(alpha = 0.10f)))
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(62.dp)
+                .padding(end = 10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            HorizontalPager(
+                state = pagerState,
+                beyondViewportPageCount = 1,
+                modifier = Modifier.weight(1f).fillMaxHeight()
+            ) { page ->
+                val tr = st.queue.getOrNull(page) ?: st.current
+                if (tr != null) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .clickable { onExpand() }
+                            .padding(start = 12.dp, end = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        TrackThumb(tr, accent, 44.dp)
+                        Spacer(Modifier.width(12.dp))
+                        Column(Modifier.weight(1f)) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                if (page == st.queueIndex && aiUi.isSpeaking) {
+                                    Box(Modifier.size(7.dp).clip(CircleShape).background(Color(0xFFEF4444)))
+                                }
+                                Text(
+                                    text = tr.title,
+                                    color = Color.White,
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            Text(
+                                text = if (page == st.queueIndex && st.isMixing) "MIX · ${tr.artist}" else tr.artist,
+                                color = if (page == st.queueIndex && st.isMixing) accent else Color.White.copy(alpha = 0.64f),
+                                fontSize = 12.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+            }
+
+            Box(
+                modifier = Modifier
+                    .size(44.dp)
+                    .clip(CircleShape)
+                    .clickable { onToggle() },
+                contentAlignment = Alignment.Center
+            ) {
+                if (st.isPlaying) IconPause(Color.White, 22.dp) else IconPlay(Color.White, 22.dp)
+            }
+        }
+
+        // Native-refresh smooth 2dp progress hairline
+        MiniProgressLine(
+            trackId = st.current?.id ?: 0L,
+            durationMs = st.durationMs,
+            isPlaying = st.isPlaying,
+            accent = accent
+        )
+    }
+}
+
+@Composable
+private fun MiniProgressLine(
+    trackId: Long,
+    durationMs: Long,
+    isPlaying: Boolean,
+    accent: Color
+) {
+    val smooth = remember { mutableLongStateOf(DjEngine.playbackPosMs.value) }
+    val anchor = remember { longArrayOf(DjEngine.playbackPosMs.value, System.nanoTime()) }
+    val playingState = rememberUpdatedState(isPlaying)
+    val curDur by rememberUpdatedState(durationMs)
+
+    LaunchedEffect(trackId) {
+        val cur = DjEngine.playbackPosMs.value
+        smooth.longValue = cur
+        anchor[0] = cur
+        anchor[1] = System.nanoTime()
+    }
+
+    LaunchedEffect(Unit) {
+        DjEngine.playbackPosMs.collect { enginePos ->
+            val diff = enginePos - smooth.longValue
+            if (!playingState.value || abs(diff) > 260L) {
+                smooth.longValue = enginePos
+                anchor[0] = enginePos
+                anchor[1] = System.nanoTime()
+            } else if (abs(diff) > 20L) {
+                anchor[0] = smooth.longValue + (diff * 0.35f).toLong()
+                anchor[1] = System.nanoTime()
+            }
+        }
+    }
+
+    LaunchedEffect(isPlaying, trackId, durationMs) {
+        if (!isPlaying) return@LaunchedEffect
+        anchor[0] = smooth.longValue
+        anchor[1] = System.nanoTime()
+        while (isActive) {
+            withFrameNanos { now ->
+                val elapsed = ((now - anchor[1]) / 1_000_000L).coerceAtLeast(0L)
+                val next = anchor[0] + elapsed
+                smooth.longValue = if (durationMs > 0L) next.coerceAtMost(durationMs) else next
+            }
+        }
+    }
+
+    Canvas(Modifier.fillMaxWidth().height(2.dp)) {
+        val frac = if (curDur > 0L) (smooth.longValue.toFloat() / curDur).coerceIn(0f, 1f) else 0f
+        drawRect(Color.White.copy(alpha = 0.08f), Offset.Zero, size)
+        if (frac > 0f) {
+            drawRect(accent, Offset.Zero, Size(size.width * frac, size.height))
+        }
+    }
+}
