@@ -70,6 +70,9 @@ object DjEngine {
     @Volatile private var duckMultiplier = 1f
     private var duckJob: Job? = null
     private var tracksSinceLastDj = 0
+    private var pendingRestoreTrackId: Long = -1L
+    private var pendingRestorePosMs: Long = 0L
+    private var lastCheckpointAtMs: Long = 0L
 
     private var tracks: List<Track> = emptyList()
     private val queue = ArrayList<Track>()
@@ -235,25 +238,61 @@ object DjEngine {
                 status = status ?: it.status
             )
         }
+        savePlaybackCheckpoint(posMs)
         onStateChanged?.invoke()
     }
 
-    fun loadLibrary(ctx: Context) {
+    fun loadLibrary(ctx: Context, resetQueue: Boolean = false) {
         init(ctx)
         scope.launch {
-            _state.update { it.copy(status = "Сканирую SpotifyFLAC...") }
+            _state.update { it.copy(status = "Сканирую библиотеку...") }
             val list = withContext(Dispatchers.IO) { TrackRepository.scanTracks(ctx) }
             tracks = list
             val idxCnt = list.count { it.bpm > 0f }
-            if (list.isNotEmpty() && queue.isEmpty()) { queueIndex = 0; ensureQueueAhead() }
+            if (resetQueue) {
+                mixJob?.cancel(); mixJob = null
+                val curId = queue.getOrNull(queueIndex)?.id
+                val kept = if (curId != null) list.firstOrNull { it.id == curId } else null
+                if (kept != null) {
+                    queue.clear(); queue.add(kept); queueIndex = 0
+                    ensureQueueAhead()
+                } else {
+                    AiDjController.stopSpeaking()
+                    deckA?.stop(); deckB?.stop()
+                    queue.clear(); queueIndex = 0
+                    pendingRestoreTrackId = -1L; pendingRestorePosMs = 0L; _playbackPosMs.value = 0L
+                    if (list.isNotEmpty()) ensureQueueAhead()
+                }
+            } else if (list.isNotEmpty() && queue.isEmpty()) {
+                val pr = ctx.applicationContext.getSharedPreferences("ai_dj_mixer", Context.MODE_PRIVATE)
+                val savedId = pr.getLong("last_track_id", -1L)
+                val savedFile = pr.getString("last_track_file", "") ?: ""
+                val savedPos = pr.getLong("last_pos_ms", 0L)
+                val restored = list.firstOrNull { it.id == savedId }
+                    ?: list.firstOrNull { savedFile.isNotEmpty() && it.fileName == savedFile }
+                queueIndex = 0
+                if (restored != null) {
+                    queue.add(restored)
+                    val maxPos = (restored.durationMs - 3000L).coerceAtLeast(0L)
+                    val safePos = if (savedPos in 1000L..maxPos) savedPos else 0L
+                    pendingRestoreTrackId = restored.id
+                    pendingRestorePosMs = safePos
+                    _playbackPosMs.value = safePos
+                }
+                ensureQueueAhead()
+            }
             if (queue.isNotEmpty()) preloadAround(ctx)
             val cur = queue.getOrNull(queueIndex)
             _state.update {
+                val activeTrack = if (resetQueue) cur else (it.current ?: cur)
+                val stillPlaying = if (resetQueue && cur?.id != it.current?.id) false else it.isPlaying
                 it.copy(
                     tracksCount = list.size, indexedCount = idxCnt, allTracks = list,
                     queue = queue.toList(), queueIndex = queueIndex,
-                    current = it.current ?: cur, next = queue.getOrNull(queueIndex + 1),
-                    durationMs = (it.current ?: cur)?.durationMs ?: 0L,
+                    current = activeTrack, next = queue.getOrNull(queueIndex + 1),
+                    isPlaying = stillPlaying,
+                    positionMs = _playbackPosMs.value,
+                    durationMs = activeTrack?.durationMs ?: 0L,
                     status = if (list.isEmpty()) "Треки не найдены" else "Готово: ${list.size} треков" + if (idxCnt > 0) " (BPM: $idxCnt)" else ""
                 )
             }
@@ -263,6 +302,17 @@ object DjEngine {
 
     private fun lufsGain(t: Track) = if (!_state.value.lufsNorm) 1f else 10f.pow(((-14f - t.lufs).coerceIn(-8f, 4f)) / 20f).coerceIn(0.35f, 1.0f)
     fun setMode(mode: OutputMode) { if (mode == OutputMode.POWERAMP) pause(); _state.update { it.copy(mode = mode, status = if (mode == OutputMode.MIXER) "Режим: Микшер" else "Режим: Poweramp") } }
+    fun savePlaybackCheckpoint(overridePosMs: Long? = null) {
+        val cur = queue.getOrNull(queueIndex) ?: return
+        val pos = (overridePosMs ?: _playbackPosMs.value).coerceIn(0L, cur.durationMs.coerceAtLeast(0L))
+        appCtx?.getSharedPreferences("ai_dj_mixer", Context.MODE_PRIVATE)?.edit()
+            ?.putLong("last_track_id", cur.id)
+            ?.putString("last_track_file", cur.fileName)
+            ?.putLong("last_pos_ms", pos)
+            ?.apply()
+        lastCheckpointAtMs = System.currentTimeMillis()
+    }
+
     private fun saveMixer() {
         val st = _state.value
         appCtx?.getSharedPreferences("ai_dj_mixer", Context.MODE_PRIVATE)?.edit()
@@ -344,7 +394,15 @@ object DjEngine {
         if (st.mode != OutputMode.MIXER || st.isMixing) return
         val d = activeDeck() ?: return
         val clamped = ms.coerceIn(0L, st.durationMs.coerceAtLeast(1L))
-        d.seekTo(clamped); _playbackPosMs.value = clamped
+        if (d.currentMediaItem == null) {
+            pendingRestoreTrackId = st.current?.id ?: -1L
+            pendingRestorePosMs = clamped
+        } else {
+            pendingRestoreTrackId = -1L; pendingRestorePosMs = 0L
+            d.seekTo(clamped)
+        }
+        _playbackPosMs.value = clamped
+        savePlaybackCheckpoint(clamped)
     }
 
     fun nextQuick() {
@@ -367,6 +425,7 @@ object DjEngine {
         val wasPlaying = _state.value.isPlaying
         val wasMixing = _state.value.isMixing
         mixJob?.cancel(); mixJob = null
+        pendingRestoreTrackId = -1L; pendingRestorePosMs = 0L
         queueIndex = targetIdx; ensureQueueAhead(); preloadAround(ctx)
         val target = queue[queueIndex]
 
@@ -409,7 +468,13 @@ object DjEngine {
         mixJob?.cancel(); mixJob = null
         spareDeck()?.stop(); procA.bassGain = 1f; procB.bassGain = 1f
         val d = activeDeck() ?: return
-        val cue = t.cueInMs.takeIf { it > 1000L && it < t.durationMs - 15000L } ?: 0L
+        val cue = if (t.id == pendingRestoreTrackId && pendingRestorePosMs > 0L) {
+            val rp = pendingRestorePosMs
+            pendingRestoreTrackId = -1L; pendingRestorePosMs = 0L
+            rp
+        } else {
+            t.cueInMs.takeIf { it > 1000L && it < t.durationMs - 15000L } ?: 0L
+        }
         d.setPlaybackParameters(PlaybackParameters.DEFAULT); setDeckVol(d, lufsGain(t))
         d.setMediaItem(MediaItem.fromUri(t.uri)); d.prepare()
         if (cue > 0L) d.seekTo(cue)
@@ -533,6 +598,7 @@ object DjEngine {
                     val pos = d.currentPosition.coerceAtLeast(0L)
                     val dur = d.duration.takeIf { it > 0L } ?: (st.current?.durationMs ?: 0L)
                     _playbackPosMs.value = pos
+                    if (System.currentTimeMillis() - lastCheckpointAtMs > 5000L) savePlaybackCheckpoint(pos)
                     if (dur != st.durationMs) _state.update { it.copy(durationMs = dur) }
                     val cueOut = st.current?.cueOutMs?.takeIf { it > 15000L && it < dur } ?: dur
                     val trigger = (cueOut - (st.crossfadeSec * 1000L).toLong()).coerceAtLeast(5000L)
@@ -552,6 +618,7 @@ object DjEngine {
     }
 
     fun release() {
+        savePlaybackCheckpoint()
         AiDjController.release()
         duckJob?.cancel(); mixJob?.cancel(); tickerJob?.cancel(); tickerJob = null
         appCtx?.let { ctx ->

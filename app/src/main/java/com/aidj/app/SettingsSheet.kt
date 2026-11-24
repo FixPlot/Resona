@@ -43,7 +43,7 @@ import java.util.Locale
 @Composable
 fun SettingsModalSheet(
     st: DjUiState, theme: ThemeConfig, accent: Color, initialTab: Int,
-    onRescan: () -> Unit, onImportIndex: () -> Unit, onDismiss: () -> Unit
+    onRescan: () -> Unit, onImportIndex: () -> Unit, onOpenFolders: () -> Unit, onDismiss: () -> Unit
 ) {
     var tab by remember { mutableIntStateOf(initialTab) }
     ModalBottomSheet(
@@ -81,6 +81,24 @@ fun SettingsModalSheet(
                             ToggleRow("«Назад» отматывает в 0:00", "Если прошло > 4 сек, кнопка перезапускает трек", st.prevRewinds, accent) { DjEngine.setPrevRewinds(it) }
                             SliderRow("Авто-сведение", "${st.crossfadeSec.toInt()} сек", st.crossfadeSec, 4f..14f, accent) { DjEngine.setCrossfade(it) }
                             SliderRow("Быстрый скип (микро-фейд)", if (st.quickFadeMs <= 20) "Мгновенно" else "${st.quickFadeMs} мс", st.quickFadeMs.toFloat(), 0f..500f, accent) { DjEngine.setQuickFade(it.toInt()) }
+                            Spacer(Modifier.height(6.dp))
+                            val folderCtx = LocalContext.current
+                            val folderLabel = remember(st.tracksCount) { TrackRepository.folderSummary(folderCtx) }
+                            Row(
+                                modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
+                                    .background(Color.White.copy(alpha = 0.05f))
+                                    .border(0.6.dp, Color.White.copy(alpha = 0.10f), RoundedCornerShape(12.dp))
+                                    .clickable { onOpenFolders() }
+                                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Column(Modifier.weight(1f)) {
+                                    Text("Папки с музыкой", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                                    Text(folderLabel, color = accent, fontSize = 11.sp, fontWeight = FontWeight.Medium)
+                                }
+                                Text("Выбрать →", color = Color.White.copy(alpha = 0.72f), fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                            }
                             Spacer(Modifier.height(8.dp))
                             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
                                 Text("EQ: ${if (st.eqSessionCount > 0) "активен" else "ожидание"} · BPM: ${st.indexedCount}", color = Color.White.copy(alpha = 0.6f), fontSize = 12.sp)

@@ -389,7 +389,7 @@ object AiDjController {
             .put("generationConfig", genCfg)
 
         val url = "${cfg.effectiveBaseUrl}/v1beta/models/${cfg.textModel.modelId}:generateContent?key=${cfg.effectiveDjKey}"
-        val resp = postJson(url, payload, timeoutMs = 14_000)
+        val resp = postJson(url, payload, timeoutMs = 30_000, stage = "DJ")
         val raw = resp.optJSONArray("candidates")
             ?.optJSONObject(0)
             ?.optJSONObject("content")
@@ -434,12 +434,12 @@ object AiDjController {
 
         val url = "${cfg.effectiveBaseUrl}/v1beta/models/${cfg.ttsModel.modelId}:generateContent?key=${cfg.effectiveTtsKey}"
         val resp = try {
-            postJson(url, buildPayload(useShortVoice = false, withMeta = true), timeoutMs = 20_000)
+            postJson(url, buildPayload(useShortVoice = false, withMeta = true), timeoutMs = 40_000, stage = "TTS")
         } catch (firstErr: Exception) {
             try {
-                postJson(url, buildPayload(useShortVoice = true, withMeta = true), timeoutMs = 20_000)
+                postJson(url, buildPayload(useShortVoice = true, withMeta = true), timeoutMs = 40_000, stage = "TTS")
             } catch (_: Exception) {
-                postJson(url, buildPayload(useShortVoice = false, withMeta = false), timeoutMs = 20_000)
+                postJson(url, buildPayload(useShortVoice = false, withMeta = false), timeoutMs = 40_000, stage = "TTS")
             }
         }
 
@@ -569,13 +569,15 @@ object AiDjController {
         add("энергия ${(t.energy * 100).toInt()}%")
     }.joinToString(", ")
 
-    private fun postJson(urlStr: String, body: JSONObject, timeoutMs: Int): JSONObject {
+    private fun postJson(urlStr: String, body: JSONObject, timeoutMs: Int, stage: String = "Gemini"): JSONObject {
         val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
-            connectTimeout = 10_000
+            connectTimeout = 15_000
             readTimeout = timeoutMs
             requestMethod = "POST"
             doOutput = true
+            useCaches = false
             setRequestProperty("Content-Type", "application/json; charset=utf-8")
+            setRequestProperty("Connection", "close")
         }
         return try {
             conn.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
@@ -585,9 +587,13 @@ object AiDjController {
             val json = runCatching { JSONObject(txt) }.getOrNull()
             if (code !in 200..299) {
                 val errMsg = json?.optJSONObject("error")?.optString("message")?.take(140) ?: "HTTP $code"
-                throw IllegalStateException(errMsg)
+                throw IllegalStateException("$stage: $errMsg")
             }
-            json ?: throw IllegalStateException("Некорректный ответ Gemini")
+            json ?: throw IllegalStateException("$stage: некорректный ответ")
+        } catch (e: java.net.SocketTimeoutException) {
+            throw IllegalStateException("Таймаут ($stage) — проверь, что AI DJ идёт через VPN в v2rayTUN")
+        } catch (e: java.io.IOException) {
+            throw IllegalStateException("Сеть ($stage): ${e.message ?: "нет соединения"}")
         } finally {
             conn.disconnect()
         }

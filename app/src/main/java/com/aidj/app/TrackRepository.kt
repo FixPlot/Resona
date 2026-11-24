@@ -1,15 +1,24 @@
 package com.aidj.app
 
 import android.content.ContentUris
-import androidx.compose.runtime.Immutable
 import android.content.Context
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
+import androidx.compose.runtime.Immutable
 import org.json.JSONObject
 import java.io.File
 import kotlin.math.abs
+
+enum class FolderMode { AUTO, ALL, CUSTOM }
+
+@Immutable
+data class AudioFolder(
+    val path: String,
+    val displayName: String,
+    val trackCount: Int
+)
 
 @Immutable
 data class Track(
@@ -29,6 +38,39 @@ data class Track(
 )
 
 object TrackRepository {
+    private const val PREF_FOLDERS = "ai_dj_folders"
+
+    fun getFolderMode(ctx: Context): FolderMode {
+        val p = ctx.applicationContext.getSharedPreferences(PREF_FOLDERS, Context.MODE_PRIVATE)
+        return runCatching { FolderMode.valueOf(p.getString("mode", "AUTO")!!) }.getOrDefault(FolderMode.AUTO)
+    }
+
+    fun getSelectedFolders(ctx: Context): Set<String> {
+        val p = ctx.applicationContext.getSharedPreferences(PREF_FOLDERS, Context.MODE_PRIVATE)
+        return p.getStringSet("selected", emptySet())?.toSet() ?: emptySet()
+    }
+
+    fun setFolders(ctx: Context, mode: FolderMode, selected: Set<String>) {
+        val p = ctx.applicationContext.getSharedPreferences(PREF_FOLDERS, Context.MODE_PRIVATE)
+        p.edit()
+            .putString("mode", mode.name)
+            .putStringSet("selected", HashSet(selected))
+            .apply()
+    }
+
+    fun folderSummary(ctx: Context): String = when (getFolderMode(ctx)) {
+        FolderMode.AUTO -> "Авто (SpotifyFLAC)"
+        FolderMode.ALL -> "Все папки"
+        FolderMode.CUSTOM -> {
+            val s = getSelectedFolders(ctx)
+            when (s.size) {
+                0 -> "Все папки"
+                1 -> s.first().substringAfterLast('/')
+                else -> "Выбрано: ${s.size}"
+            }
+        }
+    }
+
     fun importIndexFromUri(context: Context, uri: Uri): Int {
         val text = context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() } ?: return 0
         val root = JSONObject(text)
@@ -36,10 +78,56 @@ object TrackRepository {
         return root.length()
     }
 
+    private fun extractFolder(raw: String?): String {
+        if (raw.isNullOrBlank()) return "Внутренняя память"
+        val cleaned = if (Build.VERSION.SDK_INT >= 29) {
+            raw.trim().trim('/')
+        } else {
+            val parent = File(raw).parent ?: ""
+            val root = Environment.getExternalStorageDirectory().absolutePath
+            parent.removePrefix(root).trim('/')
+        }
+        return cleaned.ifEmpty { "Внутренняя память" }
+    }
+
+    fun listAudioFolders(ctx: Context): List<AudioFolder> {
+        val counts = HashMap<String, Int>()
+        val pathCol = if (Build.VERSION.SDK_INT >= 29) MediaStore.Audio.Media.RELATIVE_PATH else @Suppress("DEPRECATION") MediaStore.Audio.Media.DATA
+        ctx.contentResolver.query(
+            MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
+            arrayOf(pathCol),
+            "${MediaStore.Audio.Media.DURATION} > 15000",
+            null,
+            null
+        )?.use { c ->
+            val pI = c.getColumnIndex(pathCol)
+            if (pI >= 0) {
+                while (c.moveToNext()) {
+                    val folder = extractFolder(c.getString(pI))
+                    counts[folder] = (counts[folder] ?: 0) + 1
+                }
+            }
+        }
+        return counts.entries
+            .map { (path, cnt) -> AudioFolder(path, path.substringAfterLast('/'), cnt) }
+            .sortedWith(compareByDescending<AudioFolder> { it.trackCount }.thenBy { it.path.lowercase() })
+    }
+
     fun scanTracks(context: Context): List<Track> {
         val indexMap = loadIndex(context)
-        val spotify = queryAudio(context, onlySpotifyFlac = true, indexMap = indexMap)
-        return spotify.ifEmpty { queryAudio(context, onlySpotifyFlac = false, indexMap = indexMap) }
+        val mode = getFolderMode(context)
+        val selected = getSelectedFolders(context)
+        return when {
+            mode == FolderMode.ALL -> queryAudio(context, onlySpotifyFlac = false, allowedFolders = null, indexMap = indexMap)
+            mode == FolderMode.CUSTOM && selected.isNotEmpty() -> {
+                val filtered = queryAudio(context, onlySpotifyFlac = false, allowedFolders = selected, indexMap = indexMap)
+                filtered.ifEmpty { queryAudio(context, onlySpotifyFlac = false, allowedFolders = null, indexMap = indexMap) }
+            }
+            else -> {
+                val spotify = queryAudio(context, onlySpotifyFlac = true, allowedFolders = null, indexMap = indexMap)
+                spotify.ifEmpty { queryAudio(context, onlySpotifyFlac = false, allowedFolders = null, indexMap = indexMap) }
+            }
+        }
     }
 
     private fun loadIndex(context: Context): Map<String, JSONObject> {
@@ -64,33 +152,41 @@ object TrackRepository {
         return map
     }
 
-    private fun queryAudio(ctx: Context, onlySpotifyFlac: Boolean, indexMap: Map<String, JSONObject>): List<Track> {
+    private fun queryAudio(
+        ctx: Context,
+        onlySpotifyFlac: Boolean,
+        allowedFolders: Set<String>?,
+        indexMap: Map<String, JSONObject>
+    ): List<Track> {
         val list = ArrayList<Track>()
-        val proj = mutableListOf(
+        val pathCol = if (Build.VERSION.SDK_INT >= 29) MediaStore.Audio.Media.RELATIVE_PATH else @Suppress("DEPRECATION") MediaStore.Audio.Media.DATA
+        val proj = arrayOf(
             MediaStore.Audio.Media._ID,
             MediaStore.Audio.Media.TITLE,
             MediaStore.Audio.Media.ARTIST,
             MediaStore.Audio.Media.DURATION,
-            MediaStore.Audio.Media.DISPLAY_NAME
+            MediaStore.Audio.Media.DISPLAY_NAME,
+            pathCol
         )
-        if (Build.VERSION.SDK_INT >= 29) proj.add(MediaStore.Audio.Media.RELATIVE_PATH)
-        else @Suppress("DEPRECATION") proj.add(MediaStore.Audio.Media.DATA)
 
-        val sel = if (onlySpotifyFlac) {
-            if (Build.VERSION.SDK_INT >= 29) "${MediaStore.Audio.Media.RELATIVE_PATH} LIKE ? AND ${MediaStore.Audio.Media.DURATION} > 15000"
-            else "${MediaStore.Audio.Media.DATA} LIKE ? AND ${MediaStore.Audio.Media.DURATION} > 15000"
-        } else "${MediaStore.Audio.Media.DURATION} > 15000"
+        val sel = if (onlySpotifyFlac) "$pathCol LIKE ? AND ${MediaStore.Audio.Media.DURATION} > 15000"
+        else "${MediaStore.Audio.Media.DURATION} > 15000"
         val args = if (onlySpotifyFlac) arrayOf("%SpotifyFLAC%") else null
 
         ctx.contentResolver.query(
-            MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, proj.toTypedArray(), sel, args, null
+            MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, proj, sel, args, null
         )?.use { c ->
             val idI = c.getColumnIndexOrThrow(MediaStore.Audio.Media._ID)
             val titI = c.getColumnIndexOrThrow(MediaStore.Audio.Media.TITLE)
             val artI = c.getColumnIndexOrThrow(MediaStore.Audio.Media.ARTIST)
             val durI = c.getColumnIndexOrThrow(MediaStore.Audio.Media.DURATION)
             val fnI = c.getColumnIndexOrThrow(MediaStore.Audio.Media.DISPLAY_NAME)
+            val pathI = c.getColumnIndex(pathCol)
             while (c.moveToNext()) {
+                if (allowedFolders != null && pathI >= 0) {
+                    val folder = extractFolder(c.getString(pathI))
+                    if (folder !in allowedFolders) continue
+                }
                 val id = c.getLong(idI)
                 val fn = c.getString(fnI) ?: ""
                 val dur = c.getLong(durI)

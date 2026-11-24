@@ -59,6 +59,11 @@ class MainActivity : ComponentActivity() {
         DjEngine.loadLibrary(this)
     }
 
+    override fun onStop() {
+        super.onStop()
+        DjEngine.savePlaybackCheckpoint()
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge(
@@ -241,6 +246,7 @@ private fun DjScreen(
     var showSearch by remember { mutableStateOf(false) }
     var showTrackInfo by remember { mutableStateOf(false) }
     var showLyrics by remember { mutableStateOf(false) }
+    var showFolders by remember { mutableStateOf(false) }
 
     BackHandler(enabled = showLyrics) { showLyrics = false }
 
@@ -509,7 +515,8 @@ private fun DjScreen(
         }
     }
 
-    settingsTab?.let { t -> SettingsModalSheet(st, theme, accent, t, onRescan, onImportIndex) { settingsTab = null } }
+    settingsTab?.let { t -> SettingsModalSheet(st, theme, accent, t, onRescan, onImportIndex, onOpenFolders = { settingsTab = null; showFolders = true }) { settingsTab = null } }
+    if (showFolders) FoldersModalSheet(accent = accent, onApplied = { DjEngine.loadLibrary(ctx, resetQueue = true) }) { showFolders = false }
     libraryTab?.let { t ->
         LibraryModalSheet(
             st = st, accent = accent, initialTab = t,
