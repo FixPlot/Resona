@@ -245,7 +245,7 @@ object DjEngine {
     fun loadLibrary(ctx: Context, resetQueue: Boolean = false) {
         init(ctx)
         scope.launch {
-            _state.update { it.copy(status = "Сканирую библиотеку...") }
+            _state.update { it.copy(status = AppStrings.current().statusScanning) }
             val list = withContext(Dispatchers.IO) { TrackRepository.scanTracks(ctx) }
             tracks = list
             val idxCnt = list.count { it.bpm > 0f }
@@ -293,7 +293,7 @@ object DjEngine {
                     isPlaying = stillPlaying,
                     positionMs = _playbackPosMs.value,
                     durationMs = activeTrack?.durationMs ?: 0L,
-                    status = if (list.isEmpty()) "Треки не найдены" else "Готово: ${list.size} треков" + if (idxCnt > 0) " (BPM: $idxCnt)" else ""
+                    status = if (list.isEmpty()) AppStrings.current().statusNoTracks else String.format(AppStrings.current().statusTracksReady, list.size) + if (idxCnt > 0) " (BPM: $idxCnt)" else ""
                 )
             }
             onStateChanged?.invoke()
@@ -301,7 +301,7 @@ object DjEngine {
     }
 
     private fun lufsGain(t: Track) = if (!_state.value.lufsNorm) 1f else 10f.pow(((-14f - t.lufs).coerceIn(-8f, 4f)) / 20f).coerceIn(0.35f, 1.0f)
-    fun setMode(mode: OutputMode) { if (mode == OutputMode.POWERAMP) pause(); _state.update { it.copy(mode = mode, status = if (mode == OutputMode.MIXER) "Режим: Микшер" else "Режим: Poweramp") } }
+    fun setMode(mode: OutputMode) { if (mode == OutputMode.POWERAMP) pause(); _state.update { it.copy(mode = mode, status = if (mode == OutputMode.MIXER) AppStrings.current().modeMixerToast else AppStrings.current().modePowerampToast) } }
     fun savePlaybackCheckpoint(overridePosMs: Long? = null) {
         val cur = queue.getOrNull(queueIndex) ?: return
         val pos = (overridePosMs ?: _playbackPosMs.value).coerceIn(0L, cur.durationMs.coerceAtLeast(0L))
@@ -375,18 +375,18 @@ object DjEngine {
         if (st.isPlaying) {
             AiDjController.stopSpeaking()
             mixJob?.cancel(); d.pause(); spareDeck()?.pause()
-            syncQueueState(isPlaying = false, isMixing = false, status = "Пауза")
+            syncQueueState(isPlaying = false, isMixing = false, status = AppStrings.current().statusPaused)
         } else if (d.playbackState == Player.STATE_IDLE || d.playbackState == Player.STATE_ENDED || d.currentMediaItem == null) {
             startDirect(cur)
         } else {
-            d.play(); syncQueueState(isPlaying = true, isMixing = false, status = "В эфире")
+            d.play(); syncQueueState(isPlaying = true, isMixing = false, status = AppStrings.current().statusOnAir)
         }
     }
 
     fun pause() {
         AiDjController.stopSpeaking()
         mixJob?.cancel(); deckA?.pause(); deckB?.pause()
-        syncQueueState(isPlaying = false, isMixing = false, status = "Пауза")
+        syncQueueState(isPlaying = false, isMixing = false, status = AppStrings.current().statusPaused)
     }
 
     fun seekTo(ms: Long) {
@@ -432,7 +432,7 @@ object DjEngine {
         if (_state.value.mode == OutputMode.POWERAMP) { sendToPoweramp(ctx, target, false); return }
         if (!wasPlaying && !autoPlayIfPaused) {
             deckA?.stop(); deckB?.stop(); procA.bassGain = 1f; procB.bassGain = 1f
-            syncQueueState(isPlaying = false, isMixing = false, posMs = 0L, status = "Пауза")
+            syncQueueState(isPlaying = false, isMixing = false, posMs = 0L, status = AppStrings.current().statusPaused)
             return
         }
         val fadeMs = _state.value.quickFadeMs
@@ -450,7 +450,7 @@ object DjEngine {
         inD.setMediaItem(MediaItem.fromUri(target.uri)); inD.prepare()
         if (cue > 0L) inD.seekTo(cue)
         inD.play(); broadcastEq(ctx, inD.audioSessionId)
-        syncQueueState(isPlaying = true, isMixing = false, posMs = cue, status = "В эфире")
+        syncQueueState(isPlaying = true, isMixing = false, posMs = cue, status = AppStrings.current().statusOnAir)
 
         mixJob = scope.launch {
             val steps = (fadeMs / 25).coerceIn(4, 24)
@@ -479,7 +479,7 @@ object DjEngine {
         d.setMediaItem(MediaItem.fromUri(t.uri)); d.prepare()
         if (cue > 0L) d.seekTo(cue)
         d.play(); appCtx?.let { broadcastEq(it, d.audioSessionId) }
-        syncQueueState(isPlaying = true, isMixing = false, posMs = cue, status = "В эфире")
+        syncQueueState(isPlaying = true, isMixing = false, posMs = cue, status = AppStrings.current().statusOnAir)
     }
 
     fun summonDjNow() {
@@ -548,7 +548,7 @@ object DjEngine {
             inD.setMediaItem(MediaItem.fromUri(target.uri)); inD.prepare()
             if (target.cueInMs > 1000L && target.cueInMs < target.durationMs - 15000L) inD.seekTo(target.cueInMs)
             inD.play(); broadcastEq(ctx, inD.audioSessionId)
-            _state.update { it.copy(isMixing = true, mixProgress = 0f, next = target, queue = queue.toList(), status = if (vibeShift) "Меняю вайб" else "Сведение") }
+            _state.update { it.copy(isMixing = true, mixProgress = 0f, next = target, queue = queue.toList(), status = if (vibeShift) AppStrings.current().statusVibeShift else AppStrings.current().statusMixing) }
 
             val steps = (fadeMs / 50L).coerceAtLeast(20L)
             for (i in 1..steps) {
@@ -563,7 +563,7 @@ object DjEngine {
             }
             outD.stop(); outP.bassGain = 1f; inP.bassGain = 1f; setDeckVol(inD, inBase)
             activeIsA = !activeIsA; queueIndex = targetIdx; ensureQueueAhead(); preloadAround(ctx)
-            syncQueueState(isPlaying = true, isMixing = false, posMs = inD.currentPosition, status = "В эфире")
+            syncQueueState(isPlaying = true, isMixing = false, posMs = inD.currentPosition, status = AppStrings.current().statusOnAir)
 
             if (abs(matchSp - 1f) > 0.005f) {
                 for (k in 1..20) { delay(200L); inD.setPlaybackParameters(PlaybackParameters(matchSp + (1f - matchSp) * (k / 20f))) }
@@ -586,7 +586,7 @@ object DjEngine {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }); ok = true
         }
-        syncQueueState(isPlaying = ok, isMixing = false, posMs = 0L, status = if (ok) (if (vibeShift) "Poweramp: новый вайб" else "Poweramp") else "Poweramp не найден")
+        syncQueueState(isPlaying = ok, isMixing = false, posMs = 0L, status = if (ok) (if (vibeShift) AppStrings.current().statusPowerampVibe else "Poweramp") else AppStrings.current().statusPowerampNotFound)
     }
 
     private fun startTicker() {

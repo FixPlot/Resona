@@ -58,15 +58,18 @@ object TrackRepository {
             .apply()
     }
 
-    fun folderSummary(ctx: Context): String = when (getFolderMode(ctx)) {
-        FolderMode.AUTO -> "Авто (SpotifyFLAC)"
-        FolderMode.ALL -> "Все папки"
-        FolderMode.CUSTOM -> {
-            val s = getSelectedFolders(ctx)
-            when (s.size) {
-                0 -> "Все папки"
-                1 -> s.first().substringAfterLast('/')
-                else -> "Выбрано: ${s.size}"
+    fun folderSummary(ctx: Context): String {
+        val str = AppStrings.current()
+        return when (getFolderMode(ctx)) {
+            FolderMode.AUTO -> str.autoSpotifyLabel
+            FolderMode.ALL -> str.allFolders
+            FolderMode.CUSTOM -> {
+                val s = getSelectedFolders(ctx)
+                when (s.size) {
+                    0 -> str.allFolders
+                    1 -> s.first().substringAfterLast('/')
+                    else -> "${str.selectedCountPrefix}${s.size}"
+                }
             }
         }
     }
@@ -79,7 +82,7 @@ object TrackRepository {
     }
 
     private fun extractFolder(raw: String?): String {
-        if (raw.isNullOrBlank()) return "Внутренняя память"
+        if (raw.isNullOrBlank()) return AppStrings.current().internalStorage
         val cleaned = if (Build.VERSION.SDK_INT >= 29) {
             raw.trim().trim('/')
         } else {
@@ -87,7 +90,7 @@ object TrackRepository {
             val root = Environment.getExternalStorageDirectory().absolutePath
             parent.removePrefix(root).trim('/')
         }
-        return cleaned.ifEmpty { "Внутренняя память" }
+        return cleaned.ifEmpty { AppStrings.current().internalStorage }
     }
 
     fun listAudioFolders(ctx: Context): List<AudioFolder> {

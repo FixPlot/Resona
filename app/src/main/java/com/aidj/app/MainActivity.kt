@@ -50,7 +50,7 @@ class MainActivity : ComponentActivity() {
     private val indexPicker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
             val cnt = runCatching { TrackRepository.importIndexFromUri(this, uri) }.getOrDefault(0)
-            Toast.makeText(this, if (cnt > 0) "Загружен индекс: $cnt треков" else "Не удалось прочитать JSON", Toast.LENGTH_SHORT).show()
+            val s = AppStrings.current(); Toast.makeText(this, if (cnt > 0) String.format(s.indexLoadedFmt, cnt) else s.indexReadError, Toast.LENGTH_SHORT).show()
             if (cnt > 0) DjEngine.loadLibrary(this)
         }
     }
@@ -166,6 +166,7 @@ private fun PlayerBackground(
 
 @Composable
 private fun OnAirCoverOverlay(accent: Color, modifier: Modifier = Modifier) {
+    val s = LocalStrings.current
     val aiUi by AiDjController.uiState.collectAsState()
     val aiCfg by AiDjStore.config.collectAsState()
 
@@ -190,7 +191,7 @@ private fun OnAirCoverOverlay(accent: Color, modifier: Modifier = Modifier) {
             ) {
                 Box(Modifier.size(8.dp).clip(CircleShape).background(if (aiUi.isSpeaking) Color(0xFFEF4444) else accent))
                 Text(
-                    if (aiUi.isSpeaking) "ON AIR · тап чтобы заглушить" else "AI DJ готовит фразу...",
+                    if (aiUi.isSpeaking) s.onAirTapMute else s.aiDjPrepping,
                     color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold
                 )
             }
@@ -240,6 +241,7 @@ private fun DjScreen(
 ) {
     val st by DjEngine.state.collectAsState()
     val theme by ThemeStore.config.collectAsState()
+    val s = remember(theme.appLanguage) { stringsFor(theme.appLanguage) }
     val ctx = LocalContext.current
     var settingsTab by remember { mutableStateOf<Int?>(null) }
     var libraryTab by remember { mutableStateOf<Int?>(null) }
@@ -304,6 +306,7 @@ private fun DjScreen(
     val accent by animateColorAsState(palette.third, tween(420), label = "acc")
     val playerAlpha by animateFloatAsState(if (showLyrics) 0f else 1f, tween(200), label = "pa")
 
+    CompositionLocalProvider(LocalStrings provides s) {
     Box(Modifier.fillMaxSize()) {
         PlayerBackground(shownTrack?.id ?: 0L, visuals.bgBitmap, visuals.defaultBlurBg, theme, bgTop, bgMid, accent)
 
@@ -395,7 +398,7 @@ private fun DjScreen(
                 Spacer(Modifier.height(14.dp))
 
                 Column(Modifier.fillMaxWidth().padding(horizontal = 22.dp)) {
-                    Text(shownTrack?.title ?: "Готов к запуску", color = Color.White, fontSize = 21.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(shownTrack?.title ?: s.readyToPlay, color = Color.White, fontSize = 21.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Spacer(Modifier.height(2.dp))
                     Text(shownTrack?.artist ?: st.status, color = Color.White.copy(alpha = 0.78f), fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
@@ -413,9 +416,9 @@ private fun DjScreen(
                             onLongClick = {
                                 if (AiDjStore.config.value.enabled) {
                                     DjEngine.summonDjNow()
-                                    Toast.makeText(ctx, "Зову AI DJ в эфир...", Toast.LENGTH_SHORT).show()
+                                    Toast.makeText(ctx, s.summoningDj, Toast.LENGTH_SHORT).show()
                                 } else {
-                                    settingsTab = 1
+                                    settingsTab = 2
                                 }
                             }
                         ),
@@ -484,7 +487,7 @@ private fun DjScreen(
                             onClick = { openEqualizer(ctx) },
                             onLongClick = {
                                 val nm = if (st.mode == OutputMode.MIXER) OutputMode.POWERAMP else OutputMode.MIXER
-                                DjEngine.setMode(nm); Toast.makeText(ctx, if (nm == OutputMode.MIXER) "Режим: Микшер" else "Режим: Poweramp", Toast.LENGTH_SHORT).show()
+                                DjEngine.setMode(nm); Toast.makeText(ctx, if (nm == OutputMode.MIXER) s.modeMixerToast else s.modePowerampToast, Toast.LENGTH_SHORT).show()
                             }
                         ), contentAlignment = Alignment.Center
                     ) { IconEqBars(if (st.eqSessionCount > 0) accent else Color.White.copy(alpha = 0.88f), 22.dp) }
@@ -492,7 +495,7 @@ private fun DjScreen(
                     Box(
                         Modifier.weight(1f).fillMaxHeight().combinedClickable(
                             onClick = { settingsTab = 0 },
-                            onLongClick = { settingsTab = 2 }
+                            onLongClick = { settingsTab = 1 }
                         ), contentAlignment = Alignment.Center
                     ) { IconMenu(Color.White.copy(alpha = 0.88f), 22.dp) }
                 }
@@ -523,7 +526,7 @@ private fun DjScreen(
             onJumpQueue = { DjEngine.skipToIndex(it, autoPlayIfPaused = true) },
             onRemoveQueue = { DjEngine.removeFromQueue(it) },
             onPlayTrack = { DjEngine.playTrackFromLibrary(it) },
-            onEnqueueNext = { tr -> DjEngine.enqueueNext(tr); Toast.makeText(ctx, "Далее: ${tr.title}", Toast.LENGTH_SHORT).show() },
+            onEnqueueNext = { tr -> DjEngine.enqueueNext(tr); Toast.makeText(ctx, "${s.upNextPrefix}${tr.title}", Toast.LENGTH_SHORT).show() },
             onVibe = onVibe, onRegenQueue = { DjEngine.regenerateQueue() }, onDismiss = { libraryTab = null }
         )
     }
@@ -531,11 +534,12 @@ private fun DjScreen(
         SearchModalSheet(
             allTracks = st.allTracks, currentId = st.current?.id, accent = accent,
             onPlayTrack = { DjEngine.playTrackFromLibrary(it) },
-            onEnqueueNext = { tr -> DjEngine.enqueueNext(tr); Toast.makeText(ctx, "Далее: ${tr.title}", Toast.LENGTH_SHORT).show() },
+            onEnqueueNext = { tr -> DjEngine.enqueueNext(tr); Toast.makeText(ctx, "${s.upNextPrefix}${tr.title}", Toast.LENGTH_SHORT).show() },
             onDismiss = { showSearch = false }
         )
     }
     if (showTrackInfo && shownTrack != null) TrackInfoSheet(shownTrack, visuals.audioSpec, accent, onMix, onVibe) { showTrackInfo = false }
+    }
 }
 
 private fun openEqualizer(ctx: Context) {
@@ -546,5 +550,5 @@ private fun openEqualizer(ctx: Context) {
         val sid = DjEngine.activeAudioSessionId(); if (sid > 0) putExtra(AudioEffect.EXTRA_AUDIO_SESSION, sid)
     }
     if (sys.resolveActivity(pm) != null) ctx.startActivity(sys)
-    else Toast.makeText(ctx, "Poweramp Equalizer не найден", Toast.LENGTH_SHORT).show()
+    else Toast.makeText(ctx, AppStrings.current().eqNotFound, Toast.LENGTH_SHORT).show()
 }

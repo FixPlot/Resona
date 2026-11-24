@@ -50,6 +50,8 @@ object AiDjController {
     private var deckC: ExoPlayer? = null
     private var safetyJob: Job? = null
 
+    private class ApiHttpException(val code: Int, message: String) : IllegalStateException(message)
+
     private data class PreparedSpeech(
         val targetTrackId: Long,
         val script: String,
@@ -161,7 +163,7 @@ object AiDjController {
         val cfg = AiDjStore.config.value
         if (!isTest && !cfg.enabled) return
         if (cfg.effectiveDjKey.isBlank()) {
-            if (isTest) _uiState.update { it.copy(lastError = "Вставь Gemini API Key для мозгов (DJ)") }
+            if (isTest) _uiState.update { it.copy(lastError = AppStrings.current().errNeedDjKey) }
             return
         }
 
@@ -184,7 +186,7 @@ object AiDjController {
                 _uiState.update { it.copy(isLiveLoading = false) }
                 throw e
             } catch (e: Exception) {
-                val msg = e.message?.takeIf { it.isNotBlank() } ?: "Ошибка Gemini API"
+                val msg = e.message?.takeIf { it.isNotBlank() } ?: AppStrings.current().errGeminiGeneric
                 _uiState.update { it.copy(isLiveLoading = false, lastError = if (isTest) msg else null) }
             }
         }
@@ -289,7 +291,7 @@ object AiDjController {
                 outFile = geminiAudio
                 usedEngine = "${cfg.ttsModel.label} · ${cfg.voice.apiName}"
             } else {
-                ttsFailReason = ttsRes.exceptionOrNull()?.message?.take(70).orEmpty()
+                ttsFailReason = ttsRes.exceptionOrNull()?.message?.take(130).orEmpty()
             }
         }
 
@@ -299,9 +301,9 @@ object AiDjController {
             if (localWav != null && localWav.exists() && localWav.length() > 200) {
                 outFile = localWav
                 usedEngine = when {
-                    cfg.economyMode -> "Android TTS (Эконом)"
-                    ttsFailReason.isNotEmpty() -> "Android TTS (TTS-ошибка: $ttsFailReason)"
-                    else -> "Android TTS (Резерв)"
+                    cfg.economyMode -> AppStrings.current().engineEconomy
+                    ttsFailReason.isNotEmpty() -> String.format(AppStrings.current().engineTtsErr, ttsFailReason)
+                    else -> AppStrings.current().engineFallback
                 }
             } else if (ttsFailReason.isNotEmpty()) {
                 throw IllegalStateException("Gemini TTS: $ttsFailReason")
@@ -309,7 +311,7 @@ object AiDjController {
         }
 
         return outFile?.let { PreparedSpeech(targetId, script, it, usedEngine) }
-            ?: throw IllegalStateException("Не удалось озвучить фразу (проверь ключ TTS и VPN)")
+            ?: throw IllegalStateException(AppStrings.current().errSpeechFailed)
     }
 
     private fun generateDjScript(
@@ -402,7 +404,7 @@ object AiDjController {
                 }
             }?.trim().orEmpty()
 
-        if (raw.isBlank()) throw IllegalStateException("Gemini вернул пустую реплику")
+        if (raw.isBlank()) throw IllegalStateException(AppStrings.current().errEmptyScript)
         return raw.replace(Regex("""[*_`#]"""), "").replace("\n", " ").replace(Regex("""\s+"""), " ").trim()
     }
 
@@ -434,12 +436,14 @@ object AiDjController {
 
         val url = "${cfg.effectiveBaseUrl}/v1beta/models/${cfg.ttsModel.modelId}:generateContent?key=${cfg.effectiveTtsKey}"
         val resp = try {
-            postJson(url, buildPayload(useShortVoice = false, withMeta = true), timeoutMs = 40_000, stage = "TTS")
-        } catch (firstErr: Exception) {
+            postJson(url, buildPayload(useShortVoice = false, withMeta = true), timeoutMs = 35_000, stage = "TTS")
+        } catch (e: ApiHttpException) {
+            if (e.code != 400) throw e
             try {
-                postJson(url, buildPayload(useShortVoice = true, withMeta = true), timeoutMs = 40_000, stage = "TTS")
-            } catch (_: Exception) {
-                postJson(url, buildPayload(useShortVoice = false, withMeta = false), timeoutMs = 40_000, stage = "TTS")
+                postJson(url, buildPayload(useShortVoice = true, withMeta = true), timeoutMs = 35_000, stage = "TTS")
+            } catch (e2: ApiHttpException) {
+                if (e2.code != 400) throw e2
+                postJson(url, buildPayload(useShortVoice = false, withMeta = false), timeoutMs = 35_000, stage = "TTS")
             }
         }
 
@@ -447,7 +451,7 @@ object AiDjController {
             ?.optJSONObject(0)
             ?.optJSONObject("content")
             ?.optJSONArray("parts")
-            ?: throw IllegalStateException("Gemini TTS не вернул аудио")
+            ?: throw IllegalStateException(AppStrings.current().errNoAudio)
 
         var b64 = ""
         var mime = "audio/wav"
@@ -459,7 +463,7 @@ object AiDjController {
                 break
             }
         }
-        if (b64.isEmpty()) throw IllegalStateException("Пустой аудиопоток от Gemini TTS")
+        if (b64.isEmpty()) throw IllegalStateException(AppStrings.current().errEmptyAudio)
 
         val audioBytes = Base64.decode(b64, Base64.DEFAULT)
         val outFile = File(ctx.cacheDir, "dj_speech_$stamp.wav")
@@ -587,13 +591,13 @@ object AiDjController {
             val json = runCatching { JSONObject(txt) }.getOrNull()
             if (code !in 200..299) {
                 val errMsg = json?.optJSONObject("error")?.optString("message")?.take(140) ?: "HTTP $code"
-                throw IllegalStateException("$stage: $errMsg")
+                throw ApiHttpException(code, "$stage ($code): $errMsg")
             }
-            json ?: throw IllegalStateException("$stage: некорректный ответ")
+            json ?: throw IllegalStateException("$stage: ${AppStrings.current().errBadResponse}")
         } catch (e: java.net.SocketTimeoutException) {
-            throw IllegalStateException("Таймаут ($stage) — проверь, что AI DJ идёт через VPN в v2rayTUN")
+            throw IllegalStateException(String.format(AppStrings.current().errTimeout, stage))
         } catch (e: java.io.IOException) {
-            throw IllegalStateException("Сеть ($stage): ${e.message ?: "нет соединения"}")
+            throw IllegalStateException(String.format(AppStrings.current().errNetwork, stage, e.message ?: "offline"))
         } finally {
             conn.disconnect()
         }

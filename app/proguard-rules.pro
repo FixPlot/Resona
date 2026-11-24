@@ -8,3 +8,5 @@
 -keep class com.aidj.app.AiDjUiState { *; }
 
 -keep class com.aidj.app.AudioFolder { *; }
+
+-keep class com.aidj.app.Strings { *; }

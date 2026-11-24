@@ -45,6 +45,7 @@ fun SettingsModalSheet(
     st: DjUiState, theme: ThemeConfig, accent: Color, initialTab: Int,
     onRescan: () -> Unit, onImportIndex: () -> Unit, onOpenFolders: () -> Unit, onDismiss: () -> Unit
 ) {
+    val s = LocalStrings.current
     var tab by remember { mutableIntStateOf(initialTab) }
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -55,7 +56,10 @@ fun SettingsModalSheet(
             Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = 26.dp)
                 .animateContentSize(spring(dampingRatio = 0.86f, stiffness = Spring.StiffnessMediumLow))
         ) {
-            SegmentedChoice(listOf(0 to "Микшер", 1 to "AI DJ", 2 to "Тема", 3 to "Last.fm"), tab, accent) { tab = it }
+            SegmentedChoice(
+                listOf(0 to s.tabMixer, 1 to s.tabTheme, 2 to s.tabAiDj, 3 to s.tabLastFm),
+                tab, accent
+            ) { tab = it }
             Spacer(Modifier.height(16.dp))
 
             AnimatedContent(
@@ -71,19 +75,19 @@ fun SettingsModalSheet(
                 Column(Modifier.fillMaxWidth().heightIn(max = 530.dp).verticalScroll(rememberScrollState())) {
                     when (currentTab) {
                         0 -> {
-                            SectionLabel("Вывод звука")
-                            SegmentedChoice(listOf(OutputMode.MIXER to "Встроенный микшер", OutputMode.POWERAMP to "Poweramp"), st.mode, accent) { DjEngine.setMode(it) }
+                            SectionLabel(s.audioOutput)
+                            SegmentedChoice(listOf(OutputMode.MIXER to s.builtinMixer, OutputMode.POWERAMP to "Poweramp"), st.mode, accent) { DjEngine.setMode(it) }
                             Spacer(Modifier.height(14.dp))
-                            ToggleRow("Bass Swap (150 Гц)", "Подмена баса при автосведении", st.bassSwap, accent) { DjEngine.setBassSwap(it) }
-                            ToggleRow("Умный подбор DJ", "Подбирает треки по BPM, энергии и ключу", st.smartDj, accent) { DjEngine.toggleSmartDj() }
-                            ToggleRow("Tempo Match (подгонка BPM)", "Выравнивает темп на стыке при близком BPM", st.tempoMatch, accent) { DjEngine.setTempoMatch(it) }
-                            ToggleRow("LUFS нормализация", "Ровная громкость между треками", st.lufsNorm, accent) { DjEngine.setLufsNorm(it) }
-                            ToggleRow("«Назад» отматывает в 0:00", "Если прошло > 4 сек, кнопка перезапускает трек", st.prevRewinds, accent) { DjEngine.setPrevRewinds(it) }
-                            SliderRow("Авто-сведение", "${st.crossfadeSec.toInt()} сек", st.crossfadeSec, 4f..14f, accent) { DjEngine.setCrossfade(it) }
-                            SliderRow("Быстрый скип (микро-фейд)", if (st.quickFadeMs <= 20) "Мгновенно" else "${st.quickFadeMs} мс", st.quickFadeMs.toFloat(), 0f..500f, accent) { DjEngine.setQuickFade(it.toInt()) }
+                            ToggleRow(s.bassSwapTitle, s.bassSwapSub, st.bassSwap, accent) { DjEngine.setBassSwap(it) }
+                            ToggleRow(s.smartDjTitle, s.smartDjSub, st.smartDj, accent) { DjEngine.toggleSmartDj() }
+                            ToggleRow(s.tempoMatchTitle, s.tempoMatchSub, st.tempoMatch, accent) { DjEngine.setTempoMatch(it) }
+                            ToggleRow(s.lufsNormTitle, s.lufsNormSub, st.lufsNorm, accent) { DjEngine.setLufsNorm(it) }
+                            ToggleRow(s.prevRewindTitle, s.prevRewindSub, st.prevRewinds, accent) { DjEngine.setPrevRewinds(it) }
+                            SliderRow(s.autoCrossfade, "${st.crossfadeSec.toInt()} ${s.secShort}", st.crossfadeSec, 4f..14f, accent) { DjEngine.setCrossfade(it) }
+                            SliderRow(s.quickSkip, if (st.quickFadeMs <= 20) s.instant else "${st.quickFadeMs} ${s.msShort}", st.quickFadeMs.toFloat(), 0f..500f, accent) { DjEngine.setQuickFade(it.toInt()) }
                             Spacer(Modifier.height(6.dp))
                             val folderCtx = LocalContext.current
-                            val folderLabel = remember(st.tracksCount) { TrackRepository.folderSummary(folderCtx) }
+                            val folderLabel = remember(st.tracksCount, theme.appLanguage) { TrackRepository.folderSummary(folderCtx) }
                             Row(
                                 modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
                                     .background(Color.White.copy(alpha = 0.05f))
@@ -94,27 +98,33 @@ fun SettingsModalSheet(
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
                                 Column(Modifier.weight(1f)) {
-                                    Text("Папки с музыкой", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                                    Text(s.musicFolders, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
                                     Text(folderLabel, color = accent, fontSize = 11.sp, fontWeight = FontWeight.Medium)
                                 }
-                                Text("Выбрать →", color = Color.White.copy(alpha = 0.72f), fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                Text(s.selectArrow, color = Color.White.copy(alpha = 0.72f), fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                             }
                             Spacer(Modifier.height(8.dp))
                             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                                Text("EQ: ${if (st.eqSessionCount > 0) "активен" else "ожидание"} · BPM: ${st.indexedCount}", color = Color.White.copy(alpha = 0.6f), fontSize = 12.sp)
+                                Text("EQ: ${if (st.eqSessionCount > 0) s.eqActive else s.eqWaiting} · BPM: ${st.indexedCount}", color = Color.White.copy(alpha = 0.6f), fontSize = 12.sp)
                                 Row {
-                                    TextButton(onClick = { onImportIndex() }) { Text("Индекс JSON", color = Color.White.copy(alpha = 0.85f), fontSize = 12.sp) }
-                                    TextButton(onClick = { onRescan(); onDismiss() }) { Text("Обновить", color = accent, fontWeight = FontWeight.Bold, fontSize = 12.sp) }
+                                    TextButton(onClick = { onImportIndex() }) { Text(s.indexJsonBtn, color = Color.White.copy(alpha = 0.85f), fontSize = 12.sp) }
+                                    TextButton(onClick = { onRescan(); onDismiss() }) { Text(s.refreshBtn, color = accent, fontWeight = FontWeight.Bold, fontSize = 12.sp) }
                                 }
                             }
                         }
-                        1 -> AiDjSettingsTab(st, accent)
-                        2 -> {
-                            SectionLabel("Цветовая палитра")
-                            SegmentedChoice(listOf(ThemeColorMode.COVER to "Обложка", ThemeColorMode.MATERIAL_YOU to "Material You", ThemeColorMode.AMOLED to "AMOLED"), theme.colorMode, accent) { m -> ThemeStore.update { it.copy(colorMode = m) } }
+                        1 -> {
+                            SectionLabel(s.appLanguage)
+                            SegmentedChoice(
+                                listOf(AppLanguage.RU to "Русский", AppLanguage.EN to "English"),
+                                theme.appLanguage, accent
+                            ) { lang -> ThemeStore.update { it.copy(appLanguage = lang) } }
                             Spacer(Modifier.height(12.dp))
-                            SectionLabel("Стиль фона")
-                            SegmentedChoice(listOf(BgStyle.BLUR_COVER to "Размытие", BgStyle.GRADIENT to "Градиент", BgStyle.SOLID to "Тёмный"), theme.bgStyle, accent) { b -> ThemeStore.update { it.copy(bgStyle = b) } }
+
+                            SectionLabel(s.colorPalette)
+                            SegmentedChoice(listOf(ThemeColorMode.COVER to s.paletteCover, ThemeColorMode.MATERIAL_YOU to "Material You", ThemeColorMode.AMOLED to "AMOLED"), theme.colorMode, accent) { m -> ThemeStore.update { it.copy(colorMode = m) } }
+                            Spacer(Modifier.height(12.dp))
+                            SectionLabel(s.bgStyle)
+                            SegmentedChoice(listOf(BgStyle.BLUR_COVER to s.bgBlur, BgStyle.GRADIENT to s.bgGradient, BgStyle.SOLID to s.bgSolid), theme.bgStyle, accent) { b -> ThemeStore.update { it.copy(bgStyle = b) } }
                             Spacer(Modifier.height(8.dp))
 
                             AnimatedVisibility(
@@ -122,7 +132,7 @@ fun SettingsModalSheet(
                                 enter = expandVertically(tween(260, easing = FastOutSlowInEasing)) + fadeIn(tween(240)),
                                 exit = shrinkVertically(tween(220, easing = FastOutSlowInEasing)) + fadeOut(tween(150))
                             ) {
-                                SliderRow("Сила размытия фона", "${theme.blurDp.toInt()} dp", theme.blurDp, 8f..64f, accent) { v -> ThemeStore.update { it.copy(blurDp = v) } }
+                                SliderRow(s.blurStrength, "${theme.blurDp.toInt()} dp", theme.blurDp, 8f..64f, accent) { v -> ThemeStore.update { it.copy(blurDp = v) } }
                             }
 
                             AnimatedVisibility(
@@ -131,21 +141,22 @@ fun SettingsModalSheet(
                                 exit = shrinkVertically(tween(230, easing = FastOutSlowInEasing)) + fadeOut(tween(150))
                             ) {
                                 Column(Modifier.fillMaxWidth()) {
-                                    SliderRow("Насыщенность градиента", "${(theme.gradientTint * 100).toInt()}%", theme.gradientTint, 0f..1f, accent) { v -> ThemeStore.update { it.copy(gradientTint = v) } }
-                                    SliderRow("Затемнение (читаемость)", "${(theme.scrimDarkness * 100).toInt()}%", theme.scrimDarkness, 0.15f..0.85f, accent) { v -> ThemeStore.update { it.copy(scrimDarkness = v) } }
-                                    ToggleRow("Диагональный градиент", "Мягкий угловой перелив вместо вертикального", theme.gradientAngled, accent) { v -> ThemeStore.update { it.copy(gradientAngled = v) } }
+                                    SliderRow(s.gradientTint, "${(theme.gradientTint * 100).toInt()}%", theme.gradientTint, 0f..1f, accent) { v -> ThemeStore.update { it.copy(gradientTint = v) } }
+                                    SliderRow(s.scrimDarkness, "${(theme.scrimDarkness * 100).toInt()}%", theme.scrimDarkness, 0.15f..0.85f, accent) { v -> ThemeStore.update { it.copy(scrimDarkness = v) } }
+                                    ToggleRow(s.angledGradTitle, s.angledGradSub, theme.gradientAngled, accent) { v -> ThemeStore.update { it.copy(gradientAngled = v) } }
                                 }
                             }
 
-                            SliderRow("Скругление обложки", "${theme.coverCornerDp.toInt()} dp", theme.coverCornerDp, 8f..34f, accent) { v -> ThemeStore.update { it.copy(coverCornerDp = v) } }
-                            SectionLabel("Стиль волны и управления")
-                            SegmentedChoice(listOf(WaveformStyle.TAPE to "Лента Poweramp", WaveformStyle.STATIC to "Классика"), theme.waveformStyle, accent) { w -> ThemeStore.update { it.copy(waveformStyle = w) } }
+                            SliderRow(s.coverCorners, "${theme.coverCornerDp.toInt()} dp", theme.coverCornerDp, 8f..34f, accent) { v -> ThemeStore.update { it.copy(coverCornerDp = v) } }
+                            SectionLabel(s.waveformStyle)
+                            SegmentedChoice(listOf(WaveformStyle.TAPE to s.waveTape, WaveformStyle.STATIC to s.waveStatic), theme.waveformStyle, accent) { w -> ThemeStore.update { it.copy(waveformStyle = w) } }
                             Spacer(Modifier.height(8.dp))
-                            ToggleRow("Остаток времени", "Показывать -2:58 вместо длительности", theme.showRemaining, accent) { v -> ThemeStore.update { it.copy(showRemaining = v) } }
+                            ToggleRow(s.showRemTitle, s.showRemSub, theme.showRemaining, accent) { v -> ThemeStore.update { it.copy(showRemaining = v) } }
                             Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
-                                TextButton(onClick = { ThemeStore.reset() }) { Text("Сбросить тему", color = Color.White.copy(alpha = 0.65f)) }
+                                TextButton(onClick = { ThemeStore.reset() }) { Text(s.resetTheme, color = Color.White.copy(alpha = 0.65f)) }
                             }
                         }
+                        2 -> AiDjSettingsTab(st, accent)
                         else -> LastFmSettingsTab(accent)
                     }
                 }
@@ -156,6 +167,7 @@ fun SettingsModalSheet(
 
 @Composable
 private fun AiDjSettingsTab(st: DjUiState, accent: Color) {
+    val s = LocalStrings.current
     val cfg by AiDjStore.config.collectAsState()
     val aiUi by AiDjController.uiState.collectAsState()
     val ctx = LocalContext.current
@@ -170,28 +182,23 @@ private fun AiDjSettingsTab(st: DjUiState, accent: Color) {
     )
     val keyVisual = if (showKeys) VisualTransformation.None else PasswordVisualTransformation()
 
-    ToggleRow(
-        "Голосовой AI DJ (Deck C)",
-        "Выходит в эфир поверх бита с мягким приглушением музыки",
-        cfg.enabled, accent
-    ) { on ->
+    ToggleRow(s.aiDjToggleTitle, s.aiDjToggleSub, cfg.enabled, accent) { on ->
         AiDjStore.update { it.copy(enabled = on) }
         if (!on) AiDjController.stopSpeaking()
     }
 
     Spacer(Modifier.height(10.dp))
 
-    // API keys header + link + show/hide toggle
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-        Text("Ключи Google AI Studio", color = Color.White.copy(alpha = 0.65f), fontSize = 12.sp, fontWeight = FontWeight.Medium)
+        Text(s.studioKeys, color = Color.White.copy(alpha = 0.65f), fontSize = 12.sp, fontWeight = FontWeight.Medium)
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Text(
-                if (showKeys) "Скрыть" else "Показать",
+                if (showKeys) s.hide else s.show,
                 color = Color.White.copy(alpha = 0.7f), fontSize = 11.sp, fontWeight = FontWeight.SemiBold,
                 modifier = Modifier.clickable { showKeys = !showKeys }
             )
             Text(
-                "Получить ключ →",
+                s.getKeyArrow,
                 color = accent, fontSize = 11.sp, fontWeight = FontWeight.SemiBold,
                 modifier = Modifier.clickable {
                     runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://aistudio.google.com/apikey"))) }
@@ -204,7 +211,7 @@ private fun AiDjSettingsTab(st: DjUiState, accent: Color) {
     OutlinedTextField(
         value = cfg.djApiKey,
         onValueChange = { v -> AiDjStore.update { it.copy(djApiKey = v) } },
-        label = { Text("Ключ #1 — Мозги (DJ текст)", fontSize = 12.sp) },
+        label = { Text(s.key1Label, fontSize = 12.sp) },
         singleLine = true, visualTransformation = keyVisual, shape = RoundedCornerShape(12.dp), colors = fieldColors,
         modifier = Modifier.fillMaxWidth()
     )
@@ -212,24 +219,24 @@ private fun AiDjSettingsTab(st: DjUiState, accent: Color) {
     OutlinedTextField(
         value = cfg.ttsApiKey,
         onValueChange = { v -> AiDjStore.update { it.copy(ttsApiKey = v) } },
-        label = { Text("Ключ #2 — Озвучка (Gemini TTS)", fontSize = 12.sp) },
-        placeholder = { Text("Пусто = использовать Ключ #1", color = Color.White.copy(alpha = 0.35f), fontSize = 12.sp) },
+        label = { Text(s.key2Label, fontSize = 12.sp) },
+        placeholder = { Text(s.key2Hint, color = Color.White.copy(alpha = 0.35f), fontSize = 12.sp) },
         singleLine = true, visualTransformation = keyVisual, shape = RoundedCornerShape(12.dp), colors = fieldColors,
         modifier = Modifier.fillMaxWidth()
     )
 
     Spacer(Modifier.height(12.dp))
 
-    SectionLabel("Язык ведущего")
+    SectionLabel(s.djLanguage)
     SegmentedChoice(listOf(DjLanguage.RU to "Русский", DjLanguage.EN to "English"), cfg.language, accent) { l ->
         AiDjStore.update { it.copy(language = l) }
     }
 
     Spacer(Modifier.height(12.dp))
 
-    SectionLabel("Характер ведущего")
+    SectionLabel(s.djPersona)
     SegmentedChoice(
-        DjPersona.entries.map { it to it.label },
+        DjPersona.entries.map { it to s.personaLabel(it) },
         cfg.persona, accent
     ) { p -> AiDjStore.update { it.copy(persona = p) } }
 
@@ -241,8 +248,8 @@ private fun AiDjSettingsTab(st: DjUiState, accent: Color) {
         OutlinedTextField(
             value = cfg.customPrompt,
             onValueChange = { v -> AiDjStore.update { it.copy(customPrompt = v) } },
-            label = { Text("Свой промпт характера", fontSize = 12.sp) },
-            placeholder = { Text("Например: Ты энергичный ночной DnB-диджей из 2099 года...", color = Color.White.copy(alpha = 0.38f), fontSize = 12.sp) },
+            label = { Text(s.customPromptLabel, fontSize = 12.sp) },
+            placeholder = { Text(s.customPromptHint, color = Color.White.copy(alpha = 0.38f), fontSize = 12.sp) },
             minLines = 2, maxLines = 4, shape = RoundedCornerShape(12.dp), colors = fieldColors,
             modifier = Modifier.fillMaxWidth().padding(top = 8.dp)
         )
@@ -250,11 +257,9 @@ private fun AiDjSettingsTab(st: DjUiState, accent: Color) {
 
     Spacer(Modifier.height(10.dp))
 
-    ToggleRow(
-        "Экономный режим (Android TTS)",
-        "Локальный голос без квоты Gemini TTS (всегда работает и как резерв)",
-        cfg.economyMode, accent
-    ) { eco -> AiDjStore.update { it.copy(economyMode = eco) } }
+    ToggleRow(s.economyTitle, s.economySub, cfg.economyMode, accent) { eco ->
+        AiDjStore.update { it.copy(economyMode = eco) }
+    }
 
     AnimatedVisibility(
         visible = !cfg.economyMode,
@@ -262,7 +267,7 @@ private fun AiDjSettingsTab(st: DjUiState, accent: Color) {
         exit = shrinkVertically(tween(200, easing = FastOutSlowInEasing)) + fadeOut(tween(140))
     ) {
         Column(Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 6.dp)) {
-            SectionLabel("Голос Gemini TTS")
+            SectionLabel(s.geminiVoice)
             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(GeminiVoice.entries) { v ->
                     val sel = cfg.voice == v
@@ -274,7 +279,7 @@ private fun AiDjSettingsTab(st: DjUiState, accent: Color) {
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
                         Text(v.apiName, color = if (sel) Color(0xFF0A0B0F) else Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                        Text(v.hint, color = if (sel) Color(0xFF0A0B0F).copy(alpha = 0.72f) else Color.White.copy(alpha = 0.55f), fontSize = 10.sp)
+                        Text(s.voiceHint(v), color = if (sel) Color(0xFF0A0B0F).copy(alpha = 0.72f) else Color.White.copy(alpha = 0.55f), fontSize = 10.sp)
                     }
                 }
             }
@@ -282,24 +287,20 @@ private fun AiDjSettingsTab(st: DjUiState, accent: Color) {
     }
 
     SliderRow(
-        "Выходить в эфир каждые",
-        "${cfg.everyNTracks} трек" + when {
-            cfg.everyNTracks in 2..4 -> "а"
-            else -> "ов"
-        },
+        s.speakEvery,
+        s.everyNTracksValue(cfg.everyNTracks),
         cfg.everyNTracks.toFloat(), 2f..10f, accent
     ) { v -> AiDjStore.update { it.copy(everyNTracks = v.toInt().coerceIn(2, 10)) } }
 
-    ToggleRow("Комментировать смену вайба (✨)", "Включается при нажатии на ✨ (долгий тап — вызвать сейчас)", cfg.speakOnVibe, accent) { v ->
+    ToggleRow(s.speakVibeTitle, s.speakVibeSub, cfg.speakOnVibe, accent) { v ->
         AiDjStore.update { it.copy(speakOnVibe = v) }
     }
-    ToggleRow("Субтитры на обложке", "Показывать реплику диджея, пока он говорит", cfg.showSubtitles, accent) { v ->
+    ToggleRow(s.subtitlesTitle, s.subtitlesSub, cfg.showSubtitles, accent) { v ->
         AiDjStore.update { it.copy(showSubtitles = v) }
     }
 
-    // Collapsible advanced section (model + custom proxy base URL)
     Text(
-        if (showAdvanced) "▾ Скрыть модель и Proxy URL" else "▸ Модель и свой Proxy Base URL",
+        if (showAdvanced) s.hideAdvanced else s.showAdvanced,
         color = Color.White.copy(alpha = 0.58f), fontSize = 11.sp, fontWeight = FontWeight.SemiBold,
         modifier = Modifier.clickable { showAdvanced = !showAdvanced }.padding(vertical = 6.dp)
     )
@@ -320,7 +321,7 @@ private fun AiDjSettingsTab(st: DjUiState, accent: Color) {
             OutlinedTextField(
                 value = cfg.baseUrl,
                 onValueChange = { v -> AiDjStore.update { it.copy(baseUrl = v) } },
-                label = { Text("Proxy Base URL (необязательно)", fontSize = 12.sp) },
+                label = { Text(s.proxyUrlLabel, fontSize = 12.sp) },
                 placeholder = { Text("https://generativelanguage.googleapis.com", color = Color.White.copy(alpha = 0.35f), fontSize = 11.sp) },
                 singleLine = true, shape = RoundedCornerShape(12.dp), colors = fieldColors,
                 modifier = Modifier.fillMaxWidth()
@@ -334,7 +335,7 @@ private fun AiDjSettingsTab(st: DjUiState, accent: Color) {
     }
 
     if (aiUi.lastEngine.isNotEmpty() && aiUi.lastError == null) {
-        Text("Последний эфир: ${aiUi.lastEngine}", color = Color.White.copy(alpha = 0.52f), fontSize = 11.sp)
+        Text("${s.lastBroadcast}: ${aiUi.lastEngine}", color = Color.White.copy(alpha = 0.52f), fontSize = 11.sp, lineHeight = 15.sp)
     }
 
     Spacer(Modifier.height(10.dp))
@@ -348,14 +349,14 @@ private fun AiDjSettingsTab(st: DjUiState, accent: Color) {
             if (aiUi.isLiveLoading) {
                 CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = Color(0xFF0A0B0F))
                 Spacer(Modifier.width(8.dp))
-                Text("Генерирую...", color = Color(0xFF0A0B0F), fontWeight = FontWeight.Bold)
+                Text(s.generating, color = Color(0xFF0A0B0F), fontWeight = FontWeight.Bold)
             } else {
-                Text("Проверить в эфире", color = Color(0xFF0A0B0F), fontWeight = FontWeight.Bold)
+                Text(s.testOnAir, color = Color(0xFF0A0B0F), fontWeight = FontWeight.Bold)
             }
         }
         if (aiUi.isSpeaking) {
             OutlinedButton(onClick = { AiDjController.stopSpeaking() }) {
-                Text("Стоп", color = Color(0xFFF87171), fontWeight = FontWeight.Bold)
+                Text(s.stop, color = Color(0xFFF87171), fontWeight = FontWeight.Bold)
             }
         }
     }
@@ -363,6 +364,7 @@ private fun AiDjSettingsTab(st: DjUiState, accent: Color) {
 
 @Composable
 private fun LastFmSettingsTab(accent: Color) {
+    val s = LocalStrings.current
     val lfm by LastFmStore.state.collectAsState()
     val ctx = LocalContext.current
     var userInput by remember(lfm.username) { mutableStateOf(lfm.username) }
@@ -429,7 +431,7 @@ private fun LastFmSettingsTab(accent: Color) {
                         }
                     }
                 }
-                Text("Last.fm · обновлено $syncStr", color = Color.White.copy(alpha = 0.56f), fontSize = 12.sp)
+                Text("${s.lfmUpdatedPrefix}$syncStr", color = Color.White.copy(alpha = 0.56f), fontSize = 12.sp)
 
                 AnimatedVisibility(
                     visible = showAccountMenu,
@@ -444,7 +446,7 @@ private fun LastFmSettingsTab(accent: Color) {
                             onClick = { showAccountMenu = false; editingCreds = true },
                             modifier = Modifier.weight(1f),
                             contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp)
-                        ) { Text("Ключ", color = Color.White, fontSize = 12.sp, maxLines = 1) }
+                        ) { Text(s.lfmKeyBtn, color = Color.White, fontSize = 12.sp, maxLines = 1) }
 
                         OutlinedButton(
                             onClick = {
@@ -453,13 +455,13 @@ private fun LastFmSettingsTab(accent: Color) {
                             },
                             modifier = Modifier.weight(1f),
                             contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp)
-                        ) { Text("Профиль", color = Color.White, fontSize = 12.sp, maxLines = 1) }
+                        ) { Text(s.lfmProfileBtn, color = Color.White, fontSize = 12.sp, maxLines = 1) }
 
                         OutlinedButton(
                             onClick = { showAccountMenu = false; LastFmStore.disconnect(); userInput = ""; keyInput = "" },
                             modifier = Modifier.weight(1f),
                             contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp)
-                        ) { Text("Выйти", color = Color(0xFFF87171), fontSize = 12.sp, maxLines = 1) }
+                        ) { Text(s.lfmLogoutBtn, color = Color(0xFFF87171), fontSize = 12.sp, maxLines = 1) }
                     }
                 }
 
@@ -488,9 +490,9 @@ private fun LastFmSettingsTab(accent: Color) {
                     if (lfm.isSyncing) {
                         CircularProgressIndicator(modifier = Modifier.size(15.dp), strokeWidth = 2.dp, color = accent)
                         Spacer(Modifier.width(8.dp))
-                        Text("Обновляю...", color = accent, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                        Text(s.lfmUpdating, color = accent, fontSize = 13.sp, fontWeight = FontWeight.Bold)
                     } else {
-                        Text("Обновить историю", color = accent, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                        Text(s.lfmRefreshHistory, color = accent, fontSize = 13.sp, fontWeight = FontWeight.Bold)
                     }
                 }
 
@@ -510,7 +512,7 @@ private fun LastFmSettingsTab(accent: Color) {
                     val topList = prof.topArtistsMonth.ifEmpty { prof.topArtistsOverall }
                     if (topList.isNotEmpty()) {
                         Text(
-                            if (prof.topArtistsMonth.isNotEmpty()) "Топ за месяц" else "Топ за всё время",
+                            if (prof.topArtistsMonth.isNotEmpty()) s.lfmTopMonth else s.lfmTopAll,
                             color = Color.White.copy(alpha = 0.55f), fontSize = 11.sp, fontWeight = FontWeight.SemiBold
                         )
                         Spacer(Modifier.height(3.dp))
@@ -521,7 +523,7 @@ private fun LastFmSettingsTab(accent: Color) {
                     }
                     if (prof.recentTracks.isNotEmpty()) {
                         Spacer(Modifier.height(10.dp))
-                        Text("Последние скробблы", color = Color.White.copy(alpha = 0.55f), fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                        Text(s.lfmRecent, color = Color.White.copy(alpha = 0.55f), fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
                         Spacer(Modifier.height(3.dp))
                         prof.recentTracks.take(4).forEach { t ->
                             Text("• ${t.artist} — ${t.title}", color = Color.White.copy(alpha = 0.78f), fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -531,10 +533,7 @@ private fun LastFmSettingsTab(accent: Color) {
             }
         } else {
             Column(Modifier.fillMaxWidth()) {
-                Text(
-                    "Подключи Last.fm — плеер загрузит всю твою историю прослушивания, топ артистов и избранное, чтобы AI DJ в эфире понимал твои вкусы.",
-                    color = Color.White.copy(alpha = 0.7f), fontSize = 12.sp, lineHeight = 17.sp
-                )
+                Text(s.lfmIntro, color = Color.White.copy(alpha = 0.7f), fontSize = 12.sp, lineHeight = 17.sp)
                 Spacer(Modifier.height(12.dp))
 
                 val fieldColors = OutlinedTextFieldDefaults.colors(
@@ -545,7 +544,7 @@ private fun LastFmSettingsTab(accent: Color) {
 
                 OutlinedTextField(
                     value = userInput, onValueChange = { userInput = it },
-                    label = { Text("Ник в Last.fm", fontSize = 12.sp) },
+                    label = { Text(s.lfmUserLabel, fontSize = 12.sp) },
                     singleLine = true, shape = RoundedCornerShape(12.dp), colors = fieldColors,
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -558,7 +557,7 @@ private fun LastFmSettingsTab(accent: Color) {
                 )
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    "Получить бесплатный API-ключ на last.fm/api →",
+                    s.lfmGetKeyArrow,
                     color = accent, fontSize = 11.sp, fontWeight = FontWeight.SemiBold,
                     modifier = Modifier.clickable {
                         runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://www.last.fm/api/account/create"))) }
@@ -581,14 +580,14 @@ private fun LastFmSettingsTab(accent: Color) {
                         if (lfm.isSyncing) {
                             CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = Color(0xFF0A0B0F))
                             Spacer(Modifier.width(8.dp))
-                            Text("Загружаю...", color = Color(0xFF0A0B0F), fontWeight = FontWeight.Bold)
+                            Text(s.lfmLoading, color = Color(0xFF0A0B0F), fontWeight = FontWeight.Bold)
                         } else {
-                            Text("Подключить", color = Color(0xFF0A0B0F), fontWeight = FontWeight.Bold)
+                            Text(s.lfmConnect, color = Color(0xFF0A0B0F), fontWeight = FontWeight.Bold)
                         }
                     }
                     if (lfm.profile != null) {
                         OutlinedButton(onClick = { editingCreds = false }) {
-                            Text("Назад", color = Color.White.copy(alpha = 0.85f))
+                            Text(s.back, color = Color.White.copy(alpha = 0.85f))
                         }
                     }
                 }
@@ -676,11 +675,12 @@ private fun SliderRow(title: String, valueText: String, value: Float, range: Clo
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun QueueModalSheet(st: DjUiState, accent: Color, onJump: (Int) -> Unit, onVibe: () -> Unit, onDismiss: () -> Unit) {
+    val s = LocalStrings.current
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = Color(0xFF11141D), contentColor = Color.White) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = 24.dp)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                Text("Очередь микса (${st.queue.size})", fontSize = 18.sp, fontWeight = FontWeight.Bold)
-                TextButton(onClick = { onVibe(); onDismiss() }) { Text("✨ Новый вайб", color = accent, fontWeight = FontWeight.Bold) }
+                Text("${s.mixQueueTitle} (${st.queue.size})", fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                TextButton(onClick = { onVibe(); onDismiss() }) { Text(s.newVibeBtn, color = accent, fontWeight = FontWeight.Bold) }
             }
             Spacer(Modifier.height(8.dp))
             val start = (st.queueIndex - 2).coerceAtLeast(0)
@@ -711,20 +711,21 @@ fun QueueModalSheet(st: DjUiState, accent: Color, onJump: (Int) -> Unit, onVibe:
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun TrackInfoSheet(track: Track, spec: String, accent: Color, onMix: () -> Unit, onVibe: () -> Unit, onDismiss: () -> Unit) {
+    val s = LocalStrings.current
     ModalBottomSheet(onDismissRequest = onDismiss, containerColor = Color(0xFF11141D), contentColor = Color.White) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 22.dp).padding(bottom = 28.dp)) {
             Text(track.title, fontSize = 18.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
             Text(track.artist, fontSize = 14.sp, color = Color.White.copy(alpha = 0.65f))
             Spacer(Modifier.height(10.dp))
             Text(spec.ifEmpty { track.fileName }, fontSize = 12.sp, color = accent, fontWeight = FontWeight.SemiBold)
-            Text("Файл: ${track.fileName}", fontSize = 11.sp, color = Color.White.copy(alpha = 0.45f), maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Text("${s.fileLabel}${track.fileName}", fontSize = 11.sp, color = Color.White.copy(alpha = 0.45f), maxLines = 2, overflow = TextOverflow.Ellipsis)
             Spacer(Modifier.height(16.dp))
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Button(onClick = { onMix(); onDismiss() }, modifier = Modifier.weight(1f), colors = ButtonDefaults.buttonColors(containerColor = accent)) {
-                    Text("Свести сейчас", color = Color(0xFF0A0B0F), fontWeight = FontWeight.Bold)
+                    Text(s.mixNowBtn, color = Color(0xFF0A0B0F), fontWeight = FontWeight.Bold)
                 }
                 OutlinedButton(onClick = { onVibe(); onDismiss() }, modifier = Modifier.weight(1f)) {
-                    Text("Сменить вайб", color = Color.White)
+                    Text(s.shiftVibeBtn, color = Color.White)
                 }
             }
         }
