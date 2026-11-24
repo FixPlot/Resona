@@ -81,7 +81,7 @@ class DjService : Service() {
         session.setPlaybackState(
             PlaybackState.Builder()
                 .setActions(PlaybackState.ACTION_PLAY_PAUSE or PlaybackState.ACTION_PLAY or PlaybackState.ACTION_PAUSE or PlaybackState.ACTION_SKIP_TO_NEXT or PlaybackState.ACTION_SKIP_TO_PREVIOUS)
-                .setState(pbState, st.positionMs, 1f)
+                .setState(pbState, DjEngine.playbackPosMs.value, 1f)
                 .build()
         )
         getSystemService(NotificationManager::class.java).notify(1, buildNotif())

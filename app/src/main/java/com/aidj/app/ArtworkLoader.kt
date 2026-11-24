@@ -16,6 +16,7 @@ import kotlin.math.*
 
 data class TrackVisuals(
     val bitmap: Bitmap? = null,
+    val bgBitmap: Bitmap? = null,
     val bgTop: Color = Color(0xFF1F2A44),
     val bgMid: Color = Color(0xFF101522),
     val accent: Color = Color(0xFF38BDF8),
@@ -99,7 +100,8 @@ object ArtworkLoader {
         if (track.key.isNotEmpty()) parts.add(track.key)
 
         val (top, mid, acc) = extractPalette(bmp)
-        return TrackVisuals(bmp, top, mid, acc, parts.joinToString(" · "))
+        val bgBmp = bmp?.let { runCatching { Bitmap.createScaledBitmap(it, 96, 96, true) }.getOrNull() }
+        return TrackVisuals(bmp, bgBmp, top, mid, acc, parts.joinToString(" · "))
     }
 
     private fun decodeSampled(bytes: ByteArray, req: Int): Bitmap? {

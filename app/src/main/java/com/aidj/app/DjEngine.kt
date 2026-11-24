@@ -51,6 +51,10 @@ data class DjUiState(
 object DjEngine {
     private val _state = MutableStateFlow(DjUiState())
     val state = _state.asStateFlow()
+    private val _playbackPosMs = MutableStateFlow(0L)
+    val playbackPosMs = _playbackPosMs.asStateFlow()
+    private val _mixProgress = MutableStateFlow(0f)
+    val mixProgress = _mixProgress.asStateFlow()
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private var appCtx: Context? = null
@@ -125,6 +129,8 @@ object DjEngine {
     }
 
     private fun syncQueueState(isPlaying: Boolean, isMixing: Boolean, posMs: Long? = null, status: String? = null) {
+        if (posMs != null) _playbackPosMs.value = posMs
+        if (!isMixing) _mixProgress.value = 0f
         val cur = queue.getOrNull(queueIndex)
         val nxt = queue.getOrNull(queueIndex + 1)
         _state.update {
@@ -241,7 +247,7 @@ object DjEngine {
         if (st.mode != OutputMode.MIXER || st.isMixing) return
         val d = activeDeck() ?: return
         val clamped = ms.coerceIn(0L, st.durationMs.coerceAtLeast(1L))
-        d.seekTo(clamped); _state.update { it.copy(positionMs = clamped) }
+        d.seekTo(clamped); _playbackPosMs.value = clamped
     }
 
     fun nextQuick() {
@@ -253,7 +259,7 @@ object DjEngine {
     fun previousQuick(forceTrack: Boolean = false) {
         val st = _state.value
         if (st.mode == OutputMode.POWERAMP) { if (queueIndex > 0) skipToIndex(queueIndex - 1); return }
-        if (!forceTrack && st.prevRewinds && st.positionMs > 4000L && !st.isMixing) { seekTo(0L); return }
+        if (!forceTrack && st.prevRewinds && _playbackPosMs.value > 4000L && !st.isMixing) { seekTo(0L); return }
         if (queueIndex > 0) skipToIndex(queueIndex - 1) else seekTo(0L)
     }
 
@@ -356,7 +362,7 @@ object DjEngine {
                     outP.bassGain = (1f - ((p - 0.30f) / 0.25f)).coerceIn(0f, 1f)
                     inP.bassGain = ((p - 0.45f) / 0.25f).coerceIn(0f, 1f)
                 }
-                _state.update { it.copy(mixProgress = p) }
+                _mixProgress.value = p
             }
             outD.stop(); outP.bassGain = 1f; inP.bassGain = 1f; inD.volume = inBase
             activeIsA = !activeIsA; queueIndex = targetIdx; ensureQueueAhead(); preloadAround(ctx)
@@ -394,7 +400,8 @@ object DjEngine {
                     val d = activeDeck() ?: continue
                     val pos = d.currentPosition.coerceAtLeast(0L)
                     val dur = d.duration.takeIf { it > 0L } ?: (st.current?.durationMs ?: 0L)
-                    _state.update { it.copy(positionMs = pos, durationMs = dur) }
+                    _playbackPosMs.value = pos
+                    if (dur != st.durationMs) _state.update { it.copy(durationMs = dur) }
                     val cueOut = st.current?.cueOutMs?.takeIf { it > 15000L && it < dur } ?: dur
                     val trigger = (cueOut - (st.crossfadeSec * 1000L).toLong()).coerceAtLeast(5000L)
                     if (!st.isMixing && st.repeatMode != DjRepeatMode.ONE && dur > 15000L && pos >= trigger) mixNow(false)

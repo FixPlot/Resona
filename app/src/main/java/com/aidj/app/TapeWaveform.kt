@@ -1,7 +1,15 @@
 package com.aidj.app
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -29,6 +37,7 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.isActive
 import kotlin.math.abs
 import kotlin.math.sin
 
@@ -65,33 +74,68 @@ internal fun decodeBars(trackId: Long, peaks: String, n: Int): FloatArray {
 }
 
 @Composable
+private fun rememberSmoothPosMs(trackId: Long, durationMs: Long, isPlaying: Boolean, isScrubbing: Boolean): State<Long> {
+    val enginePos by DjEngine.playbackPosMs.collectAsState()
+    val smooth = remember(trackId) { mutableLongStateOf(enginePos) }
+    val anchor = remember(trackId) { longArrayOf(enginePos, System.nanoTime()) }
+
+    LaunchedEffect(enginePos, isPlaying, trackId) {
+        val diff = enginePos - smooth.longValue
+        if (!isPlaying || abs(diff) > 280L) {
+            smooth.longValue = enginePos
+            anchor[0] = enginePos
+            anchor[1] = System.nanoTime()
+        } else if (abs(diff) > 18L) {
+            anchor[0] = smooth.longValue + (diff * 0.30f).toLong()
+            anchor[1] = System.nanoTime()
+        }
+    }
+
+    LaunchedEffect(isPlaying, trackId, durationMs, isScrubbing) {
+        if (!isPlaying || isScrubbing) return@LaunchedEffect
+        anchor[0] = smooth.longValue
+        anchor[1] = System.nanoTime()
+        while (isActive) {
+            withFrameNanos { now ->
+                val elapsed = ((now - anchor[1]) / 1_000_000L).coerceAtLeast(0L)
+                val next = anchor[0] + elapsed
+                smooth.longValue = if (durationMs > 0L) next.coerceAtMost(durationMs) else next
+            }
+        }
+    }
+    return smooth
+}
+
+@Composable
 fun PowerampTapeWaveform(
-    trackId: Long, peaks: String = "", positionMs: Long, durationMs: Long, isPlaying: Boolean,
+    trackId: Long, peaks: String = "", durationMs: Long, isPlaying: Boolean,
     isMixing: Boolean, accent: Color, showRemaining: Boolean,
     onToggle: () -> Unit, onPrev: () -> Unit, onNext: () -> Unit, onSeek: (Long) -> Unit
 ) {
     val bars = remember(trackId, peaks) { decodeBars(trackId, peaks, 130) }
     var dragMs by remember { mutableStateOf<Long?>(null) }
-    val curDur by rememberUpdatedState(durationMs)
-    val curPos by rememberUpdatedState(positionMs)
-    val curSeek by rememberUpdatedState(onSeek)
     val isScrubbing = dragMs != null
-    val shownMs = dragMs ?: positionMs
+    val smoothPosState = rememberSmoothPosMs(trackId, durationMs, isPlaying, isScrubbing)
 
-    val ovAlpha by animateFloatAsState(if (isScrubbing) 0f else 1f, tween(170), label = "oa")
-    val ovScale by animateFloatAsState(if (isScrubbing) 0.84f else 1f, tween(170), label = "os")
-    val scrubAlpha by animateFloatAsState(if (isScrubbing) 1f else 0f, tween(150), label = "sa")
+    val curDur by rememberUpdatedState(durationMs)
+    val curSeek by rememberUpdatedState(onSeek)
+    val shownSec by remember { derivedStateOf { ((dragMs ?: smoothPosState.value) / 1000L).coerceAtLeast(0L) } }
 
-    Box(Modifier.fillMaxWidth().height(114.dp), contentAlignment = Alignment.Center) {
+    val ovAlpha by animateFloatAsState(if (isScrubbing) 0f else 1f, tween(160), label = "oa")
+    val ovScale by animateFloatAsState(if (isScrubbing) 0.86f else 1f, tween(160), label = "os")
+    val scrubAlpha by animateFloatAsState(if (isScrubbing) 1f else 0f, tween(140), label = "sa")
+
+    Box(Modifier.fillMaxWidth().height(136.dp), contentAlignment = Alignment.Center) {
+        // 120Hz Canvas — reads smoothPosState ONLY in draw phase (0 recompositions!)
         Canvas(
             modifier = Modifier.fillMaxSize().pointerInput(Unit) {
                 detectHorizontalDragGestures(
-                    onDragStart = { if (curDur > 0L) dragMs = curPos },
+                    onDragStart = { if (curDur > 0L) dragMs = smoothPosState.value },
                     onHorizontalDrag = { ch, dx ->
                         ch.consume()
                         val d = curDur; if (d > 0L) {
-                            val totalW = bars.size * 7.dp.toPx()
-                            val base = dragMs ?: curPos
+                            val totalW = bars.size * 7.2.dp.toPx()
+                            val base = dragMs ?: smoothPosState.value
                             dragMs = (base - (dx / totalW) * d).toLong().coerceIn(0L, d)
                         }
                     },
@@ -100,22 +144,23 @@ fun PowerampTapeWaveform(
                 )
             }
         ) {
-            val step = 7.dp.toPx(); val barW = 3.6.dp.toPx()
+            val step = 7.2.dp.toPx(); val barW = 3.8.dp.toPx()
             val totalW = bars.size * step; val cx = size.width / 2f; val cy = size.height / 2f
-            val frac = if (curDur > 0L) (shownMs.toFloat() / curDur).coerceIn(0f, 1f) else 0f
+            val pos = dragMs ?: smoothPosState.value
+            val frac = if (curDur > 0L) (pos.toFloat() / curDur).coerceIn(0f, 1f) else 0f
             val headX = frac * totalW
             val upcomingCol = if (isMixing) accent else Color.White
 
             for (i in bars.indices) {
                 val x = cx + (i * step - headX)
                 if (x < -barW || x > size.width + barW) continue
-                val edge = (minOf(x, size.width - x) / (size.width * 0.14f)).coerceIn(0.15f, 1f)
-                val h = size.height * 0.86f * bars[i]
-                val col = if (x <= cx) Color.White.copy(alpha = 0.28f * edge) else upcomingCol.copy(alpha = 0.86f * edge)
+                val edge = (minOf(x, size.width - x) / (size.width * 0.14f)).coerceIn(0.12f, 1f)
+                val h = size.height * 0.84f * bars[i]
+                val col = if (x <= cx) Color.White.copy(alpha = 0.25f * edge) else upcomingCol.copy(alpha = 0.88f * edge)
                 drawRoundRect(col, Offset(x - barW / 2f, cy - h / 2f), Size(barW, h), CornerRadius(barW / 2f, barW / 2f))
             }
             if (scrubAlpha > 0.02f) {
-                drawLine(Color.White.copy(alpha = 0.95f * scrubAlpha), Offset(cx, 6.dp.toPx()), Offset(cx, size.height - 6.dp.toPx()), strokeWidth = 2.5.dp.toPx(), cap = StrokeCap.Round)
+                drawLine(Color.White.copy(alpha = 0.95f * scrubAlpha), Offset(cx, 10.dp.toPx()), Offset(cx, size.height - 10.dp.toPx()), strokeWidth = 2.4.dp.toPx(), cap = StrokeCap.Round)
             }
         }
 
@@ -124,27 +169,65 @@ fun PowerampTapeWaveform(
                 modifier = Modifier.align(Alignment.TopCenter).alpha(scrubAlpha)
                     .clip(RoundedCornerShape(50)).background(Color.Black.copy(alpha = 0.88f))
                     .padding(horizontal = 12.dp, vertical = 4.dp)
-            ) { Text(fmtTime(shownMs), color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold) }
+            ) { Text(fmtTime(shownSec * 1000L), color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold) }
         }
 
-        Row(
-            modifier = Modifier.alpha(ovAlpha).scale(ovScale),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Box(Modifier.size(38.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.45f)).clickable(enabled = !isScrubbing) { onPrev() }, contentAlignment = Alignment.Center) {
-                IconPrev(Color.White, 18.dp)
-            }
-            TimePill(fmtTime(shownMs))
-            Box(
-                modifier = Modifier.size(68.dp).shadow(14.dp, CircleShape).clip(CircleShape)
-                    .background(Color.Black).clickable(enabled = !isScrubbing) { onToggle() },
-                contentAlignment = Alignment.Center
-            ) { if (isPlaying) IconPause(Color.White, 28.dp) else IconPlay(Color.White, 28.dp) }
-            val rightTxt = if (durationMs <= 0L) "0:00" else if (showRemaining) "-${fmtTime((durationMs - shownMs).coerceAtLeast(0L))}" else fmtTime(durationMs)
-            TimePill(rightTxt)
-            Box(Modifier.size(38.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.45f)).clickable(enabled = !isScrubbing) { onNext() }, contentAlignment = Alignment.Center) {
-                IconNext(Color.White, 18.dp)
+        val leftTxt = fmtTime(shownSec * 1000L)
+        val rightTxt = if (durationMs <= 0L) "0:00"
+        else if (showRemaining) "-${fmtTime((durationMs - shownSec * 1000L).coerceAtLeast(0L))}"
+        else fmtTime(durationMs)
+
+        // Subtle edge Prev / Next buttons (don't crowd the center)
+        Box(
+            Modifier.align(Alignment.CenterStart).padding(start = 12.dp).alpha(ovAlpha * 0.82f)
+                .size(36.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.32f))
+                .clickable(enabled = !isScrubbing) { onPrev() },
+            contentAlignment = Alignment.Center
+        ) { IconPrev(Color.White, 17.dp) }
+
+        Box(
+            Modifier.align(Alignment.CenterEnd).padding(end = 12.dp).alpha(ovAlpha * 0.82f)
+                .size(36.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.32f))
+                .clickable(enabled = !isScrubbing) { onNext() },
+            contentAlignment = Alignment.Center
+        ) { IconNext(Color.White, 17.dp) }
+
+        // Poweramp Play <-> Pause central pill morph
+        Box(Modifier.alpha(ovAlpha).scale(ovScale), contentAlignment = Alignment.Center) {
+            AnimatedContent(
+                targetState = isPlaying,
+                transitionSpec = {
+                    (fadeIn(tween(180)) + scaleIn(spring(stiffness = Spring.StiffnessMediumLow), initialScale = 0.88f)) togetherWith
+                        (fadeOut(tween(140)) + scaleOut(tween(140), targetScale = 0.88f))
+                },
+                label = "playmorph"
+            ) { playing ->
+                if (playing) {
+                    Row(
+                        modifier = Modifier
+                            .shadow(10.dp, RoundedCornerShape(50))
+                            .clip(RoundedCornerShape(50))
+                            .background(Color.Black.copy(alpha = 0.90f))
+                            .clickable(enabled = !isScrubbing) { onToggle() }
+                            .padding(horizontal = 14.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Text(leftTxt, color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                        IconPause(Color.White, 16.dp)
+                        Text(rightTxt, color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                    }
+                } else {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        TimePill(leftTxt)
+                        Box(
+                            modifier = Modifier.size(68.dp).shadow(14.dp, CircleShape).clip(CircleShape)
+                                .background(Color.Black).clickable(enabled = !isScrubbing) { onToggle() },
+                            contentAlignment = Alignment.Center
+                        ) { IconPlay(Color.White, 28.dp) }
+                        TimePill(rightTxt)
+                    }
+                }
             }
         }
     }
@@ -152,27 +235,32 @@ fun PowerampTapeWaveform(
 
 @Composable
 private fun TimePill(text: String) {
-    Box(Modifier.clip(RoundedCornerShape(50)).background(Color.Black.copy(alpha = 0.82f)).padding(horizontal = 9.dp, vertical = 4.dp)) {
+    Box(Modifier.clip(RoundedCornerShape(50)).background(Color.Black.copy(alpha = 0.86f)).padding(horizontal = 10.dp, vertical = 5.dp)) {
         Text(text, color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
     }
 }
 
 @Composable
 fun StaticWaveformControls(
-    trackId: Long, peaks: String = "", positionMs: Long, durationMs: Long, isPlaying: Boolean,
+    trackId: Long, peaks: String = "", durationMs: Long, isPlaying: Boolean,
     isMixing: Boolean, accent: Color, showRemaining: Boolean,
     onToggle: () -> Unit, onPrev: () -> Unit, onNext: () -> Unit, onSeek: (Long) -> Unit
 ) {
     val bars = remember(trackId, peaks) { decodeBars(trackId, peaks, 54) }
     var widthPx by remember { mutableFloatStateOf(1f) }
     var dragFrac by remember { mutableStateOf<Float?>(null) }
+    val smoothPosState = rememberSmoothPosMs(trackId, durationMs, isPlaying, dragFrac != null)
     val curDur by rememberUpdatedState(durationMs); val curSeek by rememberUpdatedState(onSeek)
-    val shownFrac = dragFrac ?: if (durationMs > 0L) (positionMs.toFloat() / durationMs).coerceIn(0f, 1f) else 0f
-    val shownMs = if (dragFrac != null && durationMs > 0L) (dragFrac!! * durationMs).toLong() else positionMs
+    val shownSec by remember {
+        derivedStateOf {
+            val ms = if (dragFrac != null && durationMs > 0L) (dragFrac!! * durationMs).toLong() else smoothPosState.value
+            (ms / 1000L).coerceAtLeast(0L)
+        }
+    }
 
     Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp)) {
         Canvas(
-            modifier = Modifier.fillMaxWidth().height(46.dp).onSizeChanged { widthPx = it.width.toFloat().coerceAtLeast(1f) }
+            modifier = Modifier.fillMaxWidth().height(50.dp).onSizeChanged { widthPx = it.width.toFloat().coerceAtLeast(1f) }
                 .pointerInput(Unit) { detectTapGestures { off -> if (curDur > 0L) curSeek(((off.x / widthPx).coerceIn(0f, 1f) * curDur).toLong()) } }
                 .pointerInput(Unit) {
                     detectHorizontalDragGestures(
@@ -183,23 +271,24 @@ fun StaticWaveformControls(
                     )
                 }
         ) {
+            val frac = dragFrac ?: if (curDur > 0L) (smoothPosState.value.toFloat() / curDur).coerceIn(0f, 1f) else 0f
             val slot = size.width / bars.size; val barW = (slot * 0.56f).coerceAtLeast(2f); val cy = size.height / 2f
             val actCol = if (isMixing) accent else Color.White; val inactCol = Color.White.copy(alpha = 0.28f)
             for (i in bars.indices) {
                 val h = size.height * bars[i]; val x = i * slot + (slot - barW) / 2f
-                drawRoundRect(if ((i + 0.5f) / bars.size <= shownFrac) actCol else inactCol, Offset(x, cy - h / 2f), Size(barW, h), CornerRadius(barW / 2f, barW / 2f))
+                drawRoundRect(if ((i + 0.5f) / bars.size <= frac) actCol else inactCol, Offset(x, cy - h / 2f), Size(barW, h), CornerRadius(barW / 2f, barW / 2f))
             }
         }
         Spacer(Modifier.height(4.dp))
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            Text(fmtTime(shownMs), color = Color.White.copy(alpha = 0.78f), fontSize = 11.sp, fontWeight = FontWeight.Medium)
-            val rightTxt = if (durationMs <= 0L) "0:00" else if (showRemaining) "-${fmtTime((durationMs - shownMs).coerceAtLeast(0L))}" else fmtTime(durationMs)
+            Text(fmtTime(shownSec * 1000L), color = Color.White.copy(alpha = 0.78f), fontSize = 11.sp, fontWeight = FontWeight.Medium)
+            val rightTxt = if (durationMs <= 0L) "0:00" else if (showRemaining) "-${fmtTime((durationMs - shownSec * 1000L).coerceAtLeast(0L))}" else fmtTime(durationMs)
             Text(rightTxt, color = Color.White.copy(alpha = 0.65f), fontSize = 11.sp, fontWeight = FontWeight.Medium)
         }
-        Spacer(Modifier.height(8.dp))
+        Spacer(Modifier.height(10.dp))
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceEvenly) {
             IconButton(onClick = onPrev, modifier = Modifier.size(48.dp)) { IconPrev(Color.White, 26.dp) }
-            Box(Modifier.size(62.dp).shadow(12.dp, CircleShape).clip(CircleShape).background(Color.White).clickable { onToggle() }, contentAlignment = Alignment.Center) {
+            Box(Modifier.size(64.dp).shadow(12.dp, CircleShape).clip(CircleShape).background(Color.White).clickable { onToggle() }, contentAlignment = Alignment.Center) {
                 if (isPlaying) IconPause(Color(0xFF0A0B0F), 28.dp) else IconPlay(Color(0xFF0A0B0F), 28.dp)
             }
             IconButton(onClick = onNext, modifier = Modifier.size(48.dp)) { IconNext(Color.White, 26.dp) }

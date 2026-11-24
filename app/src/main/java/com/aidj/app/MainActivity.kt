@@ -3,21 +3,21 @@ package com.aidj.app
 import android.Manifest
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
 import android.media.audiofx.AudioEffect
 import android.os.Build
 import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.Crossfade
-import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.*
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.*
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
@@ -33,6 +33,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.*
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -86,11 +87,54 @@ class MainActivity : ComponentActivity() {
     }
 }
 
+@Composable
+private fun PlayerBackground(
+    bgBitmap: Bitmap?, theme: ThemeConfig, bgTop: Color, bgMid: Color, accent: Color
+) {
+    Box(Modifier.fillMaxSize().background(if (theme.colorMode == ThemeColorMode.AMOLED) Color.Black else Color(0xFF0A0B0F))) {
+        if (theme.bgStyle == BgStyle.BLUR_COVER && bgBitmap != null) {
+            Crossfade(targetState = bgBitmap, animationSpec = tween(500), label = "bgblur") { bmp ->
+                Image(
+                    bitmap = bmp.asImageBitmap(), contentDescription = null, contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize().graphicsLayer { scaleX = 1.22f; scaleY = 1.22f }
+                        .blur((theme.blurDp * 0.7f).coerceAtLeast(6f).dp, BlurredEdgeTreatment.Unbounded)
+                )
+            }
+            val grad = if (theme.gradientAngled) Brush.linearGradient(
+                listOf(bgTop.copy(alpha = theme.gradientTint), bgMid.copy(alpha = theme.gradientTint * 0.7f), Color.Black.copy(alpha = theme.scrimDarkness)),
+                start = Offset.Zero, end = Offset(1000f, 2200f)
+            ) else Brush.verticalGradient(
+                0f to bgTop.copy(alpha = theme.gradientTint * 0.85f),
+                0.5f to bgMid.copy(alpha = (theme.gradientTint * 0.65f).coerceAtLeast(0.12f)),
+                1f to Color.Black.copy(alpha = theme.scrimDarkness)
+            )
+            Box(Modifier.fillMaxSize().background(grad))
+        } else if (theme.bgStyle == BgStyle.GRADIENT || (theme.bgStyle == BgStyle.BLUR_COVER && bgBitmap == null)) {
+            val topC = lerp(bgTop, accent, (theme.gradientTint * 0.35f).coerceIn(0f, 0.45f))
+            val botC = Color.Black.copy(alpha = (0.35f + theme.scrimDarkness * 0.65f).coerceIn(0.3f, 1f))
+            val grad = if (theme.gradientAngled) Brush.linearGradient(listOf(topC, bgMid, botC), Offset.Zero, Offset(1100f, 2200f))
+            else Brush.verticalGradient(0f to topC, 0.55f to bgMid, 1f to botC)
+            Box(Modifier.fillMaxSize().background(grad))
+        } else if (theme.colorMode != ThemeColorMode.AMOLED) {
+            Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0f to bgTop.copy(alpha = 0.28f), 0.45f to Color(0xFF0A0B0F))))
+        }
+    }
+}
+
+@Composable
+private fun MixBadge(accent: Color, modifier: Modifier = Modifier) {
+    val progress by DjEngine.mixProgress.collectAsState()
+    Box(modifier.clip(RoundedCornerShape(50)).background(Color.Black.copy(alpha = 0.72f)).padding(horizontal = 12.dp, vertical = 5.dp)) {
+        Text("MIX · ${(progress * 100).toInt()}%", color = accent, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+    }
+}
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun DjScreen(
     onToggle: () -> Unit, onPrev: () -> Unit, onNextQuick: () -> Unit,
-    onMix: () -> Unit, onVibe: () -> Unit, onSeek: (Long) -> Unit, onRescan: () -> Unit, onImportIndex: () -> Unit
+    onMix: () -> Unit, onVibe: () -> Unit, onSeek: (Long) -> Unit,
+    onRescan: () -> Unit, onImportIndex: () -> Unit
 ) {
     val st by DjEngine.state.collectAsState()
     val theme by ThemeStore.config.collectAsState()
@@ -99,6 +143,9 @@ private fun DjScreen(
     var libraryTab by remember { mutableStateOf<Int?>(null) }
     var showSearch by remember { mutableStateOf(false) }
     var showTrackInfo by remember { mutableStateOf(false) }
+    var showLyrics by remember { mutableStateOf(false) }
+
+    BackHandler(enabled = showLyrics) { showLyrics = false }
 
     val pageCount = st.queue.size.coerceAtLeast(1)
     val pagerState = rememberPagerState(initialPage = st.queueIndex.coerceIn(0, pageCount - 1), pageCount = { pageCount })
@@ -119,7 +166,19 @@ private fun DjScreen(
 
     val shownTrack = st.queue.getOrNull(pagerState.currentPage) ?: st.current
     var visuals by remember(shownTrack?.id) { mutableStateOf(shownTrack?.let { ArtworkLoader.getCached(it.id) } ?: TrackVisuals()) }
-    LaunchedEffect(shownTrack?.id) { if (shownTrack != null) visuals = ArtworkLoader.load(ctx, shownTrack) }
+    var lyrics by remember(shownTrack?.id) { mutableStateOf(shownTrack?.let { LyricsLoader.getCached(it.id) } ?: TrackLyrics()) }
+
+    LaunchedEffect(shownTrack?.id) {
+        if (shownTrack != null) {
+            visuals = ArtworkLoader.load(ctx, shownTrack)
+            val lyr = LyricsLoader.load(ctx, shownTrack)
+            lyrics = lyr
+            if (!lyr.hasLyrics) showLyrics = false
+        } else {
+            lyrics = TrackLyrics()
+            showLyrics = false
+        }
+    }
 
     val palette = remember(theme.colorMode, visuals.bgTop, visuals.bgMid, visuals.accent) {
         when (theme.colorMode) {
@@ -131,144 +190,206 @@ private fun DjScreen(
             } else Triple(Color(0xFF2B2340), Color(0xFF171324), Color(0xFFD0BCFF))
         }
     }
-    val bgTop by animateColorAsState(palette.first, tween(550), label = "top")
-    val bgMid by animateColorAsState(palette.second, tween(550), label = "mid")
-    val accent by animateColorAsState(palette.third, tween(550), label = "acc")
+    val bgTop by animateColorAsState(palette.first, tween(500), label = "top")
+    val bgMid by animateColorAsState(palette.second, tween(500), label = "mid")
+    val accent by animateColorAsState(palette.third, tween(500), label = "acc")
 
-    Box(Modifier.fillMaxSize().background(if (theme.colorMode == ThemeColorMode.AMOLED) Color.Black else Color(0xFF0A0B0F))) {
-        if (theme.bgStyle == BgStyle.BLUR_COVER && visuals.bitmap != null) {
-            Crossfade(targetState = visuals.bitmap, animationSpec = tween(550), label = "bgblur") { bmp ->
-                if (bmp != null) {
-                    Image(
-                        bitmap = bmp.asImageBitmap(), contentDescription = null, contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize().graphicsLayer { scaleX = 1.18f; scaleY = 1.18f }
-                            .blur(theme.blurDp.dp, BlurredEdgeTreatment.Unbounded)
-                    )
-                }
-            }
-            val grad = if (theme.gradientAngled) Brush.linearGradient(
-                listOf(bgTop.copy(alpha = theme.gradientTint), bgMid.copy(alpha = theme.gradientTint * 0.7f), Color.Black.copy(alpha = theme.scrimDarkness)),
-                start = Offset.Zero, end = Offset(1000f, 2200f)
-            ) else Brush.verticalGradient(
-                0f to bgTop.copy(alpha = theme.gradientTint * 0.85f),
-                0.5f to bgMid.copy(alpha = (theme.gradientTint * 0.65f).coerceAtLeast(0.12f)),
-                1f to Color.Black.copy(alpha = theme.scrimDarkness)
-            )
-            Box(Modifier.fillMaxSize().background(grad))
-        } else if (theme.bgStyle == BgStyle.GRADIENT || (theme.bgStyle == BgStyle.BLUR_COVER && visuals.bitmap == null)) {
-            val topC = lerp(bgTop, accent, (theme.gradientTint * 0.35f).coerceIn(0f, 0.45f))
-            val botC = Color.Black.copy(alpha = (0.35f + theme.scrimDarkness * 0.65f).coerceIn(0.3f, 1f))
-            val grad = if (theme.gradientAngled) Brush.linearGradient(listOf(topC, bgMid, botC), Offset.Zero, Offset(1100f, 2200f))
-            else Brush.verticalGradient(0f to topC, 0.55f to bgMid, 1f to botC)
-            Box(Modifier.fillMaxSize().background(grad))
-        } else if (theme.colorMode != ThemeColorMode.AMOLED) {
-            Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0f to bgTop.copy(alpha = 0.28f), 0.45f to Color(0xFF0A0B0F))))
-        }
+    Box(Modifier.fillMaxSize()) {
+        PlayerBackground(visuals.bgBitmap ?: visuals.bitmap, theme, bgTop, bgMid, accent)
 
-        Column(Modifier.fillMaxSize().systemBarsPadding().padding(top = 6.dp, bottom = 10.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-            HorizontalPager(
-                state = pagerState,
-                contentPadding = PaddingValues(horizontal = 16.dp),
-                pageSpacing = 12.dp,
-                beyondViewportPageCount = 1,
-                modifier = Modifier.weight(1f).fillMaxWidth().pointerInput(Unit) {
-                    var dy = 0f
-                    detectVerticalDragGestures(onDragStart = { dy = 0f }, onVerticalDrag = { _, a -> dy += a }, onDragEnd = { if (dy < -85f || dy > 85f) libraryTab = 1 })
-                }
-            ) { page ->
-                val pageTrack = st.queue.getOrNull(page)
-                var pageVis by remember(pageTrack?.id) { mutableStateOf(pageTrack?.let { ArtworkLoader.getCached(it.id) } ?: TrackVisuals()) }
-                LaunchedEffect(pageTrack?.id) { if (pageTrack != null) pageVis = ArtworkLoader.load(ctx, pageTrack) }
-                val off = ((pagerState.currentPage - page) + pagerState.currentPageOffsetFraction).absoluteValue.coerceIn(0f, 1f)
-                val shape = RoundedCornerShape(theme.coverCornerDp.dp)
-                Box(
-                    Modifier.fillMaxSize().graphicsLayer { scaleX = 1f - 0.06f * off; scaleY = 1f - 0.06f * off; alpha = 1f - 0.28f * off },
-                    contentAlignment = Alignment.Center
-                ) {
+        BoxWithConstraints(
+            Modifier.fillMaxSize().systemBarsPadding().padding(top = 6.dp, bottom = 10.dp)
+        ) {
+            val coverSize = (maxWidth - 24.dp).coerceAtMost(maxHeight * 0.49f)
+            val horizPad = ((maxWidth - coverSize) / 2f).coerceAtLeast(12.dp)
+
+            Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
+                // Top-anchored Cover Carousel (Poweramp proportions)
+                HorizontalPager(
+                    state = pagerState,
+                    contentPadding = PaddingValues(horizontal = horizPad),
+                    pageSpacing = 12.dp,
+                    beyondViewportPageCount = 1,
+                    modifier = Modifier.fillMaxWidth().height(coverSize).pointerInput(Unit) {
+                        var dy = 0f
+                        detectVerticalDragGestures(
+                            onDragStart = { dy = 0f },
+                            onVerticalDrag = { _, a -> dy += a },
+                            onDragEnd = { if (dy < -85f || dy > 85f) libraryTab = 1 }
+                        )
+                    }
+                ) { page ->
+                    val pageTrack = st.queue.getOrNull(page)
+                    var pageVis by remember(pageTrack?.id) { mutableStateOf(pageTrack?.let { ArtworkLoader.getCached(it.id) } ?: TrackVisuals()) }
+                    LaunchedEffect(pageTrack?.id) { if (pageTrack != null) pageVis = ArtworkLoader.load(ctx, pageTrack) }
+                    val off = ((pagerState.currentPage - page) + pagerState.currentPageOffsetFraction).absoluteValue.coerceIn(0f, 1f)
+                    val shape = RoundedCornerShape(theme.coverCornerDp.dp)
                     Box(
-                        modifier = Modifier.fillMaxHeight(0.95f).aspectRatio(1f)
-                            .shadow(22.dp, shape, ambientColor = Color.Black, spotColor = Color.Black).clip(shape)
-                            .border(if (st.isMixing && page == st.queueIndex) 2.dp else 0.6.dp, if (st.isMixing && page == st.queueIndex) accent else Color.White.copy(alpha = 0.16f), shape)
-                            .background(Color(0xFF161A25))
+                        Modifier.fillMaxSize().graphicsLayer {
+                            scaleX = 1f - 0.05f * off; scaleY = 1f - 0.05f * off; alpha = 1f - 0.25f * off
+                        },
+                        contentAlignment = Alignment.Center
                     ) {
-                        val bmp = pageVis.bitmap
-                        if (bmp != null) Image(bmp.asImageBitmap(), "Cover", contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
-                        else Box(Modifier.fillMaxSize().background(Brush.linearGradient(listOf(bgTop, Color(0xFF10131C)))), contentAlignment = Alignment.Center) {
-                            Text("AI DJ", color = Color.White.copy(alpha = 0.25f), fontSize = 36.sp, fontWeight = FontWeight.Black, letterSpacing = 4.sp)
-                        }
-                        if (st.isMixing && page == st.queueIndex) {
-                            Box(Modifier.align(Alignment.BottomStart).padding(12.dp).clip(RoundedCornerShape(50)).background(Color.Black.copy(alpha = 0.72f)).padding(horizontal = 12.dp, vertical = 5.dp)) {
-                                Text("MIX · ${(st.mixProgress * 100).toInt()}%", color = accent, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                        Box(
+                            modifier = Modifier.fillMaxSize()
+                                .shadow(20.dp, shape, ambientColor = Color.Black, spotColor = Color.Black).clip(shape)
+                                .border(
+                                    if (st.isMixing && page == st.queueIndex) 2.dp else 0.6.dp,
+                                    if (st.isMixing && page == st.queueIndex) accent else Color.White.copy(alpha = 0.16f),
+                                    shape
+                                )
+                                .background(Color(0xFF161A25))
+                        ) {
+                            val bmp = pageVis.bitmap
+                            if (bmp != null) Image(bmp.asImageBitmap(), "Cover", contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                            else Box(Modifier.fillMaxSize().background(Brush.linearGradient(listOf(bgTop, Color(0xFF10131C)))), contentAlignment = Alignment.Center) {
+                                Text("AI DJ", color = Color.White.copy(alpha = 0.25f), fontSize = 36.sp, fontWeight = FontWeight.Black, letterSpacing = 4.sp)
+                            }
+
+                            if (st.isMixing && page == st.queueIndex) {
+                                MixBadge(accent, Modifier.align(Alignment.BottomStart).padding(12.dp))
+                            }
+
+                            Row(
+                                modifier = Modifier.align(Alignment.BottomEnd).padding(10.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                AnimatedVisibility(
+                                    visible = page == pagerState.currentPage && lyrics.hasLyrics,
+                                    enter = fadeIn(tween(220)) + scaleIn(tween(220), initialScale = 0.8f),
+                                    exit = fadeOut(tween(150)) + scaleOut(tween(150), targetScale = 0.8f)
+                                ) {
+                                    Box(
+                                        modifier = Modifier.size(34.dp).clip(CircleShape)
+                                            .background(Color.Black.copy(alpha = 0.45f))
+                                            .clickable { showLyrics = true },
+                                        contentAlignment = Alignment.Center
+                                    ) { IconLyrics(Color.White, 17.dp) }
+                                }
+                                Box(
+                                    modifier = Modifier.size(34.dp).clip(CircleShape)
+                                        .background(Color.Black.copy(alpha = 0.45f))
+                                        .clickable { showTrackInfo = true },
+                                    contentAlignment = Alignment.Center
+                                ) { IconMoreVert(Color.White, 18.dp) }
                             }
                         }
-                        Box(
-                            modifier = Modifier.align(Alignment.BottomEnd).padding(10.dp).size(34.dp)
-                                .clip(CircleShape).background(Color.Black.copy(alpha = 0.42f))
-                                .clickable { showTrackInfo = true },
-                            contentAlignment = Alignment.Center
-                        ) { IconMoreVert(Color.White, 18.dp) }
                     }
                 }
-            }
 
-            Spacer(Modifier.height(10.dp))
-            Column(Modifier.fillMaxWidth().padding(horizontal = 22.dp)) {
-                Text(shownTrack?.title ?: "Готов к запуску", color = Color.White, fontSize = 21.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(shownTrack?.artist ?: st.status, color = Color.White.copy(alpha = 0.78f), fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
+                Spacer(Modifier.height(14.dp))
 
-            Spacer(Modifier.height(10.dp))
-            Row(Modifier.fillMaxWidth().padding(horizontal = 18.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                IconButton(onClick = onVibe) { IconSparkle(accent, 22.dp) }
-                IconButton(onClick = onMix) { IconCrossfade(if (st.isMixing) accent else Color.White.copy(alpha = 0.85f), 22.dp) }
-                Box(Modifier.clip(RoundedCornerShape(50)).clickable { libraryTab = 0 }.padding(horizontal = 10.dp, vertical = 4.dp)) {
-                    Text("${st.queueIndex + 1} / ${st.tracksCount}", color = Color.White.copy(alpha = 0.9f), fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                // Title & Artist right under cover
+                Column(Modifier.fillMaxWidth().padding(horizontal = 22.dp)) {
+                    Text(shownTrack?.title ?: "Готов к запуску", color = Color.White, fontSize = 21.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Spacer(Modifier.height(2.dp))
+                    Text(shownTrack?.artist ?: st.status, color = Color.White.copy(alpha = 0.78f), fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
-                IconButton(onClick = { DjEngine.toggleRepeat() }) {
-                    IconRepeat(if (st.repeatMode == DjRepeatMode.ONE) accent else Color.White.copy(alpha = 0.65f), one = st.repeatMode == DjRepeatMode.ONE, size = 21.dp)
+
+                Spacer(Modifier.height(10.dp))
+
+                // Action Row (raised up, airy)
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 18.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    IconButton(onClick = onVibe) { IconSparkle(accent, 22.dp) }
+                    IconButton(onClick = onMix) { IconCrossfade(if (st.isMixing) accent else Color.White.copy(alpha = 0.85f), 22.dp) }
+                    Box(Modifier.clip(RoundedCornerShape(50)).clickable { libraryTab = 0 }.padding(horizontal = 10.dp, vertical = 4.dp)) {
+                        Text("${st.queueIndex + 1} / ${st.tracksCount}", color = Color.White.copy(alpha = 0.9f), fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    }
+                    IconButton(onClick = { DjEngine.toggleRepeat() }) {
+                        IconRepeat(if (st.repeatMode == DjRepeatMode.ONE) accent else Color.White.copy(alpha = 0.65f), one = st.repeatMode == DjRepeatMode.ONE, size = 21.dp)
+                    }
+                    IconButton(onClick = { DjEngine.toggleSmartDj() }) {
+                        IconShuffle(if (st.smartDj) Color.White.copy(alpha = 0.92f) else Color.White.copy(alpha = 0.45f), 21.dp)
+                    }
                 }
-                IconButton(onClick = { DjEngine.toggleSmartDj() }) {
-                    IconShuffle(if (st.smartDj) Color.White.copy(alpha = 0.92f) else Color.White.copy(alpha = 0.45f), 21.dp)
+
+                // Spacious centered Waveform Stage (Poweramp feel)
+                Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                    if (theme.waveformStyle == WaveformStyle.TAPE) {
+                        PowerampTapeWaveform(
+                            trackId = st.current?.id ?: 0L,
+                            peaks = st.current?.waveform ?: "",
+                            durationMs = st.durationMs,
+                            isPlaying = st.isPlaying,
+                            isMixing = st.isMixing,
+                            accent = accent,
+                            showRemaining = theme.showRemaining,
+                            onToggle = onToggle, onPrev = onPrev, onNext = onNextQuick, onSeek = onSeek
+                        )
+                    } else {
+                        StaticWaveformControls(
+                            trackId = st.current?.id ?: 0L,
+                            peaks = st.current?.waveform ?: "",
+                            durationMs = st.durationMs,
+                            isPlaying = st.isPlaying,
+                            isMixing = st.isMixing,
+                            accent = accent,
+                            showRemaining = theme.showRemaining,
+                            onToggle = onToggle, onPrev = onPrev, onNext = onNextQuick, onSeek = onSeek
+                        )
+                    }
+                }
+
+                // Audio spec line
+                val specLine = buildString {
+                    if (st.mode == OutputMode.POWERAMP) append("POWERAMP · ")
+                    if (visuals.audioSpec.isNotEmpty()) append(visuals.audioSpec) else append("32-BIT FLOAT · MEDIA3")
+                    if (st.bassSwap && st.mode == OutputMode.MIXER) append(" · BASS SWAP")
+                }
+                Text(
+                    text = specLine, color = Color.White.copy(alpha = 0.72f), fontSize = 10.sp, fontWeight = FontWeight.Bold,
+                    letterSpacing = 1.2.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.clickable { settingsTab = 0 }.padding(horizontal = 16.dp, vertical = 4.dp)
+                )
+
+                Spacer(Modifier.height(6.dp))
+
+                // Glass 4-button dock
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).height(56.dp)
+                        .clip(RoundedCornerShape(28.dp)).background(Color.Black.copy(alpha = 0.36f))
+                        .border(0.7.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(28.dp)),
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceEvenly
+                ) {
+                    Box(Modifier.weight(1f).fillMaxHeight().clickable { libraryTab = 1 }, contentAlignment = Alignment.Center) { IconGrid(Color.White.copy(alpha = 0.88f), 22.dp) }
+                    Box(
+                        Modifier.weight(1f).fillMaxHeight().combinedClickable(
+                            onClick = { openEqualizer(ctx) },
+                            onLongClick = {
+                                val nm = if (st.mode == OutputMode.MIXER) OutputMode.POWERAMP else OutputMode.MIXER
+                                DjEngine.setMode(nm); Toast.makeText(ctx, if (nm == OutputMode.MIXER) "Режим: Микшер" else "Режим: Poweramp", Toast.LENGTH_SHORT).show()
+                            }
+                        ), contentAlignment = Alignment.Center
+                    ) { IconEqBars(if (st.eqSessionCount > 0) accent else Color.White.copy(alpha = 0.88f), 22.dp) }
+                    Box(Modifier.weight(1f).fillMaxHeight().clickable { showSearch = true }, contentAlignment = Alignment.Center) { IconSearch(Color.White.copy(alpha = 0.88f), 22.dp) }
+                    Box(
+                        Modifier.weight(1f).fillMaxHeight().combinedClickable(
+                            onClick = { settingsTab = 0 },
+                            onLongClick = { settingsTab = 1 }
+                        ), contentAlignment = Alignment.Center
+                    ) { IconMenu(Color.White.copy(alpha = 0.88f), 22.dp) }
                 }
             }
+        }
 
-            if (theme.waveformStyle == WaveformStyle.TAPE) {
-                PowerampTapeWaveform(st.current?.id ?: 0L, st.current?.waveform ?: "", st.positionMs, st.durationMs, st.isPlaying, st.isMixing, accent, theme.showRemaining, onToggle, onPrev, onNextQuick, onSeek)
-            } else {
-                StaticWaveformControls(st.current?.id ?: 0L, st.current?.waveform ?: "", st.positionMs, st.durationMs, st.isPlaying, st.isMixing, accent, theme.showRemaining, onToggle, onPrev, onNextQuick, onSeek)
-            }
-
-            Spacer(Modifier.height(4.dp))
-            val specLine = buildString {
-                if (st.mode == OutputMode.POWERAMP) append("POWERAMP · ")
-                if (visuals.audioSpec.isNotEmpty()) append(visuals.audioSpec) else append("32-BIT FLOAT · MEDIA3")
-                if (st.bassSwap && st.mode == OutputMode.MIXER) append(" · BASS SWAP")
-            }
-            Text(
-                text = specLine, color = Color.White.copy(alpha = 0.72f), fontSize = 10.sp, fontWeight = FontWeight.Bold,
-                letterSpacing = 1.2.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.clickable { settingsTab = 0 }.padding(horizontal = 16.dp, vertical = 4.dp)
-            )
-
-            Spacer(Modifier.height(6.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).height(56.dp)
-                    .clip(RoundedCornerShape(28.dp)).background(Color.Black.copy(alpha = 0.36f))
-                    .border(0.7.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(28.dp)),
-                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceEvenly
-            ) {
-                Box(Modifier.weight(1f).fillMaxHeight().clickable { libraryTab = 1 }, contentAlignment = Alignment.Center) { IconGrid(Color.White.copy(alpha = 0.88f), 22.dp) }
-                Box(
-                    Modifier.weight(1f).fillMaxHeight().combinedClickable(
-                        onClick = { openEqualizer(ctx) },
-                        onLongClick = {
-                            val nm = if (st.mode == OutputMode.MIXER) OutputMode.POWERAMP else OutputMode.MIXER
-                            DjEngine.setMode(nm); Toast.makeText(ctx, if (nm == OutputMode.MIXER) "Режим: Микшер" else "Режим: Poweramp", Toast.LENGTH_SHORT).show()
-                        }
-                    ), contentAlignment = Alignment.Center
-                ) { IconEqBars(if (st.eqSessionCount > 0) accent else Color.White.copy(alpha = 0.88f), 22.dp) }
-                Box(Modifier.weight(1f).fillMaxHeight().clickable { showSearch = true }, contentAlignment = Alignment.Center) { IconSearch(Color.White.copy(alpha = 0.88f), 22.dp) }
-                Box(Modifier.weight(1f).fillMaxHeight().combinedClickable(onClick = { settingsTab = 0 }, onLongClick = { settingsTab = 1 }), contentAlignment = Alignment.Center) { IconMenu(Color.White.copy(alpha = 0.88f), 22.dp) }
+        // Full-screen Lyrics overlay
+        AnimatedVisibility(
+            visible = showLyrics && shownTrack != null && lyrics.hasLyrics,
+            enter = fadeIn(tween(240)) + slideInVertically(tween(260)) { it / 10 },
+            exit = fadeOut(tween(180)) + slideOutVertically(tween(200)) { it / 10 }
+        ) {
+            if (shownTrack != null) {
+                LyricsOverlay(
+                    track = shownTrack, visuals = visuals, lyrics = lyrics,
+                    isPlaying = st.isPlaying, accent = accent,
+                    onToggle = onToggle, onNext = onNextQuick, onSeek = onSeek,
+                    onClose = { showLyrics = false }
+                )
             }
         }
     }
