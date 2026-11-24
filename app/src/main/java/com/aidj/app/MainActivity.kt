@@ -681,11 +681,6 @@ private fun DjScreen(
                             modifier = Modifier.weight(1f),
                             onClick = {
                                 activeScreen = if (activeScreen == ActiveScreen.EQUALIZER) ActiveScreen.PLAYER else ActiveScreen.EQUALIZER
-                            },
-                            onLongClick = {
-                                val nm = if (true) OutputMode.POWERAMP else OutputMode.MIXER
-                                DjEngine.setMode(nm)
-                                Toast.makeText(ctx, if (nm == OutputMode.MIXER) s.modeMixerToast else s.modePowerampToast, Toast.LENGTH_SHORT).show()
                             }
                         ) { tint -> IconEqBars(tint, 22.dp) }
 

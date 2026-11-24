@@ -75,9 +75,6 @@ fun SettingsModalSheet(
                 Column(Modifier.fillMaxWidth().heightIn(max = 530.dp).verticalScroll(rememberScrollState())) {
                     when (currentTab) {
                         0 -> {
-                            SectionLabel(s.audioOutput)
-                            SegmentedChoice(listOf(OutputMode.MIXER to s.builtinMixer, OutputMode.POWERAMP to "Poweramp"), st.mode, accent) { DjEngine.setMode(it) }
-                            Spacer(Modifier.height(14.dp))
                             ToggleRow(s.bassSwapTitle, s.bassSwapSub, st.bassSwap, accent) { DjEngine.setBassSwap(it) }
                             ToggleRow(s.smartDjTitle, s.smartDjSub, st.smartDj, accent) { DjEngine.toggleSmartDj() }
                             ToggleRow(s.tempoMatchTitle, s.tempoMatchSub, st.tempoMatch, accent) { DjEngine.setTempoMatch(it) }
