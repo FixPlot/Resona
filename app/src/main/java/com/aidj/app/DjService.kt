@@ -15,6 +15,7 @@ class DjService : Service() {
         const val CH_ID = "ai_dj_channel"
         const val ACT_TOGGLE = "com.aidj.TOGGLE"
         const val ACT_MIX = "com.aidj.MIX"
+        const val ACT_PREV = "com.aidj.PREV"
         const val ACT_VIBE = "com.aidj.VIBE"
         const val ACT_STOP = "com.aidj.STOP"
 
@@ -37,6 +38,7 @@ class DjService : Service() {
                 override fun onPlay() = DjEngine.togglePlay(this@DjService)
                 override fun onPause() = DjEngine.pause()
                 override fun onSkipToNext() = DjEngine.mixNow(false)
+                override fun onSkipToPrevious() = DjEngine.previous()
             })
             isActive = true
         }
@@ -48,6 +50,7 @@ class DjService : Service() {
         when (intent?.action) {
             ACT_TOGGLE -> DjEngine.togglePlay(this)
             ACT_MIX -> DjEngine.mixNow(false)
+            ACT_PREV -> DjEngine.previous()
             ACT_VIBE -> DjEngine.mixNow(true)
             ACT_STOP -> { DjEngine.pause(); stopForeground(STOP_FOREGROUND_REMOVE); stopSelf(); return START_NOT_STICKY }
         }
@@ -75,7 +78,7 @@ class DjService : Service() {
         val pbState = if (st.isPlaying) PlaybackState.STATE_PLAYING else PlaybackState.STATE_PAUSED
         session.setPlaybackState(
             PlaybackState.Builder()
-                .setActions(PlaybackState.ACTION_PLAY_PAUSE or PlaybackState.ACTION_PLAY or PlaybackState.ACTION_PAUSE or PlaybackState.ACTION_SKIP_TO_NEXT)
+                .setActions(PlaybackState.ACTION_PLAY_PAUSE or PlaybackState.ACTION_PLAY or PlaybackState.ACTION_PAUSE or PlaybackState.ACTION_SKIP_TO_NEXT or PlaybackState.ACTION_SKIP_TO_PREVIOUS)
                 .setState(pbState, st.positionMs, 1f)
                 .build()
         )

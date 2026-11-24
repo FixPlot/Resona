@@ -51,6 +51,7 @@ object DjEngine {
     private var activeIsA = true
     private var tracks: List<Track> = emptyList()
     private val recent = ArrayDeque<Long>()
+    private val history = ArrayDeque<Track>()
     private val openSessions = HashSet<Int>()
     private var tickerJob: Job? = null
     private var mixJob: Job? = null
@@ -162,7 +163,25 @@ object DjEngine {
         while (recent.size > 40) recent.removeFirst()
     }
 
-    private fun startDirect(t: Track) {
+    fun seekTo(ms: Long) {
+        val st = _state.value
+        if (st.mode != OutputMode.MIXER || st.isMixing) return
+        val d = activeDeck() ?: return
+        val clamped = ms.coerceIn(0L, st.durationMs.coerceAtLeast(1L))
+        d.seekTo(clamped)
+        _state.update { it.copy(positionMs = clamped) }
+    }
+
+    fun previous() {
+        val st = _state.value
+        if (st.mode == OutputMode.POWERAMP) return
+        if (st.positionMs > 3500L && !st.isMixing) { seekTo(0L); return }
+        val prev = history.removeLastOrNull() ?: run { seekTo(0L); return }
+        startDirect(prev, saveHistory = false)
+    }
+
+    private fun startDirect(t: Track, saveHistory: Boolean = true) {
+        if (saveHistory) _state.value.current?.let { history.addLast(it); if (history.size > 30) history.removeFirst() }
         mixJob?.cancel()
         spareDeck()?.stop()
         val d = activeDeck() ?: return
@@ -228,6 +247,7 @@ object DjEngine {
 
             outD.stop(); outP.bassGain = 1f; inP.bassGain = 1f; inD.volume = inBase
             activeIsA = !activeIsA
+            history.addLast(cur); if (history.size > 30) history.removeFirst()
             remember(target.id)
             val nxt = TrackRepository.pickNext(target, tracks, recent.toSet(), false)
             _state.update { it.copy(current = target, next = nxt, isMixing = false, mixProgress = 0f, durationMs = target.durationMs, status = "В эфире") }
