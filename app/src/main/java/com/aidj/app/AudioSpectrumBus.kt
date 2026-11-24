@@ -4,7 +4,7 @@ import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.*
 
 /**
- * Lock-free-friendly real-time 1024-pt Radix-2 FFT spectrum tap fed directly from DspEqualizerProcessor.
+ * Thread-safe real-time 1024-pt Radix-2 FFT spectrum tap fed directly from DspEqualizerProcessor.
  * Runs ONLY while the Equalizer screen is visible (0% CPU overhead otherwise).
  */
 object AudioSpectrumBus {
@@ -15,6 +15,7 @@ object AudioSpectrumBus {
     @Volatile var sampleRate: Int = 48000
     @Volatile var compGrDb: Float = 0f
 
+    private val writeLock = Any()
     private val sampleBuf = FloatArray(FFT_SIZE)
     private var writePos = 0
 
@@ -57,17 +58,27 @@ object AudioSpectrumBus {
     }
 
     fun clear() {
-        writePos = 0
+        synchronized(writeLock) { writePos = 0 }
         compGrDb = 0f
         synchronized(barLock) { latestBars.fill(0f) }
     }
 
-    fun pushSample(mono: Float) {
-        if (observers.get() <= 0) return
-        sampleBuf[writePos++] = mono
-        if (writePos >= FFT_SIZE) {
-            writePos = 0
-            computeSpectrum()
+    fun pushBlock(samples: FloatArray, count: Int) {
+        if (observers.get() <= 0 || count <= 0) return
+        val n = min(count, samples.size)
+        synchronized(writeLock) {
+            var idx = 0
+            while (idx < n) {
+                val space = FFT_SIZE - writePos
+                val take = min(space, n - idx)
+                System.arraycopy(samples, idx, sampleBuf, writePos, take)
+                writePos += take
+                idx += take
+                if (writePos >= FFT_SIZE) {
+                    writePos = 0
+                    computeSpectrum()
+                }
+            }
         }
     }
 
@@ -85,7 +96,6 @@ object AudioSpectrumBus {
             im[j] = 0.0
         }
 
-        // Iterative Cooley-Tukey Radix-2 FFT (zero allocations)
         var size = 2
         while (size <= FFT_SIZE) {
             val half = size ushr 1
@@ -130,7 +140,6 @@ object AudioSpectrumBus {
                 if (m > peakMag) peakMag = m
             }
             val db = 20.0 * log10(peakMag.coerceAtLeast(1e-5))
-            // Mild treble lift (+7 dB across spectrum) so mids/highs dance naturally alongside bass
             val tiltDb = (b.toDouble() / (BARS - 1)) * 7.5
             val norm = ((db + tiltDb + 58.0) / 52.0).coerceIn(0.0, 1.0).pow(1.15).toFloat()
             tempBars[b] = norm
@@ -138,7 +147,6 @@ object AudioSpectrumBus {
 
         synchronized(barLock) {
             for (i in 0 until BARS) {
-                // Fast attack, smooth hold
                 val cur = latestBars[i]
                 val nxt = tempBars[i]
                 latestBars[i] = if (nxt > cur) cur + (nxt - cur) * 0.68f else cur + (nxt - cur) * 0.28f

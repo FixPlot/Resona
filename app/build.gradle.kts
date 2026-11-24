@@ -10,8 +10,8 @@ android {
         applicationId = "com.aidj.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 27
-        versionName = "1.9.5"
+        versionCode = 28
+        versionName = "1.9.6"
     }
     signingConfigs {
         getByName("debug") {

@@ -274,6 +274,7 @@ class DspEqualizerProcessor(
     private var limGain = 1.0
     private var limAttack = 0.02
     private var limRelease = 0.00025
+    private val specChunk = FloatArray(256)
 
     override fun onConfigure(input: AudioProcessor.AudioFormat): AudioProcessor.AudioFormat {
         if (input.encoding != C.ENCODING_PCM_16BIT && input.encoding != C.ENCODING_PCM_FLOAT) {
@@ -354,13 +355,16 @@ class DspEqualizerProcessor(
             if (feedSpec && frames > 0) {
                 AudioSpectrumBus.sampleRate = sampleRate
                 val savedPos = inputBuffer.position()
+                var sc = 0
                 for (f in 0 until frames) {
                     var sum = 0f
                     for (c in 0 until channels) {
                         sum += if (is16) inputBuffer.short / 32768f else inputBuffer.float
                     }
-                    AudioSpectrumBus.pushSample(sum / channels)
+                    specChunk[sc++] = sum / channels
+                    if (sc == specChunk.size) { AudioSpectrumBus.pushBlock(specChunk, sc); sc = 0 }
                 }
+                if (sc > 0) AudioSpectrumBus.pushBlock(specChunk, sc)
                 inputBuffer.position(savedPos)
             }
             out.put(inputBuffer)
@@ -395,6 +399,7 @@ class DspEqualizerProcessor(
             var cEnv = compEnvDb
             var scL = compScL
             var scR = compScR
+            var scIdx = 0
 
             for (f in 0 until frames) {
                 var l = (if (is16) inputBuffer.short / 32768.0 else inputBuffer.float.toDouble()) * pre
@@ -458,7 +463,10 @@ class DspEqualizerProcessor(
                     r = r.coerceIn(-1.0, 1.0)
                 }
 
-                if (feedSpec) AudioSpectrumBus.pushSample(((l + r) * 0.5).toFloat())
+                if (feedSpec) {
+                    specChunk[scIdx++] = ((l + r) * 0.5).toFloat()
+                    if (scIdx == specChunk.size) { AudioSpectrumBus.pushBlock(specChunk, scIdx); scIdx = 0 }
+                }
 
                 if (is16) {
                     out.putShort((l * 32767.0).roundToInt().coerceIn(-32768, 32767).toShort())
@@ -468,6 +476,7 @@ class DspEqualizerProcessor(
                     out.putFloat(r.toFloat())
                 }
             }
+            if (feedSpec && scIdx > 0) AudioSpectrumBus.pushBlock(specChunk, scIdx)
             limGain = lg
             compEnvDb = cEnv
             compScL = scL
@@ -480,6 +489,7 @@ class DspEqualizerProcessor(
             var lg = limGain
             var cEnv = compEnvDb
             val tmp = DoubleArray(ch)
+            var scIdx = 0
             for (f in 0 until frames) {
                 var peak = 0.0
                 for (c in 0 until ch) {
@@ -521,8 +531,12 @@ class DspEqualizerProcessor(
                     if (is16) out.putShort((v * 32767.0).roundToInt().coerceIn(-32768, 32767).toShort())
                     else out.putFloat(v.toFloat())
                 }
-                if (feedSpec) AudioSpectrumBus.pushSample((monoSum / ch).toFloat())
+                if (feedSpec) {
+                    specChunk[scIdx++] = (monoSum / ch).toFloat()
+                    if (scIdx == specChunk.size) { AudioSpectrumBus.pushBlock(specChunk, scIdx); scIdx = 0 }
+                }
             }
+            if (feedSpec && scIdx > 0) AudioSpectrumBus.pushBlock(specChunk, scIdx)
             limGain = lg
             compEnvDb = cEnv
             if (isPrimaryDeck()) AudioSpectrumBus.compGrDb = if (doComp) (-cEnv).toFloat().coerceAtLeast(0f) else 0f

@@ -67,7 +67,7 @@ object DjEngine {
     private val procB = BassSwapAudioProcessor()
     private val eqProcA = DspEqualizerProcessor { activeIsA }
     private val eqProcB = DspEqualizerProcessor { !activeIsA }
-    private var activeIsA = true
+    @Volatile private var activeIsA = true
     private var rawVolA = 1f
     private var rawVolB = 1f
     @Volatile private var duckMultiplier = 1f
@@ -198,7 +198,7 @@ object DjEngine {
     private fun buildDeck(ctx: Context, proc: BassSwapAudioProcessor, eqProc: DspEqualizerProcessor): ExoPlayer {
         val rf = object : DefaultRenderersFactory(ctx) {
             override fun buildAudioSink(c: Context, f: Boolean, p: Boolean): AudioSink =
-                DefaultAudioSink.Builder(c).setEnableFloatOutput(true).setAudioProcessors(arrayOf(proc, eqProc)).build()
+                DefaultAudioSink.Builder(c).setAudioProcessors(arrayOf(proc, eqProc)).build()
         }
         val attrs = AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build()
         val player = ExoPlayer.Builder(ctx, rf).build()
