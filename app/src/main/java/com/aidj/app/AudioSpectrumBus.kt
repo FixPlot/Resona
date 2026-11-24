@@ -4,12 +4,14 @@ import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.*
 
 /**
- * Thread-safe real-time 1024-pt Radix-2 FFT spectrum tap fed directly from DspEqualizerProcessor.
- * Runs ONLY while the Equalizer screen is visible (0% CPU overhead otherwise).
+ * 2048-pt overlapped Radix-2 FFT with fractional-bin interpolation, spatial smoothing,
+ * and a paced zero-allocation FIFO ring so 120Hz UI stays butter-smooth despite bursty ExoPlayer decoding.
  */
 object AudioSpectrumBus {
-    const val FFT_SIZE = 1024
+    const val FFT_SIZE = 2048
+    const val HOP_SIZE = 1024
     const val BARS = 48
+    private const val RING_CAP = 16
 
     private val observers = AtomicInteger(0)
     @Volatile var sampleRate: Int = 48000
@@ -17,15 +19,16 @@ object AudioSpectrumBus {
 
     private val writeLock = Any()
     private val sampleBuf = FloatArray(FFT_SIZE)
-    private var writePos = 0
+    private var filled = 0
 
     private val re = DoubleArray(FFT_SIZE)
     private val im = DoubleArray(FFT_SIZE)
+    private val mag = DoubleArray(FFT_SIZE / 2)
     private val hann = DoubleArray(FFT_SIZE) { i ->
         0.5 * (1.0 - cos(2.0 * PI * i / (FFT_SIZE - 1)))
     }
     private val bitRev = IntArray(FFT_SIZE).apply {
-        val bits = 10 // log2(1024)
+        val bits = 11 // log2(2048)
         for (i in 0 until FFT_SIZE) {
             var x = i
             var r = 0
@@ -39,9 +42,15 @@ object AudioSpectrumBus {
     private val cosTab = DoubleArray(FFT_SIZE / 2) { i -> cos(-2.0 * PI * i / FFT_SIZE) }
     private val sinTab = DoubleArray(FFT_SIZE / 2) { i -> sin(-2.0 * PI * i / FFT_SIZE) }
 
-    private val barLock = Any()
-    private val latestBars = FloatArray(BARS)
-    private val tempBars = FloatArray(BARS)
+    private val rawBars = FloatArray(BARS)
+    private val smoothBars = FloatArray(BARS)
+
+    // Pre-allocated FIFO ring of computed spectrum frames
+    private val ringLock = Any()
+    private val ring = Array(RING_CAP) { FloatArray(BARS) }
+    private var ringRead = 0
+    private var ringWrite = 0
+    private var ringCount = 0
 
     fun isActive(): Boolean = observers.get() > 0
 
@@ -53,14 +62,34 @@ object AudioSpectrumBus {
         val left = observers.decrementAndGet().coerceAtLeast(0)
         if (left == 0) {
             observers.set(0)
-            synchronized(barLock) { latestBars.fill(0f) }
+            clear()
         }
     }
 
     fun clear() {
-        synchronized(writeLock) { writePos = 0 }
+        synchronized(writeLock) {
+            filled = 0
+            sampleBuf.fill(0f)
+        }
+        synchronized(ringLock) {
+            ringRead = 0
+            ringWrite = 0
+            ringCount = 0
+        }
         compGrDb = 0f
-        synchronized(barLock) { latestBars.fill(0f) }
+    }
+
+    fun queuedCount(): Int = synchronized(ringLock) { ringCount }
+
+    fun pollFrame(dst: FloatArray): Boolean {
+        synchronized(ringLock) {
+            if (ringCount <= 0) return false
+            val src = ring[ringRead]
+            System.arraycopy(src, 0, dst, 0, min(dst.size, BARS))
+            ringRead = (ringRead + 1) % RING_CAP
+            ringCount--
+            return true
+        }
     }
 
     fun pushBlock(samples: FloatArray, count: Int) {
@@ -69,23 +98,18 @@ object AudioSpectrumBus {
         synchronized(writeLock) {
             var idx = 0
             while (idx < n) {
-                val space = FFT_SIZE - writePos
-                val take = min(space, n - idx)
-                System.arraycopy(samples, idx, sampleBuf, writePos, take)
-                writePos += take
+                val need = FFT_SIZE - filled
+                val take = min(need, n - idx)
+                System.arraycopy(samples, idx, sampleBuf, filled, take)
+                filled += take
                 idx += take
-                if (writePos >= FFT_SIZE) {
-                    writePos = 0
+                if (filled >= FFT_SIZE) {
                     computeSpectrum()
+                    // 50% overlap: shift second half to first half
+                    System.arraycopy(sampleBuf, HOP_SIZE, sampleBuf, 0, FFT_SIZE - HOP_SIZE)
+                    filled = FFT_SIZE - HOP_SIZE
                 }
             }
-        }
-    }
-
-    fun readBars(dst: FloatArray) {
-        synchronized(barLock) {
-            val n = min(dst.size, BARS)
-            System.arraycopy(latestBars, 0, dst, 0, n)
         }
     }
 
@@ -121,35 +145,69 @@ object AudioSpectrumBus {
             size = size shl 1
         }
 
-        val fs = sampleRate.coerceAtLeast(8000).toDouble()
-        val maxBin = FFT_SIZE / 2 - 1
-        val minF = 24.0
-        val maxF = min(18500.0, fs * 0.46)
-        val ratio = maxF / minF
         val invNorm = 2.0 / FFT_SIZE
+        val halfN = FFT_SIZE / 2
+        for (k in 0 until halfN) {
+            mag[k] = sqrt(re[k] * re[k] + im[k] * im[k]) * invNorm
+        }
+
+        val fs = sampleRate.coerceAtLeast(8000).toDouble()
+        val maxBin = halfN - 1
+        val minF = 28.0
+        val maxF = min(18000.0, fs * 0.45)
+        val ratio = maxF / minF
 
         for (b in 0 until BARS) {
             val f0 = minF * ratio.pow(b.toDouble() / BARS)
             val f1 = minF * ratio.pow((b + 1).toDouble() / BARS)
-            val b0 = (f0 * FFT_SIZE / fs).toInt().coerceIn(1, maxBin)
-            val b1 = (f1 * FFT_SIZE / fs).toInt().coerceIn(b0, maxBin)
+            val fc = minF * ratio.pow((b + 0.5) / BARS)
 
-            var peakMag = 0.0
-            for (k in b0..b1) {
-                val m = sqrt(re[k] * re[k] + im[k] * im[k]) * invNorm
-                if (m > peakMag) peakMag = m
+            val bin0 = f0 * FFT_SIZE / fs
+            val bin1 = f1 * FFT_SIZE / fs
+            val level = if (bin1 - bin0 < 1.35) {
+                // Smooth fractional-bin interpolation in low frequencies (eliminates bass staircase!)
+                val binF = (fc * FFT_SIZE / fs).coerceIn(1.0, (maxBin - 1).toDouble())
+                val k0 = floor(binF).toInt()
+                val frac = binF - k0
+                mag[k0] * (1.0 - frac) + mag[k0 + 1] * frac
+            } else {
+                // RMS + peak blend in mids/highs for organic movement
+                val kStart = ceil(bin0).toInt().coerceIn(1, maxBin)
+                val kEnd = floor(bin1).toInt().coerceIn(kStart, maxBin)
+                var sqSum = 0.0
+                var pk = 0.0
+                for (k in kStart..kEnd) {
+                    val m = mag[k]
+                    sqSum += m * m
+                    if (m > pk) pk = m
+                }
+                val rms = sqrt(sqSum / (kEnd - kStart + 1))
+                rms * 0.65 + pk * 0.35
             }
-            val db = 20.0 * log10(peakMag.coerceAtLeast(1e-5))
-            val tiltDb = (b.toDouble() / (BARS - 1)) * 7.5
-            val norm = ((db + tiltDb + 58.0) / 52.0).coerceIn(0.0, 1.0).pow(1.15).toFloat()
-            tempBars[b] = norm
+
+            val db = 20.0 * log10(level.coerceAtLeast(1e-5))
+            // Balanced perceptual slope (+9 dB across spectrum) & headroom so bars breathe instead of clipping
+            val tiltDb = (b.toDouble() / (BARS - 1)) * 9.0
+            val linear = ((db + tiltDb + 64.0) / 62.0).coerceIn(0.0, 1.0)
+            // Soft S-curve knee at top so loud drops stay expressive
+            rawBars[b] = (linear.pow(1.32) * 0.94).toFloat()
         }
 
-        synchronized(barLock) {
-            for (i in 0 until BARS) {
-                val cur = latestBars[i]
-                val nxt = tempBars[i]
-                latestBars[i] = if (nxt > cur) cur + (nxt - cur) * 0.68f else cur + (nxt - cur) * 0.28f
+        // Subtle 3-tap spatial smoothing for liquid wave silhouette
+        for (b in 0 until BARS) {
+            val prev = rawBars[(b - 1).coerceAtLeast(0)]
+            val cur = rawBars[b]
+            val next = rawBars[(b + 1).coerceAtMost(BARS - 1)]
+            smoothBars[b] = prev * 0.18f + cur * 0.64f + next * 0.18f
+        }
+
+        synchronized(ringLock) {
+            System.arraycopy(smoothBars, 0, ring[ringWrite], 0, BARS)
+            ringWrite = (ringWrite + 1) % RING_CAP
+            if (ringCount < RING_CAP) {
+                ringCount++
+            } else {
+                ringRead = (ringRead + 1) % RING_CAP
             }
         }
     }

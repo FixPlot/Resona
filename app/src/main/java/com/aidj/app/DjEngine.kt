@@ -452,6 +452,7 @@ object DjEngine {
             mixJob?.cancel(); mixJob = null
             procA.bassGain = 1f; procB.bassGain = 1f
             d.pause(); spareDeck()?.stop()
+            AudioSpectrumBus.clear()
             setDeckVol(d, lufsGain(cur))
             syncQueueState(isPlaying = false, isMixing = false, status = AppStrings.current().statusPaused)
         } else if (d.playbackState == Player.STATE_IDLE || d.playbackState == Player.STATE_ENDED || d.currentMediaItem == null) {
@@ -468,6 +469,7 @@ object DjEngine {
         mixJob?.cancel(); mixJob = null
         procA.bassGain = 1f; procB.bassGain = 1f
         activeDeck()?.pause(); spareDeck()?.stop()
+        AudioSpectrumBus.clear()
         queue.getOrNull(queueIndex)?.let { setDeckVol(activeDeck(), lufsGain(it)) }
         syncQueueState(isPlaying = false, isMixing = false, status = AppStrings.current().statusPaused)
     }
@@ -817,6 +819,7 @@ object DjEngine {
     fun release() {
         savePlaybackCheckpoint()
         pendingVibeTrackId = -1L
+        AudioSpectrumBus.clear()
         TrackAnalyzer.stopBatch()
         AiDjController.release()
         duckJob?.cancel(); mixJob?.cancel(); tickerJob?.cancel(); tickerJob = null

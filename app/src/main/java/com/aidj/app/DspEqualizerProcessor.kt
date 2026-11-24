@@ -254,6 +254,8 @@ class DspEqualizerProcessor(
     private var balanceL = 1.0
     private var balanceR = 1.0
     private var dvcGain = 1.0
+    private var ditherEnabled = true
+    private var rngState: Long = 0x2545F4914F6CDD1DL xor System.nanoTime()
     private var stereoBank = buildStereoBank(EqConfig(), 48000)
 
     // Compressor parameters & state
@@ -314,6 +316,7 @@ class DspEqualizerProcessor(
         balanceL = if (bal > 0.0) 1.0 - bal else 1.0
         balanceR = if (bal < 0.0) 1.0 + bal else 1.0
         dvcGain = if (cfg.dvcEnabled) 1.496235656 else 1.0 // +3.5 dB clean headroom
+        ditherEnabled = cfg.ditherEnabled
 
         compEnabled = cfg.compEnabled
         val attSec = (cfg.compAttackMs.toDouble().coerceIn(0.5, 200.0)) / 1000.0
@@ -387,6 +390,7 @@ class DspEqualizerProcessor(
         val balL = balanceL; val balR = balanceR
         val dvc = dvcGain
         val doLim = limiterEnabled
+        val doDither = is16 && ditherEnabled
         val att = limAttack; val rel = limRelease
 
         if (channels == 2) {
@@ -469,8 +473,10 @@ class DspEqualizerProcessor(
                 }
 
                 if (is16) {
-                    out.putShort((l * 32767.0).roundToInt().coerceIn(-32768, 32767).toShort())
-                    out.putShort((r * 32767.0).roundToInt().coerceIn(-32768, 32767).toShort())
+                    val dl = if (doDither) nextTpdfLsb() else 0.0
+                    val dr = if (doDither) nextTpdfLsb() else 0.0
+                    out.putShort((l * 32767.0 + dl).roundToInt().coerceIn(-32768, 32767).toShort())
+                    out.putShort((r * 32767.0 + dr).roundToInt().coerceIn(-32768, 32767).toShort())
                 } else {
                     out.putFloat(l.toFloat())
                     out.putFloat(r.toFloat())
@@ -528,7 +534,10 @@ class DspEqualizerProcessor(
                     val scaled = tmp[c] * dvc
                     val v = if (doLim) softCeil(scaled * lg) else scaled.coerceIn(-1.0, 1.0)
                     monoSum += v
-                    if (is16) out.putShort((v * 32767.0).roundToInt().coerceIn(-32768, 32767).toShort())
+                    if (is16) {
+                        val dd = if (doDither) nextTpdfLsb() else 0.0
+                        out.putShort((v * 32767.0 + dd).roundToInt().coerceIn(-32768, 32767).toShort())
+                    }
                     else out.putFloat(v.toFloat())
                 }
                 if (feedSpec) {
@@ -546,6 +555,19 @@ class DspEqualizerProcessor(
         sanitizeDenormals()
         out.flip()
     }
+
+    private fun nextUniformHalf(): Double {
+        var x = rngState
+        if (x == 0L) x = 0x2545F4914F6CDD1DL
+        x = x xor (x ushr 12)
+        x = x xor (x shl 25)
+        x = x xor (x ushr 27)
+        rngState = x
+        val prod = x * 2685821657736338717L
+        return ((prod ushr 32).toDouble() / 4294967296.0) - 0.5
+    }
+
+    private fun nextTpdfLsb(): Double = nextUniformHalf() - nextUniformHalf()
 
     private fun softCeil(x: Double): Double {
         val ax = abs(x)

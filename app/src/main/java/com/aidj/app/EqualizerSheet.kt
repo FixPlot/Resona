@@ -18,7 +18,6 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -97,7 +96,7 @@ private fun fmtFreqShort(hz: Float): String = when {
 }
 
 private fun fmtMs(ms: Float): String =
-    if (ms < 100f) String.format(Locale.US, "%.1fms", ms) else "${ms.roundToInt()}ms"
+    if (ms < 100f) String.format(Locale.US, "%.1f ms", ms) else "${ms.roundToInt()} ms"
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -112,7 +111,6 @@ fun EqualizerScreenContent(
     val pagerState = rememberPagerState(initialPage = 0, pageCount = { 2 })
     val scope = rememberCoroutineScope()
 
-    // Activate live FFT spectrum tap ONLY while this screen is mounted
     DisposableEffect(Unit) {
         AudioSpectrumBus.registerObserver()
         onDispose { AudioSpectrumBus.unregisterObserver() }
@@ -124,7 +122,6 @@ fun EqualizerScreenContent(
             .background(Color(0xFF0A0D14).copy(alpha = 0.78f))
             .statusBarsPadding()
     ) {
-        // Subtle top page switcher: swipe left <-> right or tap pill
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -149,7 +146,7 @@ fun EqualizerScreenContent(
                 ) { scope.launch { pagerState.animateScrollToPage(0) } }
 
                 PageMiniPill(
-                    label = if (en) "Compressor · DVC" else "Компрессор · DVC",
+                    label = if (en) "Dynamics · DVC" else "Динамика · DVC",
                     selected = pagerState.currentPage == 1,
                     activeDot = cfg.compEnabled || cfg.dvcEnabled,
                     accent = accent
@@ -240,29 +237,65 @@ private fun EqualizerMainPage(
         } else emptyList()
     }
 
-    // 120Hz smooth spectrum animation state (redraws ONLY the curve Canvas!)
+    // Paced 120Hz FIFO spectrum interpolation (silky smooth regardless of ExoPlayer decode bursts)
     val displayBars = remember { FloatArray(AudioSpectrumBus.BARS) }
-    val rawBars = remember { FloatArray(AudioSpectrumBus.BARS) }
+    val prevFrame = remember { FloatArray(AudioSpectrumBus.BARS) }
+    val nextFrame = remember { FloatArray(AudioSpectrumBus.BARS) }
+    val pollScratch = remember { FloatArray(AudioSpectrumBus.BARS) }
     val specFrame = remember { mutableIntStateOf(0) }
     val playingState by rememberUpdatedState(isPlaying)
 
     LaunchedEffect(Unit) {
+        var lastNanos = 0L
+        var interp = 1f
         while (isActive) {
-            withFrameNanos {
+            withFrameNanos { now ->
+                val dt = if (lastNanos == 0L) 0.016f else ((now - lastNanos) / 1_000_000_000f).coerceIn(0.001f, 0.05f)
+                lastNanos = now
                 var anyVisible = false
+
                 if (playingState) {
-                    AudioSpectrumBus.readBars(rawBars)
-                    for (i in displayBars.indices) {
-                        val t = rawBars[i]
-                        val c = displayBars[i]
-                        val next = if (t > c) c + (t - c) * 0.45f else c * 0.88f
-                        displayBars[i] = if (next < 0.004f) 0f else next
+                    val queued = AudioSpectrumBus.queuedCount()
+                    val baseRate = AudioSpectrumBus.sampleRate.coerceAtLeast(8000).toFloat() / AudioSpectrumBus.HOP_SIZE
+                    val pace = when {
+                        queued > 7 -> 1.38f
+                        queued > 4 -> 1.12f
+                        queued == 0 -> 0.55f
+                        else -> 1.0f
+                    }
+                    interp += dt * baseRate * pace
+                    var guard = 0
+                    while (interp >= 1f && guard < 4) {
+                        if (AudioSpectrumBus.pollFrame(pollScratch)) {
+                            System.arraycopy(nextFrame, 0, prevFrame, 0, AudioSpectrumBus.BARS)
+                            System.arraycopy(pollScratch, 0, nextFrame, 0, AudioSpectrumBus.BARS)
+                            interp -= 1f
+                            guard++
+                        } else {
+                            interp = 1f
+                            break
+                        }
+                    }
+                    if (interp > 1f) interp = 1f
+
+                    val alpha = interp.coerceIn(0f, 1f)
+                    val attK = 1f - exp(-dt / 0.026f)
+                    val relK = 1f - exp(-dt / 0.115f)
+                    for (i in 0 until AudioSpectrumBus.BARS) {
+                        val target = prevFrame[i] + (nextFrame[i] - prevFrame[i]) * alpha
+                        val cur = displayBars[i]
+                        val k = if (target > cur) attK else relK
+                        val next = cur + (target - cur) * k
+                        displayBars[i] = if (next < 0.003f) 0f else next
                         if (displayBars[i] > 0f) anyVisible = true
                     }
                 } else {
-                    for (i in displayBars.indices) {
-                        val next = displayBars[i] * 0.84f
-                        displayBars[i] = if (next < 0.004f) 0f else next
+                    val decay = exp(-dt / 0.095f)
+                    for (i in 0 until AudioSpectrumBus.BARS) {
+                        val next = displayBars[i] * decay
+                        displayBars[i] = if (next < 0.003f) 0f else next
+                        prevFrame[i] *= decay
+                        nextFrame[i] *= decay
                         if (displayBars[i] > 0f) anyVisible = true
                     }
                 }
@@ -373,7 +406,7 @@ private fun EqualizerMainPage(
 
         Spacer(Modifier.height(10.dp))
 
-        // Live Frequency Response Curve + Mirrored Realtime Spectrum Visualizer!
+        // Live Frequency Response Curve + Silky 120Hz Mirrored Spectrum
         val curBands by rememberUpdatedState(cfg.parametricBands)
         val curMode by rememberUpdatedState(cfg.mode)
         Box(
@@ -395,14 +428,12 @@ private fun EqualizerMainPage(
         ) {
             val curveAlpha = if (cfg.eqEnabled || cfg.toneEnabled) 1f else 0.35f
             Canvas(Modifier.fillMaxSize().padding(horizontal = 8.dp, vertical = 8.dp)) {
-                // Subscribe to 120Hz spectrum ticks inside DrawScope only (zero recomposition!)
                 @Suppress("UNUSED_VARIABLE")
                 val tick = specFrame.intValue
                 val w = size.width; val h = size.height
                 val midY = h / 2f
                 val maxDb = 16f
 
-                // Reference grid
                 listOf(-6f, 0f, 6f).forEach { db ->
                     val y = midY - (db / maxDb) * (h / 2f)
                     drawLine(
@@ -420,17 +451,17 @@ private fun EqualizerMainPage(
                     )
                 }
 
-                // 1. Mirrored Real-Time Audio Spectrum Bars (Poweramp style, up & down from center)
+                // 1. Silky Mirrored Spectrum Bars
                 val barCount = displayBars.size
                 val slotW = w / barCount
-                val barW = (slotW * 0.54f).coerceAtLeast(1.8.dp.toPx())
-                val maxBarHalfH = h * 0.46f
+                val barW = (slotW * 0.56f).coerceAtLeast(1.8.dp.toPx())
+                val maxBarHalfH = h * 0.45f
                 for (i in 0 until barCount) {
                     val v = displayBars[i]
-                    if (v <= 0.008f) continue
-                    val halfH = (v * maxBarHalfH).coerceAtLeast(barW * 0.6f)
+                    if (v <= 0.006f) continue
+                    val halfH = (v * maxBarHalfH).coerceAtLeast(barW * 0.55f)
                     val bx = i * slotW + (slotW - barW) / 2f
-                    val alpha = (0.20f + v * 0.42f).coerceIn(0.18f, 0.64f)
+                    val alpha = (0.16f + v * 0.46f).coerceIn(0.14f, 0.62f)
                     drawRoundRect(
                         color = Color.White.copy(alpha = alpha),
                         topLeft = Offset(bx, midY - halfH),
@@ -439,7 +470,7 @@ private fun EqualizerMainPage(
                     )
                 }
 
-                // 2. Parametric per-band translucent colored lobes
+                // 2. Parametric per-band colored lobes
                 if (cfg.mode == EqMode.PARAMETRIC && parametricLobes.isNotEmpty()) {
                     for ((band, pts) in parametricLobes) {
                         val isSel = band.id == selectedBand?.id
@@ -488,7 +519,7 @@ private fun EqualizerMainPage(
                     drawPath(
                         path = fillPath,
                         brush = Brush.verticalGradient(
-                            0f to accent.copy(alpha = 0.24f * curveAlpha),
+                            0f to accent.copy(alpha = 0.22f * curveAlpha),
                             1f to Color.Transparent
                         )
                     )
@@ -519,7 +550,6 @@ private fun EqualizerMainPage(
                 }
             }
 
-            // Top-right readout badge
             val badgeText = when {
                 cfg.mode == EqMode.GRAPHIC && activeGraphicBand in 0..9 ->
                     "${EqStore.BAND_LABELS[activeGraphicBand]} Hz · ${fmtDb(cfg.bands[activeGraphicBand])}"
@@ -546,7 +576,6 @@ private fun EqualizerMainPage(
 
         Spacer(Modifier.height(12.dp))
 
-        // Mode-specific editor below response curve
         AnimatedContent(
             targetState = cfg.mode,
             transitionSpec = {
@@ -575,7 +604,6 @@ private fun EqualizerMainPage(
 
         Spacer(Modifier.height(12.dp))
 
-        // Shared 2x2 Tone & Stage controls
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             CompactToneSlider(
                 title = if (en) "Preamp" else "Преамп",
@@ -630,7 +658,6 @@ private fun EqualizerMainPage(
 
         Spacer(Modifier.height(10.dp))
 
-        // Footer actions
         Row(
             Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -738,15 +765,14 @@ private fun CompressorOutputPage(
     }
     var grDb by remember { mutableFloatStateOf(0f) }
 
-    // Sync hardware volume changes & live compressor GR meter
     LaunchedEffect(isPlaying, cfg.compEnabled) {
         while (isActive) {
             val sysNorm = am.getStreamVolume(AudioManager.STREAM_MUSIC).toFloat() / maxVol
             if (abs(sysNorm - volNorm) > 0.04f) volNorm = sysNorm
             val targetGr = if (isPlaying && cfg.compEnabled) AudioSpectrumBus.compGrDb else 0f
-            grDb = if (targetGr > grDb) targetGr else grDb * 0.82f
+            grDb = if (targetGr > grDb) grDb + (targetGr - grDb) * 0.55f else grDb * 0.82f
             if (grDb < 0.05f) grDb = 0f
-            delay(65L)
+            delay(50L)
         }
     }
 
@@ -755,385 +781,349 @@ private fun CompressorOutputPage(
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 18.dp, vertical = 10.dp),
-        horizontalAlignment = Alignment.CenterHorizontally
+        verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        // Header: Compressor & DVC toggle
+        // Header matching EqualizerMainPage
         Row(
             Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            Column {
+            Column(Modifier.weight(1f).padding(end = 8.dp)) {
                 Text(
-                    if (en) "Dynamics & Output" else "Компрессор и Выход",
-                    fontSize = 19.sp, fontWeight = FontWeight.Bold, color = Color.White
+                    if (en) "Dynamics & Output" else "Динамика и выход",
+                    fontSize = 20.sp, fontWeight = FontWeight.Bold, color = Color.White
                 )
                 Text(
-                    if (cfg.dvcEnabled) {
-                        if (en) "DVC Active · 32-bit Float · System DRC bypassed"
-                        else "DVC активен · 32-bit Float · без системного DRC"
-                    } else {
-                        if (en) "64-bit Soft-Knee Compressor · Balance"
-                        else "64-bit Soft-Knee компрессор · Баланс"
+                    buildString {
+                        append("64-bit DSP")
+                        if (cfg.dvcEnabled) append(" · DVC")
+                        if (cfg.ditherEnabled) append(" · TPDF")
                     },
                     fontSize = 11.sp,
-                    color = if (cfg.dvcEnabled) accent else Color.White.copy(alpha = 0.55f)
+                    color = if (cfg.compEnabled || cfg.dvcEnabled) accent else Color.White.copy(alpha = 0.55f)
                 )
             }
-
-            EqTogglePill(
-                label = "DVC",
-                checked = cfg.dvcEnabled,
-                accent = accent
-            ) {
-                EqStore.update { it.copy(dvcEnabled = !it.dvcEnabled) }
-                DjEngine.applyDvcSessionMode()
+            Row(horizontalArrangement = Arrangement.spacedBy(7.dp), verticalAlignment = Alignment.CenterVertically) {
+                EqTogglePill(
+                    label = "DVC",
+                    checked = cfg.dvcEnabled,
+                    accent = accent
+                ) {
+                    EqStore.update { it.copy(dvcEnabled = !it.dvcEnabled) }
+                    DjEngine.applyDvcSessionMode()
+                }
+                EqTogglePill(
+                    label = if (en) "Comp" else "Комп",
+                    checked = cfg.compEnabled,
+                    accent = accent
+                ) { EqStore.update { it.copy(compEnabled = !it.compEnabled) } }
             }
         }
 
-        Spacer(Modifier.height(14.dp))
-
-        // Row 1: Attack, Release, Ratio
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-            RotaryKnob(
-                title = if (en) "Attack" else "Атака",
-                valueText = fmtMs(cfg.compAttackMs),
-                norm = logToNorm(cfg.compAttackMs, 0.5f, 200f),
-                ringColor = Color(0xFF22D3EE),
-                size = 66.dp,
-                active = cfg.compEnabled,
-                onChange = { n ->
-                    val v = (normToLog(n, 0.5f, 200f) * 10f).roundToInt() / 10f
-                    EqStore.update { it.copy(compEnabled = true, compAttackMs = v) }
-                },
-                onReset = { EqStore.update { it.copy(compAttackMs = 25.0f) } }
-            )
-            RotaryKnob(
-                title = if (en) "Release" else "Релиз",
-                valueText = fmtMs(cfg.compReleaseMs),
-                norm = logToNorm(cfg.compReleaseMs, 5f, 1000f),
-                ringColor = Color(0xFF3B82F6),
-                size = 66.dp,
-                active = cfg.compEnabled,
-                onChange = { n ->
-                    val v = (normToLog(n, 5f, 1000f) * 10f).roundToInt() / 10f
-                    EqStore.update { it.copy(compEnabled = true, compReleaseMs = v) }
-                },
-                onReset = { EqStore.update { it.copy(compReleaseMs = 60.0f) } }
-            )
-            RotaryKnob(
-                title = if (en) "Ratio" else "Сжатие",
-                valueText = String.format(Locale.US, "%.1f", cfg.compRatio),
-                norm = logToNorm(cfg.compRatio, 1.0f, 20f),
-                ringColor = Color(0xFF6366F1),
-                size = 66.dp,
-                active = cfg.compEnabled,
-                onChange = { n ->
-                    val v = (normToLog(n, 1.0f, 20f) * 10f).roundToInt() / 10f
-                    EqStore.update { it.copy(compEnabled = true, compRatio = v) }
-                },
-                onReset = { EqStore.update { it.copy(compRatio = 2.0f) } }
-            )
-        }
-
-        Spacer(Modifier.height(14.dp))
-
-        // Row 2: Frequency, Threshold, Gain
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-            RotaryKnob(
-                title = if (en) "Frequency" else "Частота",
-                valueText = if (cfg.compFreqHz >= 23500f) "24.0K" else fmtFreqShort(cfg.compFreqHz),
-                norm = logToNorm(cfg.compFreqHz, 20f, 24000f),
-                ringColor = Color(0xFFEF4444),
-                size = 66.dp,
-                active = cfg.compEnabled,
-                onChange = { n ->
-                    val raw = normToLog(n, 20f, 24000f)
-                    val v = if (raw > 22500f) 24000f else if (raw < 1000f) raw.roundToInt().toFloat() else (raw / 100f).roundToInt() * 100f
-                    EqStore.update { it.copy(compEnabled = true, compFreqHz = v) }
-                },
-                onReset = { EqStore.update { it.copy(compFreqHz = 24000f) } }
-            )
-            RotaryKnob(
-                title = if (en) "Threshold" else "Порог",
-                valueText = String.format(Locale.US, "%.1fdB", cfg.compThresholdDb),
-                norm = ((cfg.compThresholdDb + 40f) / 40f).coerceIn(0f, 1f),
-                ringColor = Color(0xFFF59E0B),
-                size = 66.dp,
-                active = cfg.compEnabled,
-                onChange = { n ->
-                    val v = ((n * 40f - 40f) * 10f).roundToInt() / 10f
-                    EqStore.update { it.copy(compEnabled = true, compThresholdDb = v.coerceIn(-40f, 0f)) }
-                },
-                onReset = { EqStore.update { it.copy(compThresholdDb = -15.0f) } }
-            )
-            RotaryKnob(
-                title = if (en) "Gain" else "Усиление",
-                valueText = String.format(Locale.US, "%.1fdB", cfg.compGainDb),
-                norm = (cfg.compGainDb / 24f).coerceIn(0f, 1f),
-                ringColor = Color(0xFF38BDF8),
-                size = 66.dp,
-                active = cfg.compEnabled,
-                onChange = { n ->
-                    val v = ((n * 24f) * 10f).roundToInt() / 10f
-                    EqStore.update { it.copy(compEnabled = true, compGainDb = v.coerceIn(0f, 24f)) }
-                },
-                onReset = { EqStore.update { it.copy(compGainDb = 4.0f) } }
-            )
-        }
-
-        Spacer(Modifier.height(14.dp))
-
-        // Compressor Power Pill + Live Gain Reduction indicator
-        val compBg by animateColorAsState(
-            if (cfg.compEnabled) accent else Color.White.copy(alpha = 0.09f),
-            tween(180), label = "cmpbg"
-        )
-        val compTc by animateColorAsState(
-            if (cfg.compEnabled) Color(0xFF0A0B0F) else Color.White.copy(alpha = 0.80f),
-            tween(180), label = "cmptc"
-        )
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        // Compressor Glass Card (exact same Clean/Glass aesthetic as Parametric Inspector)
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(14.dp))
+                .background(Color.White.copy(alpha = 0.04f))
+                .border(
+                    0.7.dp,
+                    if (cfg.compEnabled) accent.copy(alpha = 0.42f) else Color.White.copy(alpha = 0.09f),
+                    RoundedCornerShape(14.dp)
+                )
+                .padding(horizontal = 12.dp, vertical = 11.dp)
         ) {
-            Box(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(compBg)
-                    .clickable { EqStore.update { it.copy(compEnabled = !it.compEnabled) } }
-                    .padding(horizontal = 24.dp, vertical = 10.dp)
+            // Card Header + Live Gain Reduction meter
+            Row(
+                Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
             ) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Box(
+                        Modifier.size(9.dp).clip(CircleShape)
+                            .background(if (cfg.compEnabled) accent else Color.White.copy(alpha = 0.28f))
+                    )
+                    Text(
+                        if (en) "Soft-Knee Compressor" else "Компрессор",
+                        color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold
+                    )
+                }
                 Text(
-                    if (en) "Compressor" else "Компрессор",
-                    color = compTc, fontSize = 13.5.sp, fontWeight = FontWeight.Bold
+                    if (!cfg.compEnabled) (if (en) "OFF" else "ВЫКЛ")
+                    else if (grDb > 0.1f) String.format(Locale.US, "GR -%.1f dB", grDb)
+                    else "GR 0.0 dB",
+                    color = if (cfg.compEnabled && grDb > 0.2f) Color(0xFFF59E0B) else if (cfg.compEnabled) accent else Color.White.copy(alpha = 0.38f),
+                    fontSize = 11.sp, fontWeight = FontWeight.Bold
                 )
             }
 
-            if (cfg.compEnabled) {
-                Column(horizontalAlignment = Alignment.Start, modifier = Modifier.width(74.dp)) {
-                    Text(
-                        if (grDb > 0.1f) String.format(Locale.US, "GR -%.1f dB", grDb) else "GR 0.0 dB",
-                        color = if (grDb > 0.2f) Color(0xFFF59E0B) else Color.White.copy(alpha = 0.45f),
-                        fontSize = 10.sp, fontWeight = FontWeight.Bold
-                    )
-                    Spacer(Modifier.height(3.dp))
+            Spacer(Modifier.height(7.dp))
+
+            // Smooth horizontal GR activity bar
+            Box(
+                Modifier.fillMaxWidth().height(5.dp).clip(RoundedCornerShape(50))
+                    .background(Color.White.copy(alpha = 0.08f))
+            ) {
+                val frac = if (cfg.compEnabled) (grDb / 18f).coerceIn(0f, 1f) else 0f
+                if (frac > 0.005f) {
                     Box(
-                        Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(50))
-                            .background(Color.White.copy(alpha = 0.10f))
-                    ) {
-                        Box(
-                            Modifier.fillMaxHeight().fillMaxWidth((grDb / 18f).coerceIn(0f, 1f))
-                                .clip(RoundedCornerShape(50)).background(Color(0xFFF59E0B))
-                        )
-                    }
+                        Modifier.fillMaxHeight().fillMaxWidth(frac)
+                            .clip(RoundedCornerShape(50))
+                            .background(Brush.horizontalGradient(listOf(accent, Color(0xFFF59E0B))))
+                    )
                 }
             }
-        }
 
-        Spacer(Modifier.height(18.dp))
+            Spacer(Modifier.height(9.dp))
 
-        // Balance Knob + Reset button on the right
-        Box(Modifier.fillMaxWidth()) {
-            RotaryKnob(
-                title = if (en) "Balance" else "Баланс",
-                valueText = when {
-                    abs(cfg.balance) < 0.02f -> "0.00"
-                    cfg.balance < 0f -> String.format(Locale.US, "L %.2f", -cfg.balance)
-                    else -> String.format(Locale.US, "R %.2f", cfg.balance)
-                },
-                norm = ((cfg.balance + 1f) / 2f).coerceIn(0f, 1f),
-                ringColor = accent,
-                size = 82.dp,
-                bipolar = true,
-                active = true,
-                modifier = Modifier.align(Alignment.Center),
-                onChange = { n ->
-                    val raw = n * 2f - 1f
-                    val snapped = if (abs(raw) < 0.04f) 0f else (raw * 50f).roundToInt() / 50f
-                    EqStore.update { it.copy(balance = snapped) }
-                },
-                onReset = { EqStore.update { it.copy(balance = 0f) } }
-            )
+            // Quick Compressor Presets + Reset chip
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                CompQuickChip(if (en) "Soft" else "Мягкий", accent, Modifier.weight(1f)) {
+                    EqStore.update {
+                        it.copy(compEnabled = true, compThresholdDb = -14f, compRatio = 1.8f, compGainDb = 2.5f, compAttackMs = 28f, compReleaseMs = 110f, compFreqHz = 24000f)
+                    }
+                }
+                CompQuickChip(if (en) "Punch" else "Панч", accent, Modifier.weight(1f)) {
+                    EqStore.update {
+                        it.copy(compEnabled = true, compThresholdDb = -16f, compRatio = 2.6f, compGainDb = 4.5f, compAttackMs = 18f, compReleaseMs = 65f, compFreqHz = 24000f)
+                    }
+                }
+                CompQuickChip(if (en) "Glue" else "Плотный", accent, Modifier.weight(1f)) {
+                    EqStore.update {
+                        it.copy(compEnabled = true, compThresholdDb = -20f, compRatio = 3.5f, compGainDb = 6.5f, compAttackMs = 10f, compReleaseMs = 90f, compFreqHz = 24000f)
+                    }
+                }
+                CompQuickChip(if (en) "Reset" else "Сброс", Color.White.copy(alpha = 0.72f), Modifier.weight(0.9f)) {
+                    EqStore.resetCompressorAndOutput()
+                }
+            }
 
-            Box(
-                modifier = Modifier
-                    .align(Alignment.CenterEnd)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(Color.White.copy(alpha = 0.07f))
-                    .border(0.6.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(12.dp))
-                    .clickable { EqStore.resetCompressorAndOutput() }
-                    .padding(horizontal = 14.dp, vertical = 9.dp)
-            ) {
-                Text(if (en) "Reset" else "Сброс", color = Color.White.copy(alpha = 0.85f), fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+            Spacer(Modifier.height(8.dp))
+
+            // 6 Precision Sliders — never fight vertical scrolling!
+            ParamSliderRow(
+                label = if (en) "Threshold" else "Порог",
+                valueText = String.format(Locale.US, "%.1f dB", cfg.compThresholdDb),
+                value = cfg.compThresholdDb,
+                range = -40f..0f,
+                color = accent,
+                enabled = true
+            ) { v ->
+                val snapped = (v * 2f).roundToInt() / 2f
+                EqStore.update { it.copy(compEnabled = true, compThresholdDb = snapped.coerceIn(-40f, 0f)) }
+            }
+
+            ParamSliderRow(
+                label = if (en) "Ratio" else "Сжатие (Ratio)",
+                valueText = String.format(Locale.US, "%.1f : 1", cfg.compRatio),
+                value = logToNorm(cfg.compRatio, 1.0f, 20f),
+                range = 0f..1f,
+                color = accent,
+                enabled = true
+            ) { n ->
+                val v = (normToLog(n, 1.0f, 20f) * 10f).roundToInt() / 10f
+                EqStore.update { it.copy(compEnabled = true, compRatio = v.coerceIn(1f, 20f)) }
+            }
+
+            ParamSliderRow(
+                label = if (en) "Makeup Gain" else "Усиление (Gain)",
+                valueText = String.format(Locale.US, "+%.1f dB", cfg.compGainDb),
+                value = cfg.compGainDb,
+                range = 0f..24f,
+                color = accent,
+                enabled = true
+            ) { v ->
+                val snapped = (v * 2f).roundToInt() / 2f
+                EqStore.update { it.copy(compEnabled = true, compGainDb = snapped.coerceIn(0f, 24f)) }
+            }
+
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                CompactParamSlider(
+                    label = if (en) "Attack" else "Атака",
+                    valueText = fmtMs(cfg.compAttackMs),
+                    value = logToNorm(cfg.compAttackMs, 0.5f, 200f),
+                    color = accent,
+                    modifier = Modifier.weight(1f)
+                ) { n ->
+                    val v = (normToLog(n, 0.5f, 200f) * 10f).roundToInt() / 10f
+                    EqStore.update { it.copy(compEnabled = true, compAttackMs = v) }
+                }
+                CompactParamSlider(
+                    label = if (en) "Release" else "Релиз",
+                    valueText = fmtMs(cfg.compReleaseMs),
+                    value = logToNorm(cfg.compReleaseMs, 5f, 1000f),
+                    color = accent,
+                    modifier = Modifier.weight(1f)
+                ) { n ->
+                    val v = (normToLog(n, 5f, 1000f) * 10f).roundToInt() / 10f
+                    EqStore.update { it.copy(compEnabled = true, compReleaseMs = v) }
+                }
+            }
+
+            ParamSliderRow(
+                label = if (en) "Detector Freq" else "Частота детектора",
+                valueText = if (cfg.compFreqHz >= 23000f) (if (en) "Full (24 kHz)" else "Весь (24 кГц)") else fmtFreq(cfg.compFreqHz),
+                value = logToNorm(cfg.compFreqHz, 20f, 24000f),
+                range = 0f..1f,
+                color = accent,
+                enabled = true
+            ) { n ->
+                val raw = normToLog(n, 20f, 24000f)
+                val v = if (raw > 22200f) 24000f else if (raw < 1000f) raw.roundToInt().toFloat() else (raw / 100f).roundToInt() * 100f
+                EqStore.update { it.copy(compEnabled = true, compFreqHz = v) }
             }
         }
 
-        Spacer(Modifier.height(14.dp))
+        // Output Stage Card: Balance + Volume + DVC + TPDF Dithering
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(14.dp))
+                .background(Color.White.copy(alpha = 0.04f))
+                .border(0.6.dp, Color.White.copy(alpha = 0.09f), RoundedCornerShape(14.dp))
+                .padding(horizontal = 12.dp, vertical = 11.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                Text(
+                    if (en) "Output & Audio Quality" else "Выход и качество звука",
+                    color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold
+                )
+                if (abs(cfg.balance) > 0.01f) {
+                    Text(
+                        if (en) "Center" else "Центр",
+                        color = accent, fontSize = 11.sp, fontWeight = FontWeight.Bold,
+                        modifier = Modifier.clickable { EqStore.update { it.copy(balance = 0f) } }
+                    )
+                }
+            }
 
-        // Large Volume Rotary Knob (live synced with device media volume)
-        RotaryKnob(
-            title = if (en) "Volume" else "Громкость",
-            valueText = "${(volNorm * 100f).roundToInt()}%",
-            norm = volNorm,
-            ringColor = Color(0xFF22C55E),
-            size = 112.dp,
-            active = true,
-            onChange = { n ->
+            ParamSliderRow(
+                label = if (en) "Balance (L / R)" else "Баланс (L / R)",
+                valueText = when {
+                    abs(cfg.balance) < 0.02f -> if (en) "Center" else "Центр"
+                    cfg.balance < 0f -> String.format(Locale.US, "L %.0f%%", -cfg.balance * 100f)
+                    else -> String.format(Locale.US, "R %.0f%%", cfg.balance * 100f)
+                },
+                value = cfg.balance,
+                range = -1f..1f,
+                color = accent,
+                enabled = true
+            ) { v ->
+                val snapped = if (abs(v) < 0.05f) 0f else (v * 50f).roundToInt() / 50f
+                EqStore.update { it.copy(balance = snapped) }
+            }
+
+            ParamSliderRow(
+                label = if (en) "Volume" else "Громкость",
+                valueText = "${(volNorm * 100f).roundToInt()}%",
+                value = volNorm,
+                range = 0f..1f,
+                color = accent,
+                enabled = true
+            ) { n ->
                 volNorm = n.coerceIn(0f, 1f)
                 val targetStep = (volNorm * maxVol).roundToInt().coerceIn(0, maxVol)
                 if (am.getStreamVolume(AudioManager.STREAM_MUSIC) != targetStep) {
                     runCatching { am.setStreamVolume(AudioManager.STREAM_MUSIC, targetStep, 0) }
                 }
-            },
-            onReset = {
-                volNorm = 0.5f
-                runCatching { am.setStreamVolume(AudioManager.STREAM_MUSIC, (maxVol * 0.5f).roundToInt(), 0) }
             }
-        )
 
-        Spacer(Modifier.height(6.dp))
-        Text(
-            if (en) "Drag knob up/down · double-tap to reset"
-            else "Тяни крутилку вверх/вниз · 2× тап — сброс",
-            color = Color.White.copy(alpha = 0.36f), fontSize = 10.sp
-        )
-        Spacer(Modifier.height(8.dp))
+            Box(Modifier.fillMaxWidth().padding(vertical = 2.dp).height(0.6.dp).background(Color.White.copy(alpha = 0.08f)))
+
+            // DVC Toggle Row
+            DspSwitchRow(
+                title = "DVC (Direct Volume Control)",
+                sub = if (en) "Bypasses system DRC/effects & adds +3.5 dB headroom"
+                else "Отключает системный DRC + даёт чистый запас +3.5 дБ",
+                checked = cfg.dvcEnabled,
+                accent = accent
+            ) { on ->
+                EqStore.update { it.copy(dvcEnabled = on) }
+                DjEngine.applyDvcSessionMode()
+            }
+
+            // TPDF Dithering Toggle Row
+            DspSwitchRow(
+                title = if (en) "TPDF Dithering (16-bit)" else "TPDF-дизеринг (16-бит)",
+                sub = if (en) "Triangular noise shaping for cleaner quiet tails & Bluetooth"
+                else "Убирает ступеньки квантования — чище хвосты, воздух и Bluetooth",
+                checked = cfg.ditherEnabled,
+                accent = accent
+            ) { on ->
+                EqStore.update { it.copy(ditherEnabled = on) }
+            }
+        }
+        Spacer(Modifier.height(4.dp))
     }
 }
 
 @Composable
-private fun RotaryKnob(
-    title: String,
+private fun CompQuickChip(label: String, tint: Color, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    Box(
+        modifier = modifier
+            .clip(RoundedCornerShape(9.dp))
+            .background(Color.White.copy(alpha = 0.07f))
+            .border(0.5.dp, Color.White.copy(alpha = 0.10f), RoundedCornerShape(9.dp))
+            .clickable { onClick() }
+            .padding(vertical = 6.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(label, color = tint, fontSize = 10.5.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+    }
+}
+
+@Composable
+private fun CompactParamSlider(
+    label: String,
     valueText: String,
-    norm: Float,
-    ringColor: Color,
-    size: Dp,
-    active: Boolean,
-    bipolar: Boolean = false,
+    value: Float,
+    color: Color,
     modifier: Modifier = Modifier,
-    onChange: (Float) -> Unit,
-    onReset: () -> Unit
+    onChange: (Float) -> Unit
 ) {
-    val curNorm by rememberUpdatedState(norm)
-    val curOnChange by rememberUpdatedState(onChange)
-    val curOnReset by rememberUpdatedState(onReset)
-    var dragging by remember { mutableStateOf(false) }
-
-    Column(modifier = modifier, horizontalAlignment = Alignment.CenterHorizontally) {
-        Canvas(
-            modifier = Modifier
-                .size(size)
-                .pointerInput(Unit) {
-                    detectTapGestures(onDoubleTap = { curOnReset() })
-                }
-                .pointerInput(Unit) {
-                    var startNorm = 0f
-                    var accumDy = 0f
-                    detectVerticalDragGestures(
-                        onDragStart = {
-                            dragging = true
-                            startNorm = curNorm
-                            accumDy = 0f
-                        },
-                        onVerticalDrag = { ch, dy ->
-                            ch.consume()
-                            accumDy -= dy
-                            val sensitivity = 210.dp.toPx().coerceAtLeast(120f)
-                            val next = (startNorm + accumDy / sensitivity).coerceIn(0f, 1f)
-                            curOnChange(next)
-                        },
-                        onDragEnd = { dragging = false },
-                        onDragCancel = { dragging = false }
-                    )
-                }
-        ) {
-            val w = this.size.width
-            val pad = 6.dp.toPx()
-            val arcSize = Size(w - pad * 2f, w - pad * 2f)
-            val topLeft = Offset(pad, pad)
-            val strokeW = (if (dragging) 4.2f else 3.2f).dp.toPx()
-            val glowAlpha = if (active) (if (dragging) 0.42f else 0.24f) else 0.08f
-            val ringAlpha = if (active) 0.96f else 0.32f
-
-            // Background track arc (270 deg)
-            drawArc(
-                color = Color.White.copy(alpha = 0.10f),
-                startAngle = 135f,
-                sweepAngle = 270f,
-                useCenter = false,
-                topLeft = topLeft,
-                size = arcSize,
-                style = Stroke(width = strokeW, cap = StrokeCap.Round)
-            )
-
-            // Active glowing arc
-            val startA = if (bipolar) 270f else 135f
-            val sweepA = if (bipolar) (norm - 0.5f) * 270f else norm * 270f
-            if (abs(sweepA) > 0.5f) {
-                drawArc(
-                    color = ringColor.copy(alpha = glowAlpha),
-                    startAngle = startA,
-                    sweepAngle = sweepA,
-                    useCenter = false,
-                    topLeft = topLeft,
-                    size = arcSize,
-                    style = Stroke(width = strokeW * 2.6f, cap = StrokeCap.Round)
-                )
-                drawArc(
-                    color = ringColor.copy(alpha = ringAlpha),
-                    startAngle = startA,
-                    sweepAngle = sweepA,
-                    useCenter = false,
-                    topLeft = topLeft,
-                    size = arcSize,
-                    style = Stroke(width = strokeW, cap = StrokeCap.Round)
-                )
-            }
-
-            // Inner matte dark dial body
-            val center = Offset(w / 2f, w / 2f)
-            val bodyR = (w / 2f - pad - strokeW * 1.15f).coerceAtLeast(10f)
-            drawCircle(
-                brush = Brush.verticalGradient(
-                    listOf(Color(0xFF232734), Color(0xFF151822))
-                ),
-                radius = bodyR,
-                center = center
-            )
-            drawCircle(
-                color = Color.White.copy(alpha = if (dragging) 0.22f else 0.08f),
-                radius = bodyR,
-                center = center,
-                style = Stroke(width = 0.8.dp.toPx())
-            )
-
-            // Indicator notch on the dial
-            val angleDeg = 135.0 + norm.coerceIn(0f, 1f) * 270.0
-            val rad = Math.toRadians(angleDeg)
-            val rInner = bodyR * 0.54f
-            val rOuter = bodyR * 0.78f
-            val p1 = Offset(center.x + (cos(rad) * rInner).toFloat(), center.y + (sin(rad) * rInner).toFloat())
-            val p2 = Offset(center.x + (cos(rad) * rOuter).toFloat(), center.y + (sin(rad) * rOuter).toFloat())
-            drawLine(
-                color = if (active) Color.White.copy(alpha = 0.92f) else Color.White.copy(alpha = 0.45f),
-                start = p1,
-                end = p2,
-                strokeWidth = 2.6.dp.toPx(),
-                cap = StrokeCap.Round
-            )
+    Column(modifier.padding(top = 2.dp)) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+            Text(label, color = Color.White.copy(alpha = 0.80f), fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+            Text(valueText, color = color, fontSize = 11.sp, fontWeight = FontWeight.Bold)
         }
-
-        Spacer(Modifier.height(5.dp))
-        Text(
-            title,
-            color = Color.White.copy(alpha = if (active) 0.90f else 0.55f),
-            fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1
+        Slider(
+            value = value.coerceIn(0f, 1f),
+            onValueChange = onChange,
+            valueRange = 0f..1f,
+            colors = SliderDefaults.colors(
+                thumbColor = color,
+                activeTrackColor = color,
+                inactiveTrackColor = Color.White.copy(alpha = 0.14f)
+            ),
+            modifier = Modifier.fillMaxWidth().height(28.dp)
         )
-        Text(
-            valueText,
-            color = if (active) ringColor else Color.White.copy(alpha = 0.42f),
-            fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1
+    }
+}
+
+@Composable
+private fun DspSwitchRow(
+    title: String,
+    sub: String,
+    checked: Boolean,
+    accent: Color,
+    onChange: (Boolean) -> Unit
+) {
+    Row(
+        Modifier.fillMaxWidth().padding(vertical = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Column(Modifier.weight(1f).padding(end = 10.dp)) {
+            Text(title, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+            Text(sub, color = Color.White.copy(alpha = 0.54f), fontSize = 10.5.sp, lineHeight = 14.sp)
+        }
+        Switch(
+            checked = checked,
+            onCheckedChange = onChange,
+            colors = SwitchDefaults.colors(checkedTrackColor = accent, checkedThumbColor = Color(0xFF0A0B0F))
         )
     }
 }

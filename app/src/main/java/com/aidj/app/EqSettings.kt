@@ -130,7 +130,8 @@ data class EqConfig(
     val compGainDb: Float = 4.0f,
     // Output & DVC
     val balance: Float = 0.0f,
-    val dvcEnabled: Boolean = false
+    val dvcEnabled: Boolean = false,
+    val ditherEnabled: Boolean = true
 ) {
     val enabled: Boolean get() = eqEnabled || toneEnabled || compEnabled
     val anyDspActive: Boolean get() = eqEnabled || toneEnabled || compEnabled || dvcEnabled || abs(balance) > 0.01f
@@ -211,7 +212,8 @@ object EqStore {
             compThresholdDb = p.getFloat("compThresh", -15.0f).coerceIn(-40f, 0f),
             compGainDb = p.getFloat("compGain", 4.0f).coerceIn(0f, 24f),
             balance = p.getFloat("balance", 0f).coerceIn(-1f, 1f),
-            dvcEnabled = p.getBoolean("dvcEnabled", false)
+            dvcEnabled = p.getBoolean("dvcEnabled", false),
+            ditherEnabled = p.getBoolean("ditherEnabled", true)
         )
         _customPresets.value = loadCustomPresets(app)
         version++
@@ -244,6 +246,7 @@ object EqStore {
             ?.putFloat("compGain", next.compGainDb)
             ?.putFloat("balance", next.balance)
             ?.putBoolean("dvcEnabled", next.dvcEnabled)
+            ?.putBoolean("ditherEnabled", next.ditherEnabled)
             ?.apply()
     }
 
