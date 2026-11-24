@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <cstring>
 #include <vector>
+#include <time.h>
 
 namespace {
 
@@ -295,8 +296,44 @@ JNIEXPORT jint JNICALL Java_com_aidj_app_NativeAAudio_getFreeInputFrames(JNIEnv*
     uint64_t w = e->writeFrame.load(std::memory_order_relaxed);
     uint64_t r = e->readFrame.load(std::memory_order_acquire);
     uint64_t used = (w >= r) ? (w - r) : 0;
+    uint64_t maxFill = std::clamp<uint64_t>(static_cast<uint64_t>(e->inputSampleRate) * 160ULL / 1000ULL, 6144ULL, 16384ULL);
+    if (used >= maxFill) return 0;
     uint64_t freeFrames = (used < kRingFrames - 64) ? (kRingFrames - 64 - used) : 0;
     return static_cast<jint>(freeFrames);
+}
+
+JNIEXPORT jlong JNICALL Java_com_aidj_app_NativeAAudio_getOutputLatencyMs(JNIEnv*, jclass, jlong handle) {
+    auto* e = reinterpret_cast<AAudioEngine*>(handle);
+    if (!e) return 0L;
+    uint64_t w = e->writeFrame.load(std::memory_order_relaxed);
+    uint64_t r = e->readFrame.load(std::memory_order_acquire);
+    int64_t ringFrames = (w >= r) ? static_cast<int64_t>(w - r) : 0;
+    double sp = static_cast<double>(std::clamp(e->speed.load(std::memory_order_relaxed), 0.5f, 2.0f));
+    double ringMs = (static_cast<double>(ringFrames) * 1000.0) / (static_cast<double>(std::max(8000, e->inputSampleRate)) * sp);
+
+    double hwMs = -1.0;
+    if (e->stream) {
+        int64_t hwWritten = AAudioStream_getFramesWritten(e->stream);
+        int64_t tsFrame = 0;
+        int64_t tsTimeNs = 0;
+        if (AAudioStream_getTimestamp(e->stream, CLOCK_MONOTONIC, &tsFrame, &tsTimeNs) == AAUDIO_OK && tsTimeNs > 0) {
+            struct timespec nowTs{};
+            clock_gettime(CLOCK_MONOTONIC, &nowTs);
+            int64_t nowNs = static_cast<int64_t>(nowTs.tv_sec) * 1000000000LL + static_cast<int64_t>(nowTs.tv_nsec);
+            double framesToPlay = static_cast<double>(hwWritten - tsFrame);
+            double timeDeltaMs = static_cast<double>(nowNs - tsTimeNs) / 1000000.0;
+            double est = (framesToPlay * 1000.0) / static_cast<double>(std::max(8000, e->actualSampleRate)) - timeDeltaMs;
+            if (std::isfinite(est) && est >= 0.0 && est <= 800.0) hwMs = est;
+        }
+        if (hwMs < 0.0) {
+            int64_t hwRead = AAudioStream_getFramesRead(e->stream);
+            int64_t hwPending = std::clamp<int64_t>(hwWritten - hwRead, 0, AAudioStream_getBufferSizeInFrames(e->stream));
+            hwMs = (static_cast<double>(hwPending) * 1000.0) / static_cast<double>(std::max(8000, e->actualSampleRate));
+        }
+    } else {
+        hwMs = 0.0;
+    }
+    return static_cast<jlong>(std::clamp(ringMs + hwMs, 0.0, 1500.0));
 }
 
 JNIEXPORT jint JNICALL Java_com_aidj_app_NativeAAudio_writeFloats(

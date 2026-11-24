@@ -373,6 +373,7 @@ class DspEqualizerProcessor(
         }
 
         val feedSpec = AudioSpectrumBus.isActive() && isPrimaryDeck()
+        if (feedSpec) AudioSpectrumBus.beginInputChunk(sampleRate)
         val is16 = encoding == C.ENCODING_PCM_16BIT
         val bytesPerSample = if (is16) 2 else 4
         val frameBytes = bytesPerSample * channels
@@ -654,7 +655,10 @@ class DspEqualizerProcessor(
         compEnvDb = 0.0; compScL = 0.0; compScR = 0.0
     }
 
-    override fun onFlush() = clearStates()
+    override fun onFlush() {
+        clearStates()
+        if (isPrimaryDeck()) AudioSpectrumBus.clear()
+    }
     override fun onReset() {
         z1 = Array(2) { DoubleArray(MAX_FILTERS) }
         z2 = Array(2) { DoubleArray(MAX_FILTERS) }

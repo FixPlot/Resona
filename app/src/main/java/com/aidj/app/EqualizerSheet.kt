@@ -1,6 +1,7 @@
 package com.aidj.app
 
 import android.content.Context
+import android.os.SystemClock
 import android.media.AudioManager
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
@@ -237,52 +238,25 @@ private fun EqualizerMainPage(
         } else emptyList()
     }
 
-    // Paced 120Hz FIFO spectrum interpolation (silky smooth regardless of ExoPlayer decode bursts)
+    // Playback-clock-synced 120Hz spectrum (locks to exact audio output timestamp)
     val displayBars = remember { FloatArray(AudioSpectrumBus.BARS) }
-    val prevFrame = remember { FloatArray(AudioSpectrumBus.BARS) }
-    val nextFrame = remember { FloatArray(AudioSpectrumBus.BARS) }
-    val pollScratch = remember { FloatArray(AudioSpectrumBus.BARS) }
+    val targetBars = remember { FloatArray(AudioSpectrumBus.BARS) }
     val specFrame = remember { mutableIntStateOf(0) }
     val playingState by rememberUpdatedState(isPlaying)
 
     LaunchedEffect(Unit) {
         var lastNanos = 0L
-        var interp = 1f
         while (isActive) {
             withFrameNanos { now ->
                 val dt = if (lastNanos == 0L) 0.016f else ((now - lastNanos) / 1_000_000_000f).coerceIn(0.001f, 0.05f)
                 lastNanos = now
                 var anyVisible = false
 
-                if (playingState) {
-                    val queued = AudioSpectrumBus.queuedCount()
-                    val baseRate = AudioSpectrumBus.sampleRate.coerceAtLeast(8000).toFloat() / AudioSpectrumBus.HOP_SIZE
-                    val pace = when {
-                        queued > 7 -> 1.38f
-                        queued > 4 -> 1.12f
-                        queued == 0 -> 0.55f
-                        else -> 1.0f
-                    }
-                    interp += dt * baseRate * pace
-                    var guard = 0
-                    while (interp >= 1f && guard < 4) {
-                        if (AudioSpectrumBus.pollFrame(pollScratch)) {
-                            System.arraycopy(nextFrame, 0, prevFrame, 0, AudioSpectrumBus.BARS)
-                            System.arraycopy(pollScratch, 0, nextFrame, 0, AudioSpectrumBus.BARS)
-                            interp -= 1f
-                            guard++
-                        } else {
-                            interp = 1f
-                            break
-                        }
-                    }
-                    if (interp > 1f) interp = 1f
-
-                    val alpha = interp.coerceIn(0f, 1f)
-                    val attK = 1f - exp(-dt / 0.026f)
-                    val relK = 1f - exp(-dt / 0.115f)
+                if (playingState && AudioSpectrumBus.sampleAt(SystemClock.elapsedRealtime(), targetBars)) {
+                    val attK = 1f - exp(-dt / 0.018f)
+                    val relK = 1f - exp(-dt / 0.095f)
                     for (i in 0 until AudioSpectrumBus.BARS) {
-                        val target = prevFrame[i] + (nextFrame[i] - prevFrame[i]) * alpha
+                        val target = targetBars[i]
                         val cur = displayBars[i]
                         val k = if (target > cur) attK else relK
                         val next = cur + (target - cur) * k
@@ -290,12 +264,10 @@ private fun EqualizerMainPage(
                         if (displayBars[i] > 0f) anyVisible = true
                     }
                 } else {
-                    val decay = exp(-dt / 0.095f)
+                    val decay = exp(-dt / 0.090f)
                     for (i in 0 until AudioSpectrumBus.BARS) {
                         val next = displayBars[i] * decay
                         displayBars[i] = if (next < 0.003f) 0f else next
-                        prevFrame[i] *= decay
-                        nextFrame[i] *= decay
                         if (displayBars[i] > 0f) anyVisible = true
                     }
                 }

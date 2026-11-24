@@ -33,6 +33,7 @@ object NativeAAudio {
     external fun getFreeInputFrames(handle: Long): Int
     external fun writeFloats(handle: Long, data: FloatArray, offsetFloats: Int, frames: Int): Int
     external fun getBufferedInputFrames(handle: Long): Long
+    external fun getOutputLatencyMs(handle: Long): Long
     external fun getActualSampleRate(handle: Long): Int
     external fun getSessionId(handle: Long): Int
     external fun isFloatOutput(handle: Long): Boolean
@@ -173,7 +174,16 @@ class AAudioSink(
     }
 
     override fun handleBuffer(buffer: ByteBuffer, presentationTimeUs: Long, encodedAccessUnitCount: Int): Boolean {
-        if (!useAAudio) return super.handleBuffer(buffer, presentationTimeUs, encodedAccessUnitCount)
+        if (!useAAudio) {
+            if (isPrimaryDeck() && AudioSpectrumBus.isActive()) {
+                val curPosUs = super.getCurrentPositionUs(false)
+                val leadMs = if (curPosUs != AudioSink.CURRENT_POSITION_NOT_SET && curPosUs > 0L && presentationTimeUs >= curPosUs) {
+                    ((presentationTimeUs - curPosUs) / 1000L).coerceIn(30L, 1600L)
+                } else 260L
+                AudioSpectrumBus.pipelineLeadMs = leadMs
+            }
+            return super.handleBuffer(buffer, presentationTimeUs, encodedAccessUnitCount)
+        }
         reopenIfDisconnected()
         val h = nativeHandle
         if (h == 0L) return true
@@ -251,6 +261,10 @@ class AAudioSink(
         floatBuf.flip()
 
         // 2. Run BassSwap -> 64-bit DSP (EQ + Compressor + 5ms Lookahead Limiter + Stereo + Balance)
+        if (isPrimaryDeck() && AudioSpectrumBus.isActive()) {
+            val limMs = if (EqStore.config.value.limiter) 5L else 0L
+            AudioSpectrumBus.pipelineLeadMs = NativeAAudio.getOutputLatencyMs(h) + limMs
+        }
         bassProc.queueInput(floatBuf)
         val afterBass = bassProc.output
         eqProc.queueInput(afterBass)
@@ -324,6 +338,7 @@ class AAudioSink(
     }
 
     override fun flush() {
+        if (isPrimaryDeck()) AudioSpectrumBus.clear()
         if (!useAAudio) { super.flush(); return }
         val h = nativeHandle
         if (h != 0L) NativeAAudio.flush(h)
