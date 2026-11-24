@@ -49,6 +49,9 @@ object AiDjController {
     private var appCtx: Context? = null
     private var deckC: ExoPlayer? = null
     private var safetyJob: Job? = null
+    private var cueDropJob: Job? = null
+    private var pendingDropCallback: ((Boolean) -> Unit)? = null
+    private var currentSpeechCued = false
 
     private class ApiHttpException(val code: Int, message: String) : IllegalStateException(message)
 
@@ -65,7 +68,6 @@ object AiDjController {
     private var liveJob: Job? = null
     private val recentScripts = ArrayDeque<String>()
 
-    // Android TTS lazy engine (used in Economy mode or as silent fallback)
     private var androidTts: TextToSpeech? = null
     private var ttsReadyDeferred: CompletableDeferred<Boolean>? = null
     private val ttsWaiters = ConcurrentHashMap<String, CompletableDeferred<Boolean>>()
@@ -84,7 +86,19 @@ object AiDjController {
             setAudioAttributes(attrs, false)
             addListener(object : Player.Listener {
                 override fun onPlaybackStateChanged(state: Int) {
-                    if (state == Player.STATE_ENDED) finishSpeaking()
+                    if (state == Player.STATE_READY && !currentSpeechCued && pendingDropCallback != null) {
+                        currentSpeechCued = true
+                        val dur = duration
+                        if (dur > 2400L) {
+                            cueDropJob?.cancel()
+                            cueDropJob = scope.launch {
+                                delay((dur - 1150L).coerceAtLeast(800L))
+                                pendingDropCallback?.invoke(true)
+                            }
+                        }
+                    } else if (state == Player.STATE_ENDED) {
+                        finishSpeaking()
+                    }
                 }
                 override fun onPlayerError(error: PlaybackException) {
                     finishSpeaking()
@@ -126,14 +140,11 @@ object AiDjController {
         }
     }
 
-    /**
-     * Plays pre-generated speech right on the transition.
-     * If still generating, waits up to 3.2s non-blockingly so crossfade is never delayed.
-     */
     fun playPreparedForTransition(targetTrackId: Long): Boolean {
         val ready = prepared
         if (ready != null && ready.targetTrackId == targetTrackId && ready.file.exists()) {
             prepared = null
+            pendingDropCallback = null
             startPlaybackOnDeckC(ready.file, ready.script, ready.engine)
             return true
         }
@@ -147,6 +158,7 @@ object AiDjController {
                 val r = prepared
                 if (r != null && r.targetTrackId == targetTrackId && r.file.exists()) {
                     prepared = null
+                    pendingDropCallback = null
                     startPlaybackOnDeckC(r.file, r.script, r.engine)
                 }
             }
@@ -156,8 +168,48 @@ object AiDjController {
     }
 
     /**
-     * Generates and speaks right away (used for ✨ Vibe Shift, long-press ✨, or Test button).
+     * Spotify-style Vibe Shift: music is silent while DJ preps & introduces the new vibe,
+     * then DJ cues in the new track right on the tail of the speech (or immediately on mute/error).
      */
+    fun speakVibeShift(current: Track?, next: Track, onDropTrack: (underVoice: Boolean) -> Unit) {
+        val ctx = appCtx ?: run { onDropTrack(false); return }
+        val cfg = AiDjStore.config.value
+        if (!cfg.enabled || cfg.effectiveDjKey.isBlank()) {
+            onDropTrack(false)
+            return
+        }
+
+        stopSpeaking(keepLoading = true, startPendingTrack = false)
+        pendingDropCallback = onDropTrack
+        currentSpeechCued = false
+        liveJob?.cancel()
+        _uiState.update { it.copy(isLiveLoading = true, lastError = null) }
+
+        liveJob = scope.launch {
+            try {
+                val res = withContext(Dispatchers.IO) {
+                    buildSpeech(ctx, cfg, current, next, isVibeShift = true, isStandalone = false)
+                }
+                if (res != null) {
+                    _uiState.update { it.copy(isLiveLoading = false, lastError = null) }
+                    startPlaybackOnDeckC(res.file, res.script, res.engine)
+                } else {
+                    _uiState.update { it.copy(isLiveLoading = false) }
+                    val cb = pendingDropCallback; pendingDropCallback = null
+                    cb?.invoke(false)
+                }
+            } catch (e: CancellationException) {
+                _uiState.update { it.copy(isLiveLoading = false) }
+                throw e
+            } catch (e: Exception) {
+                val msg = e.message?.takeIf { it.isNotBlank() } ?: AppStrings.current().errGeminiGeneric
+                _uiState.update { it.copy(isLiveLoading = false, lastError = msg) }
+                val cb = pendingDropCallback; pendingDropCallback = null
+                cb?.invoke(false)
+            }
+        }
+    }
+
     fun speakLive(current: Track?, next: Track?, isVibeShift: Boolean, isTest: Boolean = false) {
         val ctx = appCtx ?: return
         val cfg = AiDjStore.config.value
@@ -167,7 +219,9 @@ object AiDjController {
             return
         }
 
-        stopSpeaking(keepLoading = true)
+        stopSpeaking(keepLoading = true, startPendingTrack = false)
+        pendingDropCallback = null
+        currentSpeechCued = false
         liveJob?.cancel()
         _uiState.update { it.copy(isLiveLoading = true, lastError = null) }
 
@@ -192,15 +246,22 @@ object AiDjController {
         }
     }
 
-    fun stopSpeaking(keepLoading: Boolean = false) {
+    fun stopSpeaking(keepLoading: Boolean = false, startPendingTrack: Boolean = false) {
         if (!keepLoading) {
             liveJob?.cancel()
             liveJob = null
         }
-        safetyJob?.cancel()
-        safetyJob = null
+        safetyJob?.cancel(); safetyJob = null
+        cueDropJob?.cancel(); cueDropJob = null
+        val cb = if (!keepLoading) {
+            val c = pendingDropCallback
+            pendingDropCallback = null
+            currentSpeechCued = false
+            c
+        } else null
         deckC?.stop()
         DjEngine.setDucked(false)
+        if (startPendingTrack) cb?.invoke(false)
         _uiState.update {
             it.copy(
                 isSpeaking = false,
@@ -214,6 +275,8 @@ object AiDjController {
         prepJob?.cancel()
         liveJob?.cancel()
         safetyJob?.cancel()
+        cueDropJob?.cancel()
+        pendingDropCallback = null
         deckC?.release()
         deckC = null
         runCatching { androidTts?.stop(); androidTts?.shutdown() }
@@ -224,6 +287,8 @@ object AiDjController {
     private fun startPlaybackOnDeckC(file: File, script: String, engine: String) {
         val ctx = appCtx ?: return
         safetyJob?.cancel()
+        cueDropJob?.cancel()
+        currentSpeechCued = false
         val p = ensureDeckC(ctx)
         p.stop()
         p.volume = 1.0f
@@ -239,7 +304,6 @@ object AiDjController {
                 lastEngine = engine
             )
         }
-        // Safety guard so music never stays ducked forever
         safetyJob = scope.launch {
             delay(45_000L)
             if (_uiState.value.isSpeaking) finishSpeaking()
@@ -247,9 +311,13 @@ object AiDjController {
     }
 
     private fun finishSpeaking() {
-        safetyJob?.cancel()
-        safetyJob = null
+        safetyJob?.cancel(); safetyJob = null
+        cueDropJob?.cancel(); cueDropJob = null
+        val cb = pendingDropCallback
+        pendingDropCallback = null
+        currentSpeechCued = false
         DjEngine.setDucked(false)
+        cb?.invoke(false)
         _uiState.update { it.copy(isSpeaking = false, currentScript = "") }
     }
 
@@ -269,7 +337,6 @@ object AiDjController {
             while (recentScripts.size > 5) recentScripts.removeFirst()
         }
 
-        // Clean older temp speech files (keep latest 2)
         runCatching {
             ctx.cacheDir.listFiles { f -> f.name.startsWith("dj_speech_") }
                 ?.sortedByDescending { it.lastModified() }
@@ -283,7 +350,6 @@ object AiDjController {
         var usedEngine = ""
 
         var ttsFailReason = ""
-        // 1. Primary: Gemini 3.8 TTS (unless Economy mode is enabled)
         if (!cfg.economyMode && cfg.effectiveTtsKey.isNotBlank()) {
             val ttsRes = runCatching { synthesizeGeminiTts(ctx, cfg, script, stamp) }
             val geminiAudio = ttsRes.getOrNull()
@@ -295,7 +361,6 @@ object AiDjController {
             }
         }
 
-        // 2. Fallback / Economy mode: Android TTS -> WAV
         if (outFile == null) {
             val localWav = synthesizeAndroidTts(ctx, cfg.language, script, stamp)
             if (localWav != null && localWav.exists() && localWav.length() > 200) {
@@ -361,9 +426,9 @@ object AiDjController {
                 appendLine("Ситуация: короткий выход в эфир поверх текущего трека.")
                 current?.let { appendLine("Играет сейчас: ${it.artist} — ${it.title} (${fmtTrackMeta(it)}).") }
             } else if (isVibeShift) {
-                appendLine("Ситуация: слушатель только что нажал «Сменить вайб» — резко меняем настроение!")
-                current?.let { appendLine("Было: ${it.artist} — ${it.title} (${fmtTrackMeta(it)}).") }
-                next?.let { appendLine("Врубаем новый вайб: ${it.artist} — ${it.title} (${fmtTrackMeta(it)}).") }
+                appendLine("Ситуация: слушатель нажал «Сменить вайб», музыка стихла, и сейчас ты объявляешь смену настроения и сам запускаешь новый трек в эфир.")
+                current?.let { appendLine("Только что играло: ${it.artist} — ${it.title} (${fmtTrackMeta(it)}).") }
+                next?.let { appendLine("Запускаешь новый вайб: ${it.artist} — ${it.title} (${fmtTrackMeta(it)}).") }
             } else {
                 appendLine("Ситуация: плавное DJ-сведение к следующему треку.")
                 current?.let { appendLine("Заканчивается: ${it.artist} — ${it.title} (${fmtTrackMeta(it)}).") }
@@ -383,7 +448,6 @@ object AiDjController {
         val genCfg = JSONObject()
             .put("temperature", 0.92)
             .put("maxOutputTokens", 180)
-
 
         val payload = JSONObject()
             .put("systemInstruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", sysText))))
@@ -482,19 +546,19 @@ object AiDjController {
 
     private fun writePcmAsWav(pcm: ByteArray, sampleRate: Int, outFile: File) {
         val totalDataLen = pcm.size + 36
-        val byteRate = sampleRate * 2 // mono 16-bit
+        val byteRate = sampleRate * 2
         val hdr = ByteArray(44)
         hdr[0] = 'R'.code.toByte(); hdr[1] = 'I'.code.toByte(); hdr[2] = 'F'.code.toByte(); hdr[3] = 'F'.code.toByte()
         putLeInt(hdr, 4, totalDataLen)
         hdr[8] = 'W'.code.toByte(); hdr[9] = 'A'.code.toByte(); hdr[10] = 'V'.code.toByte(); hdr[11] = 'E'.code.toByte()
         hdr[12] = 'f'.code.toByte(); hdr[13] = 'm'.code.toByte(); hdr[14] = 't'.code.toByte(); hdr[15] = ' '.code.toByte()
         putLeInt(hdr, 16, 16)
-        hdr[20] = 1; hdr[21] = 0 // PCM
-        hdr[22] = 1; hdr[23] = 0 // Mono
+        hdr[20] = 1; hdr[21] = 0
+        hdr[22] = 1; hdr[23] = 0
         putLeInt(hdr, 24, sampleRate)
         putLeInt(hdr, 28, byteRate)
-        hdr[32] = 2; hdr[33] = 0 // blockAlign
-        hdr[34] = 16; hdr[35] = 0 // bitsPerSample
+        hdr[32] = 2; hdr[33] = 0
+        hdr[34] = 16; hdr[35] = 0
         hdr[36] = 'd'.code.toByte(); hdr[37] = 'a'.code.toByte(); hdr[38] = 't'.code.toByte(); hdr[39] = 'a'.code.toByte()
         putLeInt(hdr, 40, pcm.size)
 

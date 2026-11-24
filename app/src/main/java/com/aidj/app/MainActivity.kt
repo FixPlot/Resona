@@ -184,7 +184,7 @@ private fun OnAirCoverOverlay(accent: Color, modifier: Modifier = Modifier) {
                     .clip(RoundedCornerShape(50))
                     .background(Color.Black.copy(alpha = 0.76f))
                     .border(0.8.dp, accent.copy(alpha = 0.65f), RoundedCornerShape(50))
-                    .clickable { AiDjController.stopSpeaking() }
+                    .clickable { AiDjController.stopSpeaking(startPendingTrack = true) }
                     .padding(horizontal = 12.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(7.dp)
@@ -208,7 +208,7 @@ private fun OnAirCoverOverlay(accent: Color, modifier: Modifier = Modifier) {
                     .clip(RoundedCornerShape(14.dp))
                     .background(Color.Black.copy(alpha = 0.68f))
                     .border(0.6.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(14.dp))
-                    .clickable { AiDjController.stopSpeaking() }
+                    .clickable { AiDjController.stopSpeaking(startPendingTrack = true) }
                     .padding(horizontal = 12.dp, vertical = 9.dp)
             ) {
                 Text(
