@@ -1,8 +1,9 @@
 package com.aidj.app
 
 import android.content.Context
-import android.os.SystemClock
 import android.media.AudioManager
+import android.os.SystemClock
+import android.view.HapticFeedbackConstants
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -29,12 +30,16 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -42,7 +47,10 @@ import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -62,6 +70,16 @@ private val BAND_PALETTE = listOf(
     Color(0xFFFB7185), // Coral
     Color(0xFF2DD4BF), // Teal
     Color(0xFF60A5FA)  // Blue
+)
+
+private data class NumericEditRequest(
+    val title: String,
+    val unit: String,
+    val initialText: String,
+    val min: Float,
+    val max: Float,
+    val defaultValue: Float,
+    val onApply: (Float) -> Unit
 )
 
 private fun bandColor(b: EqBand): Color = BAND_PALETTE[b.colorIndex.mod(BAND_PALETTE.size)]
@@ -99,6 +117,10 @@ private fun fmtFreqShort(hz: Float): String = when {
 private fun fmtMs(ms: Float): String =
     if (ms < 100f) String.format(Locale.US, "%.1f ms", ms) else "${ms.roundToInt()} ms"
 
+private fun fmtPlain(v: Float, decimals: Int = 1): String =
+    if (decimals == 0) v.roundToInt().toString()
+    else String.format(Locale.US, "%.${decimals}f", v)
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun EqualizerScreenContent(
@@ -111,6 +133,7 @@ fun EqualizerScreenContent(
     val cfg by EqStore.config.collectAsState()
     val pagerState = rememberPagerState(initialPage = 0, pageCount = { 2 })
     val scope = rememberCoroutineScope()
+    var editRequest by remember { mutableStateOf<NumericEditRequest?>(null) }
 
     DisposableEffect(Unit) {
         AudioSpectrumBus.registerObserver()
@@ -166,17 +189,104 @@ fun EqualizerScreenContent(
                     accent = accent,
                     isPlaying = isPlaying,
                     onOpenExternalEq = onOpenExternalEq,
-                    onImportPreset = onImportPreset
+                    onImportPreset = onImportPreset,
+                    onRequestNumericEdit = { editRequest = it }
                 )
             } else {
                 CompressorOutputPage(
                     cfg = cfg,
                     accent = accent,
-                    isPlaying = isPlaying
+                    isPlaying = isPlaying,
+                    onRequestNumericEdit = { editRequest = it }
                 )
             }
         }
     }
+
+    editRequest?.let { req ->
+        NumericValueDialog(
+            req = req,
+            accent = accent,
+            onDismiss = { editRequest = null }
+        )
+    }
+}
+
+@Composable
+private fun NumericValueDialog(
+    req: NumericEditRequest,
+    accent: Color,
+    onDismiss: () -> Unit
+) {
+    val en = LocalStrings.current.isEn
+    val view = LocalView.current
+    var text by remember(req) { mutableStateOf(req.initialText) }
+    val focusReq = remember { FocusRequester() }
+    LaunchedEffect(Unit) { delay(80); runCatching { focusReq.requestFocus() } }
+
+    fun submit() {
+        val parsed = text.trim().replace(',', '.').toFloatOrNull()
+        if (parsed != null) {
+            req.onApply(parsed.coerceIn(req.min, req.max))
+            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+            onDismiss()
+        }
+    }
+
+    val rangeHint = "${fmtPlain(req.min, if (req.min % 1f == 0f) 0 else 1)} .. ${fmtPlain(req.max, if (req.max % 1f == 0f) 0 else 1)} ${req.unit}".trim()
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = Color(0xFF141824),
+        titleContentColor = Color.White,
+        textContentColor = Color.White,
+        title = {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                Text(req.title, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                Text(rangeHint, color = Color.White.copy(alpha = 0.45f), fontSize = 11.sp)
+            }
+        },
+        text = {
+            OutlinedTextField(
+                value = text,
+                onValueChange = { s ->
+                    if (s.length <= 10 && s.all { it.isDigit() || it == '.' || it == ',' || it == '-' || it == '+' }) {
+                        text = s
+                    }
+                },
+                singleLine = true,
+                suffix = if (req.unit.isNotEmpty()) {
+                    { Text(req.unit, color = accent, fontSize = 12.sp, fontWeight = FontWeight.Bold) }
+                } else null,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Done),
+                keyboardActions = KeyboardActions(onDone = { submit() }),
+                shape = RoundedCornerShape(12.dp),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedBorderColor = accent, unfocusedBorderColor = Color.White.copy(alpha = 0.22f),
+                    focusedTextColor = Color.White, unfocusedTextColor = Color.White, cursorColor = accent
+                ),
+                modifier = Modifier.fillMaxWidth().focusRequester(focusReq)
+            )
+        },
+        confirmButton = {
+            Button(
+                onClick = { submit() },
+                colors = ButtonDefaults.buttonColors(containerColor = accent)
+            ) { Text("OK", color = Color(0xFF0A0B0F), fontWeight = FontWeight.Bold) }
+        },
+        dismissButton = {
+            Row {
+                TextButton(onClick = {
+                    req.onApply(req.defaultValue)
+                    view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                    onDismiss()
+                }) { Text(if (en) "Reset" else "Сброс", color = accent, fontWeight = FontWeight.SemiBold) }
+                TextButton(onClick = onDismiss) {
+                    Text(if (en) "Cancel" else "Отмена", color = Color.White.copy(alpha = 0.65f))
+                }
+            }
+        }
+    )
 }
 
 @Composable
@@ -212,9 +322,11 @@ private fun EqualizerMainPage(
     accent: Color,
     isPlaying: Boolean,
     onOpenExternalEq: () -> Unit,
-    onImportPreset: () -> Unit
+    onImportPreset: () -> Unit,
+    onRequestNumericEdit: (NumericEditRequest) -> Unit
 ) {
     val en = LocalStrings.current.isEn
+    val view = LocalView.current
     val customPresets by EqStore.customPresets.collectAsState()
 
     var activeGraphicBand by remember { mutableIntStateOf(-1) }
@@ -229,7 +341,10 @@ private fun EqualizerMainPage(
         selectedBand?.id?.let { if (selectedBandId != it) selectedBandId = it }
     }
 
-    val responseCurve = remember(cfg) {
+    // 120Hz optimization: recompute EQ response curve ONLY when EQ/Tone fields change
+    val responseCurve = remember(
+        cfg.mode, cfg.eqEnabled, cfg.toneEnabled, cfg.bands, cfg.parametricBands, cfg.bassDb, cfg.trebleDb, cfg.preampDb
+    ) {
         DspEqualizerProcessor.computeResponseCurve(cfg, points = 72)
     }
     val parametricLobes = remember(cfg.mode, cfg.eqEnabled, cfg.parametricBands) {
@@ -238,7 +353,13 @@ private fun EqualizerMainPage(
         } else emptyList()
     }
 
-    // Playback-clock-synced 120Hz spectrum (locks to exact audio output timestamp)
+    // Reusable Paths for zero-allocation 120Hz Canvas drawing
+    val strokePath = remember { Path() }
+    val fillPath = remember { Path() }
+    val lobeFillPath = remember { Path() }
+    val lobeLinePath = remember { Path() }
+
+    // Playback-clock-synced 120Hz spectrum
     val displayBars = remember { FloatArray(AudioSpectrumBus.BARS) }
     val targetBars = remember { FloatArray(AudioSpectrumBus.BARS) }
     val specFrame = remember { mutableIntStateOf(0) }
@@ -284,7 +405,6 @@ private fun EqualizerMainPage(
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 18.dp, vertical = 10.dp)
     ) {
-        // Header: title + Limit / Tone / Equ toggles
         Row(
             Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -310,25 +430,33 @@ private fun EqualizerMainPage(
                     label = if (en) "Limit" else "Лимитер",
                     checked = cfg.limiter,
                     accent = accent
-                ) { EqStore.update { it.copy(limiter = !it.limiter) } }
+                ) {
+                    view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                    EqStore.update { it.copy(limiter = !it.limiter) }
+                }
 
                 EqTogglePill(
                     label = if (en) "Tone" else "Тембр",
                     checked = cfg.toneEnabled,
                     accent = accent
-                ) { EqStore.update { it.copy(toneEnabled = !it.toneEnabled) } }
+                ) {
+                    view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                    EqStore.update { it.copy(toneEnabled = !it.toneEnabled) }
+                }
 
                 EqTogglePill(
                     label = "Equ",
                     checked = cfg.eqEnabled,
                     accent = accent
-                ) { EqStore.update { it.copy(eqEnabled = !it.eqEnabled) } }
+                ) {
+                    view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                    EqStore.update { it.copy(eqEnabled = !it.eqEnabled) }
+                }
             }
         }
 
         Spacer(Modifier.height(12.dp))
 
-        // Presets carousel
         LazyRow(
             horizontalArrangement = Arrangement.spacedBy(7.dp),
             modifier = Modifier.fillMaxWidth()
@@ -341,7 +469,10 @@ private fun EqualizerMainPage(
                     modifier = Modifier.clip(RoundedCornerShape(50))
                         .background(bg)
                         .combinedClickable(
-                            onClick = { EqStore.applyCustomPreset(cp) },
+                            onClick = {
+                                view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                EqStore.applyCustomPreset(cp)
+                            },
                             onLongClick = { presetToDelete = cp.name }
                         )
                         .padding(horizontal = 13.dp, vertical = 7.dp)
@@ -356,7 +487,10 @@ private fun EqualizerMainPage(
                 Box(
                     modifier = Modifier.clip(RoundedCornerShape(50))
                         .background(bg)
-                        .clickable { EqStore.applyPreset(preset) }
+                        .clickable {
+                            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                            EqStore.applyPreset(preset)
+                        }
                         .padding(horizontal = 13.dp, vertical = 7.dp)
                 ) {
                     Text(preset.label(en), color = tc, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
@@ -366,7 +500,6 @@ private fun EqualizerMainPage(
 
         Spacer(Modifier.height(10.dp))
 
-        // Mode switcher: Graphic <-> Parametric
         SegmentedChoice(
             options = listOf(
                 EqMode.GRAPHIC to (if (en) "Graphic 10-band" else "Графический (10)"),
@@ -374,11 +507,14 @@ private fun EqualizerMainPage(
             ),
             selected = cfg.mode,
             accent = accent
-        ) { m -> EqStore.update { it.copy(mode = m) } }
+        ) { m ->
+            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+            EqStore.update { it.copy(mode = m) }
+        }
 
         Spacer(Modifier.height(10.dp))
 
-        // Live Frequency Response Curve + Silky 120Hz Mirrored Spectrum
+        // Live Frequency Response Curve + Synced 120Hz Mirrored Spectrum
         val curBands by rememberUpdatedState(cfg.parametricBands)
         val curMode by rememberUpdatedState(cfg.mode)
         Box(
@@ -393,7 +529,10 @@ private fun EqualizerMainPage(
                             val w = (size.width - padX * 2f).coerceAtLeast(1f)
                             val tapNorm = ((offset.x - padX) / w).coerceIn(0f, 1f)
                             val nearest = curBands.minByOrNull { b -> abs(freqToNorm(b.freqHz) - tapNorm) }
-                            if (nearest != null) selectedBandId = nearest.id
+                            if (nearest != null) {
+                                view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                selectedBandId = nearest.id
+                            }
                         }
                     }
                 }
@@ -442,27 +581,27 @@ private fun EqualizerMainPage(
                     )
                 }
 
-                // 2. Parametric per-band colored lobes
+                // 2. Parametric per-band colored lobes (reusing pre-allocated Path)
                 if (cfg.mode == EqMode.PARAMETRIC && parametricLobes.isNotEmpty()) {
                     for ((band, pts) in parametricLobes) {
                         val isSel = band.id == selectedBand?.id
                         val col = bandColor(band)
-                        val fillP = Path()
-                        val lineP = Path()
+                        lobeFillPath.reset()
+                        lobeLinePath.reset()
                         for (i in pts.indices) {
                             val x = (i.toFloat() / (pts.size - 1)) * w
                             val y = (midY - (pts[i].coerceIn(-maxDb, maxDb) / maxDb) * (h / 2f)).coerceIn(2f, h - 2f)
                             if (i == 0) {
-                                fillP.moveTo(x, midY); fillP.lineTo(x, y)
-                                lineP.moveTo(x, y)
+                                lobeFillPath.moveTo(x, midY); lobeFillPath.lineTo(x, y)
+                                lobeLinePath.moveTo(x, y)
                             } else {
-                                fillP.lineTo(x, y); lineP.lineTo(x, y)
+                                lobeFillPath.lineTo(x, y); lobeLinePath.lineTo(x, y)
                             }
                         }
-                        fillP.lineTo(w, midY); fillP.close()
-                        drawPath(fillP, col.copy(alpha = (if (isSel) 0.28f else 0.14f) * curveAlpha))
+                        lobeFillPath.lineTo(w, midY); lobeFillPath.close()
+                        drawPath(lobeFillPath, col.copy(alpha = (if (isSel) 0.28f else 0.14f) * curveAlpha))
                         drawPath(
-                            lineP,
+                            lobeLinePath,
                             col.copy(alpha = (if (isSel) 0.85f else 0.38f) * curveAlpha),
                             style = Stroke(width = (if (isSel) 1.5f else 0.9f).dp.toPx())
                         )
@@ -470,8 +609,8 @@ private fun EqualizerMainPage(
                 }
 
                 // 3. Total combined EQ response curve
-                val strokePath = Path()
-                val fillPath = Path()
+                strokePath.reset()
+                fillPath.reset()
                 for (i in responseCurve.indices) {
                     val x = (i.toFloat() / (responseCurve.size - 1)) * w
                     val y = (midY - (responseCurve[i].coerceIn(-maxDb, maxDb) / maxDb) * (h / 2f)).coerceIn(2f, h - 2f)
@@ -569,7 +708,8 @@ private fun EqualizerMainPage(
                     selectedBand = selectedBand,
                     accent = accent,
                     onSelectBand = { selectedBandId = it },
-                    onAddBand = { EqStore.addParametricBand()?.let { selectedBandId = it.id } }
+                    onAddBand = { EqStore.addParametricBand()?.let { selectedBandId = it.id } },
+                    onRequestNumericEdit = onRequestNumericEdit
                 )
             }
         }
@@ -582,8 +722,19 @@ private fun EqualizerMainPage(
                 valueText = fmtDb(cfg.preampDb),
                 value = cfg.preampDb.coerceIn(-15f, 12f),
                 range = -15f..12f,
+                snapTarget = 0f,
                 accent = accent,
-                modifier = Modifier.weight(1f)
+                modifier = Modifier.weight(1f),
+                onValueClick = {
+                    onRequestNumericEdit(
+                        NumericEditRequest(
+                            title = if (en) "Preamp" else "Преамп",
+                            unit = "dB",
+                            initialText = fmtPlain(cfg.preampDb, 1),
+                            min = -15f, max = 12f, defaultValue = 0f
+                        ) { v -> EqStore.update { it.copy(eqEnabled = true, preampDb = v) } }
+                    )
+                }
             ) { v ->
                 val snapped = if (abs(v) < 0.35f) 0f else (v * 2f).roundToInt() / 2f
                 EqStore.update { it.copy(eqEnabled = true, preampDb = snapped) }
@@ -594,8 +745,19 @@ private fun EqualizerMainPage(
                 valueText = "${(cfg.stereoWidth * 100).roundToInt()}%",
                 value = cfg.stereoWidth,
                 range = 0f..1.5f,
+                snapTarget = 1.0f,
                 accent = accent,
-                modifier = Modifier.weight(1f)
+                modifier = Modifier.weight(1f),
+                onValueClick = {
+                    onRequestNumericEdit(
+                        NumericEditRequest(
+                            title = if (en) "Stereo Width" else "Ширина стерео",
+                            unit = "%",
+                            initialText = fmtPlain(cfg.stereoWidth * 100f, 0),
+                            min = 0f, max = 150f, defaultValue = 100f
+                        ) { pct -> EqStore.update { it.copy(eqEnabled = true, stereoWidth = (pct / 100f).coerceIn(0f, 1.5f)) } }
+                    )
+                }
             ) { v ->
                 val snapped = if (abs(v - 1f) < 0.04f) 1f else (v * 20f).roundToInt() / 20f
                 EqStore.update { it.copy(eqEnabled = true, stereoWidth = snapped) }
@@ -608,8 +770,19 @@ private fun EqualizerMainPage(
                 valueText = fmtDb(cfg.bassDb),
                 value = cfg.bassDb,
                 range = -10f..10f,
+                snapTarget = 0f,
                 accent = accent,
-                modifier = Modifier.weight(1f)
+                modifier = Modifier.weight(1f),
+                onValueClick = {
+                    onRequestNumericEdit(
+                        NumericEditRequest(
+                            title = if (en) "Bass Tone" else "Тембр: Бас",
+                            unit = "dB",
+                            initialText = fmtPlain(cfg.bassDb, 1),
+                            min = -10f, max = 10f, defaultValue = 0f
+                        ) { v -> EqStore.update { it.copy(toneEnabled = true, preset = EqPreset.CUSTOM, activeCustomPreset = null, bassDb = v) } }
+                    )
+                }
             ) { v ->
                 val snapped = if (abs(v) < 0.35f) 0f else (v * 2f).roundToInt() / 2f
                 EqStore.update { it.copy(toneEnabled = true, preset = EqPreset.CUSTOM, activeCustomPreset = null, bassDb = snapped) }
@@ -620,8 +793,19 @@ private fun EqualizerMainPage(
                 valueText = fmtDb(cfg.trebleDb),
                 value = cfg.trebleDb,
                 range = -10f..10f,
+                snapTarget = 0f,
                 accent = accent,
-                modifier = Modifier.weight(1f)
+                modifier = Modifier.weight(1f),
+                onValueClick = {
+                    onRequestNumericEdit(
+                        NumericEditRequest(
+                            title = if (en) "Treble Tone" else "Тембр: Верха",
+                            unit = "dB",
+                            initialText = fmtPlain(cfg.trebleDb, 1),
+                            min = -10f, max = 10f, defaultValue = 0f
+                        ) { v -> EqStore.update { it.copy(toneEnabled = true, preset = EqPreset.CUSTOM, activeCustomPreset = null, trebleDb = v) } }
+                    )
+                }
             ) { v ->
                 val snapped = if (abs(v) < 0.35f) 0f else (v * 2f).roundToInt() / 2f
                 EqStore.update { it.copy(toneEnabled = true, preset = EqPreset.CUSTOM, activeCustomPreset = null, trebleDb = snapped) }
@@ -642,7 +826,10 @@ private fun EqualizerMainPage(
 
             Row {
                 TextButton(
-                    onClick = { EqStore.reset() },
+                    onClick = {
+                        view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                        EqStore.reset()
+                    },
                     contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
                 ) { Text(if (en) "Reset" else "Сброс", color = Color.White.copy(alpha = 0.72f), fontSize = 12.sp) }
 
@@ -726,10 +913,12 @@ private fun EqualizerMainPage(
 private fun CompressorOutputPage(
     cfg: EqConfig,
     accent: Color,
-    isPlaying: Boolean
+    isPlaying: Boolean,
+    onRequestNumericEdit: (NumericEditRequest) -> Unit
 ) {
     val en = LocalStrings.current.isEn
     val ctx = LocalContext.current
+    val view = LocalView.current
     val am = remember(ctx) { ctx.getSystemService(Context.AUDIO_SERVICE) as AudioManager }
     val maxVol = remember(am) { am.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1) }
     var volNorm by remember {
@@ -755,7 +944,6 @@ private fun CompressorOutputPage(
             .padding(horizontal = 18.dp, vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        // Header matching EqualizerMainPage
         Row(
             Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -782,6 +970,7 @@ private fun CompressorOutputPage(
                     checked = cfg.dvcEnabled,
                     accent = accent
                 ) {
+                    view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
                     EqStore.update { it.copy(dvcEnabled = !it.dvcEnabled) }
                     DjEngine.recreateDecksForAudioConfig()
                 }
@@ -789,11 +978,14 @@ private fun CompressorOutputPage(
                     label = if (en) "Comp" else "Комп",
                     checked = cfg.compEnabled,
                     accent = accent
-                ) { EqStore.update { it.copy(compEnabled = !it.compEnabled) } }
+                ) {
+                    view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                    EqStore.update { it.copy(compEnabled = !it.compEnabled) }
+                }
             }
         }
 
-        // Compressor Glass Card (exact same Clean/Glass aesthetic as Parametric Inspector)
+        // Compressor Glass Card
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -806,7 +998,6 @@ private fun CompressorOutputPage(
                 )
                 .padding(horizontal = 12.dp, vertical = 11.dp)
         ) {
-            // Card Header + Live Gain Reduction meter
             Row(
                 Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -833,7 +1024,6 @@ private fun CompressorOutputPage(
 
             Spacer(Modifier.height(7.dp))
 
-            // Smooth horizontal GR activity bar
             Box(
                 Modifier.fillMaxWidth().height(5.dp).clip(RoundedCornerShape(50))
                     .background(Color.White.copy(alpha = 0.08f))
@@ -850,38 +1040,50 @@ private fun CompressorOutputPage(
 
             Spacer(Modifier.height(9.dp))
 
-            // Quick Compressor Presets + Reset chip
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 CompQuickChip(if (en) "Soft" else "Мягкий", accent, Modifier.weight(1f)) {
+                    view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
                     EqStore.update {
                         it.copy(compEnabled = true, compThresholdDb = -14f, compRatio = 1.8f, compGainDb = 2.5f, compAttackMs = 28f, compReleaseMs = 110f, compFreqHz = 24000f)
                     }
                 }
                 CompQuickChip(if (en) "Punch" else "Панч", accent, Modifier.weight(1f)) {
+                    view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
                     EqStore.update {
                         it.copy(compEnabled = true, compThresholdDb = -16f, compRatio = 2.6f, compGainDb = 4.5f, compAttackMs = 18f, compReleaseMs = 65f, compFreqHz = 24000f)
                     }
                 }
                 CompQuickChip(if (en) "Glue" else "Плотный", accent, Modifier.weight(1f)) {
+                    view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
                     EqStore.update {
                         it.copy(compEnabled = true, compThresholdDb = -20f, compRatio = 3.5f, compGainDb = 6.5f, compAttackMs = 10f, compReleaseMs = 90f, compFreqHz = 24000f)
                     }
                 }
                 CompQuickChip(if (en) "Reset" else "Сброс", Color.White.copy(alpha = 0.72f), Modifier.weight(0.9f)) {
+                    view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
                     EqStore.resetCompressorAndOutput()
                 }
             }
 
             Spacer(Modifier.height(8.dp))
 
-            // 6 Precision Sliders — never fight vertical scrolling!
             ParamSliderRow(
                 label = if (en) "Threshold" else "Порог",
                 valueText = String.format(Locale.US, "%.1f dB", cfg.compThresholdDb),
                 value = cfg.compThresholdDb,
                 range = -40f..0f,
                 color = accent,
-                enabled = true
+                enabled = true,
+                onValueClick = {
+                    onRequestNumericEdit(
+                        NumericEditRequest(
+                            title = if (en) "Threshold" else "Порог",
+                            unit = "dB",
+                            initialText = fmtPlain(cfg.compThresholdDb, 1),
+                            min = -40f, max = 0f, defaultValue = -15f
+                        ) { v -> EqStore.update { it.copy(compEnabled = true, compThresholdDb = v) } }
+                    )
+                }
             ) { v ->
                 val snapped = (v * 2f).roundToInt() / 2f
                 EqStore.update { it.copy(compEnabled = true, compThresholdDb = snapped.coerceIn(-40f, 0f)) }
@@ -893,7 +1095,17 @@ private fun CompressorOutputPage(
                 value = logToNorm(cfg.compRatio, 1.0f, 20f),
                 range = 0f..1f,
                 color = accent,
-                enabled = true
+                enabled = true,
+                onValueClick = {
+                    onRequestNumericEdit(
+                        NumericEditRequest(
+                            title = if (en) "Ratio" else "Сжатие (Ratio)",
+                            unit = ": 1",
+                            initialText = fmtPlain(cfg.compRatio, 1),
+                            min = 1f, max = 20f, defaultValue = 2.0f
+                        ) { v -> EqStore.update { it.copy(compEnabled = true, compRatio = v) } }
+                    )
+                }
             ) { n ->
                 val v = (normToLog(n, 1.0f, 20f) * 10f).roundToInt() / 10f
                 EqStore.update { it.copy(compEnabled = true, compRatio = v.coerceIn(1f, 20f)) }
@@ -905,7 +1117,17 @@ private fun CompressorOutputPage(
                 value = cfg.compGainDb,
                 range = 0f..24f,
                 color = accent,
-                enabled = true
+                enabled = true,
+                onValueClick = {
+                    onRequestNumericEdit(
+                        NumericEditRequest(
+                            title = if (en) "Makeup Gain" else "Усиление (Gain)",
+                            unit = "dB",
+                            initialText = fmtPlain(cfg.compGainDb, 1),
+                            min = 0f, max = 24f, defaultValue = 4.0f
+                        ) { v -> EqStore.update { it.copy(compEnabled = true, compGainDb = v) } }
+                    )
+                }
             ) { v ->
                 val snapped = (v * 2f).roundToInt() / 2f
                 EqStore.update { it.copy(compEnabled = true, compGainDb = snapped.coerceIn(0f, 24f)) }
@@ -917,7 +1139,17 @@ private fun CompressorOutputPage(
                     valueText = fmtMs(cfg.compAttackMs),
                     value = logToNorm(cfg.compAttackMs, 0.5f, 200f),
                     color = accent,
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier.weight(1f),
+                    onValueClick = {
+                        onRequestNumericEdit(
+                            NumericEditRequest(
+                                title = if (en) "Attack" else "Атака",
+                                unit = "ms",
+                                initialText = fmtPlain(cfg.compAttackMs, 1),
+                                min = 0.5f, max = 200f, defaultValue = 25f
+                            ) { v -> EqStore.update { it.copy(compEnabled = true, compAttackMs = v) } }
+                        )
+                    }
                 ) { n ->
                     val v = (normToLog(n, 0.5f, 200f) * 10f).roundToInt() / 10f
                     EqStore.update { it.copy(compEnabled = true, compAttackMs = v) }
@@ -927,7 +1159,17 @@ private fun CompressorOutputPage(
                     valueText = fmtMs(cfg.compReleaseMs),
                     value = logToNorm(cfg.compReleaseMs, 5f, 1000f),
                     color = accent,
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier.weight(1f),
+                    onValueClick = {
+                        onRequestNumericEdit(
+                            NumericEditRequest(
+                                title = if (en) "Release" else "Релиз",
+                                unit = "ms",
+                                initialText = fmtPlain(cfg.compReleaseMs, 1),
+                                min = 5f, max = 1000f, defaultValue = 60f
+                            ) { v -> EqStore.update { it.copy(compEnabled = true, compReleaseMs = v) } }
+                        )
+                    }
                 ) { n ->
                     val v = (normToLog(n, 5f, 1000f) * 10f).roundToInt() / 10f
                     EqStore.update { it.copy(compEnabled = true, compReleaseMs = v) }
@@ -940,7 +1182,17 @@ private fun CompressorOutputPage(
                 value = logToNorm(cfg.compFreqHz, 20f, 24000f),
                 range = 0f..1f,
                 color = accent,
-                enabled = true
+                enabled = true,
+                onValueClick = {
+                    onRequestNumericEdit(
+                        NumericEditRequest(
+                            title = if (en) "Detector Freq" else "Частота детектора",
+                            unit = "Hz",
+                            initialText = fmtPlain(cfg.compFreqHz, 0),
+                            min = 20f, max = 24000f, defaultValue = 24000f
+                        ) { v -> EqStore.update { it.copy(compEnabled = true, compFreqHz = v) } }
+                    )
+                }
             ) { n ->
                 val raw = normToLog(n, 20f, 24000f)
                 val v = if (raw > 22200f) 24000f else if (raw < 1000f) raw.roundToInt().toFloat() else (raw / 100f).roundToInt() * 100f
@@ -948,7 +1200,7 @@ private fun CompressorOutputPage(
             }
         }
 
-        // Output Stage Card: Balance + Volume + DVC + TPDF Dithering
+        // Output Stage Card
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -967,7 +1219,10 @@ private fun CompressorOutputPage(
                     Text(
                         if (en) "Center" else "Центр",
                         color = accent, fontSize = 11.sp, fontWeight = FontWeight.Bold,
-                        modifier = Modifier.clickable { EqStore.update { it.copy(balance = 0f) } }
+                        modifier = Modifier.clickable {
+                            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                            EqStore.update { it.copy(balance = 0f) }
+                        }
                     )
                 }
             }
@@ -981,8 +1236,19 @@ private fun CompressorOutputPage(
                 },
                 value = cfg.balance,
                 range = -1f..1f,
+                snapTarget = 0f,
                 color = accent,
-                enabled = true
+                enabled = true,
+                onValueClick = {
+                    onRequestNumericEdit(
+                        NumericEditRequest(
+                            title = if (en) "Balance (-100 L .. +100 R)" else "Баланс (-100 L .. +100 R)",
+                            unit = "%",
+                            initialText = fmtPlain(cfg.balance * 100f, 0),
+                            min = -100f, max = 100f, defaultValue = 0f
+                        ) { pct -> EqStore.update { it.copy(balance = (pct / 100f).coerceIn(-1f, 1f)) } }
+                    )
+                }
             ) { v ->
                 val snapped = if (abs(v) < 0.05f) 0f else (v * 50f).roundToInt() / 50f
                 EqStore.update { it.copy(balance = snapped) }
@@ -1019,6 +1285,7 @@ private fun CompressorOutputPage(
                 accent = accent
             ) { drv ->
                 if (drv != cfg.driver) {
+                    view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
                     EqStore.update { it.copy(driver = drv) }
                     DjEngine.recreateDecksForAudioConfig()
                 }
@@ -1030,7 +1297,6 @@ private fun CompressorOutputPage(
                 )
             }
 
-            // DVC Toggle Row
             DspSwitchRow(
                 title = "DVC (Direct Volume Control)",
                 sub = if (en) "AAudio SESSION_NONE · bypasses system DRC cleanly (no overdrive)"
@@ -1038,11 +1304,11 @@ private fun CompressorOutputPage(
                 checked = cfg.dvcEnabled,
                 accent = accent
             ) { on ->
+                view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
                 EqStore.update { it.copy(dvcEnabled = on) }
                 DjEngine.recreateDecksForAudioConfig()
             }
 
-            // TPDF Dithering Toggle Row
             DspSwitchRow(
                 title = if (en) "TPDF Dithering (16-bit)" else "TPDF-дизеринг (16-бит)",
                 sub = if (en) "Triangular noise shaping for cleaner quiet tails & Bluetooth"
@@ -1050,6 +1316,7 @@ private fun CompressorOutputPage(
                 checked = cfg.ditherEnabled,
                 accent = accent
             ) { on ->
+                view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
                 EqStore.update { it.copy(ditherEnabled = on) }
             }
         }
@@ -1079,12 +1346,16 @@ private fun CompactParamSlider(
     value: Float,
     color: Color,
     modifier: Modifier = Modifier,
+    onValueClick: (() -> Unit)? = null,
     onChange: (Float) -> Unit
 ) {
     Column(modifier.padding(top = 2.dp)) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
             Text(label, color = Color.White.copy(alpha = 0.80f), fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
-            Text(valueText, color = color, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+            Text(
+                valueText, color = color, fontSize = 11.sp, fontWeight = FontWeight.Bold,
+                modifier = if (onValueClick != null) Modifier.clip(RoundedCornerShape(6.dp)).clickable { onValueClick() }.padding(horizontal = 4.dp, vertical = 1.dp) else Modifier
+            )
         }
         Slider(
             value = value.coerceIn(0f, 1f),
@@ -1132,6 +1403,7 @@ private fun GraphicFaderBank(
     activeBand: Int,
     onActiveBandChange: (Int) -> Unit
 ) {
+    val view = LocalView.current
     val bandsRef by rememberUpdatedState(cfg.bands)
     var lastTapBand by remember { mutableIntStateOf(-1) }
     var lastTapMs by remember { mutableLongStateOf(0L) }
@@ -1163,12 +1435,19 @@ private fun GraphicFaderBank(
                             val norm = 1f - ((pos.y - padY) / trackH).coerceIn(0f, 1f)
                             val rawDb = norm * 24f - 12f
                             val snapped = if (abs(rawDb) < 0.45f) 0f else (rawDb * 2f).roundToInt() / 2f
-                            if (abs(bandsRef[idx] - snapped) >= 0.25f) EqStore.setBand(idx, snapped)
+                            val prev = bandsRef[idx]
+                            if (abs(prev - snapped) >= 0.25f) {
+                                if (snapped == 0f && prev != 0f) {
+                                    view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                }
+                                EqStore.setBand(idx, snapped)
+                            }
                         }
 
                         if (isDoubleTap) {
                             onActiveBandChange(downBand)
                             EqStore.setBand(downBand, 0f)
+                            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
                             lastTapBand = -1
                         } else {
                             applyTouch(down.position)
@@ -1267,9 +1546,11 @@ private fun ParametricEditorPanel(
     selectedBand: EqBand?,
     accent: Color,
     onSelectBand: (Long) -> Unit,
-    onAddBand: () -> Unit
+    onAddBand: () -> Unit,
+    onRequestNumericEdit: (NumericEditRequest) -> Unit
 ) {
     val en = LocalStrings.current.isEn
+    val view = LocalView.current
     val stripState = rememberLazyListState()
 
     LaunchedEffect(selectedBand?.id) {
@@ -1296,7 +1577,10 @@ private fun ParametricEditorPanel(
                             color = if (isSel) col else Color.White.copy(alpha = 0.09f),
                             shape = RoundedCornerShape(12.dp)
                         )
-                        .clickable { onSelectBand(b.id) }
+                        .clickable {
+                            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                            onSelectBand(b.id)
+                        }
                         .padding(horizontal = 6.dp, vertical = 7.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
@@ -1337,7 +1621,10 @@ private fun ParametricEditorPanel(
                             .clip(RoundedCornerShape(12.dp))
                             .background(accent.copy(alpha = 0.12f))
                             .border(0.7.dp, accent.copy(alpha = 0.38f), RoundedCornerShape(12.dp))
-                            .clickable { onAddBand() },
+                            .clickable {
+                                view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                onAddBand()
+                            },
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.Center
                     ) {
@@ -1379,6 +1666,7 @@ private fun ParametricEditorPanel(
                                 .clip(RoundedCornerShape(8.dp))
                                 .background(Color.White.copy(alpha = 0.09f))
                                 .clickable(enabled = !b.locked) {
+                                    view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
                                     val nextCh = when (b.channel) {
                                         EqChannel.STEREO -> EqChannel.LEFT
                                         EqChannel.LEFT -> EqChannel.RIGHT
@@ -1397,7 +1685,10 @@ private fun ParametricEditorPanel(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(8.dp))
                                 .background(if (b.locked) col.copy(alpha = 0.24f) else Color.White.copy(alpha = 0.07f))
-                                .clickable { EqStore.toggleBandLock(b.id) }
+                                .clickable {
+                                    view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                    EqStore.toggleBandLock(b.id)
+                                }
                                 .padding(horizontal = 8.dp, vertical = 5.dp)
                         ) {
                             Text(
@@ -1412,7 +1703,10 @@ private fun ParametricEditorPanel(
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(8.dp))
                                     .background(Color(0xFFF87171).copy(alpha = 0.14f))
-                                    .clickable { EqStore.removeParametricBands(setOf(b.id)) }
+                                    .clickable {
+                                        view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                        EqStore.removeParametricBands(setOf(b.id))
+                                    }
                                     .padding(horizontal = 8.dp, vertical = 5.dp)
                             ) {
                                 Text(
@@ -1435,6 +1729,7 @@ private fun ParametricEditorPanel(
                                 .clip(RoundedCornerShape(9.dp))
                                 .background(if (sel) col else Color.White.copy(alpha = 0.06f))
                                 .clickable(enabled = !b.locked) {
+                                    view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
                                     EqStore.updateParametricBand(b.id) { it.copy(type = ft) }
                                 }
                                 .padding(vertical = 5.dp),
@@ -1462,7 +1757,19 @@ private fun ParametricEditorPanel(
                     value = freqToNorm(b.freqHz),
                     range = 0f..1f,
                     color = col,
-                    enabled = !b.locked
+                    enabled = !b.locked,
+                    onValueClick = if (!b.locked) {
+                        {
+                            onRequestNumericEdit(
+                                NumericEditRequest(
+                                    title = if (en) "Frequency" else "Частота",
+                                    unit = "Hz",
+                                    initialText = fmtPlain(b.freqHz, 0),
+                                    min = 20f, max = 20000f, defaultValue = 1000f
+                                ) { f -> EqStore.updateParametricBand(b.id) { it.copy(freqHz = f) } }
+                            )
+                        }
+                    } else null
                 ) { norm ->
                     val raw = normToFreq(norm)
                     val rounded = when {
@@ -1478,8 +1785,21 @@ private fun ParametricEditorPanel(
                     valueText = if (gainApplies) fmtDb(b.gainDb) else "—",
                     value = if (gainApplies) b.gainDb else 0f,
                     range = -15f..15f,
+                    snapTarget = 0f,
                     color = col,
-                    enabled = !b.locked && gainApplies
+                    enabled = !b.locked && gainApplies,
+                    onValueClick = if (!b.locked && gainApplies) {
+                        {
+                            onRequestNumericEdit(
+                                NumericEditRequest(
+                                    title = if (en) "Gain" else "Усиление",
+                                    unit = "dB",
+                                    initialText = fmtPlain(b.gainDb, 1),
+                                    min = -15f, max = 15f, defaultValue = 0f
+                                ) { g -> EqStore.updateParametricBand(b.id) { it.copy(gainDb = g) } }
+                            )
+                        }
+                    } else null
                 ) { g ->
                     val snapped = if (abs(g) < 0.35f) 0f else (g * 2f).roundToInt() / 2f
                     EqStore.updateParametricBand(b.id) { it.copy(gainDb = snapped) }
@@ -1491,7 +1811,19 @@ private fun ParametricEditorPanel(
                     value = qToNorm(b.q),
                     range = 0f..1f,
                     color = col,
-                    enabled = !b.locked
+                    enabled = !b.locked,
+                    onValueClick = if (!b.locked) {
+                        {
+                            onRequestNumericEdit(
+                                NumericEditRequest(
+                                    title = "Q Factor",
+                                    unit = "",
+                                    initialText = fmtPlain(b.q, 2),
+                                    min = 0.1f, max = 12f, defaultValue = 1.41f
+                                ) { qv -> EqStore.updateParametricBand(b.id) { it.copy(q = qv) } }
+                            )
+                        }
+                    } else null
                 ) { norm ->
                     val rounded = (normToQ(norm) * 20f).roundToInt() / 20f
                     EqStore.updateParametricBand(b.id) { it.copy(q = rounded.coerceIn(0.1f, 12f)) }
@@ -1509,16 +1841,36 @@ private fun ParamSliderRow(
     range: ClosedFloatingPointRange<Float>,
     color: Color,
     enabled: Boolean,
+    snapTarget: Float? = null,
+    onValueClick: (() -> Unit)? = null,
     onChange: (Float) -> Unit
 ) {
+    val view = LocalView.current
+    var wasAtSnap by remember { mutableStateOf(snapTarget != null && abs(value - snapTarget) < 0.02f) }
+
     Column(Modifier.fillMaxWidth().padding(top = 2.dp)) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
             Text(label, color = Color.White.copy(alpha = if (enabled) 0.80f else 0.38f), fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
-            Text(valueText, color = if (enabled) color else Color.White.copy(alpha = 0.35f), fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+            Text(
+                valueText,
+                color = if (enabled) color else Color.White.copy(alpha = 0.35f),
+                fontSize = 11.5.sp, fontWeight = FontWeight.Bold,
+                modifier = if (enabled && onValueClick != null) {
+                    Modifier.clip(RoundedCornerShape(6.dp)).clickable { onValueClick() }.padding(horizontal = 5.dp, vertical = 1.dp)
+                } else Modifier
+            )
         }
         Slider(
             value = value.coerceIn(range.start, range.endInclusive),
-            onValueChange = onChange,
+            onValueChange = { v ->
+                if (snapTarget != null) {
+                    val tol = (range.endInclusive - range.start) * 0.025f
+                    val nowAtSnap = abs(v - snapTarget) <= tol
+                    if (nowAtSnap && !wasAtSnap) view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                    wasAtSnap = nowAtSnap
+                }
+                onChange(v)
+            },
             enabled = enabled,
             valueRange = range,
             colors = SliderDefaults.colors(
@@ -1598,8 +1950,13 @@ private fun CompactToneSlider(
     range: ClosedFloatingPointRange<Float>,
     accent: Color,
     modifier: Modifier = Modifier,
+    snapTarget: Float? = null,
+    onValueClick: (() -> Unit)? = null,
     onChange: (Float) -> Unit
 ) {
+    val view = LocalView.current
+    var wasAtSnap by remember { mutableStateOf(snapTarget != null && abs(value - snapTarget) < 0.04f) }
+
     Column(
         modifier = modifier
             .clip(RoundedCornerShape(12.dp))
@@ -1609,11 +1966,22 @@ private fun CompactToneSlider(
     ) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
             Text(title, color = Color.White.copy(alpha = 0.82f), fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
-            Text(valueText, color = accent, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+            Text(
+                valueText, color = accent, fontSize = 11.5.sp, fontWeight = FontWeight.Bold,
+                modifier = if (onValueClick != null) Modifier.clip(RoundedCornerShape(6.dp)).clickable { onValueClick() }.padding(horizontal = 4.dp, vertical = 1.dp) else Modifier
+            )
         }
         Slider(
             value = value.coerceIn(range.start, range.endInclusive),
-            onValueChange = onChange,
+            onValueChange = { v ->
+                if (snapTarget != null) {
+                    val tol = (range.endInclusive - range.start) * 0.025f
+                    val nowAtSnap = abs(v - snapTarget) <= tol
+                    if (nowAtSnap && !wasAtSnap) view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                    wasAtSnap = nowAtSnap
+                }
+                onChange(v)
+            },
             valueRange = range,
             colors = SliderDefaults.colors(
                 thumbColor = accent,

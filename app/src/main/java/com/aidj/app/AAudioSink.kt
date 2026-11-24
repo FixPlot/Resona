@@ -58,6 +58,7 @@ class AAudioSink(
     private var currentVolume = 1.0f
     private var playbackParams = PlaybackParameters.DEFAULT
     private var isPlaying = false
+    private var streamStarted = false
     private var draining = false
 
     private var startPtsUs = C.TIME_UNSET
@@ -148,7 +149,8 @@ class AAudioSink(
             nativeHandle = next
             NativeAAudio.setVolume(next, currentVolume)
             NativeAAudio.setSpeed(next, playbackParams.speed)
-            if (isPlaying) NativeAAudio.start(next)
+            streamStarted = false
+            if (isPlaying) { NativeAAudio.start(next); streamStarted = true }
             publishSpec(next)
         }
     }
@@ -158,13 +160,14 @@ class AAudioSink(
         if (!useAAudio) { super.play(); return }
         reopenIfDisconnected()
         val h = nativeHandle
-        if (h != 0L) NativeAAudio.start(h)
+        if (h != 0L && !streamStarted) { NativeAAudio.start(h); streamStarted = true }
     }
 
     override fun pause() {
         isPlaying = false
         if (!useAAudio) { super.pause(); return }
         val h = nativeHandle
+        streamStarted = false
         if (h != 0L) NativeAAudio.pause(h)
     }
 
@@ -282,7 +285,7 @@ class AAudioSink(
 
         submittedInputFrames += inFrames
         lastSubmittedEndUs = startPtsUs + (submittedInputFrames * 1_000_000L) / inSampleRate
-        if (isPlaying) NativeAAudio.start(h)
+        if (isPlaying && !streamStarted) { NativeAAudio.start(h); streamStarted = true }
         return true
     }
 
@@ -370,6 +373,7 @@ class AAudioSink(
     }
 
     private fun destroyNative() {
+        streamStarted = false
         val h = nativeHandle
         if (h != 0L) {
             nativeHandle = 0L

@@ -197,10 +197,10 @@ object DjEngine {
         activeIsA = true
         procA.bassGain = 1f; procB.bassGain = 1f
 
-        if (cur != null && wasPlaying && _state.value.mode == OutputMode.MIXER) {
+        if (cur != null && _state.value.mode == OutputMode.MIXER) {
             pendingRestoreTrackId = cur.id
             pendingRestorePosMs = resumePos
-            startDirect(cur)
+            if (wasPlaying) startDirect(cur)
         }
     }
 

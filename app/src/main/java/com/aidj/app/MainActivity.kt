@@ -7,7 +7,9 @@ import android.graphics.Bitmap
 import android.media.audiofx.AudioEffect
 import android.os.Build
 import android.os.Bundle
+import android.view.HapticFeedbackConstants
 import android.widget.Toast
+import androidx.compose.ui.platform.LocalView
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
@@ -283,6 +285,7 @@ private fun DjScreen(
     val eqCfg by EqStore.config.collectAsState()
     val s = remember(theme.appLanguage) { stringsFor(theme.appLanguage) }
     val ctx = LocalContext.current
+    val view = LocalView.current
 
     var activeScreen by remember { mutableStateOf(ActiveScreen.PLAYER) }
     var libraryTab by remember { mutableIntStateOf(1) }
@@ -322,6 +325,7 @@ private fun DjScreen(
             if (!syncing && curScreenState == ActiveScreen.PLAYER) {
                 val cur = DjEngine.state.value
                 if (cur.queue.isNotEmpty() && page in cur.queue.indices && page != cur.queueIndex) {
+                    view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
                     DjEngine.skipToIndex(page)
                 }
             }
