@@ -1,10 +1,13 @@
 package com.aidj.app
 
 import android.content.Context
-import androidx.compose.runtime.Immutable
+import android.net.Uri
 import android.os.Environment
 import android.util.LruCache
+import androidx.compose.runtime.Immutable
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.InputStream
@@ -27,6 +30,9 @@ object LyricsLoader {
     private val emptyIds = ConcurrentHashMap.newKeySet<Long>()
     private val tsRegex = Regex("""\[(\d{1,2}):(\d{2})(?:[.:](\d{1,3}))?]""")
 
+    private val _revision = MutableStateFlow(0)
+    val revision = _revision.asStateFlow()
+
     fun getCached(trackId: Long): TrackLyrics? =
         cache.get(trackId) ?: if (emptyIds.contains(trackId)) TrackLyrics() else null
 
@@ -34,11 +40,42 @@ object LyricsLoader {
         getCached(track.id)?.let { return it }
         return withContext(Dispatchers.IO) {
             getCached(track.id)?.let { return@withContext it }
-            val raw = readSidecarLrc(track) ?: readEmbeddedLyrics(ctx, track)
+            val raw = readCustomLrc(ctx, track.id) ?: readSidecarLrc(track) ?: readEmbeddedLyrics(ctx, track)
             val parsed = if (!raw.isNullOrBlank()) parseLyrics(raw) else TrackLyrics()
-            if (parsed.hasLyrics) cache.put(track.id, parsed) else emptyIds.add(track.id)
+            if (parsed.hasLyrics) {
+                emptyIds.remove(track.id)
+                cache.put(track.id, parsed)
+            } else {
+                emptyIds.add(track.id)
+            }
             parsed
         }
+    }
+
+    suspend fun importLrcForTrack(ctx: Context, trackId: Long, uri: Uri): Boolean = withContext(Dispatchers.IO) {
+        val raw = runCatching {
+            ctx.contentResolver.openInputStream(uri)?.use { ins ->
+                val bytes = ins.readBytes()
+                if (bytes.size in 3..500_000) String(bytes, Charsets.UTF_8) else null
+            }
+        }.getOrNull() ?: return@withContext false
+
+        val parsed = parseLyrics(raw)
+        if (!parsed.hasLyrics) return@withContext false
+
+        runCatching {
+            val dir = File(ctx.filesDir, "lyrics").apply { mkdirs() }
+            File(dir, "$trackId.lrc").writeText(raw, Charsets.UTF_8)
+        }
+        emptyIds.remove(trackId)
+        cache.put(trackId, parsed)
+        _revision.value += 1
+        true
+    }
+
+    private fun readCustomLrc(ctx: Context, trackId: Long): String? {
+        val f = File(File(ctx.filesDir, "lyrics"), "$trackId.lrc")
+        return runCatching { if (f.exists() && f.canRead() && f.length() in 3..500_000) f.readText() else null }.getOrNull()
     }
 
     @Suppress("DEPRECATION")
@@ -145,7 +182,7 @@ object LyricsLoader {
             if (fSize <= 0 || pos + fSize > data.size) break
             if (id == "USLT" && fSize > 5) {
                 val enc = data[pos].toInt() and 0xFF
-                var p = pos + 4 // skip encoding + 3-byte lang
+                var p = pos + 4
                 val end = pos + fSize
                 if (enc == 1 || enc == 2) {
                     while (p + 1 < end && !(data[p] == 0.toByte() && data[p + 1] == 0.toByte())) p += 2

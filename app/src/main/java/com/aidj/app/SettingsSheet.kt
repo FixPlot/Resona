@@ -728,7 +728,7 @@ fun QueueModalSheet(st: DjUiState, accent: Color, onJump: (Int) -> Unit, onVibe:
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun TrackInfoSheet(track: Track, spec: String, accent: Color, onMix: () -> Unit, onVibe: () -> Unit, onDismiss: () -> Unit) {
+fun TrackInfoSheet(track: Track, spec: String, accent: Color, onMix: () -> Unit, onVibe: () -> Unit, onOpenLyrics: () -> Unit = {}, onDismiss: () -> Unit) {
     val s = LocalStrings.current
     ModalBottomSheet(onDismissRequest = onDismiss, containerColor = Color(0xFF11141D), contentColor = Color.White) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 22.dp).padding(bottom = 28.dp)) {
@@ -745,6 +745,15 @@ fun TrackInfoSheet(track: Track, spec: String, accent: Color, onMix: () -> Unit,
                 OutlinedButton(onClick = { onVibe(); onDismiss() }, modifier = Modifier.weight(1f)) {
                     Text(s.shiftVibeBtn, color = Color.White)
                 }
+            }
+            Spacer(Modifier.height(8.dp))
+            OutlinedButton(
+                onClick = onOpenLyrics,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                IconLyrics(accent, 16.dp)
+                Spacer(Modifier.width(8.dp))
+                Text(if (s.isEn) "Lyrics / Import .lrc" else "Текст песни / Импорт .lrc", color = Color.White, fontWeight = FontWeight.SemiBold)
             }
         }
     }

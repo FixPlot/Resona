@@ -40,7 +40,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.async
 import kotlinx.coroutines.withContext
 import kotlin.math.abs
@@ -56,6 +58,24 @@ class MainActivity : ComponentActivity() {
             val s = AppStrings.current()
             Toast.makeText(this, if (cnt > 0) String.format(s.indexLoadedFmt, cnt) else s.indexReadError, Toast.LENGTH_SHORT).show()
             if (cnt > 0) DjEngine.loadLibrary(this)
+        }
+    }
+
+    private var lrcTargetTrackId: Long = -1L
+
+    private val lrcPicker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        val tid = lrcTargetTrackId
+        if (uri != null && tid > 0L) {
+            lifecycleScope.launch {
+                val ok = LyricsLoader.importLrcForTrack(this@MainActivity, tid, uri)
+                val en = AppStrings.current().isEn
+                Toast.makeText(
+                    this@MainActivity,
+                    if (ok) (if (en) "Lyrics imported" else "Текст загружен")
+                    else (if (en) "Couldn't read .lrc file" else "Не удалось прочитать .lrc"),
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
         }
     }
 
@@ -97,7 +117,8 @@ class MainActivity : ComponentActivity() {
                     onVibe = { DjService.send(this, DjService.ACT_VIBE) },
                     onSeek = { DjEngine.seekTo(it) },
                     onRescan = { DjEngine.loadLibrary(this) },
-                    onImportIndex = { indexPicker.launch(arrayOf("application/json", "*/*")) }
+                    onImportIndex = { indexPicker.launch(arrayOf("application/json", "*/*")) },
+                    onImportLrc = { tr -> lrcTargetTrackId = tr.id; lrcPicker.launch(arrayOf("text/*", "application/octet-stream", "*/*")) }
                 )
             }
         }
@@ -241,7 +262,7 @@ private fun MixBadge(accent: Color, modifier: Modifier = Modifier) {
 private fun DjScreen(
     onToggle: () -> Unit, onPrev: () -> Unit, onNextQuick: () -> Unit,
     onMix: () -> Unit, onVibe: () -> Unit, onSeek: (Long) -> Unit,
-    onRescan: () -> Unit, onImportIndex: () -> Unit
+    onRescan: () -> Unit, onImportIndex: () -> Unit, onImportLrc: (Track) -> Unit
 ) {
     val st by DjEngine.state.collectAsState()
     val theme by ThemeStore.config.collectAsState()
@@ -298,17 +319,16 @@ private fun DjScreen(
     } else {
         st.current
     }
+    val lyricsRev by LyricsLoader.revision.collectAsState()
     var visuals by remember(shownTrack?.id) { mutableStateOf(shownTrack?.let { ArtworkLoader.getCached(it.id) } ?: TrackVisuals()) }
-    var lyrics by remember(shownTrack?.id) { mutableStateOf(shownTrack?.let { LyricsLoader.getCached(it.id) } ?: TrackLyrics()) }
+    var lyrics by remember(shownTrack?.id, lyricsRev) { mutableStateOf(shownTrack?.let { LyricsLoader.getCached(it.id) }) }
 
-    LaunchedEffect(shownTrack?.id) {
+    LaunchedEffect(shownTrack?.id, lyricsRev) {
         if (shownTrack != null) {
             val visDef = async { ArtworkLoader.load(ctx, shownTrack) }
             val lyrDef = async { LyricsLoader.load(ctx, shownTrack) }
             visuals = visDef.await()
-            val lyr = lyrDef.await()
-            lyrics = lyr
-            if (!lyr.hasLyrics && activeScreen == ActiveScreen.LYRICS) activeScreen = ActiveScreen.PLAYER
+            lyrics = lyrDef.await()
         } else {
             lyrics = TrackLyrics()
             if (activeScreen == ActiveScreen.LYRICS) activeScreen = ActiveScreen.PLAYER
@@ -344,8 +364,15 @@ private fun DjScreen(
                     AnimatedContent(
                         targetState = activeScreen,
                         transitionSpec = {
-                            (fadeIn(tween(210, easing = FastOutSlowInEasing))) togetherWith
-                                (fadeOut(tween(150, easing = FastOutSlowInEasing)))
+                            if (targetState == ActiveScreen.LYRICS || initialState == ActiveScreen.LYRICS) {
+                                (fadeIn(tween(250, easing = FastOutSlowInEasing)) +
+                                    scaleIn(tween(250, easing = FastOutSlowInEasing), initialScale = 0.96f)) togetherWith
+                                    (fadeOut(tween(180, easing = FastOutSlowInEasing)) +
+                                        scaleOut(tween(180, easing = FastOutSlowInEasing), targetScale = 0.97f))
+                            } else {
+                                fadeIn(tween(200, easing = FastOutSlowInEasing)) togetherWith
+                                    fadeOut(tween(140, easing = FastOutSlowInEasing))
+                            }
                         },
                         label = "mainScreen"
                     ) { screen ->
@@ -418,7 +445,7 @@ private fun DjScreen(
                                                         verticalAlignment = Alignment.CenterVertically
                                                     ) {
                                                         AnimatedVisibility(
-                                                            visible = page == pagerState.currentPage && lyrics.hasLyrics,
+                                                            visible = page == pagerState.currentPage && lyrics?.hasLyrics == true,
                                                             enter = fadeIn(tween(200)) + scaleIn(tween(200), initialScale = 0.85f),
                                                             exit = fadeOut(tween(140)) + scaleOut(tween(140), targetScale = 0.85f)
                                                         ) {
@@ -569,7 +596,10 @@ private fun DjScreen(
                                         track = tr,
                                         lyrics = lyrics,
                                         isPlaying = st.isPlaying,
-                                        onSeek = onSeek
+                                        accent = accent,
+                                        onSeek = onSeek,
+                                        onImportLrc = { onImportLrc(tr) },
+                                        onClose = { activeScreen = ActiveScreen.PLAYER }
                                     )
                                 }
                             }
@@ -664,7 +694,7 @@ private fun DjScreen(
             FoldersModalSheet(accent = accent, onApplied = { DjEngine.loadLibrary(ctx, resetQueue = true) }) { showFolders = false }
         }
         if (showTrackInfo && shownTrack != null) {
-            TrackInfoSheet(shownTrack, visuals.audioSpec, accent, onMix, onVibe) { showTrackInfo = false }
+            TrackInfoSheet(shownTrack, visuals.audioSpec, accent, onMix, onVibe, onOpenLyrics = { showTrackInfo = false; activeScreen = ActiveScreen.LYRICS }) { showTrackInfo = false }
         }
     }
 }
