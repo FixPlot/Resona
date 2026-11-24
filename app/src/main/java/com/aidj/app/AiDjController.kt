@@ -64,6 +64,7 @@ object AiDjController {
 
     @Volatile private var prepared: PreparedSpeech? = null
     @Volatile private var preparingTrackId: Long = -1L
+    @Volatile private var failedPrepTrackId: Long = -1L
     private var prepJob: Job? = null
     private var liveJob: Job? = null
     private val recentScripts = ArrayDeque<String>()
@@ -84,6 +85,7 @@ object AiDjController {
             .build()
         return ExoPlayer.Builder(ctx).build().apply {
             setAudioAttributes(attrs, false)
+            setWakeMode(C.WAKE_MODE_LOCAL)
             addListener(object : Player.Listener {
                 override fun onPlaybackStateChanged(state: Int) {
                     if (state == Player.STATE_READY && !currentSpeechCued && pendingDropCallback != null) {
@@ -112,7 +114,7 @@ object AiDjController {
         val ctx = appCtx ?: return
         val cfg = AiDjStore.config.value
         if (!cfg.enabled || next == null || cfg.effectiveDjKey.isBlank()) return
-        if (prepared?.targetTrackId == next.id || preparingTrackId == next.id) return
+        if (prepared?.targetTrackId == next.id || preparingTrackId == next.id || failedPrepTrackId == next.id) return
 
         preparingTrackId = next.id
         prepJob?.cancel()
@@ -126,24 +128,29 @@ object AiDjController {
                 if (res != null && preparingTrackId == next.id) {
                     prepared?.file?.let { old -> if (old != res.file) runCatching { old.delete() } }
                     prepared = res
+                    failedPrepTrackId = -1L
                     _uiState.update { it.copy(isPreparing = false, lastError = null) }
                 } else {
+                    failedPrepTrackId = next.id
                     _uiState.update { it.copy(isPreparing = false) }
                 }
             } catch (e: CancellationException) {
                 throw e
-            } catch (_: Exception) {
-                _uiState.update { it.copy(isPreparing = false) }
+            } catch (e: Exception) {
+                failedPrepTrackId = next.id
+                val msg = e.message?.takeIf { it.isNotBlank() } ?: AppStrings.current().errGeminiGeneric
+                _uiState.update { it.copy(isPreparing = false, lastError = msg) }
             } finally {
                 if (preparingTrackId == next.id) preparingTrackId = -1L
             }
         }
     }
 
-    fun playPreparedForTransition(targetTrackId: Long): Boolean {
+    fun playPreparedForTransition(targetTrackId: Long, isStillRelevant: () -> Boolean = { true }): Boolean {
         val ready = prepared
         if (ready != null && ready.targetTrackId == targetTrackId && ready.file.exists()) {
             prepared = null
+            failedPrepTrackId = -1L
             pendingDropCallback = null
             startPlaybackOnDeckC(ready.file, ready.script, ready.engine)
             return true
@@ -151,13 +158,14 @@ object AiDjController {
         if (preparingTrackId == targetTrackId) {
             liveJob?.cancel()
             liveJob = scope.launch {
-                val deadline = System.currentTimeMillis() + 3200L
+                val deadline = System.currentTimeMillis() + 18_000L
                 while (System.currentTimeMillis() < deadline && preparingTrackId == targetTrackId) {
                     delay(120L)
                 }
                 val r = prepared
-                if (r != null && r.targetTrackId == targetTrackId && r.file.exists()) {
+                if (r != null && r.targetTrackId == targetTrackId && r.file.exists() && isStillRelevant()) {
                     prepared = null
+                    failedPrepTrackId = -1L
                     pendingDropCallback = null
                     startPlaybackOnDeckC(r.file, r.script, r.engine)
                 }
@@ -241,7 +249,7 @@ object AiDjController {
                 throw e
             } catch (e: Exception) {
                 val msg = e.message?.takeIf { it.isNotBlank() } ?: AppStrings.current().errGeminiGeneric
-                _uiState.update { it.copy(isLiveLoading = false, lastError = if (isTest) msg else null) }
+                _uiState.update { it.copy(isLiveLoading = false, lastError = msg) }
             }
         }
     }
@@ -500,14 +508,14 @@ object AiDjController {
 
         val url = "${cfg.effectiveBaseUrl}/v1beta/models/${cfg.ttsModel.modelId}:generateContent?key=${cfg.effectiveTtsKey}"
         val resp = try {
-            postJson(url, buildPayload(useShortVoice = false, withMeta = true), timeoutMs = 35_000, stage = "TTS")
+            postJson(url, buildPayload(useShortVoice = false, withMeta = true), timeoutMs = 22_000, stage = "TTS")
         } catch (e: ApiHttpException) {
             if (e.code != 400) throw e
             try {
-                postJson(url, buildPayload(useShortVoice = true, withMeta = true), timeoutMs = 35_000, stage = "TTS")
+                postJson(url, buildPayload(useShortVoice = true, withMeta = true), timeoutMs = 22_000, stage = "TTS")
             } catch (e2: ApiHttpException) {
                 if (e2.code != 400) throw e2
-                postJson(url, buildPayload(useShortVoice = false, withMeta = false), timeoutMs = 35_000, stage = "TTS")
+                postJson(url, buildPayload(useShortVoice = false, withMeta = false), timeoutMs = 22_000, stage = "TTS")
             }
         }
 

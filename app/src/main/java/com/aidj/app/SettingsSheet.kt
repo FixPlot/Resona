@@ -293,6 +293,20 @@ private fun AiDjSettingsTab(st: DjUiState, accent: Color) {
         s.everyNTracksValue(cfg.everyNTracks),
         cfg.everyNTracks.toFloat(), 2f..10f, accent
     ) { v -> AiDjStore.update { it.copy(everyNTracks = v.toInt().coerceIn(2, 10)) } }
+    val nextSoon = st.tracksSinceLastDj + 1 >= cfg.everyNTracks
+    Text(
+        text = if (s.isEn) {
+            "Broadcast counter: ${st.tracksSinceLastDj} / ${cfg.everyNTracks}" +
+                if (nextSoon) " · next transition!" else ""
+        } else {
+            "Счётчик эфира: ${st.tracksSinceLastDj} / ${cfg.everyNTracks}" +
+                if (nextSoon) " · на следующем переходе!" else ""
+        },
+        color = if (nextSoon && cfg.enabled) accent else Color.White.copy(alpha = 0.52f),
+        fontSize = 11.sp,
+        fontWeight = if (nextSoon) FontWeight.SemiBold else FontWeight.Normal,
+        modifier = Modifier.padding(bottom = 4.dp)
+    )
 
     ToggleRow(s.speakVibeTitle, s.speakVibeSub, cfg.speakOnVibe, accent) { v ->
         AiDjStore.update { it.copy(speakOnVibe = v) }

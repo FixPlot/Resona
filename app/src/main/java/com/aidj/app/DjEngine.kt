@@ -46,6 +46,7 @@ data class DjUiState(
     val lufsNorm: Boolean = true,
     val prevRewinds: Boolean = true,
     val eqSessionCount: Int = 0,
+    val tracksSinceLastDj: Int = 0,
     val status: String = "Tap Play — DJ is ready",
 )
 
@@ -181,12 +182,13 @@ object DjEngine {
         val attrs = AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build()
         val player = ExoPlayer.Builder(ctx, rf).build()
         player.setAudioAttributes(attrs, false)
+        player.setWakeMode(C.WAKE_MODE_LOCAL)
         player.addListener(object : Player.Listener {
             override fun onAudioSessionIdChanged(sid: Int) = broadcastEq(ctx, sid)
             override fun onPlaybackStateChanged(playbackState: Int) {
                 if (playbackState == Player.STATE_ENDED && activeDeck() === player) {
                     val st = _state.value
-                    if (st.isPlaying && !st.isMixing && st.repeatMode != DjRepeatMode.ONE) nextQuick()
+                    if (st.isPlaying && !st.isMixing && st.repeatMode != DjRepeatMode.ONE) onTrackEndedNaturally()
                 }
             }
         })
@@ -277,6 +279,7 @@ object DjEngine {
                 queue = queue.toList(), queueIndex = queueIndex, current = cur, next = nxt,
                 isPlaying = isPlaying, isMixing = isMixing, mixProgress = if (isMixing) it.mixProgress else 0f,
                 positionMs = posMs ?: it.positionMs, durationMs = cur?.durationMs ?: it.durationMs,
+                tracksSinceLastDj = tracksSinceLastDj,
                 status = status ?: it.status
             )
         }
@@ -486,6 +489,12 @@ object DjEngine {
         if (!keepDj) AiDjController.stopSpeaking()
         val wasPlaying = _state.value.isPlaying
         val wasMixing = _state.value.isMixing
+        val prevTrackId = queue.getOrNull(queueIndex)?.id
+        val nextTrackId = queue.getOrNull(targetIdx)?.id
+        if (wasPlaying && !keepDj && _playbackPosMs.value >= 15_000L && prevTrackId != null && prevTrackId != nextTrackId) {
+            val maxBeforeAuto = (AiDjStore.config.value.everyNTracks - 1).coerceAtLeast(0)
+            if (tracksSinceLastDj < maxBeforeAuto) tracksSinceLastDj++
+        }
         mixJob?.cancel(); mixJob = null
         pendingRestoreTrackId = -1L; pendingRestorePosMs = 0L
         queueIndex = targetIdx; ensureQueueAhead(); preloadAround(ctx)
@@ -587,6 +596,30 @@ object DjEngine {
         }
     }
 
+    private fun onTrackEndedNaturally() {
+        if (queue.isEmpty()) return
+        ensureQueueAhead()
+        val targetIdx = queueIndex + 1
+        if (targetIdx !in queue.indices) return
+        val cur = queue.getOrNull(queueIndex)
+        val target = queue[targetIdx]
+        val aiCfg = AiDjStore.config.value
+        var keepDj = false
+        if (aiCfg.enabled && aiCfg.effectiveDjKey.isNotBlank()) {
+            tracksSinceLastDj++
+            if (tracksSinceLastDj >= aiCfg.everyNTracks) {
+                tracksSinceLastDj = 0
+                keepDj = true
+                val played = AiDjController.playPreparedForTransition(target.id) {
+                    val curSt = _state.value
+                    curSt.isPlaying && (curSt.current?.id == target.id || curSt.next?.id == target.id)
+                }
+                if (!played) AiDjController.speakLive(cur, target, isVibeShift = false)
+            }
+        }
+        skipToIndex(targetIdx, autoPlayIfPaused = true, keepDj = keepDj)
+    }
+
     fun summonDjNow() {
         val st = _state.value
         AiDjController.speakLive(st.current, null, isVibeShift = false, isTest = false)
@@ -667,15 +700,15 @@ object DjEngine {
         // Periodic auto-DJ trigger every N tracks
         if (!vibeShift) {
             tracksSinceLastDj++
-            if (aiCfg.enabled && tracksSinceLastDj >= aiCfg.everyNTracks) {
-                val played = AiDjController.playPreparedForTransition(target.id)
-                if (played) {
-                    tracksSinceLastDj = 0
-                } else {
-                    tracksSinceLastDj = 0
-                    AiDjController.speakLive(cur, target, isVibeShift = false)
+            if (aiCfg.enabled && aiCfg.effectiveDjKey.isNotBlank() && tracksSinceLastDj >= aiCfg.everyNTracks) {
+                tracksSinceLastDj = 0
+                val played = AiDjController.playPreparedForTransition(target.id) {
+                    val curSt = _state.value
+                    curSt.isPlaying && (curSt.current?.id == target.id || curSt.next?.id == target.id)
                 }
+                if (!played) AiDjController.speakLive(cur, target, isVibeShift = false)
             }
+            _state.update { it.copy(tracksSinceLastDj = tracksSinceLastDj) }
         }
 
         mixJob = scope.launch {
@@ -748,8 +781,8 @@ object DjEngine {
                     val trigger = (cueOut - (st.crossfadeSec * 1000L).toLong()).coerceAtLeast(5000L)
 
                     val aiCfg = AiDjStore.config.value
-                    if (aiCfg.enabled && !st.isMixing && st.repeatMode != DjRepeatMode.ONE && dur > 25000L &&
-                        tracksSinceLastDj + 1 >= aiCfg.everyNTracks && pos >= (trigger - 26_000L).coerceAtLeast(4_000L)
+                    if (aiCfg.enabled && !st.isMixing && st.repeatMode != DjRepeatMode.ONE && dur > 15000L &&
+                        tracksSinceLastDj + 1 >= aiCfg.everyNTracks && pos >= (trigger - 26_000L).coerceAtLeast(3_000L)
                     ) {
                         AiDjController.prepareForUpcoming(st.current, st.next)
                     }
