@@ -10,6 +10,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.util.concurrent.atomic.AtomicLong
+import kotlin.math.abs
 
 enum class EqMode { GRAPHIC, PARAMETRIC }
 
@@ -118,9 +119,21 @@ data class EqConfig(
     val trebleDb: Float = 0f,
     val stereoWidth: Float = 1.0f,
     val bands: List<Float> = List(10) { 0f },
-    val parametricBands: List<EqBand> = EqStore.defaultParametricBands()
+    val parametricBands: List<EqBand> = EqStore.defaultParametricBands(),
+    // Compressor
+    val compEnabled: Boolean = false,
+    val compAttackMs: Float = 25.0f,
+    val compReleaseMs: Float = 60.0f,
+    val compRatio: Float = 2.0f,
+    val compFreqHz: Float = 24000f,
+    val compThresholdDb: Float = -15.0f,
+    val compGainDb: Float = 4.0f,
+    // Output & DVC
+    val balance: Float = 0.0f,
+    val dvcEnabled: Boolean = false
 ) {
-    val enabled: Boolean get() = eqEnabled || toneEnabled
+    val enabled: Boolean get() = eqEnabled || toneEnabled || compEnabled
+    val anyDspActive: Boolean get() = eqEnabled || toneEnabled || compEnabled || dvcEnabled || abs(balance) > 0.01f
 }
 
 object EqStore {
@@ -170,7 +183,7 @@ object EqStore {
         val toneOn = if (p.contains("toneEnabled")) {
             p.getBoolean("toneEnabled", false)
         } else {
-            legacyEnabled && (kotlin.math.abs(bassVal) > 0.05f || kotlin.math.abs(trebleVal) > 0.05f)
+            legacyEnabled && (abs(bassVal) > 0.05f || abs(trebleVal) > 0.05f)
         }
 
         val pBands = loadParametricBands(p.getString("paramBands", null))
@@ -189,7 +202,16 @@ object EqStore {
             trebleDb = trebleVal,
             stereoWidth = p.getFloat("stereo", 1.0f).coerceIn(0f, 1.5f),
             bands = graphicBands,
-            parametricBands = pBands
+            parametricBands = pBands,
+            compEnabled = p.getBoolean("compEnabled", false),
+            compAttackMs = p.getFloat("compAttack", 25.0f).coerceIn(0.5f, 200f),
+            compReleaseMs = p.getFloat("compRelease", 60.0f).coerceIn(5f, 1000f),
+            compRatio = p.getFloat("compRatio", 2.0f).coerceIn(1.0f, 20f),
+            compFreqHz = p.getFloat("compFreq", 24000f).coerceIn(20f, 24000f),
+            compThresholdDb = p.getFloat("compThresh", -15.0f).coerceIn(-40f, 0f),
+            compGainDb = p.getFloat("compGain", 4.0f).coerceIn(0f, 24f),
+            balance = p.getFloat("balance", 0f).coerceIn(-1f, 1f),
+            dvcEnabled = p.getBoolean("dvcEnabled", false)
         )
         _customPresets.value = loadCustomPresets(app)
         version++
@@ -213,6 +235,15 @@ object EqStore {
             ?.putFloat("stereo", next.stereoWidth)
             ?.putString("bands", next.bands.joinToString(","))
             ?.putString("paramBands", bandsToJson(next.parametricBands).toString())
+            ?.putBoolean("compEnabled", next.compEnabled)
+            ?.putFloat("compAttack", next.compAttackMs)
+            ?.putFloat("compRelease", next.compReleaseMs)
+            ?.putFloat("compRatio", next.compRatio)
+            ?.putFloat("compFreq", next.compFreqHz)
+            ?.putFloat("compThresh", next.compThresholdDb)
+            ?.putFloat("compGain", next.compGainDb)
+            ?.putFloat("balance", next.balance)
+            ?.putBoolean("dvcEnabled", next.dvcEnabled)
             ?.apply()
     }
 
@@ -221,7 +252,7 @@ object EqStore {
             update { it.copy(preset = EqPreset.CUSTOM, activeCustomPreset = null, eqEnabled = true) }
             return
         }
-        val hasTone = kotlin.math.abs(preset.bass) > 0.05f || kotlin.math.abs(preset.treble) > 0.05f
+        val hasTone = abs(preset.bass) > 0.05f || abs(preset.treble) > 0.05f
         update {
             it.copy(
                 eqEnabled = if (preset == EqPreset.FLAT) it.eqEnabled else true,
@@ -296,12 +327,6 @@ object EqStore {
         }
     }
 
-    fun setBandsLocked(ids: Set<Long>, locked: Boolean) {
-        update { cur ->
-            cur.copy(parametricBands = cur.parametricBands.map { if (it.id in ids) it.copy(locked = locked) else it })
-        }
-    }
-
     fun removeParametricBands(ids: Set<Long>) {
         if (ids.isEmpty()) return
         update { cur ->
@@ -340,7 +365,7 @@ object EqStore {
     }
 
     fun applyCustomPreset(p: CustomEqPreset) {
-        val hasTone = kotlin.math.abs(p.bassDb) > 0.05f || kotlin.math.abs(p.trebleDb) > 0.05f
+        val hasTone = abs(p.bassDb) > 0.05f || abs(p.trebleDb) > 0.05f
         update {
             it.copy(
                 eqEnabled = true,
@@ -358,9 +383,6 @@ object EqStore {
         }
     }
 
-    /**
-     * Imports a Poweramp JSON preset export or an AutoEQ ParametricEQ.txt file, saves & activates it.
-     */
     fun importPresetFromUri(ctx: Context, uri: Uri, fallbackName: String = "Imported"): CustomEqPreset? {
         val raw = runCatching {
             ctx.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
@@ -401,16 +423,15 @@ object EqStore {
                 2 -> EqChannel.RIGHT
                 else -> EqChannel.STEREO
             }
-            // Poweramp JSON: type 0 = Bass tone shelf, type 1 = Treble tone shelf
             if (typeInt == 0) {
-                if (kotlin.math.abs(gain) < 0.04f) continue
+                if (abs(gain) < 0.04f) continue
                 if (freq in 70f..115f && ch == EqChannel.STEREO) {
                     importedBass = gain.coerceIn(-10f, 10f)
                     continue
                 }
             }
             if (typeInt == 1) {
-                if (kotlin.math.abs(gain) < 0.04f) continue
+                if (abs(gain) < 0.04f) continue
                 if (freq in 7000f..13000f && ch == EqChannel.STEREO) {
                     importedTreble = gain.coerceIn(-10f, 10f)
                     continue
@@ -500,6 +521,20 @@ object EqStore {
         }
     }
 
+    fun resetCompressorAndOutput() {
+        update {
+            it.copy(
+                compAttackMs = 25.0f,
+                compReleaseMs = 60.0f,
+                compRatio = 2.0f,
+                compFreqHz = 24000f,
+                compThresholdDb = -15.0f,
+                compGainDb = 4.0f,
+                balance = 0.0f
+            )
+        }
+    }
+
     private fun bandsToJson(list: List<EqBand>): JSONArray = JSONArray().apply {
         list.forEach { b ->
             put(
@@ -536,7 +571,6 @@ object EqStore {
         }.getOrNull()?.let { healLegacyPowerampBands(it) }?.takeIf { it.isNotEmpty() } ?: defaultParametricBands()
     }
 
-
     private fun healLegacyPowerampBands(list: List<EqBand>): List<EqBand> {
         if (list.size < 2) return list
         val b0 = list[0]; val b1 = list[1]
@@ -544,8 +578,8 @@ object EqStore {
             b1.type == EqFilterType.HIGH_PASS && b1.freqHz >= 6000f
         ) {
             val fixed = ArrayList<EqBand>(list.size)
-            if (kotlin.math.abs(b0.gainDb) >= 0.04f) fixed.add(b0.copy(type = EqFilterType.LOW_SHELF))
-            if (kotlin.math.abs(b1.gainDb) >= 0.04f) fixed.add(b1.copy(type = EqFilterType.HIGH_SHELF))
+            if (abs(b0.gainDb) >= 0.04f) fixed.add(b0.copy(type = EqFilterType.LOW_SHELF))
+            if (abs(b1.gainDb) >= 0.04f) fixed.add(b1.copy(type = EqFilterType.HIGH_SHELF))
             fixed.addAll(list.drop(2))
             return fixed
         }

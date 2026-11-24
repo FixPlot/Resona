@@ -552,7 +552,9 @@ private fun DjScreen(
                                             if (st.mode == OutputMode.POWERAMP) append("POWERAMP · ")
                                             if (visuals.audioSpec.isNotEmpty()) append(visuals.audioSpec) else append("32-BIT FLOAT · MEDIA3")
                                             if (st.bassSwap && st.mode == OutputMode.MIXER) append(" · BASS SWAP")
-                                            if (eqCfg.enabled && st.mode == OutputMode.MIXER) append(" · 64-BIT EQ")
+                                            if ((eqCfg.eqEnabled || eqCfg.toneEnabled) && st.mode == OutputMode.MIXER) append(" · 64-BIT EQ")
+                                            if (eqCfg.compEnabled && st.mode == OutputMode.MIXER) append(" · COMP")
+                                            if (eqCfg.dvcEnabled && st.mode == OutputMode.MIXER) append(" · DVC")
                                         }
                                         Text(
                                             text = specLine, color = Color.White.copy(alpha = 0.72f), fontSize = 10.sp, fontWeight = FontWeight.Bold,
@@ -585,6 +587,7 @@ private fun DjScreen(
                             ActiveScreen.EQUALIZER -> {
                                 EqualizerScreenContent(
                                     accent = accent,
+                                    isPlaying = st.isPlaying,
                                     onOpenExternalEq = { openEqualizer(ctx) },
                                     onImportPreset = onImportEqPreset
                                 )
@@ -665,7 +668,7 @@ private fun DjScreen(
 
                         BottomNavItem(
                             selected = activeScreen == ActiveScreen.EQUALIZER,
-                            showDot = eqCfg.enabled && activeScreen != ActiveScreen.EQUALIZER,
+                            showDot = eqCfg.anyDspActive && activeScreen != ActiveScreen.EQUALIZER,
                             accent = accent,
                             modifier = Modifier.weight(1f),
                             onClick = {

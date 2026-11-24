@@ -65,8 +65,8 @@ object DjEngine {
     private var deckB: ExoPlayer? = null
     private val procA = BassSwapAudioProcessor()
     private val procB = BassSwapAudioProcessor()
-    private val eqProcA = DspEqualizerProcessor()
-    private val eqProcB = DspEqualizerProcessor()
+    private val eqProcA = DspEqualizerProcessor { activeIsA }
+    private val eqProcB = DspEqualizerProcessor { !activeIsA }
     private var activeIsA = true
     private var rawVolA = 1f
     private var rawVolB = 1f
@@ -167,6 +167,7 @@ object DjEngine {
     }
 
     private fun broadcastEq(ctx: Context, sid: Int) {
+        if (EqStore.config.value.dvcEnabled) return
         if (sid > 0 && openSessions.add(sid)) {
             ctx.sendBroadcast(Intent(AudioEffect.ACTION_OPEN_AUDIO_EFFECT_CONTROL_SESSION).apply {
                 putExtra(AudioEffect.EXTRA_AUDIO_SESSION, sid)
@@ -177,10 +178,27 @@ object DjEngine {
         }
     }
 
+    fun applyDvcSessionMode() {
+        val ctx = appCtx ?: return
+        if (EqStore.config.value.dvcEnabled) {
+            openSessions.forEach { sid ->
+                ctx.sendBroadcast(Intent(AudioEffect.ACTION_CLOSE_AUDIO_EFFECT_CONTROL_SESSION).apply {
+                    putExtra(AudioEffect.EXTRA_AUDIO_SESSION, sid)
+                    putExtra(AudioEffect.EXTRA_PACKAGE_NAME, ctx.packageName)
+                })
+            }
+            openSessions.clear()
+            _state.update { it.copy(eqSessionCount = 0) }
+        } else {
+            deckA?.audioSessionId?.let { if (it > 0) broadcastEq(ctx, it) }
+            deckB?.audioSessionId?.let { if (it > 0) broadcastEq(ctx, it) }
+        }
+    }
+
     private fun buildDeck(ctx: Context, proc: BassSwapAudioProcessor, eqProc: DspEqualizerProcessor): ExoPlayer {
         val rf = object : DefaultRenderersFactory(ctx) {
             override fun buildAudioSink(c: Context, f: Boolean, p: Boolean): AudioSink =
-                DefaultAudioSink.Builder(c).setAudioProcessors(arrayOf(proc, eqProc)).build()
+                DefaultAudioSink.Builder(c).setEnableFloatOutput(true).setAudioProcessors(arrayOf(proc, eqProc)).build()
         }
         val attrs = AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build()
         val player = ExoPlayer.Builder(ctx, rf).build()
