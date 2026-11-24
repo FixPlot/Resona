@@ -104,6 +104,8 @@ fun SettingsModalSheet(
                                 Text(s.selectArrow, color = Color.White.copy(alpha = 0.72f), fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                             }
                             Spacer(Modifier.height(8.dp))
+                            AudioAnalyzerCard(st, accent)
+                            Spacer(Modifier.height(8.dp))
                             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
                                 Text("EQ: ${if (st.eqSessionCount > 0) s.eqActive else s.eqWaiting} · BPM: ${st.indexedCount}", color = Color.White.copy(alpha = 0.6f), fontSize = 12.sp)
                                 Row {
@@ -730,6 +732,75 @@ fun TrackInfoSheet(track: Track, spec: String, accent: Color, onMix: () -> Unit,
                     Text(s.shiftVibeBtn, color = Color.White)
                 }
             }
+        }
+    }
+}
+
+
+@Composable
+private fun AudioAnalyzerCard(st: DjUiState, accent: Color) {
+    val en = LocalStrings.current.isEn
+    val ctx = LocalContext.current
+    val ana by TrackAnalyzer.state.collectAsState()
+    val missing = (st.tracksCount - st.indexedCount).coerceAtLeast(0)
+
+    Column(
+        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
+            .background(Color.White.copy(alpha = 0.05f))
+            .border(0.6.dp, if (ana.isRunning) accent.copy(alpha = 0.45f) else Color.White.copy(alpha = 0.10f), RoundedCornerShape(12.dp))
+            .padding(horizontal = 14.dp, vertical = 12.dp)
+    ) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+            Column(Modifier.weight(1f).padding(end = 10.dp)) {
+                Text(
+                    if (en) "Built-in Audio Analyzer" else "Встроенный анализ треков",
+                    color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold
+                )
+                Text(
+                    when {
+                        ana.isRunning && ana.isBatch ->
+                            (if (en) "Analyzing ${ana.done} / ${ana.total}: " else "Анализ ${ana.done} / ${ana.total}: ") + ana.currentTitle
+                        ana.isRunning ->
+                            (if (en) "Background: " else "В фоне: ") + ana.currentTitle
+                        missing == 0 && st.tracksCount > 0 ->
+                            if (en) "✓ All ${st.tracksCount} tracks analyzed (BPM, key, LUFS, peaks)"
+                            else "✓ Все ${st.tracksCount} треков готовы (BPM, ключ, LUFS, волна)"
+                        else ->
+                            if (en) "Analyzed ${st.indexedCount} / ${st.tracksCount} · auto-scans upcoming"
+                            else "Готово ${st.indexedCount} / ${st.tracksCount} · ближайшие считаются сами"
+                    },
+                    color = if (missing == 0 && st.tracksCount > 0 && !ana.isRunning) accent else Color.White.copy(alpha = 0.62f),
+                    fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis
+                )
+            }
+            if (ana.isRunning && ana.isBatch) {
+                TextButton(
+                    onClick = { TrackAnalyzer.stopBatch() },
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                ) { Text(if (en) "Stop" else "Стоп", color = Color(0xFFF87171), fontSize = 12.sp, fontWeight = FontWeight.Bold) }
+            } else if (missing > 0) {
+                Button(
+                    onClick = { TrackAnalyzer.startBatchAnalysis(ctx, st.allTracks) },
+                    shape = RoundedCornerShape(50),
+                    colors = ButtonDefaults.buttonColors(containerColor = accent.copy(alpha = 0.22f)),
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                    modifier = Modifier.height(34.dp)
+                ) {
+                    Text(
+                        if (en) "Scan ($missing)" else "Скан ($missing)",
+                        color = accent, fontSize = 12.sp, fontWeight = FontWeight.Bold
+                    )
+                }
+            }
+        }
+        if (ana.isRunning && ana.isBatch && ana.total > 0) {
+            Spacer(Modifier.height(8.dp))
+            LinearProgressIndicator(
+                progress = { (ana.done.toFloat() / ana.total).coerceIn(0f, 1f) },
+                color = accent,
+                trackColor = Color.White.copy(alpha = 0.12f),
+                modifier = Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(50))
+            )
         }
     }
 }

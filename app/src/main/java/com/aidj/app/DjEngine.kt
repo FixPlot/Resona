@@ -233,6 +233,38 @@ object DjEngine {
         val from = (queueIndex - 2).coerceAtLeast(0)
         val to = (queueIndex + 3).coerceAtMost(queue.lastIndex)
         if (from <= to) ArtworkLoader.preload(ctx, queue.subList(from, to + 1).toList())
+        val anaFrom = queueIndex.coerceAtLeast(0)
+        val anaTo = (queueIndex + 3).coerceAtMost(queue.lastIndex)
+        if (anaFrom <= anaTo) TrackAnalyzer.analyzeUpcoming(ctx, queue.subList(anaFrom, anaTo + 1).toList())
+    }
+
+    fun applyAnalyzedTrack(fileName: String, meta: org.json.JSONObject) {
+        scope.launch {
+            var changed = false
+            tracks = tracks.map { t ->
+                if (t.fileName == fileName) { changed = true; TrackRepository.applyMeta(t, meta) } else t
+            }
+            for (i in queue.indices) {
+                if (queue[i].fileName == fileName) {
+                    queue[i] = TrackRepository.applyMeta(queue[i], meta)
+                    changed = true
+                }
+            }
+            if (changed) {
+                val cur = queue.getOrNull(queueIndex)
+                val nxt = queue.getOrNull(queueIndex + 1)
+                val idxCnt = tracks.count { it.bpm > 0f }
+                _state.update {
+                    it.copy(
+                        allTracks = tracks,
+                        indexedCount = idxCnt,
+                        queue = queue.toList(),
+                        current = cur ?: it.current,
+                        next = nxt
+                    )
+                }
+            }
+        }
     }
 
     private fun syncQueueState(isPlaying: Boolean, isMixing: Boolean, posMs: Long? = null, status: String? = null) {
@@ -731,6 +763,7 @@ object DjEngine {
     fun release() {
         savePlaybackCheckpoint()
         pendingVibeTrackId = -1L
+        TrackAnalyzer.stopBatch()
         AiDjController.release()
         duckJob?.cancel(); mixJob?.cancel(); tickerJob?.cancel(); tickerJob = null
         appCtx?.let { ctx ->

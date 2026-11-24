@@ -41,6 +41,7 @@ data class Track(
 
 object TrackRepository {
     private const val PREF_FOLDERS = "ai_dj_folders"
+    private val indexLock = Any()
 
     fun getFolderMode(ctx: Context): FolderMode {
         val p = ctx.applicationContext.getSharedPreferences(PREF_FOLDERS, Context.MODE_PRIVATE)
@@ -79,8 +80,84 @@ object TrackRepository {
     fun importIndexFromUri(context: Context, uri: Uri): Int {
         val text = context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() } ?: return 0
         val root = JSONObject(text)
-        File(context.filesDir, "dj_index.json").writeText(text)
+        synchronized(indexLock) {
+            writeIndexAtomically(context, root)
+        }
         return root.length()
+    }
+
+    fun mergeIndexEntries(context: Context, entries: Map<String, JSONObject>) {
+        if (entries.isEmpty()) return
+        synchronized(indexLock) {
+            val root = loadRawIndexJson(context)
+            entries.forEach { (k, v) -> root.put(k, v) }
+            writeIndexAtomically(context, root)
+        }
+    }
+
+    fun applyMeta(t: Track, meta: JSONObject): Track = t.copy(
+        bpm = meta.optDouble("bpm", t.bpm.toDouble()).toFloat(),
+        key = meta.optString("key", t.key),
+        energy = meta.optDouble("energy", t.energy.toDouble()).toFloat(),
+        lufs = meta.optDouble("lufs", t.lufs.toDouble()).toFloat(),
+        cueInMs = ((meta.optDouble("cue_in", t.cueInMs / 1000.0)) * 1000.0).toLong(),
+        cueOutMs = ((meta.optDouble("cue_out", t.cueOutMs / 1000.0)) * 1000.0).toLong(),
+        waveform = meta.optString("peaks", t.waveform),
+    )
+
+    private fun writeIndexAtomically(context: Context, root: JSONObject) {
+        val target = File(context.filesDir, "dj_index.json")
+        val tmp = File(context.filesDir, "dj_index.json.tmp")
+        tmp.writeText(root.toString())
+        if (!tmp.renameTo(target)) {
+            target.writeText(root.toString())
+            tmp.delete()
+        }
+    }
+
+    private fun loadRawIndexJson(context: Context): JSONObject {
+        val musicDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MUSIC)
+        val candidates = listOf(
+            File(context.filesDir, "dj_index.json"),
+            File(musicDir, "dj_index.json"),
+            File(musicDir, "SpotifyFLAC/dj_index.json")
+        )
+        for (f in candidates) {
+            try {
+                if (f.exists() && f.canRead() && f.length() > 2) {
+                    return JSONObject(f.readText())
+                }
+            } catch (_: Exception) {}
+        }
+        return JSONObject()
+    }
+
+    fun scanTracks(context: Context): List<Track> {
+        val indexMap = loadIndex(context)
+        val mode = getFolderMode(context)
+        val selected = getSelectedFolders(context)
+        return when {
+            mode == FolderMode.ALL -> queryAudio(context, onlySpotifyFlac = false, allowedFolders = null, indexMap = indexMap)
+            mode == FolderMode.CUSTOM && selected.isNotEmpty() -> {
+                val filtered = queryAudio(context, onlySpotifyFlac = false, allowedFolders = selected, indexMap = indexMap)
+                filtered.ifEmpty { queryAudio(context, onlySpotifyFlac = false, allowedFolders = null, indexMap = indexMap) }
+            }
+            else -> {
+                val spotify = queryAudio(context, onlySpotifyFlac = true, allowedFolders = null, indexMap = indexMap)
+                spotify.ifEmpty { queryAudio(context, onlySpotifyFlac = false, allowedFolders = null, indexMap = indexMap) }
+            }
+        }
+    }
+
+    private fun loadIndex(context: Context): Map<String, JSONObject> {
+        val map = HashMap<String, JSONObject>()
+        val root = synchronized(indexLock) { loadRawIndexJson(context) }
+        val keys = root.keys()
+        while (keys.hasNext()) {
+            val k = keys.next()
+            root.optJSONObject(k)?.let { map[k] = it }
+        }
+        return map
     }
 
     private fun extractFolder(raw: String?): String {
@@ -116,45 +193,6 @@ object TrackRepository {
         return counts.entries
             .map { (path, cnt) -> AudioFolder(path, path.substringAfterLast('/'), cnt) }
             .sortedWith(compareByDescending<AudioFolder> { it.trackCount }.thenBy { it.path.lowercase() })
-    }
-
-    fun scanTracks(context: Context): List<Track> {
-        val indexMap = loadIndex(context)
-        val mode = getFolderMode(context)
-        val selected = getSelectedFolders(context)
-        return when {
-            mode == FolderMode.ALL -> queryAudio(context, onlySpotifyFlac = false, allowedFolders = null, indexMap = indexMap)
-            mode == FolderMode.CUSTOM && selected.isNotEmpty() -> {
-                val filtered = queryAudio(context, onlySpotifyFlac = false, allowedFolders = selected, indexMap = indexMap)
-                filtered.ifEmpty { queryAudio(context, onlySpotifyFlac = false, allowedFolders = null, indexMap = indexMap) }
-            }
-            else -> {
-                val spotify = queryAudio(context, onlySpotifyFlac = true, allowedFolders = null, indexMap = indexMap)
-                spotify.ifEmpty { queryAudio(context, onlySpotifyFlac = false, allowedFolders = null, indexMap = indexMap) }
-            }
-        }
-    }
-
-    private fun loadIndex(context: Context): Map<String, JSONObject> {
-        val map = HashMap<String, JSONObject>()
-        val candidates = listOf(
-            File(context.filesDir, "dj_index.json"),
-            File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MUSIC), "SpotifyFLAC/dj_index.json")
-        )
-        for (f in candidates) {
-            try {
-                if (f.exists() && f.canRead()) {
-                    val root = JSONObject(f.readText())
-                    val keys = root.keys()
-                    while (keys.hasNext()) {
-                        val k = keys.next()
-                        root.optJSONObject(k)?.let { map[k] = it }
-                    }
-                    if (map.isNotEmpty()) break
-                }
-            } catch (_: Exception) {}
-        }
-        return map
     }
 
     private fun queryAudio(

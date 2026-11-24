@@ -12,3 +12,5 @@
 -keep class com.aidj.app.Strings { *; }
 
 -keep class com.aidj.app.PendingScrobble { *; }
+
+-keep class com.aidj.app.AnalyzerUiState { *; }

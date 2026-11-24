@@ -1,0 +1,493 @@
+package com.aidj.app
+
+import android.content.Context
+import android.media.AudioFormat
+import android.media.MediaCodec
+import android.media.MediaExtractor
+import android.media.MediaFormat
+import androidx.compose.runtime.Immutable
+import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import org.json.JSONObject
+import java.nio.ByteOrder
+import java.util.concurrent.ConcurrentHashMap
+import kotlin.math.*
+
+@Immutable
+data class AnalyzerUiState(
+    val isRunning: Boolean = false,
+    val isBatch: Boolean = false,
+    val currentTitle: String = "",
+    val done: Int = 0,
+    val total: Int = 0
+)
+
+object TrackAnalyzer {
+    private val _state = MutableStateFlow(AnalyzerUiState())
+    val state = _state.asStateFlow()
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private val dispatcher = Dispatchers.IO.limitedParallelism(1)
+    private val scope = CoroutineScope(SupervisorJob() + dispatcher)
+    private val failedIds = ConcurrentHashMap.newKeySet<Long>()
+    private var batchJob: Job? = null
+    private var upcomingJob: Job? = null
+
+    private const val WAVE_BARS = 140
+    private const val HOP_SAMPLES = 512
+    private const val KEY_WIN = 1024
+    private const val KEY_DECIM = 4
+    private const val MAX_DECODE_US = 10L * 60L * 1_000_000L // cap at 10 min per file
+
+    private val hannWin = FloatArray(KEY_WIN) { i ->
+        (0.5 * (1.0 - cos(2.0 * PI * i / (KEY_WIN - 1)))).toFloat()
+    }
+    private val pitchFreqs = DoubleArray(36) { i ->
+        440.0 * 2.0.pow(((48 + i) - 69) / 12.0) // C3..B5
+    }
+    private val majorProfile = doubleArrayOf(6.35, 2.23, 3.48, 2.33, 4.38, 4.09, 2.52, 5.19, 2.39, 3.66, 2.29, 2.88)
+    private val minorProfile = doubleArrayOf(6.33, 2.68, 3.52, 5.38, 2.60, 3.53, 2.54, 4.75, 3.98, 2.69, 3.34, 3.17)
+    private val majorCamelot = arrayOf("8B", "3B", "10B", "5B", "12B", "7B", "2B", "9B", "4B", "11B", "6B", "1B")
+    private val minorCamelot = arrayOf("5A", "12A", "7A", "2A", "9A", "4A", "11A", "6A", "1A", "8A", "3A", "10A")
+
+    fun needsAnalysis(t: Track): Boolean = (t.bpm <= 0f || t.waveform.length < 16) && t.id !in failedIds
+
+    fun analyzeUpcoming(ctx: Context, candidates: List<Track>) {
+        if (batchJob?.isActive == true) return
+        val todo = candidates.filter { needsAnalysis(it) }.distinctBy { it.id }
+        if (todo.isEmpty()) return
+        val app = ctx.applicationContext
+        upcomingJob?.cancel()
+        upcomingJob = scope.launch {
+            val saved = LinkedHashMap<String, JSONObject>()
+            try {
+                for (t in todo) {
+                    ensureActive()
+                    _state.value = AnalyzerUiState(isRunning = true, isBatch = false, currentTitle = t.title, done = 0, total = todo.size)
+                    val meta = runCatching { analyzeTrack(app, t) }.getOrNull()
+                    if (meta != null) {
+                        saved[t.fileName] = meta
+                        DjEngine.applyAnalyzedTrack(t.fileName, meta)
+                    } else {
+                        failedIds.add(t.id)
+                    }
+                    delay(40L) // Yield lightly to audio thread
+                }
+            } finally {
+                if (saved.isNotEmpty()) TrackRepository.mergeIndexEntries(app, saved)
+                if (batchJob?.isActive != true) _state.value = AnalyzerUiState()
+            }
+        }
+    }
+
+    fun startBatchAnalysis(ctx: Context, allTracks: List<Track>) {
+        if (batchJob?.isActive == true) return
+        upcomingJob?.cancel()
+        failedIds.clear()
+        val todo = allTracks.filter { it.bpm <= 0f || it.waveform.length < 16 }
+        if (todo.isEmpty()) return
+
+        val app = ctx.applicationContext
+        batchJob = scope.launch {
+            val buffer = LinkedHashMap<String, JSONObject>()
+            var done = 0
+            try {
+                for (t in todo) {
+                    ensureActive()
+                    _state.value = AnalyzerUiState(isRunning = true, isBatch = true, currentTitle = t.title, done = done, total = todo.size)
+                    val meta = runCatching { analyzeTrack(app, t) }.getOrNull()
+                    if (meta != null) {
+                        buffer[t.fileName] = meta
+                        DjEngine.applyAnalyzedTrack(t.fileName, meta)
+                    } else {
+                        failedIds.add(t.id)
+                    }
+                    done++
+                    _state.value = AnalyzerUiState(isRunning = true, isBatch = true, currentTitle = t.title, done = done, total = todo.size)
+                    if (buffer.size >= 5) {
+                        TrackRepository.mergeIndexEntries(app, LinkedHashMap(buffer))
+                        buffer.clear()
+                    }
+                    delay(20L)
+                }
+            } finally {
+                if (buffer.isNotEmpty()) TrackRepository.mergeIndexEntries(app, buffer)
+                _state.value = AnalyzerUiState()
+            }
+        }
+    }
+
+    fun stopBatch() {
+        batchJob?.cancel()
+        batchJob = null
+    }
+
+    private suspend fun analyzeTrack(ctx: Context, track: Track): JSONObject? {
+        val extractor = MediaExtractor()
+        var codec: MediaCodec? = null
+        try {
+            extractor.setDataSource(ctx, track.uri, null)
+            var audioIdx = -1
+            var fmt: MediaFormat? = null
+            for (i in 0 until extractor.trackCount) {
+                val f = extractor.getTrackFormat(i)
+                val mime = f.getString(MediaFormat.KEY_MIME) ?: continue
+                if (mime.startsWith("audio/")) {
+                    audioIdx = i; fmt = f; break
+                }
+            }
+            if (audioIdx < 0 || fmt == null) return null
+            val mime = fmt.getString(MediaFormat.KEY_MIME) ?: return null
+            extractor.selectTrack(audioIdx)
+
+            var sampleRate = if (fmt.containsKey(MediaFormat.KEY_SAMPLE_RATE)) fmt.getInteger(MediaFormat.KEY_SAMPLE_RATE).coerceAtLeast(8000) else 44100
+            var channels = if (fmt.containsKey(MediaFormat.KEY_CHANNEL_COUNT)) fmt.getInteger(MediaFormat.KEY_CHANNEL_COUNT).coerceAtLeast(1) else 2
+            var pcmEnc = AudioFormat.ENCODING_PCM_16BIT
+            val durUs = (if (fmt.containsKey(MediaFormat.KEY_DURATION)) fmt.getLong(MediaFormat.KEY_DURATION) else track.durationMs * 1000L)
+                .coerceAtLeast(track.durationMs * 1000L)
+                .coerceAtLeast(15_000_000L)
+            val effectiveDurUs = minOf(durUs, MAX_DECODE_US)
+
+            val dec = MediaCodec.createDecoderByType(mime)
+            codec = dec
+            dec.configure(fmt, null, null, 0)
+            dec.start()
+
+            // Streaming accumulators
+            val wavePeaks = FloatArray(WAVE_BARS)
+            val env100ms = ArrayList<Float>((effectiveDurUs / 100_000L).toInt().coerceIn(160, 6200))
+            val hopFullE = ArrayList<Float>(8192)
+            val hopLowE = ArrayList<Float>(8192)
+            val chroma = DoubleArray(12)
+
+            var envSqSum = 0.0
+            var envCount = 0
+            var hopSqFull = 0.0
+            var hopSqLow = 0.0
+            var hopCount = 0
+            var lpState = 0.0
+            var lpAlpha = 1.0 - exp(-2.0 * PI * 180.0 / sampleRate)
+
+            // Key analysis: collect up to 24 windows of 1024 decimated mono samples from middle of track
+            val keyBuf = FloatArray(KEY_WIN)
+            var keyFill = 0
+            var decimAcc = 0f
+            var decimCnt = 0
+            var keyWindows = 0
+            var keyCooldown = 0
+            val keyStartSample = ((effectiveDurUs * 0.16 / 1_000_000.0) * sampleRate).toLong()
+            val keyEndSample = ((effectiveDurUs * 0.84 / 1_000_000.0) * sampleRate).toLong()
+            var totalMonoSamples = 0L
+
+            // Loudness gate accumulator
+            var gatedSqSum = 0.0
+            var gatedFrames = 0
+
+            val bufInfo = MediaCodec.BufferInfo()
+            var inputDone = false
+            var outputDone = false
+            val startedAt = System.currentTimeMillis()
+            val expectedTotalSamples = ((effectiveDurUs / 1_000_000.0) * sampleRate).toLong().coerceAtLeast(1L)
+
+            while (!outputDone) {
+                currentCoroutineContext().ensureActive()
+                if (System.currentTimeMillis() - startedAt > 10_000L) break
+
+                if (!inputDone) {
+                    val inIdx = dec.dequeueInputBuffer(8_000L)
+                    if (inIdx >= 0) {
+                        val inBuf = dec.getInputBuffer(inIdx)
+                        if (inBuf != null) {
+                            val sz = extractor.readSampleData(inBuf, 0)
+                            val pts = extractor.sampleTime
+                            if (sz < 0 || pts > MAX_DECODE_US) {
+                                dec.queueInputBuffer(inIdx, 0, 0, 0L, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+                                inputDone = true
+                            } else {
+                                dec.queueInputBuffer(inIdx, 0, sz, pts.coerceAtLeast(0L), 0)
+                                extractor.advance()
+                            }
+                        }
+                    }
+                }
+
+                val outIdx = dec.dequeueOutputBuffer(bufInfo, 8_000L)
+                when {
+                    outIdx >= 0 -> {
+                        val outBuf = dec.getOutputBuffer(outIdx)
+                        if (outBuf != null && bufInfo.size > 0 && bufInfo.offset + bufInfo.size <= outBuf.capacity()) {
+                            outBuf.position(bufInfo.offset)
+                            outBuf.limit(bufInfo.offset + bufInfo.size)
+                            outBuf.order(ByteOrder.LITTLE_ENDIAN)
+
+                            val isFloat = pcmEnc == AudioFormat.ENCODING_PCM_FLOAT
+                            val bytesPerSample = if (isFloat) 4 else 2
+                            val frameBytes = bytesPerSample * channels
+                            val frameCount = bufInfo.size / frameBytes
+                            val samplesPer100ms = (sampleRate / 10).coerceAtLeast(800)
+
+                            for (f in 0 until frameCount) {
+                                var mono = 0f
+                                if (isFloat) {
+                                    for (c in 0 until channels) mono += outBuf.float
+                                } else {
+                                    for (c in 0 until channels) mono += (outBuf.short / 32768f)
+                                }
+                                mono /= channels
+
+                                // 1. Waveform bucket
+                                val bIdx = ((totalMonoSamples * WAVE_BARS) / expectedTotalSamples).toInt().coerceIn(0, WAVE_BARS - 1)
+                                val am = abs(mono)
+                                if (am > wavePeaks[bIdx]) wavePeaks[bIdx] = am
+
+                                // 2. 100ms envelope (for LUFS & Cue In/Out)
+                                val sq = (mono * mono).toDouble()
+                                envSqSum += sq
+                                envCount++
+                                if (envCount >= samplesPer100ms) {
+                                    val rms = sqrt(envSqSum / envCount).toFloat()
+                                    env100ms.add(rms)
+                                    if (rms > 0.006f) { // > -44 dBFS loudness gate
+                                        gatedSqSum += (envSqSum / envCount)
+                                        gatedFrames++
+                                    }
+                                    envSqSum = 0.0
+                                    envCount = 0
+                                }
+
+                                // 3. 512-sample onset hops (kick-focused lowpass + fullband)
+                                lpState += lpAlpha * (mono - lpState)
+                                hopSqFull += sq
+                                hopSqLow += lpState * lpState
+                                hopCount++
+                                if (hopCount >= HOP_SAMPLES) {
+                                    hopFullE.add((hopSqFull / hopCount).toFloat())
+                                    hopLowE.add((hopSqLow / hopCount).toFloat())
+                                    hopSqFull = 0.0
+                                    hopSqLow = 0.0
+                                    hopCount = 0
+                                }
+
+                                // 4. Chromagram windows for Camelot key
+                                if (keyWindows < 24 && totalMonoSamples in keyStartSample..keyEndSample) {
+                                    if (keyCooldown > 0) {
+                                        keyCooldown--
+                                    } else {
+                                        decimAcc += mono
+                                        decimCnt++
+                                        if (decimCnt >= KEY_DECIM) {
+                                            keyBuf[keyFill++] = (decimAcc / KEY_DECIM) * hannWin[keyFill - 1]
+                                            decimAcc = 0f; decimCnt = 0
+                                            if (keyFill >= KEY_WIN) {
+                                                accumulateChroma(keyBuf, sampleRate.toDouble() / KEY_DECIM, chroma)
+                                                keyFill = 0
+                                                keyWindows++
+                                                keyCooldown = (sampleRate * 0.9).toInt()
+                                            }
+                                        }
+                                    }
+                                }
+                                totalMonoSamples++
+                            }
+                        }
+                        val eos = (bufInfo.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0
+                        dec.releaseOutputBuffer(outIdx, false)
+                        if (eos) outputDone = true
+                    }
+                    outIdx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
+                        val of = dec.outputFormat
+                        if (of.containsKey(MediaFormat.KEY_SAMPLE_RATE)) {
+                            sampleRate = of.getInteger(MediaFormat.KEY_SAMPLE_RATE).coerceAtLeast(8000)
+                            lpAlpha = 1.0 - exp(-2.0 * PI * 180.0 / sampleRate)
+                        }
+                        if (of.containsKey(MediaFormat.KEY_CHANNEL_COUNT)) {
+                            channels = of.getInteger(MediaFormat.KEY_CHANNEL_COUNT).coerceAtLeast(1)
+                        }
+                        if (of.containsKey(MediaFormat.KEY_PCM_ENCODING)) {
+                            pcmEnc = of.getInteger(MediaFormat.KEY_PCM_ENCODING)
+                        }
+                    }
+                }
+            }
+
+            if (totalMonoSamples < sampleRate * 5L) return null
+
+            // --- Compute final metrics ---
+            val peaksStr = encodePeaks(wavePeaks)
+            val gatedRms = if (gatedFrames > 0) sqrt(gatedSqSum / gatedFrames) else 0.08
+            val lufs = (20.0 * log10(gatedRms.coerceAtLeast(1e-5)) - 0.691).coerceIn(-26.0, -4.0)
+
+            val durSec = (track.durationMs / 1000.0).coerceAtLeast(totalMonoSamples.toDouble() / sampleRate)
+            val (cueInSec, cueOutSec) = estimateCues(env100ms, durSec)
+
+            val hopRate = sampleRate.toDouble() / HOP_SAMPLES
+            val (bpm, fluxActivity) = estimateBpmAndFlux(hopLowE, hopFullE, hopRate)
+
+            val loudNorm = ((lufs + 22.0) / 15.0).coerceIn(0.0, 1.0)
+            val energy = (0.65 * loudNorm + 0.35 * fluxActivity).coerceIn(0.10, 0.98)
+            val key = if (keyWindows >= 4) estimateCamelotKey(chroma) else ""
+
+            return JSONObject().apply {
+                put("bpm", (bpm * 10.0).roundToInt() / 10.0)
+                put("key", key)
+                put("energy", (energy * 100.0).roundToInt() / 100.0)
+                put("lufs", (lufs * 10.0).roundToInt() / 10.0)
+                put("cue_in", (cueInSec * 10.0).roundToInt() / 10.0)
+                put("cue_out", (cueOutSec * 10.0).roundToInt() / 10.0)
+                put("peaks", peaksStr)
+            }
+        } finally {
+            runCatching { codec?.stop() }
+            runCatching { codec?.release() }
+            runCatching { extractor.release() }
+        }
+    }
+
+    private fun encodePeaks(raw: FloatArray): String {
+        var maxP = 0.05f
+        for (v in raw) if (v > maxP) maxP = v
+        val sb = StringBuilder(raw.size)
+        for (v in raw) {
+            val norm = (v / maxP).coerceIn(0f, 1f)
+            // Slight perceptual curve so quiet dynamics still stay legible
+            val shaped = norm.pow(0.78f)
+            val idx = (shaped * 35f).roundToInt().coerceIn(2, 35)
+            sb.append(if (idx < 10) ('0' + idx) else ('a' + (idx - 10)))
+        }
+        return sb.toString()
+    }
+
+    private fun estimateCues(env: List<Float>, durSec: Double): Pair<Double, Double> {
+        if (env.size < 30) return 0.0 to durSec
+        val sorted = env.sorted()
+        val ref = sorted[(sorted.size * 0.78).toInt().coerceIn(0, sorted.lastIndex)].coerceAtLeast(0.02f)
+        val inThresh = maxOf(0.015f, ref * 0.12f)
+        val outThresh = maxOf(0.018f, ref * 0.16f)
+
+        var inIdx = 0
+        val maxInIdx = minOf(env.size / 5, 220) // up to 22s
+        while (inIdx < maxInIdx && env[inIdx] < inThresh) inIdx++
+        val cueIn = if (inIdx >= 12) (inIdx - 2).coerceAtLeast(0) * 0.1 else 0.0
+
+        var outIdx = env.lastIndex
+        val minOutIdx = (env.size * 0.72).toInt().coerceAtLeast(env.size - 320).coerceAtLeast(0)
+        while (outIdx > minOutIdx && env[outIdx] < outThresh) outIdx--
+        val cueOut = ((outIdx + 8).coerceAtMost(env.size) * 0.1).coerceIn(durSec * 0.72, durSec)
+
+        return cueIn to cueOut
+    }
+
+    private fun estimateBpmAndFlux(lowE: List<Float>, fullE: List<Float>, hopRate: Double): Pair<Double, Double> {
+        val n = minOf(lowE.size, fullE.size)
+        if (n < 300) return 120.0 to 0.5
+
+        // Use up to 55 seconds from the core of the track
+        val maxHops = (hopRate * 55.0).toInt().coerceAtMost(n)
+        val start = ((n - maxHops) / 2).coerceAtLeast(0)
+        val len = (n - start).coerceAtMost(maxHops)
+        val onset = FloatArray(len)
+        var prevL = ln(1.0 + 400.0 * lowE[start])
+        var prevF = ln(1.0 + 400.0 * fullE[start])
+        var sumOnset = 0.0
+        for (i in 1 until len) {
+            val curL = ln(1.0 + 400.0 * lowE[start + i])
+            val curF = ln(1.0 + 400.0 * fullE[start + i])
+            val dL = (curL - prevL).coerceAtLeast(0.0)
+            val dF = (curF - prevF).coerceAtLeast(0.0)
+            val v = (0.65 * dL + 0.35 * dF).toFloat()
+            onset[i] = v
+            sumOnset += v
+            prevL = curL; prevF = curF
+        }
+        val mean = (sumOnset / len).toFloat()
+        for (i in onset.indices) onset[i] = (onset[i] - mean).coerceAtLeast(0f)
+
+        val minLag = floor(hopRate * 60.0 / 188.0).toInt().coerceAtLeast(10)
+        val maxLag = ceil(hopRate * 60.0 / 72.0).toInt().coerceAtMost(len / 3)
+        if (maxLag <= minLag + 2) return 120.0 to 0.5
+
+        val acf = DoubleArray(maxLag * 2 + 2)
+        val acfLimit = minOf(maxLag * 2 + 1, len / 2)
+        for (lag in minLag..acfLimit) {
+            var s = 0.0
+            val end = len - lag
+            var i = 0
+            while (i < end) {
+                s += onset[i] * onset[i + lag]
+                i++
+            }
+            acf[lag] = s / end
+        }
+
+        var bestLag = minLag
+        var bestScore = Double.NEGATIVE_INFINITY
+        for (lag in minLag..maxLag) {
+            val bpm = (hopRate * 60.0) / lag
+            // Subtle human tempo prior (favors 88..178 BPM without blocking DnB or hip-hop)
+            val prior = 0.85 + 0.15 * exp(-((bpm - 128.0) / 55.0).pow(2))
+            val dbl = if (lag * 2 <= acfLimit) acf[lag * 2] else 0.0
+            val score = (acf[lag] + 0.45 * dbl) * prior
+            if (score > bestScore) {
+                bestScore = score
+                bestLag = lag
+            }
+        }
+
+        // Parabolic interpolation around peak lag
+        var refinedLag = bestLag.toDouble()
+        if (bestLag in (minLag + 1) until maxLag) {
+            val y1 = acf[bestLag - 1]; val y2 = acf[bestLag]; val y3 = acf[bestLag + 1]
+            val denom = (y1 - 2.0 * y2 + y3)
+            if (abs(denom) > 1e-9) {
+                val shift = (0.5 * (y1 - y3) / denom).coerceIn(-0.5, 0.5)
+                refinedLag += shift
+            }
+        }
+        val bpm = ((hopRate * 60.0) / refinedLag).coerceIn(68.0, 192.0)
+        val fluxActivity = (mean * 2.4).coerceIn(0.0, 1.0)
+        return bpm to fluxActivity
+    }
+
+    private fun accumulateChroma(win: FloatArray, fs: Double, chroma: DoubleArray) {
+        for (p in pitchFreqs.indices) {
+            val omega = 2.0 * PI * pitchFreqs[p] / fs
+            val coeff = 2.0 * cos(omega)
+            var s1 = 0.0; var s2 = 0.0
+            for (i in win.indices) {
+                val s0 = win[i] + coeff * s1 - s2
+                s2 = s1; s1 = s0
+            }
+            val mag = sqrt((s1 * s1 + s2 * s2 - coeff * s1 * s2).coerceAtLeast(0.0))
+            chroma[p % 12] += mag
+        }
+    }
+
+    private fun estimateCamelotKey(chroma: DoubleArray): String {
+        val cMean = chroma.average()
+        var cVar = 0.0
+        for (v in chroma) cVar += (v - cMean) * (v - cMean)
+        if (cVar < 1e-9) return ""
+
+        fun corr(profile: DoubleArray, shift: Int): Double {
+            val pMean = profile.average()
+            var num = 0.0; var pVar = 0.0
+            for (i in 0 until 12) {
+                val x = chroma[(i + shift) % 12] - cMean
+                val y = profile[i] - pMean
+                num += x * y; pVar += y * y
+            }
+            return num / sqrt(cVar * pVar)
+        }
+
+        var bestKey = ""
+        var bestR = 0.34
+        for (root in 0 until 12) {
+            val rMaj = corr(majorProfile, root)
+            if (rMaj > bestR) { bestR = rMaj; bestKey = majorCamelot[root] }
+            val rMin = corr(minorProfile, root)
+            if (rMin > bestR) { bestR = rMin; bestKey = minorCamelot[root] }
+        }
+        return bestKey
+    }
+}
