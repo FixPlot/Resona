@@ -15,6 +15,7 @@ class DjService : Service() {
         const val CH_ID = "ai_dj_channel"
         const val ACT_TOGGLE = "com.aidj.TOGGLE"
         const val ACT_MIX = "com.aidj.MIX"
+        const val ACT_NEXT = "com.aidj.NEXT"
         const val ACT_PREV = "com.aidj.PREV"
         const val ACT_VIBE = "com.aidj.VIBE"
         const val ACT_STOP = "com.aidj.STOP"
@@ -37,8 +38,8 @@ class DjService : Service() {
             setCallback(object : MediaSession.Callback() {
                 override fun onPlay() = DjEngine.togglePlay(this@DjService)
                 override fun onPause() = DjEngine.pause()
-                override fun onSkipToNext() = DjEngine.mixNow(false)
-                override fun onSkipToPrevious() = DjEngine.previous()
+                override fun onSkipToNext() = DjEngine.nextQuick()
+                override fun onSkipToPrevious() = DjEngine.previousQuick(false)
             })
             isActive = true
         }
@@ -50,7 +51,8 @@ class DjService : Service() {
         when (intent?.action) {
             ACT_TOGGLE -> DjEngine.togglePlay(this)
             ACT_MIX -> DjEngine.mixNow(false)
-            ACT_PREV -> DjEngine.previous()
+            ACT_PREV -> DjEngine.previousQuick(false)
+            ACT_NEXT -> DjEngine.nextQuick()
             ACT_VIBE -> DjEngine.mixNow(true)
             ACT_STOP -> { DjEngine.pause(); stopForeground(STOP_FOREGROUND_REMOVE); stopSelf(); return START_NOT_STICKY }
         }
@@ -101,7 +103,7 @@ class DjService : Service() {
             .setContentIntent(openPi)
             .setOngoing(st.isPlaying)
             .addAction(Notification.Action.Builder(playIcon, "Play/Pause", pi(ACT_TOGGLE, 1)).build())
-            .addAction(Notification.Action.Builder(android.R.drawable.ic_media_next, "Mix", pi(ACT_MIX, 2)).build())
+            .addAction(Notification.Action.Builder(android.R.drawable.ic_media_next, "Mix", pi(ACT_NEXT, 2)).build())
             .addAction(Notification.Action.Builder(android.R.drawable.ic_menu_close_clear_cancel, "Stop", pi(ACT_STOP, 3)).build())
             .setStyle(Notification.MediaStyle().setMediaSession(session.sessionToken).setShowActionsInCompactView(0, 1))
             .build()

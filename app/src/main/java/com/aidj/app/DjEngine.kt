@@ -23,6 +23,8 @@ enum class OutputMode { MIXER, POWERAMP }
 data class DjUiState(
     val tracksCount: Int = 0,
     val indexedCount: Int = 0,
+    val queue: List<Track> = emptyList(),
+    val queueIndex: Int = 0,
     val current: Track? = null,
     val next: Track? = null,
     val isPlaying: Boolean = false,
@@ -32,6 +34,7 @@ data class DjUiState(
     val durationMs: Long = 0L,
     val mode: OutputMode = OutputMode.MIXER,
     val crossfadeSec: Float = 9f,
+    val quickFadeMs: Int = 250,
     val bassSwap: Boolean = true,
     val eqSessionCount: Int = 0,
     val status: String = "Нажми Play — диджей готов",
@@ -50,8 +53,8 @@ object DjEngine {
     private val procB = BassSwapAudioProcessor()
     private var activeIsA = true
     private var tracks: List<Track> = emptyList()
-    private val recent = ArrayDeque<Long>()
-    private val history = ArrayDeque<Track>()
+    private val queue = ArrayList<Track>()
+    private var queueIndex = 0
     private val openSessions = HashSet<Int>()
     private var tickerJob: Job? = null
     private var mixJob: Job? = null
@@ -61,18 +64,14 @@ object DjEngine {
     private fun spareDeck() = if (activeIsA) deckB else deckA
     private fun activeProc() = if (activeIsA) procA else procB
     private fun spareProc() = if (activeIsA) procB else procA
+    fun activeAudioSessionId(): Int = activeDeck()?.audioSessionId ?: 0
 
     fun init(ctx: Context) {
         val c = ctx.applicationContext
         appCtx = c
-        if (deckA == null) {
-            deckA = buildDeck(c, procA)
-            deckB = buildDeck(c, procB)
-        }
+        if (deckA == null) { deckA = buildDeck(c, procA); deckB = buildDeck(c, procB) }
         if (tickerJob == null) startTicker()
     }
-
-    fun activeAudioSessionId(): Int = activeDeck()?.audioSessionId ?: 0
 
     private fun broadcastEq(ctx: Context, sid: Int) {
         if (sid > 0 && openSessions.add(sid)) {
@@ -90,23 +89,42 @@ object DjEngine {
             override fun buildAudioSink(c: Context, f: Boolean, p: Boolean): AudioSink =
                 DefaultAudioSink.Builder(c).setAudioProcessors(arrayOf(proc)).build()
         }
-        val attrs = AudioAttributes.Builder()
-            .setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build()
+        val attrs = AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build()
         return ExoPlayer.Builder(ctx, rf).build().apply {
             setAudioAttributes(attrs, false)
             addListener(object : Player.Listener {
-                override fun onAudioSessionIdChanged(sid: Int) {
-                    if (sid > 0 && openSessions.add(sid)) {
-                        ctx.sendBroadcast(Intent(AudioEffect.ACTION_OPEN_AUDIO_EFFECT_CONTROL_SESSION).apply {
-                            putExtra(AudioEffect.EXTRA_AUDIO_SESSION, sid)
-                            putExtra(AudioEffect.EXTRA_PACKAGE_NAME, ctx.packageName)
-                            putExtra(AudioEffect.EXTRA_CONTENT_TYPE, AudioEffect.CONTENT_TYPE_MUSIC)
-                        })
-                        _state.update { it.copy(eqSessionCount = openSessions.size) }
-                    }
-                }
+                override fun onAudioSessionIdChanged(sid: Int) = broadcastEq(ctx, sid)
             })
         }
+    }
+
+    private fun ensureQueueAhead() {
+        if (tracks.isEmpty()) return
+        val recentIds = queue.takeLast(45).mapTo(HashSet()) { it.id }
+        while (queue.size - queueIndex < 22) {
+            val nxt = TrackRepository.pickNext(queue.lastOrNull(), tracks, recentIds, false) ?: break
+            queue.add(nxt); recentIds.add(nxt.id)
+        }
+    }
+
+    private fun preloadAround(ctx: Context) {
+        val from = (queueIndex - 2).coerceAtLeast(0)
+        val to = (queueIndex + 3).coerceAtMost(queue.lastIndex)
+        if (from <= to) ArtworkLoader.preload(ctx, queue.subList(from, to + 1).toList())
+    }
+
+    private fun syncQueueState(isPlaying: Boolean, isMixing: Boolean, posMs: Long? = null, status: String? = null) {
+        val cur = queue.getOrNull(queueIndex)
+        val nxt = queue.getOrNull(queueIndex + 1)
+        _state.update {
+            it.copy(
+                queue = queue.toList(), queueIndex = queueIndex, current = cur, next = nxt,
+                isPlaying = isPlaying, isMixing = isMixing, mixProgress = if (isMixing) it.mixProgress else 0f,
+                positionMs = posMs ?: it.positionMs, durationMs = cur?.durationMs ?: it.durationMs,
+                status = status ?: it.status
+            )
+        }
+        onStateChanged?.invoke()
     }
 
     fun loadLibrary(ctx: Context) {
@@ -116,64 +134,49 @@ object DjEngine {
             val list = withContext(Dispatchers.IO) { TrackRepository.scanTracks(ctx) }
             tracks = list
             val idxCnt = list.count { it.bpm > 0f }
-            val nextT = TrackRepository.pickNext(_state.value.current, tracks, recent.toSet(), false)
+            if (list.isNotEmpty() && queue.isEmpty()) { queueIndex = 0; ensureQueueAhead() }
+            if (queue.isNotEmpty()) preloadAround(ctx)
+            val cur = queue.getOrNull(queueIndex)
             _state.update {
                 it.copy(
                     tracksCount = list.size, indexedCount = idxCnt,
-                    next = it.next ?: nextT,
-                    status = if (list.isEmpty()) "Треки не найдены — проверь доступ к аудио"
-                    else "Готово: ${list.size} треков" + if (idxCnt > 0) " (BPM: $idxCnt)" else ""
+                    queue = queue.toList(), queueIndex = queueIndex,
+                    current = it.current ?: cur, next = queue.getOrNull(queueIndex + 1),
+                    durationMs = (it.current ?: cur)?.durationMs ?: 0L,
+                    status = if (list.isEmpty()) "Треки не найдены" else "Готово: ${list.size} треков" + if (idxCnt > 0) " (BPM: $idxCnt)" else ""
                 )
             }
             onStateChanged?.invoke()
         }
     }
 
-    private fun lufsGain(t: Track): Float =
-        10f.pow(((-14f - t.lufs).coerceIn(-8f, 4f)) / 20f).coerceIn(0.35f, 1.0f)
-
-    fun setMode(mode: OutputMode) {
-        if (mode == OutputMode.POWERAMP) pause()
-        _state.update { it.copy(mode = mode, status = if (mode == OutputMode.MIXER) "Режим: Встроенный DJ-микшер" else "Режим: Внешний Poweramp") }
-    }
-
+    private fun lufsGain(t: Track) = 10f.pow(((-14f - t.lufs).coerceIn(-8f, 4f)) / 20f).coerceIn(0.35f, 1.0f)
+    fun setMode(mode: OutputMode) { if (mode == OutputMode.POWERAMP) pause(); _state.update { it.copy(mode = mode, status = if (mode == OutputMode.MIXER) "Режим: Микшер" else "Режим: Poweramp") } }
     fun setCrossfade(sec: Float) = _state.update { it.copy(crossfadeSec = sec.coerceIn(4f, 14f)) }
+    fun setQuickFade(ms: Int) = _state.update { it.copy(quickFadeMs = ms.coerceIn(0, 500)) }
     fun setBassSwap(enabled: Boolean) = _state.update { it.copy(bassSwap = enabled) }
 
     fun togglePlay(ctx: Context) {
         init(ctx)
         if (tracks.isEmpty()) { loadLibrary(ctx); return }
+        if (queue.isEmpty()) ensureQueueAhead()
         val st = _state.value
-        if (st.mode == OutputMode.POWERAMP) {
-            val t = st.current ?: TrackRepository.pickNext(null, tracks, recent.toSet(), false) ?: return
-            sendToPoweramp(ctx, t, false); return
-        }
-        if (st.current == null) {
-            val first = st.next ?: TrackRepository.pickNext(null, tracks, recent.toSet(), false) ?: return
-            startDirect(first)
-            return
-        }
+        val cur = queue.getOrNull(queueIndex) ?: return
+        if (st.mode == OutputMode.POWERAMP) { sendToPoweramp(ctx, cur, false); return }
         val d = activeDeck() ?: return
         if (st.isPlaying) {
-            d.pause(); spareDeck()?.pause()
-            _state.update { it.copy(isPlaying = false, status = "Пауза") }
+            mixJob?.cancel(); d.pause(); spareDeck()?.pause()
+            syncQueueState(isPlaying = false, isMixing = false, status = "Пауза")
+        } else if (d.playbackState == Player.STATE_IDLE || d.playbackState == Player.STATE_ENDED || d.currentMediaItem == null) {
+            startDirect(cur)
         } else {
-            d.play()
-            _state.update { it.copy(isPlaying = true, status = "В эфире") }
+            d.play(); syncQueueState(isPlaying = true, isMixing = false, status = "В эфире")
         }
-        onStateChanged?.invoke()
     }
 
     fun pause() {
-        mixJob?.cancel()
-        deckA?.pause(); deckB?.pause()
-        _state.update { it.copy(isPlaying = false, isMixing = false, mixProgress = 0f) }
-        onStateChanged?.invoke()
-    }
-
-    private fun remember(id: Long) {
-        recent.addLast(id)
-        while (recent.size > 40) recent.removeFirst()
+        mixJob?.cancel(); deckA?.pause(); deckB?.pause()
+        syncQueueState(isPlaying = false, isMixing = false, status = "Пауза")
     }
 
     fun seekTo(ms: Long) {
@@ -181,76 +184,115 @@ object DjEngine {
         if (st.mode != OutputMode.MIXER || st.isMixing) return
         val d = activeDeck() ?: return
         val clamped = ms.coerceIn(0L, st.durationMs.coerceAtLeast(1L))
-        d.seekTo(clamped)
-        _state.update { it.copy(positionMs = clamped) }
+        d.seekTo(clamped); _state.update { it.copy(positionMs = clamped) }
     }
 
-    fun previous() {
+    fun nextQuick() {
+        if (queue.isEmpty()) return
+        ensureQueueAhead()
+        if (queueIndex + 1 in queue.indices) skipToIndex(queueIndex + 1)
+    }
+
+    fun previousQuick(forceTrack: Boolean = false) {
         val st = _state.value
-        if (st.mode == OutputMode.POWERAMP) return
-        if (st.positionMs > 3500L && !st.isMixing) { seekTo(0L); return }
-        val prev = history.removeLastOrNull() ?: run { seekTo(0L); return }
-        startDirect(prev, saveHistory = false)
+        if (st.mode == OutputMode.POWERAMP) { if (queueIndex > 0) skipToIndex(queueIndex - 1); return }
+        if (!forceTrack && st.positionMs > 4000L && !st.isMixing) { seekTo(0L); return }
+        if (queueIndex > 0) skipToIndex(queueIndex - 1) else seekTo(0L)
     }
 
-    private fun startDirect(t: Track, saveHistory: Boolean = true) {
-        if (saveHistory) _state.value.current?.let { history.addLast(it); if (history.size > 30) history.removeFirst() }
-        mixJob?.cancel()
-        spareDeck()?.stop()
+    fun skipToIndex(targetIdx: Int, autoPlayIfPaused: Boolean = false) {
+        val ctx = appCtx ?: return
+        if (targetIdx !in queue.indices) return
+        val wasPlaying = _state.value.isPlaying
+        val wasMixing = _state.value.isMixing
+        mixJob?.cancel(); mixJob = null
+        queueIndex = targetIdx; ensureQueueAhead(); preloadAround(ctx)
+        val target = queue[queueIndex]
+
+        if (_state.value.mode == OutputMode.POWERAMP) { sendToPoweramp(ctx, target, false); return }
+        if (!wasPlaying && !autoPlayIfPaused) {
+            deckA?.stop(); deckB?.stop(); procA.bassGain = 1f; procB.bassGain = 1f
+            syncQueueState(isPlaying = false, isMixing = false, posMs = 0L, status = "Пауза")
+            return
+        }
+        val fadeMs = _state.value.quickFadeMs
+        if (fadeMs <= 20 || !wasPlaying || wasMixing) { startDirect(target); return }
+
+        val outD = activeDeck() ?: run { startDirect(target); return }
+        val inD = spareDeck() ?: run { startDirect(target); return }
+        val outBase = outD.volume.coerceIn(0f, 1f)
+        val inBase = lufsGain(target)
+        activeIsA = !activeIsA
+        procA.bassGain = 1f; procB.bassGain = 1f
+        val cue = target.cueInMs.takeIf { it > 1000L && it < target.durationMs - 15000L } ?: 0L
+
+        inD.stop(); inD.setPlaybackParameters(PlaybackParameters.DEFAULT); inD.volume = 0f
+        inD.setMediaItem(MediaItem.fromUri(target.uri)); inD.prepare()
+        if (cue > 0L) inD.seekTo(cue)
+        inD.play(); broadcastEq(ctx, inD.audioSessionId)
+        syncQueueState(isPlaying = true, isMixing = false, posMs = cue, status = "В эфире")
+
+        mixJob = scope.launch {
+            val steps = (fadeMs / 25).coerceIn(4, 24)
+            val dt = (fadeMs / steps).toLong().coerceAtLeast(15L)
+            for (i in 1..steps) {
+                delay(dt); val p = i.toFloat() / steps
+                outD.volume = ((1f - p) * outBase).coerceIn(0f, 1f)
+                inD.volume = (p * inBase).coerceIn(0f, 1f)
+            }
+            outD.stop(); outD.setPlaybackParameters(PlaybackParameters.DEFAULT); inD.volume = inBase
+        }
+    }
+
+    private fun startDirect(t: Track) {
+        mixJob?.cancel(); mixJob = null
+        spareDeck()?.stop(); procA.bassGain = 1f; procB.bassGain = 1f
         val d = activeDeck() ?: return
-        activeProc().bassGain = 1f
-        d.setPlaybackParameters(PlaybackParameters.DEFAULT)
-        d.volume = lufsGain(t)
-        d.setMediaItem(MediaItem.fromUri(t.uri))
-        d.prepare()
-        if (t.cueInMs > 1000L && t.cueInMs < t.durationMs - 15000L) d.seekTo(t.cueInMs)
-        d.play()
-        appCtx?.let { broadcastEq(it, d.audioSessionId) }
-        remember(t.id)
-        val nxt = TrackRepository.pickNext(t, tracks, recent.toSet(), false)
-        _state.update { it.copy(current = t, next = nxt, isPlaying = true, isMixing = false, mixProgress = 0f, durationMs = t.durationMs, status = "В эфире") }
-        onStateChanged?.invoke()
+        val cue = t.cueInMs.takeIf { it > 1000L && it < t.durationMs - 15000L } ?: 0L
+        d.setPlaybackParameters(PlaybackParameters.DEFAULT); d.volume = lufsGain(t)
+        d.setMediaItem(MediaItem.fromUri(t.uri)); d.prepare()
+        if (cue > 0L) d.seekTo(cue)
+        d.play(); appCtx?.let { broadcastEq(it, d.audioSessionId) }
+        syncQueueState(isPlaying = true, isMixing = false, posMs = cue, status = "В эфире")
     }
 
     fun mixNow(vibeShift: Boolean = false) {
         val ctx = appCtx ?: return
-        if (tracks.isEmpty()) return
+        if (tracks.isEmpty() || queue.isEmpty()) return
         val st = _state.value
-        val cur = st.current
-        val target = (if (vibeShift) TrackRepository.pickNext(cur, tracks, recent.toSet(), true) else st.next)
-            ?: TrackRepository.pickNext(cur, tracks, recent.toSet(), vibeShift) ?: return
+        if (st.isMixing && !vibeShift) return
+        if (vibeShift) {
+            mixJob?.cancel(); mixJob = null
+            val recentIds = queue.takeLast(35).mapTo(HashSet()) { it.id }
+            val vibeT = TrackRepository.pickNext(queue.getOrNull(queueIndex), tracks, recentIds, true) ?: return
+            while (queue.size > queueIndex + 1) queue.removeAt(queue.lastIndex)
+            queue.add(vibeT); ensureQueueAhead(); preloadAround(ctx)
+        } else ensureQueueAhead()
 
-        if (st.mode == OutputMode.POWERAMP) { sendToPoweramp(ctx, target, vibeShift); return }
-        if (cur == null || !st.isPlaying) { startDirect(target); return }
-        if (st.isMixing) return
+        val targetIdx = queueIndex + 1
+        val cur = queue.getOrNull(queueIndex)
+        val target = queue.getOrNull(targetIdx) ?: return
+        if (st.mode == OutputMode.POWERAMP) { queueIndex = targetIdx; ensureQueueAhead(); preloadAround(ctx); sendToPoweramp(ctx, target, vibeShift); return }
+        if (cur == null || !st.isPlaying || st.isMixing) { skipToIndex(targetIdx, autoPlayIfPaused = true); return }
 
         mixJob = scope.launch {
-            val outD = activeDeck() ?: return@launch
-            val inD = spareDeck() ?: return@launch
-            val outP = activeProc()
-            val inP = spareProc()
-            val outBase = lufsGain(cur)
-            val inBase = lufsGain(target)
+            val outD = activeDeck() ?: return@launch; val inD = spareDeck() ?: return@launch
+            val outP = activeProc(); val inP = spareProc()
+            val outBase = lufsGain(cur); val inBase = lufsGain(target)
             val useBass = _state.value.bassSwap
             val fadeMs = (_state.value.crossfadeSec * 1000f).toLong().coerceAtLeast(3000L)
 
-            inP.bassGain = if (useBass) 0f else 1f
-            inD.volume = 0f
-            val matchSpeed = if (cur.bpm > 0f && target.bpm > 0f && (cur.bpm / target.bpm) in 0.94f..1.06f) (cur.bpm / target.bpm) else 1f
-            inD.setPlaybackParameters(PlaybackParameters(matchSpeed))
-            inD.setMediaItem(MediaItem.fromUri(target.uri))
-            inD.prepare()
+            inD.stop(); inP.bassGain = if (useBass) 0f else 1f; inD.volume = 0f
+            val matchSp = if (cur.bpm > 0f && target.bpm > 0f && (cur.bpm / target.bpm) in 0.94f..1.06f) (cur.bpm / target.bpm) else 1f
+            inD.setPlaybackParameters(PlaybackParameters(matchSp))
+            inD.setMediaItem(MediaItem.fromUri(target.uri)); inD.prepare()
             if (target.cueInMs > 1000L && target.cueInMs < target.durationMs - 15000L) inD.seekTo(target.cueInMs)
-            inD.play()
-            broadcastEq(ctx, inD.audioSessionId)
-
-            val tag = if (vibeShift) "✨ Меняю вайб → ${target.title}" else "🎛 Свожу → ${target.title}"
-            _state.update { it.copy(isMixing = true, mixProgress = 0f, next = target, status = tag) }
+            inD.play(); broadcastEq(ctx, inD.audioSessionId)
+            _state.update { it.copy(isMixing = true, mixProgress = 0f, next = target, queue = queue.toList(), status = if (vibeShift) "Меняю вайб" else "Сведение") }
 
             val steps = (fadeMs / 50L).coerceAtLeast(20L)
             for (i in 1..steps) {
-                delay(50L)
-                val p = i.toFloat() / steps.toFloat()
+                delay(50L); val p = i.toFloat() / steps
                 outD.volume = (cos(p * PI / 2.0).toFloat() * outBase).coerceIn(0f, 1f)
                 inD.volume = (sin(p * PI / 2.0).toFloat() * inBase).coerceIn(0f, 1f)
                 if (useBass) {
@@ -259,62 +301,38 @@ object DjEngine {
                 }
                 _state.update { it.copy(mixProgress = p) }
             }
-
             outD.stop(); outP.bassGain = 1f; inP.bassGain = 1f; inD.volume = inBase
-            activeIsA = !activeIsA
-            history.addLast(cur); if (history.size > 30) history.removeFirst()
-            remember(target.id)
-            val nxt = TrackRepository.pickNext(target, tracks, recent.toSet(), false)
-            _state.update { it.copy(current = target, next = nxt, isMixing = false, mixProgress = 0f, durationMs = target.durationMs, status = "В эфире") }
-            onStateChanged?.invoke()
+            activeIsA = !activeIsA; queueIndex = targetIdx; ensureQueueAhead(); preloadAround(ctx)
+            syncQueueState(isPlaying = true, isMixing = false, posMs = inD.currentPosition, status = "В эфире")
 
-            if (abs(matchSpeed - 1f) > 0.005f) {
-                for (k in 1..20) {
-                    delay(200L)
-                    val sp = matchSpeed + (1f - matchSpeed) * (k / 20f)
-                    inD.setPlaybackParameters(PlaybackParameters(sp))
-                }
+            if (abs(matchSp - 1f) > 0.005f) {
+                for (k in 1..20) { delay(200L); inD.setPlaybackParameters(PlaybackParameters(matchSp + (1f - matchSp) * (k / 20f))) }
             }
         }
     }
 
     private fun sendToPoweramp(ctx: Context, track: Track, vibeShift: Boolean) {
-        remember(track.id)
-        val nxt = TrackRepository.pickNext(track, tracks, recent.toSet(), false)
         var ok = false
         try {
             val svc = Intent("com.maxmpz.audioplayer.API_COMMAND").apply {
                 component = ComponentName("com.maxmpz.audioplayer", "com.maxmpz.audioplayer.player.PlayerService")
                 putExtra("cmd", 20); data = track.uri
             }
-            if (Build.VERSION.SDK_INT >= 26) ctx.startForegroundService(svc) else ctx.startService(svc)
-            ok = true
+            if (Build.VERSION.SDK_INT >= 26) ctx.startForegroundService(svc) else ctx.startService(svc); ok = true
         } catch (_: Exception) {}
-        if (!ok) {
-            try {
-                ctx.startActivity(Intent(Intent.ACTION_VIEW).apply {
-                    setDataAndType(track.uri, "audio/*")
-                    setPackage("com.maxmpz.audioplayer")
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                })
-                ok = true
-            } catch (_: Exception) {}
+        if (!ok) runCatching {
+            ctx.startActivity(Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(track.uri, "audio/*"); setPackage("com.maxmpz.audioplayer")
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }); ok = true
         }
-        _state.update {
-            it.copy(
-                current = track, next = nxt, isPlaying = ok,
-                status = if (ok) (if (vibeShift) "⚡ Poweramp: новый вайб" else "⚡ Передано в Poweramp")
-                else "Не удалось открыть Poweramp"
-            )
-        }
-        onStateChanged?.invoke()
+        syncQueueState(isPlaying = ok, isMixing = false, posMs = 0L, status = if (ok) (if (vibeShift) "Poweramp: новый вайб" else "Poweramp") else "Poweramp не найден")
     }
 
     private fun startTicker() {
         tickerJob = scope.launch {
             while (isActive) {
-                delay(400L)
-                val st = _state.value
+                delay(350L); val st = _state.value
                 if (st.mode == OutputMode.MIXER && st.isPlaying) {
                     val d = activeDeck() ?: continue
                     val pos = d.currentPosition.coerceAtLeast(0L)
@@ -330,15 +348,12 @@ object DjEngine {
 
     fun release() {
         mixJob?.cancel(); tickerJob?.cancel(); tickerJob = null
-        val ctx = appCtx
-        if (ctx != null) {
+        appCtx?.let { ctx ->
             openSessions.forEach { sid ->
                 ctx.sendBroadcast(Intent(AudioEffect.ACTION_CLOSE_AUDIO_EFFECT_CONTROL_SESSION).apply {
-                    putExtra(AudioEffect.EXTRA_AUDIO_SESSION, sid)
-                    putExtra(AudioEffect.EXTRA_PACKAGE_NAME, ctx.packageName)
+                    putExtra(AudioEffect.EXTRA_AUDIO_SESSION, sid); putExtra(AudioEffect.EXTRA_PACKAGE_NAME, ctx.packageName)
                 })
-            }
-            openSessions.clear()
+            }; openSessions.clear()
         }
         deckA?.release(); deckB?.release(); deckA = null; deckB = null
         _state.update { it.copy(isPlaying = false, isMixing = false) }
