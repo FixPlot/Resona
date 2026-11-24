@@ -14,3 +14,5 @@
 -keep class com.aidj.app.PendingScrobble { *; }
 
 -keep class com.aidj.app.AnalyzerUiState { *; }
+
+-keep class com.aidj.app.EqConfig { *; }

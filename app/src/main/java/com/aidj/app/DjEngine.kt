@@ -65,6 +65,8 @@ object DjEngine {
     private var deckB: ExoPlayer? = null
     private val procA = BassSwapAudioProcessor()
     private val procB = BassSwapAudioProcessor()
+    private val eqProcA = DspEqualizerProcessor()
+    private val eqProcB = DspEqualizerProcessor()
     private var activeIsA = true
     private var rawVolA = 1f
     private var rawVolB = 1f
@@ -141,6 +143,7 @@ object DjEngine {
     fun init(ctx: Context) {
         val c = ctx.applicationContext
         appCtx = c
+        EqStore.init(c)
         LastFmStore.init(c)
         AiDjStore.init(c)
         AiDjController.init(c)
@@ -158,7 +161,7 @@ object DjEngine {
                     status = AppStrings.current().statusReadyPrompt
                 )
             }
-            deckA = buildDeck(c, procA); deckB = buildDeck(c, procB)
+            deckA = buildDeck(c, procA, eqProcA); deckB = buildDeck(c, procB, eqProcB)
         }
         if (tickerJob == null) startTicker()
     }
@@ -174,10 +177,10 @@ object DjEngine {
         }
     }
 
-    private fun buildDeck(ctx: Context, proc: BassSwapAudioProcessor): ExoPlayer {
+    private fun buildDeck(ctx: Context, proc: BassSwapAudioProcessor, eqProc: DspEqualizerProcessor): ExoPlayer {
         val rf = object : DefaultRenderersFactory(ctx) {
             override fun buildAudioSink(c: Context, f: Boolean, p: Boolean): AudioSink =
-                DefaultAudioSink.Builder(c).setAudioProcessors(arrayOf(proc)).build()
+                DefaultAudioSink.Builder(c).setAudioProcessors(arrayOf(proc, eqProc)).build()
         }
         val attrs = AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build()
         val player = ExoPlayer.Builder(ctx, rf).build()

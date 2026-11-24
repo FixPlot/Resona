@@ -71,6 +71,7 @@ class MainActivity : ComponentActivity() {
             navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
         )
         ThemeStore.init(this)
+        EqStore.init(this)
         LastFmStore.init(this)
         AiDjStore.init(this)
         AiDjController.init(this)
@@ -241,6 +242,7 @@ private fun DjScreen(
 ) {
     val st by DjEngine.state.collectAsState()
     val theme by ThemeStore.config.collectAsState()
+    val eqCfg by EqStore.config.collectAsState()
     val s = remember(theme.appLanguage) { stringsFor(theme.appLanguage) }
     val ctx = LocalContext.current
     var settingsTab by remember { mutableStateOf<Int?>(null) }
@@ -249,6 +251,7 @@ private fun DjScreen(
     var showTrackInfo by remember { mutableStateOf(false) }
     var showLyrics by remember { mutableStateOf(false) }
     var showFolders by remember { mutableStateOf(false) }
+    var showEqualizer by remember { mutableStateOf(false) }
 
     BackHandler(enabled = showLyrics) { showLyrics = false }
 
@@ -469,6 +472,7 @@ private fun DjScreen(
                     if (st.mode == OutputMode.POWERAMP) append("POWERAMP · ")
                     if (visuals.audioSpec.isNotEmpty()) append(visuals.audioSpec) else append("32-BIT FLOAT · MEDIA3")
                     if (st.bassSwap && st.mode == OutputMode.MIXER) append(" · BASS SWAP")
+                    if (eqCfg.enabled && st.mode == OutputMode.MIXER) append(" · 64-BIT EQ")
                 }
                 Text(
                     text = specLine, color = Color.White.copy(alpha = 0.72f), fontSize = 10.sp, fontWeight = FontWeight.Bold,
@@ -487,13 +491,13 @@ private fun DjScreen(
                     Box(Modifier.weight(1f).fillMaxHeight().clickable { libraryTab = 1 }, contentAlignment = Alignment.Center) { IconGrid(Color.White.copy(alpha = 0.88f), 22.dp) }
                     Box(
                         Modifier.weight(1f).fillMaxHeight().combinedClickable(
-                            onClick = { openEqualizer(ctx) },
+                            onClick = { showEqualizer = true },
                             onLongClick = {
                                 val nm = if (st.mode == OutputMode.MIXER) OutputMode.POWERAMP else OutputMode.MIXER
                                 DjEngine.setMode(nm); Toast.makeText(ctx, if (nm == OutputMode.MIXER) s.modeMixerToast else s.modePowerampToast, Toast.LENGTH_SHORT).show()
                             }
                         ), contentAlignment = Alignment.Center
-                    ) { IconEqBars(if (st.eqSessionCount > 0) accent else Color.White.copy(alpha = 0.88f), 22.dp) }
+                    ) { IconEqBars(if (eqCfg.enabled) accent else Color.White.copy(alpha = 0.88f), 22.dp) }
                     Box(Modifier.weight(1f).fillMaxHeight().clickable { showSearch = true }, contentAlignment = Alignment.Center) { IconSearch(Color.White.copy(alpha = 0.88f), 22.dp) }
                     Box(
                         Modifier.weight(1f).fillMaxHeight().combinedClickable(
@@ -523,6 +527,7 @@ private fun DjScreen(
 
     settingsTab?.let { t -> SettingsModalSheet(st, theme, accent, t, onRescan, onImportIndex, onOpenFolders = { settingsTab = null; showFolders = true }) { settingsTab = null } }
     if (showFolders) FoldersModalSheet(accent = accent, onApplied = { DjEngine.loadLibrary(ctx, resetQueue = true) }) { showFolders = false }
+    if (showEqualizer) EqualizerModalSheet(accent = accent, onOpenExternalEq = { openEqualizer(ctx) }) { showEqualizer = false }
     libraryTab?.let { t ->
         LibraryModalSheet(
             st = st, accent = accent, initialTab = t,
