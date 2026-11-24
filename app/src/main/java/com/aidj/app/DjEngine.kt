@@ -140,6 +140,7 @@ object DjEngine {
     fun init(ctx: Context) {
         val c = ctx.applicationContext
         appCtx = c
+        LastFmStore.init(c)
         AiDjStore.init(c)
         AiDjController.init(c)
         if (deckA == null) {
@@ -247,6 +248,7 @@ object DjEngine {
                 status = status ?: it.status
             )
         }
+        LastFmStore.onTrackStateChanged(cur, isPlaying)
         savePlaybackCheckpoint(posMs)
         val cb = onStateChanged
         if (cb != null) cb.invoke()
@@ -708,6 +710,7 @@ object DjEngine {
                     val dur = d.duration.takeIf { it > 0L } ?: (st.current?.durationMs ?: 0L)
                     _playbackPosMs.value = pos
                     if (System.currentTimeMillis() - lastCheckpointAtMs > 5000L) savePlaybackCheckpoint(pos)
+                    LastFmStore.onPlaybackTick(st.current, pos, dur)
                     if (dur != st.durationMs) _state.update { it.copy(durationMs = dur) }
                     val cueOut = st.current?.cueOutMs?.takeIf { it > 15000L && it < dur } ?: dur
                     val trigger = (cueOut - (st.crossfadeSec * 1000L).toLong()).coerceAtLeast(5000L)

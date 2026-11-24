@@ -502,6 +502,8 @@ private fun LastFmSettingsTab(accent: Color) {
                 }
 
                 Spacer(Modifier.height(14.dp))
+                LastFmScrobbleSection(accent)
+                Spacer(Modifier.height(12.dp))
 
                 Column(
                     Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))

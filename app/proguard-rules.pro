@@ -10,3 +10,5 @@
 -keep class com.aidj.app.AudioFolder { *; }
 
 -keep class com.aidj.app.Strings { *; }
+
+-keep class com.aidj.app.PendingScrobble { *; }
