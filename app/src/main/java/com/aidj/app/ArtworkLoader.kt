@@ -20,6 +20,7 @@ import kotlin.math.*
 @Immutable
 data class TrackVisuals(
     val imageBitmap: ImageBitmap? = null,
+    val coverBitmap: Bitmap? = null,
     val bgBitmap: Bitmap? = null,
     val defaultBlurBg: ImageBitmap? = null,
     val bgTop: Color = Color(0xFF1F2A44),
@@ -130,7 +131,7 @@ object ArtworkLoader {
         }
         val defR = (ThemeStore.config.value.blurDp / 4f).roundToInt().coerceIn(2, 16)
         val defBlur = bgSmall?.let { getBlurredBg(track.id, it, defR) }
-        return TrackVisuals(bmp?.asImageBitmap(), bgSmall, defBlur, top, mid, acc, parts.joinToString(" · "))
+        return TrackVisuals(bmp?.asImageBitmap(), bmp, bgSmall, defBlur, top, mid, acc, parts.joinToString(" · "))
     }
 
     private fun fastBlur(src: Bitmap, radius: Int): Bitmap {

@@ -1,5 +1,8 @@
 package com.aidj.app
 
+import androidx.compose.animation.*
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -70,20 +73,21 @@ fun LibraryModalSheet(
         containerColor = Color(0xFF11141D), contentColor = Color.White
     ) {
         Column(Modifier.fillMaxWidth().fillMaxHeight(0.84f).padding(horizontal = 18.dp).padding(bottom = 14.dp)) {
-            Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Color.White.copy(alpha = 0.07f)).padding(3.dp)) {
-                listOf(0 to "Очередь (${st.queue.size})", 1 to "Все треки (${st.allTracks.size})").forEach { (id, lbl) ->
-                    val sel = tab == id
-                    Box(
-                        modifier = Modifier.weight(1f).clip(RoundedCornerShape(9.dp))
-                            .background(if (sel) accent else Color.Transparent)
-                            .clickable { tab = id }.padding(vertical = 9.dp),
-                        contentAlignment = Alignment.Center
-                    ) { Text(lbl, color = if (sel) Color(0xFF0A0B0F) else Color.White.copy(alpha = 0.78f), fontSize = 12.sp, fontWeight = FontWeight.Bold) }
-                }
-            }
+            SegmentedChoice(listOf(0 to "Очередь (${st.queue.size})", 1 to "Все треки (${st.allTracks.size})"), tab, accent) { tab = it }
             Spacer(Modifier.height(10.dp))
 
-            if (tab == 0) {
+            AnimatedContent(
+                targetState = tab,
+                transitionSpec = {
+                    val dir = if (targetState > initialState) 1 else -1
+                    (slideInHorizontally(tween(240, easing = FastOutSlowInEasing)) { dir * it / 8 } + fadeIn(tween(210))) togetherWith
+                        (slideOutHorizontally(tween(180, easing = FastOutSlowInEasing)) { -dir * it / 8 } + fadeOut(tween(140)))
+                },
+                modifier = Modifier.fillMaxWidth().weight(1f),
+                label = "libTab"
+            ) { curTab ->
+            Column(Modifier.fillMaxSize()) {
+            if (curTab == 0) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
                     Text("Текущая волна микса", color = Color.White.copy(alpha = 0.65f), fontSize = 12.sp)
                     Row {
@@ -148,6 +152,8 @@ fun LibraryModalSheet(
                         TrackListRow(tr, isCur, accent, onPlay = { onPlayTrack(tr); onDismiss() }, onAddNext = { onEnqueueNext(tr) })
                     }
                 }
+            }
+            }
             }
         }
     }

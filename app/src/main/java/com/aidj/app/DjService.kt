@@ -4,11 +4,13 @@ import android.app.*
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.graphics.Bitmap
 import android.media.MediaMetadata
 import android.media.session.MediaSession
 import android.media.session.PlaybackState
 import android.os.Build
 import android.os.IBinder
+import kotlinx.coroutines.*
 
 class DjService : Service() {
     companion object {
@@ -27,6 +29,9 @@ class DjService : Service() {
     }
 
     private lateinit var session: MediaSession
+    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    private var artJob: Job? = null
+    private var loadingArtId: Long = -1L
 
     override fun onCreate() {
         super.onCreate()
@@ -40,11 +45,17 @@ class DjService : Service() {
                 override fun onPause() = DjEngine.pause()
                 override fun onSkipToNext() = DjEngine.nextQuick()
                 override fun onSkipToPrevious() = DjEngine.previousQuick(false)
+                override fun onSeekTo(pos: Long) {
+                    DjEngine.seekTo(pos)
+                    updateNotification()
+                }
             })
             isActive = true
         }
         DjEngine.onStateChanged = { updateNotification() }
-        startFg(buildNotif())
+        val st = DjEngine.state.value
+        val art = st.current?.let { ArtworkLoader.getCached(it.id)?.coverBitmap }
+        startFg(buildNotif(st, art))
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -68,23 +79,49 @@ class DjService : Service() {
     private fun updateNotification() {
         val st = DjEngine.state.value
         val t = st.current
+        val cachedVis = t?.let { ArtworkLoader.getCached(it.id) }
+        val art = cachedVis?.coverBitmap?.takeUnless { it.isRecycled }
+        applyMetadataAndNotify(st, t, art)
+
+        if (t != null && cachedVis == null && loadingArtId != t.id) {
+            loadingArtId = t.id
+            artJob?.cancel()
+            artJob = serviceScope.launch {
+                val loaded = runCatching { ArtworkLoader.load(this@DjService, t) }.getOrNull()
+                if (loadingArtId == t.id) loadingArtId = -1L
+                val curSt = DjEngine.state.value
+                if (curSt.current?.id == t.id) {
+                    val bmp = loaded?.coverBitmap?.takeUnless { it.isRecycled }
+                    applyMetadataAndNotify(curSt, t, bmp)
+                }
+            }
+        }
+    }
+
+    private fun applyMetadataAndNotify(st: DjUiState, t: Track?, art: Bitmap?) {
         if (t != null) {
-            session.setMetadata(
-                MediaMetadata.Builder()
-                    .putString(MediaMetadata.METADATA_KEY_TITLE, t.title)
-                    .putString(MediaMetadata.METADATA_KEY_ARTIST, t.artist)
-                    .putLong(MediaMetadata.METADATA_KEY_DURATION, t.durationMs)
-                    .build()
-            )
+            val mb = MediaMetadata.Builder()
+                .putString(MediaMetadata.METADATA_KEY_TITLE, t.title)
+                .putString(MediaMetadata.METADATA_KEY_ARTIST, t.artist)
+                .putLong(MediaMetadata.METADATA_KEY_DURATION, t.durationMs)
+            if (art != null && !art.isRecycled) {
+                mb.putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART, art)
+                mb.putBitmap(MediaMetadata.METADATA_KEY_ART, art)
+            }
+            session.setMetadata(mb.build())
         }
         val pbState = if (st.isPlaying) PlaybackState.STATE_PLAYING else PlaybackState.STATE_PAUSED
+        val speed = if (st.isPlaying) 1f else 0f
         session.setPlaybackState(
             PlaybackState.Builder()
-                .setActions(PlaybackState.ACTION_PLAY_PAUSE or PlaybackState.ACTION_PLAY or PlaybackState.ACTION_PAUSE or PlaybackState.ACTION_SKIP_TO_NEXT or PlaybackState.ACTION_SKIP_TO_PREVIOUS)
-                .setState(pbState, DjEngine.playbackPosMs.value, 1f)
+                .setActions(
+                    PlaybackState.ACTION_PLAY_PAUSE or PlaybackState.ACTION_PLAY or PlaybackState.ACTION_PAUSE or
+                        PlaybackState.ACTION_SKIP_TO_NEXT or PlaybackState.ACTION_SKIP_TO_PREVIOUS or PlaybackState.ACTION_SEEK_TO
+                )
+                .setState(pbState, DjEngine.playbackPosMs.value, speed)
                 .build()
         )
-        getSystemService(NotificationManager::class.java).notify(1, buildNotif())
+        getSystemService(NotificationManager::class.java).notify(1, buildNotif(st, art))
     }
 
     private fun pi(action: String, code: Int) = PendingIntent.getService(
@@ -92,25 +129,28 @@ class DjService : Service() {
         PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
     )
 
-    private fun buildNotif(): Notification {
-        val st = DjEngine.state.value
+    private fun buildNotif(st: DjUiState, art: Bitmap?): Notification {
         val openPi = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
         val playIcon = if (st.isPlaying) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play
-        return Notification.Builder(this, CH_ID)
-            .setSmallIcon(android.R.drawable.ic_media_play)
+        val b = Notification.Builder(this, CH_ID)
+            .setSmallIcon(R.drawable.ic_notif_dj)
             .setContentTitle(st.current?.title ?: "AI DJ")
             .setContentText(st.current?.artist ?: st.status)
             .setContentIntent(openPi)
             .setOngoing(st.isPlaying)
+            .addAction(Notification.Action.Builder(android.R.drawable.ic_media_previous, "Prev", pi(ACT_PREV, 4)).build())
             .addAction(Notification.Action.Builder(playIcon, "Play/Pause", pi(ACT_TOGGLE, 1)).build())
-            .addAction(Notification.Action.Builder(android.R.drawable.ic_media_next, "Mix", pi(ACT_NEXT, 2)).build())
+            .addAction(Notification.Action.Builder(android.R.drawable.ic_media_next, "Next", pi(ACT_NEXT, 2)).build())
             .addAction(Notification.Action.Builder(android.R.drawable.ic_menu_close_clear_cancel, "Stop", pi(ACT_STOP, 3)).build())
-            .setStyle(Notification.MediaStyle().setMediaSession(session.sessionToken).setShowActionsInCompactView(0, 1))
-            .build()
+            .setStyle(Notification.MediaStyle().setMediaSession(session.sessionToken).setShowActionsInCompactView(0, 1, 2))
+        if (art != null && !art.isRecycled) b.setLargeIcon(art)
+        return b.build()
     }
 
     override fun onDestroy() {
         DjEngine.onStateChanged = null
+        artJob?.cancel()
+        serviceScope.cancel()
         DjEngine.release()
         session.release()
         super.onDestroy()

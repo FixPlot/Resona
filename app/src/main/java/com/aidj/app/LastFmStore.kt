@@ -2,7 +2,10 @@ package com.aidj.app
 
 import android.content.Context
 import android.content.SharedPreferences
+import android.graphics.BitmapFactory
 import androidx.compose.runtime.Immutable
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -23,7 +26,11 @@ data class LastFmTrack(val artist: String, val title: String, val plays: Int = 0
 @Immutable
 data class LastFmProfile(
     val username: String = "",
+    val avatarUrl: String = "",
     val totalScrobbles: Long = 0L,
+    val artistCount: Long = 0L,
+    val albumCount: Long = 0L,
+    val trackCount: Long = 0L,
     val syncedAtMs: Long = 0L,
     val recentTracks: List<LastFmTrack> = emptyList(),
     val topArtistsOverall: List<LastFmArtist> = emptyList(),
@@ -39,7 +46,8 @@ data class LastFmUiState(
     val apiKey: String = "",
     val isSyncing: Boolean = false,
     val error: String? = null,
-    val profile: LastFmProfile? = null
+    val profile: LastFmProfile? = null,
+    val avatar: ImageBitmap? = null
 )
 
 object LastFmStore {
@@ -63,9 +71,11 @@ object LastFmStore {
 
         scope.launch {
             val cached = loadCache(app)
-            if (cached != null) _state.update { it.copy(profile = cached) }
+            val av = loadCachedAvatar(app)
+            if (cached != null) _state.update { it.copy(profile = cached, avatar = av) }
             val staleMs = 6L * 60L * 60L * 1000L
-            if (user.isNotBlank() && key.isNotBlank() && (cached == null || System.currentTimeMillis() - cached.syncedAtMs > staleMs)) {
+            val needsUpgrade = cached != null && cached.artistCount == 0L && cached.avatarUrl.isEmpty()
+            if (user.isNotBlank() && key.isNotBlank() && (cached == null || needsUpgrade || System.currentTimeMillis() - cached.syncedAtMs > staleMs)) {
                 sync(user, key, silent = true)
             }
         }
@@ -85,22 +95,27 @@ object LastFmStore {
         syncJob?.cancel()
         syncJob = scope.launch {
             try {
-                // 1. Validate credentials & get account stats
+                // 1. Account info + avatar URL + Pano-style counters
                 val info = fetchJson(user, key, "user.getinfo")
                 val uObj = info.optJSONObject("user") ?: error("Профиль Last.fm не найден")
                 val canonicalName = uObj.optString("name", user)
                 val totalScrobbles = uObj.optString("playcount", "0").toLongOrNull() ?: 0L
+                var artistCount = uObj.optString("artist_count", "0").toLongOrNull() ?: 0L
+                var albumCount = uObj.optString("album_count", "0").toLongOrNull() ?: 0L
+                var trackCount = uObj.optString("track_count", "0").toLongOrNull() ?: 0L
+                val avatarUrl = extractAvatarUrl(uObj)
 
-                // 2. Wave 1 (3 parallel requests to stay well inside Last.fm rate limit)
-                val (recentJ, topArtAllJ, topTrkAllJ) = coroutineScope {
+                // 2. Wave 1: recent + top overall + avatar download
+                val (recentJ, topArtAllJ, topTrkAllJ, avatarImg) = coroutineScope {
                     val d1 = async { fetchJson(canonicalName, key, "user.getrecenttracks", "&limit=40") }
                     val d2 = async { fetchJson(canonicalName, key, "user.gettopartists", "&period=overall&limit=30") }
                     val d3 = async { fetchJson(canonicalName, key, "user.gettoptracks", "&period=overall&limit=30") }
-                    Triple(d1.await(), d2.await(), d3.await())
+                    val d4 = async { downloadAndCacheAvatar(ctx, avatarUrl) }
+                    Quad(d1.await(), d2.await(), d3.await(), d4.await())
                 }
                 delay(180L)
 
-                // 3. Wave 2 (monthly rotation + loved tracks)
+                // 3. Wave 2: monthly rotation + loved tracks
                 val (topArtMonJ, topTrkMonJ, lovedJ) = coroutineScope {
                     val d1 = async { fetchJson(canonicalName, key, "user.gettopartists", "&period=1month&limit=15") }
                     val d2 = async { fetchJson(canonicalName, key, "user.gettoptracks", "&period=1month&limit=15") }
@@ -108,9 +123,26 @@ object LastFmStore {
                     Triple(d1.await(), d2.await(), d3.await())
                 }
 
+                if (artistCount <= 0L) {
+                    artistCount = topArtAllJ.optJSONObject("topartists")?.optJSONObject("@attr")?.optString("total", "0")?.toLongOrNull() ?: 0L
+                }
+                if (trackCount <= 0L) {
+                    trackCount = topTrkAllJ.optJSONObject("toptracks")?.optJSONObject("@attr")?.optString("total", "0")?.toLongOrNull() ?: 0L
+                }
+                if (albumCount <= 0L) {
+                    albumCount = runCatching {
+                        fetchJson(canonicalName, key, "user.gettopalbums", "&period=overall&limit=1")
+                            .optJSONObject("topalbums")?.optJSONObject("@attr")?.optString("total", "0")?.toLongOrNull() ?: 0L
+                    }.getOrDefault(0L)
+                }
+
                 val profile = LastFmProfile(
                     username = canonicalName,
+                    avatarUrl = avatarUrl,
                     totalScrobbles = totalScrobbles,
+                    artistCount = artistCount,
+                    albumCount = albumCount,
+                    trackCount = trackCount,
                     syncedAtMs = System.currentTimeMillis(),
                     recentTracks = parseRecent(recentJ),
                     topArtistsOverall = parseArtists(topArtAllJ),
@@ -121,7 +153,12 @@ object LastFmStore {
                 )
                 saveCache(ctx, profile)
                 prefs?.edit()?.putString("user", canonicalName)?.apply()
-                _state.update { it.copy(username = canonicalName, isSyncing = false, error = null, profile = profile) }
+                _state.update {
+                    it.copy(
+                        username = canonicalName, isSyncing = false, error = null,
+                        profile = profile, avatar = avatarImg ?: it.avatar
+                    )
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -134,17 +171,17 @@ object LastFmStore {
     fun disconnect() {
         syncJob?.cancel()
         prefs?.edit()?.clear()?.apply()
-        appCtx?.let { runCatching { File(it.filesDir, "lastfm_profile.json").delete() } }
+        appCtx?.let {
+            runCatching { File(it.filesDir, "lastfm_profile.json").delete() }
+            runCatching { File(it.filesDir, "lastfm_avatar.img").delete() }
+        }
         _state.value = LastFmUiState()
     }
 
-    /**
-     * Compact, rich taste profile ready to inject into Gemini DJ system/user prompts.
-     */
     fun buildAiContextPrompt(current: Track?, next: Track?): String {
         val p = _state.value.profile ?: return ""
         val sb = StringBuilder()
-        sb.appendLine("Last.fm профиль слушателя (${p.username}, всего скробблов: ${p.totalScrobbles}):")
+        sb.appendLine("Last.fm профиль слушателя (${p.username}, скробблов: ${p.totalScrobbles}, артистов: ${p.artistCount}, альбомов: ${p.albumCount}, треков: ${p.trackCount}):")
 
         if (p.topArtistsOverall.isNotEmpty()) {
             sb.append("Топ артистов за всё время: ")
@@ -171,7 +208,6 @@ object LastFmStore {
             sb.appendLine(p.recentTracks.take(12).joinToString("; ") { "${it.artist} — ${it.title}" })
         }
 
-        // Direct hooks for the current and upcoming track
         listOf("Текущий трек" to current, "Следующий трек" to next).forEach { (label, tr) ->
             if (tr != null) {
                 val hints = ArrayList<String>()
@@ -190,6 +226,44 @@ object LastFmStore {
         return sb.toString().trim()
     }
 
+    private data class Quad<A, B, C, D>(val a: A, val b: B, val c: C, val d: D)
+
+    private fun extractAvatarUrl(uObj: JSONObject): String {
+        val arr = uObj.optJSONArray("image") ?: return ""
+        var best = ""
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            val url = o.optString("#text").trim()
+            if (url.isNotEmpty() && !url.contains("2a96cbd8b46e442fc41c2b86b821562f")) best = url
+        }
+        return best
+    }
+
+    private fun downloadAndCacheAvatar(ctx: Context, url: String): ImageBitmap? {
+        if (url.isBlank()) return loadCachedAvatar(ctx)
+        return runCatching {
+            val conn = (URL(url).openConnection() as HttpURLConnection).apply {
+                connectTimeout = 10_000; readTimeout = 10_000; requestMethod = "GET"
+                setRequestProperty("User-Agent", "AIDJPlayer/0.11")
+            }
+            try {
+                if (conn.responseCode !in 200..299) return@runCatching loadCachedAvatar(ctx)
+                val bytes = conn.inputStream.use { it.readBytes() }
+                if (bytes.size < 100) return@runCatching loadCachedAvatar(ctx)
+                File(ctx.filesDir, "lastfm_avatar.img").writeBytes(bytes)
+                BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
+            } finally {
+                conn.disconnect()
+            }
+        }.getOrNull() ?: loadCachedAvatar(ctx)
+    }
+
+    private fun loadCachedAvatar(ctx: Context): ImageBitmap? = runCatching {
+        val f = File(ctx.filesDir, "lastfm_avatar.img")
+        if (!f.exists() || f.length() < 100) return null
+        BitmapFactory.decodeFile(f.absolutePath)?.asImageBitmap()
+    }.getOrNull()
+
     private fun fetchJson(user: String, apiKey: String, method: String, extra: String = ""): JSONObject {
         val uEnc = URLEncoder.encode(user, "UTF-8")
         val kEnc = URLEncoder.encode(apiKey, "UTF-8")
@@ -198,7 +272,7 @@ object LastFmStore {
             connectTimeout = 10_000
             readTimeout = 12_000
             requestMethod = "GET"
-            setRequestProperty("User-Agent", "AIDJPlayer/0.10")
+            setRequestProperty("User-Agent", "AIDJPlayer/0.11")
         }
         return try {
             val code = conn.responseCode
@@ -262,7 +336,11 @@ object LastFmStore {
     private fun saveCache(ctx: Context, p: LastFmProfile) {
         val j = JSONObject().apply {
             put("username", p.username)
+            put("avatarUrl", p.avatarUrl)
             put("totalScrobbles", p.totalScrobbles)
+            put("artistCount", p.artistCount)
+            put("albumCount", p.albumCount)
+            put("trackCount", p.trackCount)
             put("syncedAtMs", p.syncedAtMs)
             put("recentTracks", tracksToJson(p.recentTracks))
             put("topArtistsOverall", artistsToJson(p.topArtistsOverall))
@@ -280,7 +358,11 @@ object LastFmStore {
         val j = JSONObject(f.readText())
         LastFmProfile(
             username = j.optString("username"),
+            avatarUrl = j.optString("avatarUrl"),
             totalScrobbles = j.optLong("totalScrobbles"),
+            artistCount = j.optLong("artistCount"),
+            albumCount = j.optLong("albumCount"),
+            trackCount = j.optLong("trackCount"),
             syncedAtMs = j.optLong("syncedAtMs"),
             recentTracks = jsonToTracks(j.optJSONArray("recentTracks")),
             topArtistsOverall = jsonToArtists(j.optJSONArray("topArtistsOverall")),

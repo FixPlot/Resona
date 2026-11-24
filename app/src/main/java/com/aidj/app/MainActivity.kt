@@ -105,34 +105,53 @@ private fun PlayerBackground(
         else value = withContext(Dispatchers.Default) { ArtworkLoader.getBlurredBg(trackId, src, blurR) }
     }
 
-    Box(Modifier.fillMaxSize().background(if (theme.colorMode == ThemeColorMode.AMOLED) Color.Black else Color(0xFF0A0B0F))) {
-        if (theme.bgStyle == BgStyle.BLUR_COVER && blurred != null) {
-            Crossfade(targetState = blurred, animationSpec = tween(420), label = "bgblur") { img ->
-                if (img != null) {
-                    Image(
-                        bitmap = img, contentDescription = null, contentScale = ContentScale.Crop,
-                        filterQuality = FilterQuality.Medium,
-                        modifier = Modifier.fillMaxSize()
-                    )
+    val baseBg by animateColorAsState(
+        if (theme.colorMode == ThemeColorMode.AMOLED) Color.Black else Color(0xFF0A0B0F),
+        tween(380), label = "basebg"
+    )
+    val showBlur = theme.bgStyle == BgStyle.BLUR_COVER && blurred != null
+    val showGrad = theme.bgStyle == BgStyle.GRADIENT || (theme.bgStyle == BgStyle.BLUR_COVER && blurred == null)
+    val showSolid = theme.bgStyle == BgStyle.SOLID && theme.colorMode != ThemeColorMode.AMOLED
+
+    val blurAlpha by animateFloatAsState(if (showBlur) 1f else 0f, tween(380), label = "ba")
+    val gradAlpha by animateFloatAsState(if (showGrad) 1f else 0f, tween(380), label = "ga")
+    val solidAlpha by animateFloatAsState(if (showSolid) 1f else 0f, tween(380), label = "sa")
+
+    Box(Modifier.fillMaxSize().background(baseBg)) {
+        if (blurAlpha > 0.01f && blurred != null) {
+            Box(Modifier.fillMaxSize().graphicsLayer { alpha = blurAlpha }) {
+                Crossfade(targetState = blurred, animationSpec = tween(420), label = "bgblur") { img ->
+                    if (img != null) {
+                        Image(
+                            bitmap = img, contentDescription = null, contentScale = ContentScale.Crop,
+                            filterQuality = FilterQuality.Medium,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
                 }
+                val grad = if (theme.gradientAngled) Brush.linearGradient(
+                    listOf(bgTop.copy(alpha = theme.gradientTint), bgMid.copy(alpha = theme.gradientTint * 0.7f), Color.Black.copy(alpha = theme.scrimDarkness)),
+                    start = Offset.Zero, end = Offset(1000f, 2200f)
+                ) else Brush.verticalGradient(
+                    0f to bgTop.copy(alpha = theme.gradientTint * 0.85f),
+                    0.5f to bgMid.copy(alpha = (theme.gradientTint * 0.65f).coerceAtLeast(0.12f)),
+                    1f to Color.Black.copy(alpha = theme.scrimDarkness)
+                )
+                Box(Modifier.fillMaxSize().background(grad))
             }
-            val grad = if (theme.gradientAngled) Brush.linearGradient(
-                listOf(bgTop.copy(alpha = theme.gradientTint), bgMid.copy(alpha = theme.gradientTint * 0.7f), Color.Black.copy(alpha = theme.scrimDarkness)),
-                start = Offset.Zero, end = Offset(1000f, 2200f)
-            ) else Brush.verticalGradient(
-                0f to bgTop.copy(alpha = theme.gradientTint * 0.85f),
-                0.5f to bgMid.copy(alpha = (theme.gradientTint * 0.65f).coerceAtLeast(0.12f)),
-                1f to Color.Black.copy(alpha = theme.scrimDarkness)
-            )
-            Box(Modifier.fillMaxSize().background(grad))
-        } else if (theme.bgStyle == BgStyle.GRADIENT || (theme.bgStyle == BgStyle.BLUR_COVER && blurred == null)) {
+        }
+        if (gradAlpha > 0.01f) {
             val topC = lerp(bgTop, accent, (theme.gradientTint * 0.35f).coerceIn(0f, 0.45f))
             val botC = Color.Black.copy(alpha = (0.35f + theme.scrimDarkness * 0.65f).coerceIn(0.3f, 1f))
             val grad = if (theme.gradientAngled) Brush.linearGradient(listOf(topC, bgMid, botC), Offset.Zero, Offset(1100f, 2200f))
             else Brush.verticalGradient(0f to topC, 0.55f to bgMid, 1f to botC)
-            Box(Modifier.fillMaxSize().background(grad))
-        } else if (theme.colorMode != ThemeColorMode.AMOLED) {
-            Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0f to bgTop.copy(alpha = 0.28f), 0.45f to Color(0xFF0A0B0F))))
+            Box(Modifier.fillMaxSize().graphicsLayer { alpha = gradAlpha }.background(grad))
+        }
+        if (solidAlpha > 0.01f) {
+            Box(
+                Modifier.fillMaxSize().graphicsLayer { alpha = solidAlpha }
+                    .background(Brush.verticalGradient(0f to bgTop.copy(alpha = 0.28f), 0.45f to Color(0xFF0A0B0F)))
+            )
         }
     }
 }

@@ -129,3 +129,64 @@ fun IconLyrics(tint: Color, size: Dp = 18.dp) {
         drawLine(tint, Offset(w * 0.16f, w * 0.75f), Offset(w * 0.58f, w * 0.75f), sw, StrokeCap.Round)
     }
 }
+
+@Composable
+fun IconPlayOutline(tint: Color, size: Dp = 16.dp) {
+    Canvas(Modifier.size(size)) {
+        val w = this.size.width; val h = this.size.height
+        val p = Path().apply {
+            moveTo(w * 0.25f, h * 0.16f)
+            lineTo(w * 0.84f, h * 0.50f)
+            lineTo(w * 0.25f, h * 0.84f)
+            close()
+        }
+        drawPath(p, tint, style = Stroke(w * 0.11f, join = StrokeJoin.Round))
+    }
+}
+
+@Composable
+fun IconMic(tint: Color, size: Dp = 16.dp) {
+    Canvas(Modifier.size(size)) {
+        val w = this.size.width; val sw = w * 0.10f
+        drawRoundRect(tint, Offset(w * 0.35f, w * 0.14f), Size(w * 0.30f, w * 0.44f), CornerRadius(w * 0.15f), style = Stroke(sw))
+        val arc = Path().apply {
+            moveTo(w * 0.22f, w * 0.48f)
+            cubicTo(w * 0.22f, w * 0.76f, w * 0.78f, w * 0.76f, w * 0.78f, w * 0.48f)
+        }
+        drawPath(arc, tint, style = Stroke(sw, cap = StrokeCap.Round))
+        drawLine(tint, Offset(w * 0.50f, w * 0.72f), Offset(w * 0.50f, w * 0.88f), sw, StrokeCap.Round)
+        drawLine(tint, Offset(w * 0.34f, w * 0.88f), Offset(w * 0.66f, w * 0.88f), sw, StrokeCap.Round)
+    }
+}
+
+@Composable
+fun IconAlbum(tint: Color, size: Dp = 16.dp) {
+    Canvas(Modifier.size(size)) {
+        val w = this.size.width; val c = Offset(w * 0.5f, w * 0.5f)
+        drawCircle(tint, w * 0.38f, c, style = Stroke(w * 0.10f))
+        drawCircle(tint, w * 0.11f, c)
+    }
+}
+
+@Composable
+fun IconMusicNote(tint: Color, size: Dp = 16.dp) {
+    Canvas(Modifier.size(size)) {
+        val w = this.size.width; val sw = w * 0.11f
+        drawCircle(tint, w * 0.16f, Offset(w * 0.36f, w * 0.74f))
+        drawLine(tint, Offset(w * 0.48f, w * 0.72f), Offset(w * 0.48f, w * 0.20f), sw, StrokeCap.Round)
+        drawLine(tint, Offset(w * 0.48f, w * 0.20f), Offset(w * 0.78f, w * 0.28f), sw, StrokeCap.Round)
+    }
+}
+
+@Composable
+fun IconChevronDown(tint: Color, size: Dp = 16.dp) {
+    Canvas(Modifier.size(size)) {
+        val w = this.size.width
+        val p = Path().apply {
+            moveTo(w * 0.24f, w * 0.38f)
+            lineTo(w * 0.50f, w * 0.64f)
+            lineTo(w * 0.76f, w * 0.38f)
+        }
+        drawPath(p, tint, style = Stroke(w * 0.12f, cap = StrokeCap.Round, join = StrokeJoin.Round))
+    }
+}
