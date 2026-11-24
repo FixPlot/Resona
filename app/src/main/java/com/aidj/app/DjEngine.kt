@@ -1,10 +1,8 @@
 package com.aidj.app
 
-import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.media.audiofx.AudioEffect
-import android.os.Build
 import androidx.annotation.OptIn
 import androidx.compose.runtime.Immutable
 import androidx.media3.common.*
@@ -19,7 +17,6 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlin.math.*
 
-enum class OutputMode { MIXER, POWERAMP }
 enum class DjRepeatMode { OFF, ONE }
 
 @Immutable
@@ -36,7 +33,6 @@ data class DjUiState(
     val mixProgress: Float = 0f,
     val positionMs: Long = 0L,
     val durationMs: Long = 0L,
-    val mode: OutputMode = OutputMode.MIXER,
     val crossfadeSec: Float = 9f,
     val quickFadeMs: Int = 250,
     val bassSwap: Boolean = true,
@@ -197,7 +193,7 @@ object DjEngine {
         activeIsA = true
         procA.bassGain = 1f; procB.bassGain = 1f
 
-        if (cur != null && _state.value.mode == OutputMode.MIXER) {
+        if (cur != null) {
             pendingRestoreTrackId = cur.id
             pendingRestorePosMs = resumePos
             if (wasPlaying) startDirect(cur)
@@ -410,7 +406,6 @@ object DjEngine {
     }
 
     private fun lufsGain(t: Track) = if (!_state.value.lufsNorm) 1f else 10f.pow(((-14f - t.lufs).coerceIn(-8f, 4f)) / 20f).coerceIn(0.35f, 1.0f)
-    fun setMode(mode: OutputMode) { if (mode == OutputMode.POWERAMP) pause(); _state.update { it.copy(mode = mode, status = if (mode == OutputMode.MIXER) AppStrings.current().modeMixerToast else AppStrings.current().modePowerampToast) } }
     fun savePlaybackCheckpoint(overridePosMs: Long? = null) {
         val cur = queue.getOrNull(queueIndex) ?: return
         val pos = (overridePosMs ?: _playbackPosMs.value).coerceIn(0L, cur.durationMs.coerceAtLeast(0L))
@@ -479,7 +474,6 @@ object DjEngine {
         if (queue.isEmpty()) ensureQueueAhead()
         val st = _state.value
         val cur = queue.getOrNull(queueIndex) ?: return
-        if (st.mode == OutputMode.POWERAMP) { sendToPoweramp(ctx, cur, false); return }
         if (!st.isPlaying && pendingVibeTrackId == cur.id) {
             dropVibeTrack(cur.id, underVoice = AiDjController.uiState.value.isSpeaking)
             return
@@ -515,7 +509,7 @@ object DjEngine {
 
     fun seekTo(ms: Long) {
         val st = _state.value
-        if (st.mode != OutputMode.MIXER || st.isMixing) return
+        if (st.isMixing) return
         val d = activeDeck() ?: return
         val clamped = ms.coerceIn(0L, st.durationMs.coerceAtLeast(1L))
         if (d.currentMediaItem == null) {
@@ -538,7 +532,6 @@ object DjEngine {
 
     fun previousQuick(forceTrack: Boolean = false) {
         val st = _state.value
-        if (st.mode == OutputMode.POWERAMP) { if (queueIndex > 0) skipToIndex(queueIndex - 1); return }
         if (!forceTrack && st.prevRewinds && _playbackPosMs.value > 4000L && !st.isMixing) { seekTo(0L); return }
         if (queueIndex > 0) skipToIndex(queueIndex - 1) else seekTo(0L)
     }
@@ -562,7 +555,6 @@ object DjEngine {
         queueIndex = targetIdx; ensureQueueAhead(); preloadAround(ctx)
         val target = queue[queueIndex]
 
-        if (_state.value.mode == OutputMode.POWERAMP) { sendToPoweramp(ctx, target, false); return }
         if (!wasPlaying && !autoPlayIfPaused) {
             deckA?.stop(); deckB?.stop(); procA.bassGain = 1f; procB.bassGain = 1f
             syncQueueState(isPlaying = false, isMixing = false, posMs = 0L, status = AppStrings.current().statusPaused)
@@ -704,7 +696,6 @@ object DjEngine {
         val targetIdx = queueIndex + 1
         val cur = queue.getOrNull(queueIndex)
         val target = queue.getOrNull(targetIdx) ?: return
-        if (st.mode == OutputMode.POWERAMP) { queueIndex = targetIdx; ensureQueueAhead(); preloadAround(ctx); sendToPoweramp(ctx, target, vibeShift); return }
 
         val aiCfg = AiDjStore.config.value
 
@@ -809,29 +800,13 @@ object DjEngine {
         }
     }
 
-    private fun sendToPoweramp(ctx: Context, track: Track, vibeShift: Boolean) {
-        var ok = false
-        try {
-            val svc = Intent("com.maxmpz.audioplayer.API_COMMAND").apply {
-                component = ComponentName("com.maxmpz.audioplayer", "com.maxmpz.audioplayer.player.PlayerService")
-                putExtra("cmd", 20); data = track.uri
-            }
-            if (Build.VERSION.SDK_INT >= 26) ctx.startForegroundService(svc) else ctx.startService(svc); ok = true
-        } catch (_: Exception) {}
-        if (!ok) runCatching {
-            ctx.startActivity(Intent(Intent.ACTION_VIEW).apply {
-                setDataAndType(track.uri, "audio/*"); setPackage("com.maxmpz.audioplayer")
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            }); ok = true
-        }
-        syncQueueState(isPlaying = ok, isMixing = false, posMs = 0L, status = if (ok) (if (vibeShift) AppStrings.current().statusPowerampVibe else "Poweramp") else AppStrings.current().statusPowerampNotFound)
-    }
+
 
     private fun startTicker() {
         tickerJob = scope.launch {
             while (isActive) {
                 delay(350L); val st = _state.value
-                if (st.mode == OutputMode.MIXER && st.isPlaying) {
+                if (st.isPlaying) {
                     val d = activeDeck() ?: continue
                     val pos = d.currentPosition.coerceAtLeast(0L)
                     val dur = d.duration.takeIf { it > 0L } ?: (st.current?.durationMs ?: 0L)

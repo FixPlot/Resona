@@ -7,7 +7,6 @@ import android.graphics.Bitmap
 import android.media.audiofx.AudioEffect
 import android.os.Build
 import android.os.Bundle
-import android.view.HapticFeedbackConstants
 import android.widget.Toast
 import androidx.compose.ui.platform.LocalView
 import androidx.activity.ComponentActivity
@@ -325,7 +324,7 @@ private fun DjScreen(
             if (!syncing && curScreenState == ActiveScreen.PLAYER) {
                 val cur = DjEngine.state.value
                 if (cur.queue.isNotEmpty() && page in cur.queue.indices && page != cur.queueIndex) {
-                    view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                    Haptics.snap(ctx, view)
                     DjEngine.skipToIndex(page)
                 }
             }
@@ -553,17 +552,17 @@ private fun DjScreen(
                                         }
 
                                         val specLine = buildString {
-                                            if (st.mode == OutputMode.POWERAMP) append("POWERAMP · ")
-                                            if (st.activeOutputSpec.isNotBlank() && st.mode == OutputMode.MIXER) {
+                                            if (false) append("POWERAMP · ")
+                                            if (st.activeOutputSpec.isNotBlank()) {
                                                 append(st.activeOutputSpec)
                                                 if (visuals.audioSpec.isNotEmpty()) append(" · ")
                                             }
                                             if (visuals.audioSpec.isNotEmpty()) append(visuals.audioSpec)
                                             else if (st.activeOutputSpec.isBlank()) append("AAUDIO · 32-BIT FLOAT")
-                                            if (st.bassSwap && st.mode == OutputMode.MIXER) append(" · BASS SWAP")
-                                            if ((eqCfg.eqEnabled || eqCfg.toneEnabled) && st.mode == OutputMode.MIXER) append(" · 64-BIT EQ")
-                                            if (eqCfg.compEnabled && st.mode == OutputMode.MIXER) append(" · COMP")
-                                            if (eqCfg.dvcEnabled && st.mode == OutputMode.MIXER) append(" · DVC")
+                                            if (st.bassSwap) append(" · BASS SWAP")
+                                            if ((eqCfg.eqEnabled || eqCfg.toneEnabled)) append(" · 64-BIT EQ")
+                                            if (eqCfg.compEnabled) append(" · COMP")
+                                            if (eqCfg.dvcEnabled) append(" · DVC")
                                         }
                                         Text(
                                             text = specLine, color = Color.White.copy(alpha = 0.72f), fontSize = 10.sp, fontWeight = FontWeight.Bold,
@@ -684,7 +683,7 @@ private fun DjScreen(
                                 activeScreen = if (activeScreen == ActiveScreen.EQUALIZER) ActiveScreen.PLAYER else ActiveScreen.EQUALIZER
                             },
                             onLongClick = {
-                                val nm = if (st.mode == OutputMode.MIXER) OutputMode.POWERAMP else OutputMode.MIXER
+                                val nm = if (true) OutputMode.POWERAMP else OutputMode.MIXER
                                 DjEngine.setMode(nm)
                                 Toast.makeText(ctx, if (nm == OutputMode.MIXER) s.modeMixerToast else s.modePowerampToast, Toast.LENGTH_SHORT).show()
                             }

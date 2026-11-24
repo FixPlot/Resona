@@ -3,7 +3,6 @@ package com.aidj.app
 import android.content.Context
 import android.media.AudioManager
 import android.os.SystemClock
-import android.view.HapticFeedbackConstants
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -130,6 +129,8 @@ fun EqualizerScreenContent(
     onImportPreset: () -> Unit = {}
 ) {
     val en = LocalStrings.current.isEn
+    val ctx = LocalContext.current
+    val view = LocalView.current
     val cfg by EqStore.config.collectAsState()
     val pagerState = rememberPagerState(initialPage = 0, pageCount = { 2 })
     val scope = rememberCoroutineScope()
@@ -167,14 +168,20 @@ fun EqualizerScreenContent(
                     selected = pagerState.currentPage == 0,
                     activeDot = cfg.eqEnabled || cfg.toneEnabled,
                     accent = accent
-                ) { scope.launch { pagerState.animateScrollToPage(0) } }
+                ) {
+                    Haptics.tick(ctx, view)
+                    scope.launch { pagerState.animateScrollToPage(0) }
+                }
 
                 PageMiniPill(
                     label = if (en) "Dynamics · DVC" else "Динамика · DVC",
                     selected = pagerState.currentPage == 1,
                     activeDot = cfg.compEnabled || cfg.dvcEnabled,
                     accent = accent
-                ) { scope.launch { pagerState.animateScrollToPage(1) } }
+                ) {
+                    Haptics.tick(ctx, view)
+                    scope.launch { pagerState.animateScrollToPage(1) }
+                }
             }
         }
 
@@ -219,6 +226,7 @@ private fun NumericValueDialog(
     onDismiss: () -> Unit
 ) {
     val en = LocalStrings.current.isEn
+    val ctx = LocalContext.current
     val view = LocalView.current
     var text by remember(req) { mutableStateOf(req.initialText) }
     val focusReq = remember { FocusRequester() }
@@ -228,7 +236,7 @@ private fun NumericValueDialog(
         val parsed = text.trim().replace(',', '.').toFloatOrNull()
         if (parsed != null) {
             req.onApply(parsed.coerceIn(req.min, req.max))
-            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+            Haptics.snap(ctx, view)
             onDismiss()
         }
     }
@@ -278,7 +286,7 @@ private fun NumericValueDialog(
             Row {
                 TextButton(onClick = {
                     req.onApply(req.defaultValue)
-                    view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                    Haptics.snap(ctx, view)
                     onDismiss()
                 }) { Text(if (en) "Reset" else "Сброс", color = accent, fontWeight = FontWeight.SemiBold) }
                 TextButton(onClick = onDismiss) {
@@ -287,6 +295,33 @@ private fun NumericValueDialog(
             }
         }
     )
+}
+
+@Composable
+private fun ValueBadgeChip(
+    text: String,
+    color: Color,
+    enabled: Boolean,
+    editable: Boolean
+) {
+    if (editable && enabled) {
+        Box(
+            modifier = Modifier
+                .clip(RoundedCornerShape(7.dp))
+                .background(color.copy(alpha = 0.14f))
+                .border(0.6.dp, color.copy(alpha = 0.34f), RoundedCornerShape(7.dp))
+                .padding(horizontal = 7.dp, vertical = 2.dp)
+        ) {
+            Text(text, color = color, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+        }
+    } else {
+        Text(
+            text,
+            color = if (enabled) color else Color.White.copy(alpha = 0.35f),
+            fontSize = 11.sp,
+            fontWeight = FontWeight.Bold
+        )
+    }
 }
 
 @Composable
@@ -326,6 +361,7 @@ private fun EqualizerMainPage(
     onRequestNumericEdit: (NumericEditRequest) -> Unit
 ) {
     val en = LocalStrings.current.isEn
+    val ctx = LocalContext.current
     val view = LocalView.current
     val customPresets by EqStore.customPresets.collectAsState()
 
@@ -341,7 +377,6 @@ private fun EqualizerMainPage(
         selectedBand?.id?.let { if (selectedBandId != it) selectedBandId = it }
     }
 
-    // 120Hz optimization: recompute EQ response curve ONLY when EQ/Tone fields change
     val responseCurve = remember(
         cfg.mode, cfg.eqEnabled, cfg.toneEnabled, cfg.bands, cfg.parametricBands, cfg.bassDb, cfg.trebleDb, cfg.preampDb
     ) {
@@ -353,13 +388,11 @@ private fun EqualizerMainPage(
         } else emptyList()
     }
 
-    // Reusable Paths for zero-allocation 120Hz Canvas drawing
     val strokePath = remember { Path() }
     val fillPath = remember { Path() }
     val lobeFillPath = remember { Path() }
     val lobeLinePath = remember { Path() }
 
-    // Playback-clock-synced 120Hz spectrum
     val displayBars = remember { FloatArray(AudioSpectrumBus.BARS) }
     val targetBars = remember { FloatArray(AudioSpectrumBus.BARS) }
     val specFrame = remember { mutableIntStateOf(0) }
@@ -431,7 +464,7 @@ private fun EqualizerMainPage(
                     checked = cfg.limiter,
                     accent = accent
                 ) {
-                    view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                    Haptics.tick(ctx, view)
                     EqStore.update { it.copy(limiter = !it.limiter) }
                 }
 
@@ -440,7 +473,7 @@ private fun EqualizerMainPage(
                     checked = cfg.toneEnabled,
                     accent = accent
                 ) {
-                    view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                    Haptics.tick(ctx, view)
                     EqStore.update { it.copy(toneEnabled = !it.toneEnabled) }
                 }
 
@@ -449,7 +482,7 @@ private fun EqualizerMainPage(
                     checked = cfg.eqEnabled,
                     accent = accent
                 ) {
-                    view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                    Haptics.tick(ctx, view)
                     EqStore.update { it.copy(eqEnabled = !it.eqEnabled) }
                 }
             }
@@ -470,10 +503,13 @@ private fun EqualizerMainPage(
                         .background(bg)
                         .combinedClickable(
                             onClick = {
-                                view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                Haptics.tick(ctx, view)
                                 EqStore.applyCustomPreset(cp)
                             },
-                            onLongClick = { presetToDelete = cp.name }
+                            onLongClick = {
+                                Haptics.snap(ctx, view)
+                                presetToDelete = cp.name
+                            }
                         )
                         .padding(horizontal = 13.dp, vertical = 7.dp)
                 ) {
@@ -488,7 +524,7 @@ private fun EqualizerMainPage(
                     modifier = Modifier.clip(RoundedCornerShape(50))
                         .background(bg)
                         .clickable {
-                            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                            Haptics.tick(ctx, view)
                             EqStore.applyPreset(preset)
                         }
                         .padding(horizontal = 13.dp, vertical = 7.dp)
@@ -508,13 +544,13 @@ private fun EqualizerMainPage(
             selected = cfg.mode,
             accent = accent
         ) { m ->
-            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+            Haptics.tick(ctx, view)
             EqStore.update { it.copy(mode = m) }
         }
 
         Spacer(Modifier.height(10.dp))
 
-        // Live Frequency Response Curve + Synced 120Hz Mirrored Spectrum
+        // Clean Live Frequency Response Curve + Synced 120Hz Mirrored Spectrum (no overlay pill)
         val curBands by rememberUpdatedState(cfg.parametricBands)
         val curMode by rememberUpdatedState(cfg.mode)
         Box(
@@ -530,7 +566,7 @@ private fun EqualizerMainPage(
                             val tapNorm = ((offset.x - padX) / w).coerceIn(0f, 1f)
                             val nearest = curBands.minByOrNull { b -> abs(freqToNorm(b.freqHz) - tapNorm) }
                             if (nearest != null) {
-                                view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                Haptics.tick(ctx, view)
                                 selectedBandId = nearest.id
                             }
                         }
@@ -562,7 +598,6 @@ private fun EqualizerMainPage(
                     )
                 }
 
-                // 1. Silky Mirrored Spectrum Bars
                 val barCount = displayBars.size
                 val slotW = w / barCount
                 val barW = (slotW * 0.56f).coerceAtLeast(1.8.dp.toPx())
@@ -581,7 +616,6 @@ private fun EqualizerMainPage(
                     )
                 }
 
-                // 2. Parametric per-band colored lobes (reusing pre-allocated Path)
                 if (cfg.mode == EqMode.PARAMETRIC && parametricLobes.isNotEmpty()) {
                     for ((band, pts) in parametricLobes) {
                         val isSel = band.id == selectedBand?.id
@@ -608,7 +642,6 @@ private fun EqualizerMainPage(
                     }
                 }
 
-                // 3. Total combined EQ response curve
                 strokePath.reset()
                 fillPath.reset()
                 for (i in responseCurve.indices) {
@@ -641,7 +674,6 @@ private fun EqualizerMainPage(
                     style = Stroke(width = 2.1.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
                 )
 
-                // 4. Parametric band node markers
                 if (cfg.mode == EqMode.PARAMETRIC) {
                     for (b in cfg.parametricBands) {
                         val isSel = b.id == selectedBand?.id
@@ -660,29 +692,6 @@ private fun EqualizerMainPage(
                     }
                 }
             }
-
-            val badgeText = when {
-                cfg.mode == EqMode.GRAPHIC && activeGraphicBand in 0..9 ->
-                    "${EqStore.BAND_LABELS[activeGraphicBand]} Hz · ${fmtDb(cfg.bands[activeGraphicBand])}"
-                cfg.mode == EqMode.PARAMETRIC && selectedBand != null ->
-                    "${fmtFreq(selectedBand.freqHz)} · ${fmtDb(selectedBand.gainDb)} · Q ${String.format(Locale.US, "%.2f", selectedBand.q)}"
-                cfg.eqEnabled || cfg.toneEnabled -> if (cfg.mode == EqMode.PARAMETRIC) "+15 / -15 dB" else "+12 / -12 dB"
-                else -> if (en) "BYPASS" else "ВЫКЛ"
-            }
-            val isHighlightedBadge = (cfg.mode == EqMode.GRAPHIC && activeGraphicBand in 0..9) ||
-                (cfg.mode == EqMode.PARAMETRIC && selectedBand != null && (cfg.eqEnabled || cfg.toneEnabled))
-            Box(
-                Modifier.align(Alignment.TopEnd).padding(6.dp)
-                    .clip(RoundedCornerShape(50))
-                    .background(if (isHighlightedBadge) Color.Black.copy(alpha = 0.65f) else Color.Transparent)
-                    .padding(horizontal = 8.dp, vertical = 2.dp)
-            ) {
-                Text(
-                    badgeText,
-                    color = if (isHighlightedBadge) (if (cfg.mode == EqMode.PARAMETRIC && selectedBand != null) bandColor(selectedBand) else accent) else Color.White.copy(alpha = 0.38f),
-                    fontSize = 9.5.sp, fontWeight = FontWeight.Bold
-                )
-            }
         }
 
         Spacer(Modifier.height(12.dp))
@@ -700,7 +709,8 @@ private fun EqualizerMainPage(
                     cfg = cfg,
                     accent = accent,
                     activeBand = activeGraphicBand,
-                    onActiveBandChange = { activeGraphicBand = it }
+                    onActiveBandChange = { activeGraphicBand = it },
+                    onRequestNumericEdit = onRequestNumericEdit
                 )
             } else {
                 ParametricEditorPanel(
@@ -726,6 +736,7 @@ private fun EqualizerMainPage(
                 accent = accent,
                 modifier = Modifier.weight(1f),
                 onValueClick = {
+                    Haptics.tick(ctx, view)
                     onRequestNumericEdit(
                         NumericEditRequest(
                             title = if (en) "Preamp" else "Преамп",
@@ -749,6 +760,7 @@ private fun EqualizerMainPage(
                 accent = accent,
                 modifier = Modifier.weight(1f),
                 onValueClick = {
+                    Haptics.tick(ctx, view)
                     onRequestNumericEdit(
                         NumericEditRequest(
                             title = if (en) "Stereo Width" else "Ширина стерео",
@@ -774,6 +786,7 @@ private fun EqualizerMainPage(
                 accent = accent,
                 modifier = Modifier.weight(1f),
                 onValueClick = {
+                    Haptics.tick(ctx, view)
                     onRequestNumericEdit(
                         NumericEditRequest(
                             title = if (en) "Bass Tone" else "Тембр: Бас",
@@ -797,6 +810,7 @@ private fun EqualizerMainPage(
                 accent = accent,
                 modifier = Modifier.weight(1f),
                 onValueClick = {
+                    Haptics.tick(ctx, view)
                     onRequestNumericEdit(
                         NumericEditRequest(
                             title = if (en) "Treble Tone" else "Тембр: Верха",
@@ -820,26 +834,23 @@ private fun EqualizerMainPage(
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
             TextButton(
-                onClick = { showSaveDialog = true },
+                onClick = { Haptics.tick(ctx, view); showSaveDialog = true },
                 contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
             ) { Text(if (en) "+ Save" else "+ Сохранить", color = accent, fontSize = 12.sp, fontWeight = FontWeight.Bold) }
 
             Row {
                 TextButton(
-                    onClick = {
-                        view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                        EqStore.reset()
-                    },
+                    onClick = { Haptics.snap(ctx, view); EqStore.reset() },
                     contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
                 ) { Text(if (en) "Reset" else "Сброс", color = Color.White.copy(alpha = 0.72f), fontSize = 12.sp) }
 
                 TextButton(
-                    onClick = onImportPreset,
+                    onClick = { Haptics.tick(ctx, view); onImportPreset() },
                     contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
                 ) { Text(if (en) "Import" else "Импорт", color = accent, fontSize = 12.sp, fontWeight = FontWeight.SemiBold) }
 
                 TextButton(
-                    onClick = onOpenExternalEq,
+                    onClick = { Haptics.tick(ctx, view); onOpenExternalEq() },
                     contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
                 ) { Text(if (en) "Ext EQ" else "Внешн.", color = Color.White.copy(alpha = 0.60f), fontSize = 12.sp) }
             }
@@ -872,6 +883,7 @@ private fun EqualizerMainPage(
                 Button(
                     onClick = {
                         if (nameInput.isNotBlank()) {
+                            Haptics.snap(ctx, view)
                             EqStore.saveCustomPreset(nameInput)
                             showSaveDialog = false
                         }
@@ -896,7 +908,7 @@ private fun EqualizerMainPage(
             title = { Text(if (en) "Delete preset?" else "Удалить пресет?", fontSize = 17.sp, fontWeight = FontWeight.Bold) },
             text = { Text("«$name»") },
             confirmButton = {
-                TextButton(onClick = { EqStore.deleteCustomPreset(name); presetToDelete = null }) {
+                TextButton(onClick = { Haptics.snap(ctx, view); EqStore.deleteCustomPreset(name); presetToDelete = null }) {
                     Text(if (en) "Delete" else "Удалить", color = Color(0xFFF87171), fontWeight = FontWeight.Bold)
                 }
             },
@@ -970,7 +982,7 @@ private fun CompressorOutputPage(
                     checked = cfg.dvcEnabled,
                     accent = accent
                 ) {
-                    view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                    Haptics.snap(ctx, view)
                     EqStore.update { it.copy(dvcEnabled = !it.dvcEnabled) }
                     DjEngine.recreateDecksForAudioConfig()
                 }
@@ -979,13 +991,12 @@ private fun CompressorOutputPage(
                     checked = cfg.compEnabled,
                     accent = accent
                 ) {
-                    view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                    Haptics.tick(ctx, view)
                     EqStore.update { it.copy(compEnabled = !it.compEnabled) }
                 }
             }
         }
 
-        // Compressor Glass Card
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -1042,25 +1053,25 @@ private fun CompressorOutputPage(
 
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 CompQuickChip(if (en) "Soft" else "Мягкий", accent, Modifier.weight(1f)) {
-                    view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                    Haptics.tick(ctx, view)
                     EqStore.update {
                         it.copy(compEnabled = true, compThresholdDb = -14f, compRatio = 1.8f, compGainDb = 2.5f, compAttackMs = 28f, compReleaseMs = 110f, compFreqHz = 24000f)
                     }
                 }
                 CompQuickChip(if (en) "Punch" else "Панч", accent, Modifier.weight(1f)) {
-                    view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                    Haptics.tick(ctx, view)
                     EqStore.update {
                         it.copy(compEnabled = true, compThresholdDb = -16f, compRatio = 2.6f, compGainDb = 4.5f, compAttackMs = 18f, compReleaseMs = 65f, compFreqHz = 24000f)
                     }
                 }
                 CompQuickChip(if (en) "Glue" else "Плотный", accent, Modifier.weight(1f)) {
-                    view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                    Haptics.tick(ctx, view)
                     EqStore.update {
                         it.copy(compEnabled = true, compThresholdDb = -20f, compRatio = 3.5f, compGainDb = 6.5f, compAttackMs = 10f, compReleaseMs = 90f, compFreqHz = 24000f)
                     }
                 }
                 CompQuickChip(if (en) "Reset" else "Сброс", Color.White.copy(alpha = 0.72f), Modifier.weight(0.9f)) {
-                    view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                    Haptics.snap(ctx, view)
                     EqStore.resetCompressorAndOutput()
                 }
             }
@@ -1075,6 +1086,7 @@ private fun CompressorOutputPage(
                 color = accent,
                 enabled = true,
                 onValueClick = {
+                    Haptics.tick(ctx, view)
                     onRequestNumericEdit(
                         NumericEditRequest(
                             title = if (en) "Threshold" else "Порог",
@@ -1097,6 +1109,7 @@ private fun CompressorOutputPage(
                 color = accent,
                 enabled = true,
                 onValueClick = {
+                    Haptics.tick(ctx, view)
                     onRequestNumericEdit(
                         NumericEditRequest(
                             title = if (en) "Ratio" else "Сжатие (Ratio)",
@@ -1119,6 +1132,7 @@ private fun CompressorOutputPage(
                 color = accent,
                 enabled = true,
                 onValueClick = {
+                    Haptics.tick(ctx, view)
                     onRequestNumericEdit(
                         NumericEditRequest(
                             title = if (en) "Makeup Gain" else "Усиление (Gain)",
@@ -1141,6 +1155,7 @@ private fun CompressorOutputPage(
                     color = accent,
                     modifier = Modifier.weight(1f),
                     onValueClick = {
+                        Haptics.tick(ctx, view)
                         onRequestNumericEdit(
                             NumericEditRequest(
                                 title = if (en) "Attack" else "Атака",
@@ -1161,6 +1176,7 @@ private fun CompressorOutputPage(
                     color = accent,
                     modifier = Modifier.weight(1f),
                     onValueClick = {
+                        Haptics.tick(ctx, view)
                         onRequestNumericEdit(
                             NumericEditRequest(
                                 title = if (en) "Release" else "Релиз",
@@ -1184,6 +1200,7 @@ private fun CompressorOutputPage(
                 color = accent,
                 enabled = true,
                 onValueClick = {
+                    Haptics.tick(ctx, view)
                     onRequestNumericEdit(
                         NumericEditRequest(
                             title = if (en) "Detector Freq" else "Частота детектора",
@@ -1200,7 +1217,6 @@ private fun CompressorOutputPage(
             }
         }
 
-        // Output Stage Card
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -1220,7 +1236,7 @@ private fun CompressorOutputPage(
                         if (en) "Center" else "Центр",
                         color = accent, fontSize = 11.sp, fontWeight = FontWeight.Bold,
                         modifier = Modifier.clickable {
-                            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                            Haptics.snap(ctx, view)
                             EqStore.update { it.copy(balance = 0f) }
                         }
                     )
@@ -1240,6 +1256,7 @@ private fun CompressorOutputPage(
                 color = accent,
                 enabled = true,
                 onValueClick = {
+                    Haptics.tick(ctx, view)
                     onRequestNumericEdit(
                         NumericEditRequest(
                             title = if (en) "Balance (-100 L .. +100 R)" else "Баланс (-100 L .. +100 R)",
@@ -1285,7 +1302,7 @@ private fun CompressorOutputPage(
                 accent = accent
             ) { drv ->
                 if (drv != cfg.driver) {
-                    view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                    Haptics.snap(ctx, view)
                     EqStore.update { it.copy(driver = drv) }
                     DjEngine.recreateDecksForAudioConfig()
                 }
@@ -1304,7 +1321,7 @@ private fun CompressorOutputPage(
                 checked = cfg.dvcEnabled,
                 accent = accent
             ) { on ->
-                view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                Haptics.snap(ctx, view)
                 EqStore.update { it.copy(dvcEnabled = on) }
                 DjEngine.recreateDecksForAudioConfig()
             }
@@ -1316,7 +1333,7 @@ private fun CompressorOutputPage(
                 checked = cfg.ditherEnabled,
                 accent = accent
             ) { on ->
-                view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                Haptics.tick(ctx, view)
                 EqStore.update { it.copy(ditherEnabled = on) }
             }
         }
@@ -1350,12 +1367,17 @@ private fun CompactParamSlider(
     onChange: (Float) -> Unit
 ) {
     Column(modifier.padding(top = 2.dp)) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(8.dp))
+                .then(if (onValueClick != null) Modifier.clickable { onValueClick() } else Modifier)
+                .padding(vertical = 3.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
             Text(label, color = Color.White.copy(alpha = 0.80f), fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
-            Text(
-                valueText, color = color, fontSize = 11.sp, fontWeight = FontWeight.Bold,
-                modifier = if (onValueClick != null) Modifier.clip(RoundedCornerShape(6.dp)).clickable { onValueClick() }.padding(horizontal = 4.dp, vertical = 1.dp) else Modifier
-            )
+            ValueBadgeChip(valueText, color, enabled = true, editable = onValueClick != null)
         }
         Slider(
             value = value.coerceIn(0f, 1f),
@@ -1401,8 +1423,10 @@ private fun GraphicFaderBank(
     cfg: EqConfig,
     accent: Color,
     activeBand: Int,
-    onActiveBandChange: (Int) -> Unit
+    onActiveBandChange: (Int) -> Unit,
+    onRequestNumericEdit: (NumericEditRequest) -> Unit
 ) {
+    val ctx = LocalContext.current
     val view = LocalView.current
     val bandsRef by rememberUpdatedState(cfg.bands)
     var lastTapBand by remember { mutableIntStateOf(-1) }
@@ -1438,7 +1462,7 @@ private fun GraphicFaderBank(
                             val prev = bandsRef[idx]
                             if (abs(prev - snapped) >= 0.25f) {
                                 if (snapped == 0f && prev != 0f) {
-                                    view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                    Haptics.snap(ctx, view)
                                 }
                                 EqStore.setBand(idx, snapped)
                             }
@@ -1447,7 +1471,7 @@ private fun GraphicFaderBank(
                         if (isDoubleTap) {
                             onActiveBandChange(downBand)
                             EqStore.setBand(downBand, 0f)
-                            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                            Haptics.snap(ctx, view)
                             lastTapBand = -1
                         } else {
                             applyTouch(down.position)
@@ -1523,7 +1547,24 @@ private fun GraphicFaderBank(
             for (i in 0 until 10) {
                 val db = cfg.bands.getOrElse(i) { 0f }
                 val isAct = i == activeBand
-                Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                Column(
+                    Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(6.dp))
+                        .clickable {
+                            Haptics.tick(ctx, view)
+                            onRequestNumericEdit(
+                                NumericEditRequest(
+                                    title = "${EqStore.BAND_LABELS[i]} Hz",
+                                    unit = "dB",
+                                    initialText = fmtPlain(db, 1),
+                                    min = -12f, max = 12f, defaultValue = 0f
+                                ) { v -> EqStore.setBand(i, v) }
+                            )
+                        }
+                        .padding(vertical = 3.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
                     Text(
                         EqStore.BAND_LABELS[i],
                         color = if (isAct) accent else Color.White.copy(alpha = 0.72f),
@@ -1550,6 +1591,7 @@ private fun ParametricEditorPanel(
     onRequestNumericEdit: (NumericEditRequest) -> Unit
 ) {
     val en = LocalStrings.current.isEn
+    val ctx = LocalContext.current
     val view = LocalView.current
     val stripState = rememberLazyListState()
 
@@ -1578,7 +1620,7 @@ private fun ParametricEditorPanel(
                             shape = RoundedCornerShape(12.dp)
                         )
                         .clickable {
-                            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                            Haptics.tick(ctx, view)
                             onSelectBand(b.id)
                         }
                         .padding(horizontal = 6.dp, vertical = 7.dp),
@@ -1622,7 +1664,7 @@ private fun ParametricEditorPanel(
                             .background(accent.copy(alpha = 0.12f))
                             .border(0.7.dp, accent.copy(alpha = 0.38f), RoundedCornerShape(12.dp))
                             .clickable {
-                                view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                Haptics.tick(ctx, view)
                                 onAddBand()
                             },
                         horizontalAlignment = Alignment.CenterHorizontally,
@@ -1666,7 +1708,7 @@ private fun ParametricEditorPanel(
                                 .clip(RoundedCornerShape(8.dp))
                                 .background(Color.White.copy(alpha = 0.09f))
                                 .clickable(enabled = !b.locked) {
-                                    view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                    Haptics.tick(ctx, view)
                                     val nextCh = when (b.channel) {
                                         EqChannel.STEREO -> EqChannel.LEFT
                                         EqChannel.LEFT -> EqChannel.RIGHT
@@ -1686,7 +1728,7 @@ private fun ParametricEditorPanel(
                                 .clip(RoundedCornerShape(8.dp))
                                 .background(if (b.locked) col.copy(alpha = 0.24f) else Color.White.copy(alpha = 0.07f))
                                 .clickable {
-                                    view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                    Haptics.tick(ctx, view)
                                     EqStore.toggleBandLock(b.id)
                                 }
                                 .padding(horizontal = 8.dp, vertical = 5.dp)
@@ -1704,7 +1746,7 @@ private fun ParametricEditorPanel(
                                     .clip(RoundedCornerShape(8.dp))
                                     .background(Color(0xFFF87171).copy(alpha = 0.14f))
                                     .clickable {
-                                        view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                        Haptics.snap(ctx, view)
                                         EqStore.removeParametricBands(setOf(b.id))
                                     }
                                     .padding(horizontal = 8.dp, vertical = 5.dp)
@@ -1729,7 +1771,7 @@ private fun ParametricEditorPanel(
                                 .clip(RoundedCornerShape(9.dp))
                                 .background(if (sel) col else Color.White.copy(alpha = 0.06f))
                                 .clickable(enabled = !b.locked) {
-                                    view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                    Haptics.tick(ctx, view)
                                     EqStore.updateParametricBand(b.id) { it.copy(type = ft) }
                                 }
                                 .padding(vertical = 5.dp),
@@ -1760,6 +1802,7 @@ private fun ParametricEditorPanel(
                     enabled = !b.locked,
                     onValueClick = if (!b.locked) {
                         {
+                            Haptics.tick(ctx, view)
                             onRequestNumericEdit(
                                 NumericEditRequest(
                                     title = if (en) "Frequency" else "Частота",
@@ -1790,6 +1833,7 @@ private fun ParametricEditorPanel(
                     enabled = !b.locked && gainApplies,
                     onValueClick = if (!b.locked && gainApplies) {
                         {
+                            Haptics.tick(ctx, view)
                             onRequestNumericEdit(
                                 NumericEditRequest(
                                     title = if (en) "Gain" else "Усиление",
@@ -1814,6 +1858,7 @@ private fun ParametricEditorPanel(
                     enabled = !b.locked,
                     onValueClick = if (!b.locked) {
                         {
+                            Haptics.tick(ctx, view)
                             onRequestNumericEdit(
                                 NumericEditRequest(
                                     title = "Q Factor",
@@ -1845,20 +1890,22 @@ private fun ParamSliderRow(
     onValueClick: (() -> Unit)? = null,
     onChange: (Float) -> Unit
 ) {
+    val ctx = LocalContext.current
     val view = LocalView.current
     var wasAtSnap by remember { mutableStateOf(snapTarget != null && abs(value - snapTarget) < 0.02f) }
 
     Column(Modifier.fillMaxWidth().padding(top = 2.dp)) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(8.dp))
+                .then(if (enabled && onValueClick != null) Modifier.clickable { onValueClick() } else Modifier)
+                .padding(vertical = 3.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
             Text(label, color = Color.White.copy(alpha = if (enabled) 0.80f else 0.38f), fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
-            Text(
-                valueText,
-                color = if (enabled) color else Color.White.copy(alpha = 0.35f),
-                fontSize = 11.5.sp, fontWeight = FontWeight.Bold,
-                modifier = if (enabled && onValueClick != null) {
-                    Modifier.clip(RoundedCornerShape(6.dp)).clickable { onValueClick() }.padding(horizontal = 5.dp, vertical = 1.dp)
-                } else Modifier
-            )
+            ValueBadgeChip(valueText, color, enabled = enabled, editable = onValueClick != null)
         }
         Slider(
             value = value.coerceIn(range.start, range.endInclusive),
@@ -1866,7 +1913,7 @@ private fun ParamSliderRow(
                 if (snapTarget != null) {
                     val tol = (range.endInclusive - range.start) * 0.025f
                     val nowAtSnap = abs(v - snapTarget) <= tol
-                    if (nowAtSnap && !wasAtSnap) view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                    if (nowAtSnap && !wasAtSnap) Haptics.snap(ctx, view)
                     wasAtSnap = nowAtSnap
                 }
                 onChange(v)
@@ -1954,6 +2001,7 @@ private fun CompactToneSlider(
     onValueClick: (() -> Unit)? = null,
     onChange: (Float) -> Unit
 ) {
+    val ctx = LocalContext.current
     val view = LocalView.current
     var wasAtSnap by remember { mutableStateOf(snapTarget != null && abs(value - snapTarget) < 0.04f) }
 
@@ -1964,12 +2012,17 @@ private fun CompactToneSlider(
             .border(0.5.dp, Color.White.copy(alpha = 0.09f), RoundedCornerShape(12.dp))
             .padding(horizontal = 10.dp, vertical = 6.dp)
     ) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(7.dp))
+                .then(if (onValueClick != null) Modifier.clickable { onValueClick() } else Modifier)
+                .padding(vertical = 2.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
             Text(title, color = Color.White.copy(alpha = 0.82f), fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
-            Text(
-                valueText, color = accent, fontSize = 11.5.sp, fontWeight = FontWeight.Bold,
-                modifier = if (onValueClick != null) Modifier.clip(RoundedCornerShape(6.dp)).clickable { onValueClick() }.padding(horizontal = 4.dp, vertical = 1.dp) else Modifier
-            )
+            ValueBadgeChip(valueText, accent, enabled = true, editable = onValueClick != null)
         }
         Slider(
             value = value.coerceIn(range.start, range.endInclusive),
@@ -1977,7 +2030,7 @@ private fun CompactToneSlider(
                 if (snapTarget != null) {
                     val tol = (range.endInclusive - range.start) * 0.025f
                     val nowAtSnap = abs(v - snapTarget) <= tol
-                    if (nowAtSnap && !wasAtSnap) view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                    if (nowAtSnap && !wasAtSnap) Haptics.snap(ctx, view)
                     wasAtSnap = nowAtSnap
                 }
                 onChange(v)

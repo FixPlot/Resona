@@ -1,6 +1,6 @@
 package com.aidj.app
 
-import android.view.HapticFeedbackConstants
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 
 import androidx.compose.foundation.Canvas
@@ -37,6 +37,7 @@ fun MiniPlayerBar(
     onExpand: () -> Unit
 ) {
     val aiUi by AiDjController.uiState.collectAsState()
+    val ctx = LocalContext.current
     val view = LocalView.current
     val pageCount = st.queue.size.coerceAtLeast(1)
     val pagerState = rememberPagerState(
@@ -66,7 +67,7 @@ fun MiniPlayerBar(
             if (!syncing) {
                 val cur = DjEngine.state.value
                 if (cur.queue.isNotEmpty() && page in cur.queue.indices && page != cur.queueIndex) {
-                    view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                    Haptics.snap(ctx, view)
                     DjEngine.skipToIndex(page)
                 }
             }
