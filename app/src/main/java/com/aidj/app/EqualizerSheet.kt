@@ -36,13 +36,15 @@ import kotlin.math.roundToInt
 @Composable
 fun EqualizerScreenContent(
     accent: Color,
-    onOpenExternalEq: () -> Unit
+    onOpenExternalEq: () -> Unit,
+    onImportPreset: () -> Unit = {}
 ) {
     val en = LocalStrings.current.isEn
     val cfg by EqStore.config.collectAsState()
     var activeBand by remember { mutableIntStateOf(-1) }
 
-    val responseCurve = remember(cfg.bands, cfg.bassDb, cfg.trebleDb, cfg.preampDb) {
+    val customPresets by EqStore.customPresets.collectAsState()
+    val responseCurve = remember(cfg) {
         DspEqualizerProcessor.computeResponseCurve(cfg, points = 72)
     }
 
@@ -78,10 +80,16 @@ fun EqualizerScreenContent(
                 ) { EqStore.update { it.copy(limiter = !it.limiter) } }
 
                 EqTogglePill(
-                    label = "EQ",
-                    checked = cfg.enabled,
+                    label = if (en) "Tone" else "Тембр",
+                    checked = cfg.toneEnabled,
                     accent = accent
-                ) { EqStore.update { it.copy(enabled = !it.enabled) } }
+                ) { EqStore.update { it.copy(toneEnabled = !it.toneEnabled) } }
+
+                EqTogglePill(
+                    label = "Equ",
+                    checked = cfg.eqEnabled,
+                    accent = accent
+                ) { EqStore.update { it.copy(eqEnabled = !it.eqEnabled) } }
             }
         }
 
@@ -92,8 +100,21 @@ fun EqualizerScreenContent(
             horizontalArrangement = Arrangement.spacedBy(7.dp),
             modifier = Modifier.fillMaxWidth()
         ) {
+            items(customPresets, key = { "c:" + it.name }) { cp ->
+                val sel = cfg.activeCustomPreset == cp.name
+                val bg by animateColorAsState(if (sel) accent else Color.White.copy(alpha = 0.10f), tween(180), label = "cpbg")
+                val tc by animateColorAsState(if (sel) Color(0xFF0A0B0F) else Color.White.copy(alpha = 0.90f), tween(180), label = "cptc")
+                Box(
+                    modifier = Modifier.clip(RoundedCornerShape(50))
+                        .background(bg)
+                        .clickable { EqStore.applyCustomPreset(cp) }
+                        .padding(horizontal = 13.dp, vertical = 7.dp)
+                ) {
+                    Text("★ ${cp.name}", color = tc, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+                }
+            }
             items(EqPreset.entries) { preset ->
-                val sel = cfg.preset == preset
+                val sel = cfg.activeCustomPreset == null && cfg.preset == preset
                 val bg by animateColorAsState(
                     if (sel) accent else Color.White.copy(alpha = 0.08f),
                     tween(180), label = "pbg"
@@ -334,7 +355,7 @@ fun EqualizerScreenContent(
                 modifier = Modifier.weight(1f)
             ) { v ->
                 val snapped = if (abs(v) < 0.35f) 0f else (v * 2f).roundToInt() / 2f
-                EqStore.update { it.copy(enabled = true, preampDb = snapped) }
+                EqStore.update { it.copy(eqEnabled = true, preampDb = snapped) }
             }
 
             CompactToneSlider(
@@ -346,7 +367,7 @@ fun EqualizerScreenContent(
                 modifier = Modifier.weight(1f)
             ) { v ->
                 val snapped = if (abs(v - 1f) < 0.04f) 1f else (v * 20f).roundToInt() / 20f
-                EqStore.update { it.copy(enabled = true, stereoWidth = snapped) }
+                EqStore.update { it.copy(eqEnabled = true, stereoWidth = snapped) }
             }
         }
         Spacer(Modifier.height(8.dp))
@@ -360,7 +381,7 @@ fun EqualizerScreenContent(
                 modifier = Modifier.weight(1f)
             ) { v ->
                 val snapped = if (abs(v) < 0.35f) 0f else (v * 2f).roundToInt() / 2f
-                EqStore.update { it.copy(enabled = true, preset = EqPreset.CUSTOM, bassDb = snapped) }
+                EqStore.update { it.copy(toneEnabled = true, preset = EqPreset.CUSTOM, activeCustomPreset = null, bassDb = snapped) }
             }
 
             CompactToneSlider(
@@ -372,7 +393,7 @@ fun EqualizerScreenContent(
                 modifier = Modifier.weight(1f)
             ) { v ->
                 val snapped = if (abs(v) < 0.35f) 0f else (v * 2f).roundToInt() / 2f
-                EqStore.update { it.copy(enabled = true, preset = EqPreset.CUSTOM, trebleDb = snapped) }
+                EqStore.update { it.copy(toneEnabled = true, preset = EqPreset.CUSTOM, activeCustomPreset = null, trebleDb = snapped) }
             }
         }
 
@@ -396,9 +417,14 @@ fun EqualizerScreenContent(
                 ) { Text(if (en) "Reset" else "Сброс", color = Color.White.copy(alpha = 0.72f), fontSize = 12.sp) }
 
                 TextButton(
+                    onClick = onImportPreset,
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
+                ) { Text(if (en) "Import" else "Импорт", color = accent, fontSize = 12.sp, fontWeight = FontWeight.SemiBold) }
+
+                TextButton(
                     onClick = onOpenExternalEq,
                     contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
-                ) { Text(if (en) "External EQ" else "Внешний EQ", color = accent, fontSize = 12.sp, fontWeight = FontWeight.SemiBold) }
+                ) { Text(if (en) "Ext EQ" else "Внешн.", color = Color.White.copy(alpha = 0.65f), fontSize = 12.sp) }
             }
         }
     }

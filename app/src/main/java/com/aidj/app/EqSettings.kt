@@ -2,9 +2,55 @@ package com.aidj.app
 
 import android.content.Context
 import android.content.SharedPreferences
+import android.net.Uri
 import androidx.compose.runtime.Immutable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.util.concurrent.atomic.AtomicLong
+
+enum class EqMode { GRAPHIC, PARAMETRIC }
+
+enum class EqFilterType(val shortLabel: String) {
+    PEAKING("PK"),
+    LOW_SHELF("LS"),
+    HIGH_SHELF("HS"),
+    LOW_PASS("LP"),
+    HIGH_PASS("HP"),
+    BAND_PASS("BP")
+}
+
+enum class EqChannel(val label: String) {
+    STEREO("L+R"),
+    LEFT("L"),
+    RIGHT("R")
+}
+
+@Immutable
+data class EqBand(
+    val id: Long,
+    val freqHz: Float,
+    val gainDb: Float = 0f,
+    val q: Float = 1.41f,
+    val type: EqFilterType = EqFilterType.PEAKING,
+    val channel: EqChannel = EqChannel.STEREO,
+    val colorIndex: Int = 0,
+    val locked: Boolean = false
+)
+
+@Immutable
+data class CustomEqPreset(
+    val name: String,
+    val mode: EqMode,
+    val preampDb: Float,
+    val bassDb: Float,
+    val trebleDb: Float,
+    val stereoWidth: Float,
+    val graphicBands: List<Float>,
+    val parametricBands: List<EqBand>
+)
 
 enum class EqPreset(
     val ru: String,
@@ -61,45 +107,91 @@ enum class EqPreset(
 
 @Immutable
 data class EqConfig(
-    val enabled: Boolean = false,
+    val eqEnabled: Boolean = false,
+    val toneEnabled: Boolean = false,
     val limiter: Boolean = true,
+    val mode: EqMode = EqMode.GRAPHIC,
     val preset: EqPreset = EqPreset.FLAT,
+    val activeCustomPreset: String? = null,
     val preampDb: Float = 0f,
     val bassDb: Float = 0f,
     val trebleDb: Float = 0f,
     val stereoWidth: Float = 1.0f,
-    val bands: List<Float> = List(10) { 0f }
-)
+    val bands: List<Float> = List(10) { 0f },
+    val parametricBands: List<EqBand> = EqStore.defaultParametricBands()
+) {
+    val enabled: Boolean get() = eqEnabled || toneEnabled
+}
 
 object EqStore {
+    const val MAX_PARAMETRIC_BANDS = 32
     val BAND_FREQS = doubleArrayOf(31.0, 62.0, 125.0, 250.0, 500.0, 1000.0, 2000.0, 4000.0, 8000.0, 16000.0)
     val BAND_LABELS = listOf("31", "62", "125", "250", "500", "1K", "2K", "4K", "8K", "16K")
 
+    private val idGen = AtomicLong(100L)
     private val _config = MutableStateFlow(EqConfig())
     val config = _config.asStateFlow()
+
+    private val _customPresets = MutableStateFlow<List<CustomEqPreset>>(emptyList())
+    val customPresets = _customPresets.asStateFlow()
 
     @Volatile var version: Long = 1L
         private set
 
     private var prefs: SharedPreferences? = null
+    private var appCtx: Context? = null
+
+    fun nextBandId(): Long = idGen.incrementAndGet()
+
+    fun defaultParametricBands(): List<EqBand> = listOf(
+        EqBand(1L, 60f, 0f, 0.71f, EqFilterType.LOW_SHELF, EqChannel.STEREO, 0),
+        EqBand(2L, 160f, 0f, 1.20f, EqFilterType.PEAKING, EqChannel.STEREO, 1),
+        EqBand(3L, 500f, 0f, 1.20f, EqFilterType.PEAKING, EqChannel.STEREO, 2),
+        EqBand(4L, 1500f, 0f, 1.41f, EqFilterType.PEAKING, EqChannel.STEREO, 3),
+        EqBand(5L, 4000f, 0f, 1.41f, EqFilterType.PEAKING, EqChannel.STEREO, 4),
+        EqBand(6L, 10000f, 0f, 0.71f, EqFilterType.HIGH_SHELF, EqChannel.STEREO, 5)
+    )
 
     fun init(ctx: Context) {
         if (prefs != null) return
-        val p = ctx.applicationContext.getSharedPreferences("ai_dj_eq", Context.MODE_PRIVATE)
+        val app = ctx.applicationContext
+        appCtx = app
+        val p = app.getSharedPreferences("ai_dj_eq", Context.MODE_PRIVATE)
         prefs = p
+
         val rawBands = p.getString("bands", "") ?: ""
         val parsedBands = rawBands.split(',').mapNotNull { it.toFloatOrNull()?.coerceIn(-12f, 12f) }
-        val bands = if (parsedBands.size == 10) parsedBands else List(10) { 0f }
+        val graphicBands = if (parsedBands.size == 10) parsedBands else List(10) { 0f }
+
+        val legacyEnabled = p.getBoolean("enabled", false)
+        val eqOn = if (p.contains("eqEnabled")) p.getBoolean("eqEnabled", false) else legacyEnabled
+        val bassVal = p.getFloat("bass", 0f).coerceIn(-10f, 10f)
+        val trebleVal = p.getFloat("treble", 0f).coerceIn(-10f, 10f)
+        val toneOn = if (p.contains("toneEnabled")) {
+            p.getBoolean("toneEnabled", false)
+        } else {
+            legacyEnabled && (kotlin.math.abs(bassVal) > 0.05f || kotlin.math.abs(trebleVal) > 0.05f)
+        }
+
+        val pBands = loadParametricBands(p.getString("paramBands", null))
+        val maxId = pBands.maxOfOrNull { it.id } ?: 100L
+        if (maxId >= idGen.get()) idGen.set(maxId + 1L)
+
         _config.value = EqConfig(
-            enabled = p.getBoolean("enabled", false),
+            eqEnabled = eqOn,
+            toneEnabled = toneOn,
             limiter = p.getBoolean("limiter", true),
+            mode = runCatching { EqMode.valueOf(p.getString("mode", "GRAPHIC")!!) }.getOrDefault(EqMode.GRAPHIC),
             preset = runCatching { EqPreset.valueOf(p.getString("preset", "FLAT")!!) }.getOrDefault(EqPreset.FLAT),
-            preampDb = p.getFloat("preamp", 0f).coerceIn(-12f, 6f),
-            bassDb = p.getFloat("bass", 0f).coerceIn(-10f, 10f),
-            trebleDb = p.getFloat("treble", 0f).coerceIn(-10f, 10f),
+            activeCustomPreset = p.getString("activeCustom", null)?.takeIf { it.isNotBlank() },
+            preampDb = p.getFloat("preamp", 0f).coerceIn(-15f, 12f),
+            bassDb = bassVal,
+            trebleDb = trebleVal,
             stereoWidth = p.getFloat("stereo", 1.0f).coerceIn(0f, 1.5f),
-            bands = bands
+            bands = graphicBands,
+            parametricBands = pBands
         )
+        _customPresets.value = loadCustomPresets(app)
         version++
     }
 
@@ -108,26 +200,35 @@ object EqStore {
         _config.value = next
         version++
         prefs?.edit()
+            ?.putBoolean("eqEnabled", next.eqEnabled)
+            ?.putBoolean("toneEnabled", next.toneEnabled)
             ?.putBoolean("enabled", next.enabled)
             ?.putBoolean("limiter", next.limiter)
+            ?.putString("mode", next.mode.name)
             ?.putString("preset", next.preset.name)
+            ?.putString("activeCustom", next.activeCustomPreset ?: "")
             ?.putFloat("preamp", next.preampDb)
             ?.putFloat("bass", next.bassDb)
             ?.putFloat("treble", next.trebleDb)
             ?.putFloat("stereo", next.stereoWidth)
             ?.putString("bands", next.bands.joinToString(","))
+            ?.putString("paramBands", bandsToJson(next.parametricBands).toString())
             ?.apply()
     }
 
     fun applyPreset(preset: EqPreset) {
         if (preset == EqPreset.CUSTOM) {
-            update { it.copy(preset = EqPreset.CUSTOM, enabled = true) }
+            update { it.copy(preset = EqPreset.CUSTOM, activeCustomPreset = null, eqEnabled = true) }
             return
         }
+        val hasTone = kotlin.math.abs(preset.bass) > 0.05f || kotlin.math.abs(preset.treble) > 0.05f
         update {
             it.copy(
-                enabled = if (preset == EqPreset.FLAT) it.enabled else true,
+                eqEnabled = if (preset == EqPreset.FLAT) it.eqEnabled else true,
+                toneEnabled = if (preset == EqPreset.FLAT) it.toneEnabled else (it.toneEnabled || hasTone),
+                mode = EqMode.GRAPHIC,
                 preset = preset,
+                activeCustomPreset = null,
                 bands = preset.bands.toList(),
                 bassDb = preset.bass,
                 trebleDb = preset.treble,
@@ -143,20 +244,316 @@ object EqStore {
         update { cur ->
             val nextBands = cur.bands.toMutableList()
             nextBands[index] = clamped
-            cur.copy(enabled = true, preset = EqPreset.CUSTOM, bands = nextBands)
+            cur.copy(eqEnabled = true, preset = EqPreset.CUSTOM, activeCustomPreset = null, bands = nextBands)
         }
+    }
+
+    fun addParametricBand(): EqBand? {
+        val cur = _config.value.parametricBands
+        if (cur.size >= MAX_PARAMETRIC_BANDS) return null
+        val defaultFreqs = floatArrayOf(80f, 250f, 1000f, 3000f, 6000f, 12000f, 45f, 400f, 2000f, 8000f)
+        val freq = defaultFreqs[cur.size % defaultFreqs.size]
+        val band = EqBand(
+            id = nextBandId(),
+            freqHz = freq,
+            gainDb = 0f,
+            q = 1.41f,
+            type = EqFilterType.PEAKING,
+            channel = EqChannel.STEREO,
+            colorIndex = cur.size % 8
+        )
+        update {
+            it.copy(
+                eqEnabled = true,
+                mode = EqMode.PARAMETRIC,
+                preset = EqPreset.CUSTOM,
+                activeCustomPreset = null,
+                parametricBands = it.parametricBands + band
+            )
+        }
+        return band
+    }
+
+    fun updateParametricBand(id: Long, block: (EqBand) -> EqBand) {
+        update { cur ->
+            val updated = cur.parametricBands.map { b ->
+                if (b.id == id && !b.locked) {
+                    val nb = block(b)
+                    nb.copy(
+                        freqHz = nb.freqHz.coerceIn(20f, 20000f),
+                        gainDb = nb.gainDb.coerceIn(-15f, 15f),
+                        q = nb.q.coerceIn(0.1f, 12f)
+                    )
+                } else b
+            }
+            cur.copy(eqEnabled = true, preset = EqPreset.CUSTOM, activeCustomPreset = null, parametricBands = updated)
+        }
+    }
+
+    fun toggleBandLock(id: Long) {
+        update { cur ->
+            cur.copy(parametricBands = cur.parametricBands.map { if (it.id == id) it.copy(locked = !it.locked) else it })
+        }
+    }
+
+    fun setBandsLocked(ids: Set<Long>, locked: Boolean) {
+        update { cur ->
+            cur.copy(parametricBands = cur.parametricBands.map { if (it.id in ids) it.copy(locked = locked) else it })
+        }
+    }
+
+    fun removeParametricBands(ids: Set<Long>) {
+        if (ids.isEmpty()) return
+        update { cur ->
+            val kept = cur.parametricBands.filter { it.id !in ids || it.locked }
+            cur.copy(preset = EqPreset.CUSTOM, activeCustomPreset = null, parametricBands = kept)
+        }
+    }
+
+    fun saveCustomPreset(rawName: String) {
+        val name = rawName.trim().take(32)
+        if (name.isEmpty()) return
+        val cur = _config.value
+        val preset = CustomEqPreset(
+            name = name,
+            mode = cur.mode,
+            preampDb = cur.preampDb,
+            bassDb = cur.bassDb,
+            trebleDb = cur.trebleDb,
+            stereoWidth = cur.stereoWidth,
+            graphicBands = cur.bands.toList(),
+            parametricBands = cur.parametricBands.toList()
+        )
+        val nextList = _customPresets.value.filterNot { it.name.equals(name, ignoreCase = true) } + preset
+        _customPresets.value = nextList
+        appCtx?.let { saveCustomPresets(it, nextList) }
+        update { it.copy(preset = EqPreset.CUSTOM, activeCustomPreset = name) }
+    }
+
+    fun deleteCustomPreset(name: String) {
+        val nextList = _customPresets.value.filterNot { it.name.equals(name, ignoreCase = true) }
+        _customPresets.value = nextList
+        appCtx?.let { saveCustomPresets(it, nextList) }
+        if (_config.value.activeCustomPreset.equals(name, ignoreCase = true)) {
+            update { it.copy(activeCustomPreset = null) }
+        }
+    }
+
+    fun applyCustomPreset(p: CustomEqPreset) {
+        val hasTone = kotlin.math.abs(p.bassDb) > 0.05f || kotlin.math.abs(p.trebleDb) > 0.05f
+        update {
+            it.copy(
+                eqEnabled = true,
+                toneEnabled = it.toneEnabled || hasTone,
+                mode = p.mode,
+                preset = EqPreset.CUSTOM,
+                activeCustomPreset = p.name,
+                preampDb = p.preampDb.coerceIn(-15f, 12f),
+                bassDb = p.bassDb.coerceIn(-10f, 10f),
+                trebleDb = p.trebleDb.coerceIn(-10f, 10f),
+                stereoWidth = p.stereoWidth.coerceIn(0f, 1.5f),
+                bands = if (p.graphicBands.size == 10) p.graphicBands else it.bands,
+                parametricBands = if (p.parametricBands.isNotEmpty()) p.parametricBands else it.parametricBands
+            )
+        }
+    }
+
+    /**
+     * Imports a Poweramp JSON preset export or an AutoEQ ParametricEQ.txt file, saves & activates it.
+     */
+    fun importPresetFromUri(ctx: Context, uri: Uri, fallbackName: String = "Imported"): CustomEqPreset? {
+        val raw = runCatching {
+            ctx.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
+        }.getOrNull()?.trim() ?: return null
+        if (raw.isEmpty()) return null
+
+        val imported = parsePowerampJson(raw, fallbackName) ?: parseAutoEqText(raw, fallbackName) ?: return null
+        val nextList = _customPresets.value.filterNot { it.name.equals(imported.name, ignoreCase = true) } + imported
+        _customPresets.value = nextList
+        saveCustomPresets(ctx.applicationContext, nextList)
+        applyCustomPreset(imported)
+        return imported
+    }
+
+    private fun parsePowerampJson(raw: String, fallbackName: String): CustomEqPreset? = runCatching {
+        val obj = when {
+            raw.startsWith("[") -> JSONArray(raw).optJSONObject(0)
+            raw.startsWith("{") -> JSONObject(raw)
+            else -> null
+        } ?: return null
+
+        val bandsArr = obj.optJSONArray("bands") ?: return null
+        val name = obj.optString("name", fallbackName).trim().ifEmpty { fallbackName }.take(32)
+        val preamp = obj.optDouble("preamp", 0.0).toFloat().coerceIn(-15f, 12f)
+        val out = ArrayList<EqBand>()
+
+        for (i in 0 until bandsArr.length()) {
+            val b = bandsArr.optJSONObject(i) ?: continue
+            val typeInt = b.optInt("type", 3)
+            val freq = b.optDouble("frequency", 1000.0).toFloat().coerceIn(20f, 20000f)
+            val q = b.optDouble("q", 1.41).toFloat().coerceIn(0.1f, 12f)
+            val gain = b.optDouble("gain", 0.0).toFloat().coerceIn(-15f, 15f)
+            val chInt = b.optInt("channels", 0)
+            val fType = when (typeInt) {
+                0 -> EqFilterType.LOW_PASS
+                1 -> EqFilterType.HIGH_PASS
+                2 -> EqFilterType.BAND_PASS
+                4 -> EqFilterType.LOW_SHELF
+                5 -> EqFilterType.HIGH_SHELF
+                else -> EqFilterType.PEAKING
+            }
+            val ch = when (chInt) {
+                1 -> EqChannel.LEFT
+                2 -> EqChannel.RIGHT
+                else -> EqChannel.STEREO
+            }
+            if (out.size < MAX_PARAMETRIC_BANDS) {
+                out.add(EqBand(nextBandId(), freq, gain, q, fType, ch, out.size % 8))
+            }
+        }
+        if (out.isEmpty()) return null
+        CustomEqPreset(
+            name = name,
+            mode = EqMode.PARAMETRIC,
+            preampDb = preamp,
+            bassDb = _config.value.bassDb,
+            trebleDb = _config.value.trebleDb,
+            stereoWidth = _config.value.stereoWidth,
+            graphicBands = _config.value.bands,
+            parametricBands = out
+        )
+    }.getOrNull()
+
+    private fun parseAutoEqText(raw: String, fallbackName: String): CustomEqPreset? {
+        var preamp = 0f
+        val out = ArrayList<EqBand>()
+        val preampRx = Regex("""Preamp:\s*([-+]?\d+(?:\.\d+)?)\s*dB""", RegexOption.IGNORE_CASE)
+        val filterRx = Regex(
+            """Filter\s+\d+:\s*ON\s+(PK|LSC|HSC|LS|HS|LP|HP|BP)\s+Fc\s+(\d+(?:\.\d+)?)\s*Hz\s+Gain\s+([-+]?\d+(?:\.\d+)?)\s*dB(?:\s+Q\s+(\d+(?:\.\d+)?))?""",
+            RegexOption.IGNORE_CASE
+        )
+        raw.lines().forEach { line ->
+            preampRx.find(line)?.let { m ->
+                preamp = (m.groupValues[1].toFloatOrNull() ?: 0f).coerceIn(-15f, 12f)
+            }
+            filterRx.find(line)?.let { m ->
+                val fType = when (m.groupValues[1].uppercase()) {
+                    "LS", "LSC" -> EqFilterType.LOW_SHELF
+                    "HS", "HSC" -> EqFilterType.HIGH_SHELF
+                    "LP" -> EqFilterType.LOW_PASS
+                    "HP" -> EqFilterType.HIGH_PASS
+                    "BP" -> EqFilterType.BAND_PASS
+                    else -> EqFilterType.PEAKING
+                }
+                val freq = (m.groupValues[2].toFloatOrNull() ?: 1000f).coerceIn(20f, 20000f)
+                val gain = (m.groupValues[3].toFloatOrNull() ?: 0f).coerceIn(-15f, 15f)
+                val q = (m.groupValues[4].toFloatOrNull() ?: 1.41f).coerceIn(0.1f, 12f)
+                if (out.size < MAX_PARAMETRIC_BANDS) {
+                    out.add(EqBand(nextBandId(), freq, gain, q, fType, EqChannel.STEREO, out.size % 8))
+                }
+            }
+        }
+        if (out.isEmpty()) return null
+        return CustomEqPreset(
+            name = fallbackName.substringBeforeLast('.').take(32).ifBlank { "AutoEQ" },
+            mode = EqMode.PARAMETRIC,
+            preampDb = preamp,
+            bassDb = 0f,
+            trebleDb = 0f,
+            stereoWidth = 1.0f,
+            graphicBands = _config.value.bands,
+            parametricBands = out
+        )
     }
 
     fun reset() {
         update {
             it.copy(
                 preset = EqPreset.FLAT,
+                activeCustomPreset = null,
                 preampDb = 0f,
                 bassDb = 0f,
                 trebleDb = 0f,
                 stereoWidth = 1.0f,
-                bands = List(10) { 0f }
+                bands = List(10) { 0f },
+                parametricBands = defaultParametricBands()
             )
         }
     }
+
+    private fun bandsToJson(list: List<EqBand>): JSONArray = JSONArray().apply {
+        list.forEach { b ->
+            put(
+                JSONObject()
+                    .put("id", b.id)
+                    .put("f", b.freqHz.toDouble())
+                    .put("g", b.gainDb.toDouble())
+                    .put("q", b.q.toDouble())
+                    .put("t", b.type.name)
+                    .put("c", b.channel.name)
+                    .put("ci", b.colorIndex)
+                    .put("lk", b.locked)
+            )
+        }
+    }
+
+    private fun loadParametricBands(raw: String?): List<EqBand> {
+        if (raw.isNullOrBlank()) return defaultParametricBands()
+        return runCatching {
+            val arr = JSONArray(raw)
+            List(arr.length().coerceAtMost(MAX_PARAMETRIC_BANDS)) { i ->
+                val o = arr.getJSONObject(i)
+                EqBand(
+                    id = o.optLong("id", nextBandId()),
+                    freqHz = o.optDouble("f", 1000.0).toFloat().coerceIn(20f, 20000f),
+                    gainDb = o.optDouble("g", 0.0).toFloat().coerceIn(-15f, 15f),
+                    q = o.optDouble("q", 1.41).toFloat().coerceIn(0.1f, 12f),
+                    type = runCatching { EqFilterType.valueOf(o.optString("t", "PEAKING")) }.getOrDefault(EqFilterType.PEAKING),
+                    channel = runCatching { EqChannel.valueOf(o.optString("c", "STEREO")) }.getOrDefault(EqChannel.STEREO),
+                    colorIndex = o.optInt("ci", i % 8),
+                    locked = o.optBoolean("lk", false)
+                )
+            }
+        }.getOrNull()?.takeIf { it.isNotEmpty() } ?: defaultParametricBands()
+    }
+
+    private fun saveCustomPresets(ctx: Context, list: List<CustomEqPreset>) {
+        runCatching {
+            val arr = JSONArray()
+            list.forEach { p ->
+                arr.put(
+                    JSONObject()
+                        .put("name", p.name)
+                        .put("mode", p.mode.name)
+                        .put("preamp", p.preampDb.toDouble())
+                        .put("bass", p.bassDb.toDouble())
+                        .put("treble", p.trebleDb.toDouble())
+                        .put("stereo", p.stereoWidth.toDouble())
+                        .put("gb", p.graphicBands.joinToString(","))
+                        .put("pb", bandsToJson(p.parametricBands))
+                )
+            }
+            File(ctx.filesDir, "eq_presets.json").writeText(arr.toString())
+        }
+    }
+
+    private fun loadCustomPresets(ctx: Context): List<CustomEqPreset> = runCatching {
+        val f = File(ctx.filesDir, "eq_presets.json")
+        if (!f.exists()) return emptyList()
+        val arr = JSONArray(f.readText())
+        List(arr.length()) { i ->
+            val o = arr.getJSONObject(i)
+            val gb = o.optString("gb").split(',').mapNotNull { it.toFloatOrNull() }
+            CustomEqPreset(
+                name = o.optString("name", "Custom"),
+                mode = runCatching { EqMode.valueOf(o.optString("mode", "PARAMETRIC")) }.getOrDefault(EqMode.PARAMETRIC),
+                preampDb = o.optDouble("preamp", 0.0).toFloat(),
+                bassDb = o.optDouble("bass", 0.0).toFloat(),
+                trebleDb = o.optDouble("treble", 0.0).toFloat(),
+                stereoWidth = o.optDouble("stereo", 1.0).toFloat(),
+                graphicBands = if (gb.size == 10) gb else List(10) { 0f },
+                parametricBands = loadParametricBands(o.optJSONArray("pb")?.toString())
+            )
+        }
+    }.getOrDefault(emptyList())
 }

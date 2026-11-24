@@ -16,3 +16,6 @@
 -keep class com.aidj.app.AnalyzerUiState { *; }
 
 -keep class com.aidj.app.EqConfig { *; }
+
+-keep class com.aidj.app.EqBand { *; }
+-keep class com.aidj.app.CustomEqPreset { *; }

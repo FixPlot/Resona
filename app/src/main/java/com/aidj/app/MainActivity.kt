@@ -61,6 +61,19 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private val eqPresetPicker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            val imported = EqStore.importPresetFromUri(this, uri, "Imported")
+            val en = AppStrings.current().isEn
+            Toast.makeText(
+                this,
+                if (imported != null) (if (en) "Preset imported: ${imported.name}" else "Импортирован пресет: ${imported.name}")
+                else (if (en) "Unsupported preset file" else "Не удалось прочитать пресет"),
+                Toast.LENGTH_SHORT
+            ).show()
+        }
+    }
+
     private var lrcTargetTrackId: Long = -1L
 
     private val lrcPicker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -118,7 +131,8 @@ class MainActivity : ComponentActivity() {
                     onSeek = { DjEngine.seekTo(it) },
                     onRescan = { DjEngine.loadLibrary(this) },
                     onImportIndex = { indexPicker.launch(arrayOf("application/json", "*/*")) },
-                    onImportLrc = { tr -> lrcTargetTrackId = tr.id; lrcPicker.launch(arrayOf("text/*", "application/octet-stream", "*/*")) }
+                    onImportLrc = { tr -> lrcTargetTrackId = tr.id; lrcPicker.launch(arrayOf("text/*", "application/octet-stream", "*/*")) },
+                    onImportEqPreset = { eqPresetPicker.launch(arrayOf("application/json", "text/*", "*/*")) }
                 )
             }
         }
@@ -262,7 +276,7 @@ private fun MixBadge(accent: Color, modifier: Modifier = Modifier) {
 private fun DjScreen(
     onToggle: () -> Unit, onPrev: () -> Unit, onNextQuick: () -> Unit,
     onMix: () -> Unit, onVibe: () -> Unit, onSeek: (Long) -> Unit,
-    onRescan: () -> Unit, onImportIndex: () -> Unit, onImportLrc: (Track) -> Unit
+    onRescan: () -> Unit, onImportIndex: () -> Unit, onImportLrc: (Track) -> Unit, onImportEqPreset: () -> Unit
 ) {
     val st by DjEngine.state.collectAsState()
     val theme by ThemeStore.config.collectAsState()
@@ -571,7 +585,8 @@ private fun DjScreen(
                             ActiveScreen.EQUALIZER -> {
                                 EqualizerScreenContent(
                                     accent = accent,
-                                    onOpenExternalEq = { openEqualizer(ctx) }
+                                    onOpenExternalEq = { openEqualizer(ctx) },
+                                    onImportPreset = onImportEqPreset
                                 )
                             }
 

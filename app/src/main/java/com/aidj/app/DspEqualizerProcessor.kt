@@ -12,116 +12,244 @@ import kotlin.math.*
 class DspEqualizerProcessor : BaseAudioProcessor() {
 
     companion object {
-        private const val NUM_FILTERS = 12 // 10 graphic bands + 1 Bass shelf + 1 Treble shelf
+        private const val MAX_FILTERS = 34 // up to 32 EQ bands + Bass shelf + Treble shelf
         private const val PEAK_Q = 1.41
         private const val SHELF_SLOPE = 0.85
         private const val BASS_FREQ = 95.0
         private const val TREBLE_FREQ = 8500.0
 
-        data class FilterBank(
+        data class BiquadCoeffs(
+            val b0: Double,
+            val b1: Double,
+            val b2: Double,
+            val a1: Double,
+            val a2: Double
+        )
+
+        class ChannelBank(
+            val count: Int,
             val b0: DoubleArray,
             val b1: DoubleArray,
             val b2: DoubleArray,
             val a1: DoubleArray,
-            val a2: DoubleArray,
-            val active: BooleanArray
+            val a2: DoubleArray
         )
 
-        fun buildFilterBank(cfg: EqConfig, sampleRate: Int): FilterBank {
-            val fs = sampleRate.coerceAtLeast(8000).toDouble()
-            val b0 = DoubleArray(NUM_FILTERS) { 1.0 }
-            val b1 = DoubleArray(NUM_FILTERS)
-            val b2 = DoubleArray(NUM_FILTERS)
-            val a1 = DoubleArray(NUM_FILTERS)
-            val a2 = DoubleArray(NUM_FILTERS)
-            val active = BooleanArray(NUM_FILTERS)
+        data class StereoBank(val left: ChannelBank, val right: ChannelBank)
 
-            // 10 Peaking EQ bands (RBJ Audio EQ Cookbook)
-            for (i in 0 until 10) {
-                val gainDb = cfg.bands.getOrElse(i) { 0f }.toDouble()
-                if (abs(gainDb) < 0.05) continue
-                val fc = min(EqStore.BAND_FREQS[i], fs * 0.45)
-                val a = 10.0.pow(gainDb / 40.0)
-                val w0 = 2.0 * PI * fc / fs
-                val cs = cos(w0)
-                val alpha = sin(w0) / (2.0 * PEAK_Q)
+        fun calcBiquad(
+            type: EqFilterType,
+            freqHz: Double,
+            gainDb: Double,
+            q: Double,
+            fs: Double
+        ): BiquadCoeffs? {
+            val fc = freqHz.coerceIn(20.0, fs * 0.45)
+            val qSafe = q.coerceIn(0.1, 12.0)
+            val w0 = 2.0 * PI * fc / fs
+            val cs = cos(w0)
+            val sn = sin(w0)
 
-                val a0 = 1.0 + alpha / a
-                b0[i] = (1.0 + alpha * a) / a0
-                b1[i] = (-2.0 * cs) / a0
-                b2[i] = (1.0 - alpha * a) / a0
-                a1[i] = (-2.0 * cs) / a0
-                a2[i] = (1.0 - alpha / a) / a0
-                active[i] = true
+            return when (type) {
+                EqFilterType.PEAKING -> {
+                    if (abs(gainDb) < 0.04) return null
+                    val a = 10.0.pow(gainDb / 40.0)
+                    val alpha = sn / (2.0 * qSafe)
+                    val a0 = 1.0 + alpha / a
+                    BiquadCoeffs(
+                        b0 = (1.0 + alpha * a) / a0,
+                        b1 = (-2.0 * cs) / a0,
+                        b2 = (1.0 - alpha * a) / a0,
+                        a1 = (-2.0 * cs) / a0,
+                        a2 = (1.0 - alpha / a) / a0
+                    )
+                }
+                EqFilterType.LOW_SHELF -> {
+                    if (abs(gainDb) < 0.04) return null
+                    val a = 10.0.pow(gainDb / 40.0)
+                    val alpha = sn / (2.0 * qSafe)
+                    val t = 2.0 * sqrt(a) * alpha
+                    val a0 = (a + 1.0) + (a - 1.0) * cs + t
+                    BiquadCoeffs(
+                        b0 = (a * ((a + 1.0) - (a - 1.0) * cs + t)) / a0,
+                        b1 = (2.0 * a * ((a - 1.0) - (a + 1.0) * cs)) / a0,
+                        b2 = (a * ((a + 1.0) - (a - 1.0) * cs - t)) / a0,
+                        a1 = (-2.0 * ((a - 1.0) + (a + 1.0) * cs)) / a0,
+                        a2 = ((a + 1.0) + (a - 1.0) * cs - t) / a0
+                    )
+                }
+                EqFilterType.HIGH_SHELF -> {
+                    if (abs(gainDb) < 0.04) return null
+                    val a = 10.0.pow(gainDb / 40.0)
+                    val alpha = sn / (2.0 * qSafe)
+                    val t = 2.0 * sqrt(a) * alpha
+                    val a0 = (a + 1.0) - (a - 1.0) * cs + t
+                    BiquadCoeffs(
+                        b0 = (a * ((a + 1.0) + (a - 1.0) * cs + t)) / a0,
+                        b1 = (-2.0 * a * ((a - 1.0) + (a + 1.0) * cs)) / a0,
+                        b2 = (a * ((a + 1.0) + (a - 1.0) * cs - t)) / a0,
+                        a1 = (2.0 * ((a - 1.0) - (a + 1.0) * cs)) / a0,
+                        a2 = ((a + 1.0) - (a - 1.0) * cs - t) / a0
+                    )
+                }
+                EqFilterType.LOW_PASS -> {
+                    val alpha = sn / (2.0 * qSafe)
+                    val a0 = 1.0 + alpha
+                    BiquadCoeffs(
+                        b0 = ((1.0 - cs) / 2.0) / a0,
+                        b1 = (1.0 - cs) / a0,
+                        b2 = ((1.0 - cs) / 2.0) / a0,
+                        a1 = (-2.0 * cs) / a0,
+                        a2 = (1.0 - alpha) / a0
+                    )
+                }
+                EqFilterType.HIGH_PASS -> {
+                    val alpha = sn / (2.0 * qSafe)
+                    val a0 = 1.0 + alpha
+                    BiquadCoeffs(
+                        b0 = ((1.0 + cs) / 2.0) / a0,
+                        b1 = (-(1.0 + cs)) / a0,
+                        b2 = ((1.0 + cs) / 2.0) / a0,
+                        a1 = (-2.0 * cs) / a0,
+                        a2 = (1.0 - alpha) / a0
+                    )
+                }
+                EqFilterType.BAND_PASS -> {
+                    val alpha = sn / (2.0 * qSafe)
+                    val a0 = 1.0 + alpha
+                    BiquadCoeffs(
+                        b0 = alpha / a0,
+                        b1 = 0.0,
+                        b2 = -alpha / a0,
+                        a1 = (-2.0 * cs) / a0,
+                        a2 = (1.0 - alpha) / a0
+                    )
+                }
             }
-
-            // Filter 10: Low Shelf (Bass Tone)
-            val bassDb = cfg.bassDb.toDouble()
-            if (abs(bassDb) >= 0.05) {
-                val fc = min(BASS_FREQ, fs * 0.40)
-                val a = 10.0.pow(bassDb / 40.0)
-                val w0 = 2.0 * PI * fc / fs
-                val cs = cos(w0)
-                val sn = sin(w0)
-                val alpha = (sn / 2.0) * sqrt(((a + 1.0 / a) * (1.0 / SHELF_SLOPE - 1.0) + 2.0).coerceAtLeast(0.01))
-                val t = 2.0 * sqrt(a) * alpha
-
-                val a0 = (a + 1.0) + (a - 1.0) * cs + t
-                b0[10] = (a * ((a + 1.0) - (a - 1.0) * cs + t)) / a0
-                b1[10] = (2.0 * a * ((a - 1.0) - (a + 1.0) * cs)) / a0
-                b2[10] = (a * ((a + 1.0) - (a - 1.0) * cs - t)) / a0
-                a1[10] = (-2.0 * ((a - 1.0) + (a + 1.0) * cs)) / a0
-                a2[10] = ((a + 1.0) + (a - 1.0) * cs - t) / a0
-                active[10] = true
-            }
-
-            // Filter 11: High Shelf (Treble Tone)
-            val trebleDb = cfg.trebleDb.toDouble()
-            if (abs(trebleDb) >= 0.05) {
-                val fc = min(TREBLE_FREQ, fs * 0.44)
-                val a = 10.0.pow(trebleDb / 40.0)
-                val w0 = 2.0 * PI * fc / fs
-                val cs = cos(w0)
-                val sn = sin(w0)
-                val alpha = (sn / 2.0) * sqrt(((a + 1.0 / a) * (1.0 / SHELF_SLOPE - 1.0) + 2.0).coerceAtLeast(0.01))
-                val t = 2.0 * sqrt(a) * alpha
-
-                val a0 = (a + 1.0) - (a - 1.0) * cs + t
-                b0[11] = (a * ((a + 1.0) + (a - 1.0) * cs + t)) / a0
-                b1[11] = (-2.0 * a * ((a - 1.0) + (a + 1.0) * cs)) / a0
-                b2[11] = (a * ((a + 1.0) + (a - 1.0) * cs - t)) / a0
-                a1[11] = (2.0 * ((a - 1.0) - (a + 1.0) * cs)) / a0
-                a2[11] = ((a + 1.0) - (a - 1.0) * cs - t) / a0
-                active[11] = true
-            }
-
-            return FilterBank(b0, b1, b2, a1, a2, active)
         }
 
-        /**
-         * Exact combined magnitude response in dB across 20Hz..20kHz (log-spaced) for UI spline.
-         */
-        fun computeResponseCurve(cfg: EqConfig, points: Int = 72): FloatArray {
+        private fun buildToneShelf(isBass: Boolean, gainDb: Double, fs: Double): BiquadCoeffs? {
+            if (abs(gainDb) < 0.04) return null
+            val fc = min(if (isBass) BASS_FREQ else TREBLE_FREQ, fs * 0.44)
+            val a = 10.0.pow(gainDb / 40.0)
+            val w0 = 2.0 * PI * fc / fs
+            val cs = cos(w0); val sn = sin(w0)
+            val alpha = (sn / 2.0) * sqrt(((a + 1.0 / a) * (1.0 / SHELF_SLOPE - 1.0) + 2.0).coerceAtLeast(0.01))
+            val t = 2.0 * sqrt(a) * alpha
+            return if (isBass) {
+                val a0 = (a + 1.0) + (a - 1.0) * cs + t
+                BiquadCoeffs(
+                    (a * ((a + 1.0) - (a - 1.0) * cs + t)) / a0,
+                    (2.0 * a * ((a - 1.0) - (a + 1.0) * cs)) / a0,
+                    (a * ((a + 1.0) - (a - 1.0) * cs - t)) / a0,
+                    (-2.0 * ((a - 1.0) + (a + 1.0) * cs)) / a0,
+                    ((a + 1.0) + (a - 1.0) * cs - t) / a0
+                )
+            } else {
+                val a0 = (a + 1.0) - (a - 1.0) * cs + t
+                BiquadCoeffs(
+                    (a * ((a + 1.0) + (a - 1.0) * cs + t)) / a0,
+                    (-2.0 * a * ((a - 1.0) + (a + 1.0) * cs)) / a0,
+                    (a * ((a + 1.0) + (a - 1.0) * cs - t)) / a0,
+                    (2.0 * ((a - 1.0) - (a + 1.0) * cs)) / a0,
+                    ((a + 1.0) - (a - 1.0) * cs - t) / a0
+                )
+            }
+        }
+
+        private fun packBank(list: List<BiquadCoeffs>): ChannelBank {
+            val n = list.size.coerceAtMost(MAX_FILTERS)
+            val b0 = DoubleArray(n); val b1 = DoubleArray(n); val b2 = DoubleArray(n)
+            val a1 = DoubleArray(n); val a2 = DoubleArray(n)
+            for (i in 0 until n) {
+                val c = list[i]
+                b0[i] = c.b0; b1[i] = c.b1; b2[i] = c.b2; a1[i] = c.a1; a2[i] = c.a2
+            }
+            return ChannelBank(n, b0, b1, b2, a1, a2)
+        }
+
+        fun buildStereoBank(cfg: EqConfig, sampleRate: Int): StereoBank {
+            val fs = sampleRate.coerceAtLeast(8000).toDouble()
+            val leftList = ArrayList<BiquadCoeffs>(16)
+            val rightList = ArrayList<BiquadCoeffs>(16)
+
+            if (cfg.eqEnabled) {
+                if (cfg.mode == EqMode.GRAPHIC) {
+                    for (i in 0 until 10) {
+                        val g = cfg.bands.getOrElse(i) { 0f }.toDouble()
+                        calcBiquad(EqFilterType.PEAKING, EqStore.BAND_FREQS[i], g, PEAK_Q, fs)?.let {
+                            leftList.add(it); rightList.add(it)
+                        }
+                    }
+                } else {
+                    for (b in cfg.parametricBands.take(EqStore.MAX_PARAMETRIC_BANDS)) {
+                        val c = calcBiquad(b.type, b.freqHz.toDouble(), b.gainDb.toDouble(), b.q.toDouble(), fs) ?: continue
+                        if (b.channel == EqChannel.STEREO || b.channel == EqChannel.LEFT) leftList.add(c)
+                        if (b.channel == EqChannel.STEREO || b.channel == EqChannel.RIGHT) rightList.add(c)
+                    }
+                }
+            }
+
+            if (cfg.toneEnabled) {
+                buildToneShelf(true, cfg.bassDb.toDouble(), fs)?.let { leftList.add(it); rightList.add(it) }
+                buildToneShelf(false, cfg.trebleDb.toDouble(), fs)?.let { leftList.add(it); rightList.add(it) }
+            }
+
+            return StereoBank(packBank(leftList), packBank(rightList))
+        }
+
+        private fun biquadMagDb(c: BiquadCoeffs, c1: Double, s1: Double, c2: Double, s2: Double): Double {
+            val nRe = c.b0 + c.b1 * c1 + c.b2 * c2
+            val nIm = -c.b1 * s1 - c.b2 * s2
+            val dRe = 1.0 + c.a1 * c1 + c.a2 * c2
+            val dIm = -c.a1 * s1 - c.a2 * s2
+            val magSq = (nRe * nRe + nIm * nIm) / (dRe * dRe + dIm * dIm).coerceAtLeast(1e-18)
+            return 10.0 * log10(magSq.coerceAtLeast(1e-12))
+        }
+
+        fun computeBandCurve(band: EqBand, points: Int = 72): FloatArray {
             val fs = 48000.0
-            val bank = buildFilterBank(cfg, fs.toInt())
+            val c = calcBiquad(band.type, band.freqHz.toDouble(), band.gainDb.toDouble(), band.q.toDouble(), fs)
+                ?: return FloatArray(points)
             val out = FloatArray(points)
-            val preamp = cfg.preampDb.toDouble()
             for (p in 0 until points) {
                 val frac = p.toDouble() / (points - 1).coerceAtLeast(1)
-                val freq = 20.0 * 1000.0.pow(frac) // 20 Hz .. 20 kHz
+                val freq = 20.0 * 1000.0.pow(frac)
                 val w = 2.0 * PI * freq / fs
-                val c1 = cos(w); val s1 = sin(w)
-                val c2 = cos(2.0 * w); val s2 = sin(2.0 * w)
-                var db = preamp
-                for (i in 0 until NUM_FILTERS) {
-                    if (!bank.active[i]) continue
-                    val nRe = bank.b0[i] + bank.b1[i] * c1 + bank.b2[i] * c2
-                    val nIm = -bank.b1[i] * s1 - bank.b2[i] * s2
-                    val dRe = 1.0 + bank.a1[i] * c1 + bank.a2[i] * c2
-                    val dIm = -bank.a1[i] * s1 - bank.a2[i] * s2
-                    val magSq = (nRe * nRe + nIm * nIm) / (dRe * dRe + dIm * dIm).coerceAtLeast(1e-18)
-                    db += 10.0 * log10(magSq.coerceAtLeast(1e-12))
+                out[p] = biquadMagDb(c, cos(w), sin(w), cos(2.0 * w), sin(2.0 * w)).toFloat()
+            }
+            return out
+        }
+
+        fun computeResponseCurve(cfg: EqConfig, points: Int = 72): FloatArray {
+            val fs = 48000.0
+            val list = ArrayList<BiquadCoeffs>(16)
+            if (cfg.eqEnabled) {
+                if (cfg.mode == EqMode.GRAPHIC) {
+                    for (i in 0 until 10) {
+                        calcBiquad(EqFilterType.PEAKING, EqStore.BAND_FREQS[i], cfg.bands.getOrElse(i) { 0f }.toDouble(), PEAK_Q, fs)
+                            ?.let { list.add(it) }
+                    }
+                } else {
+                    for (b in cfg.parametricBands.take(EqStore.MAX_PARAMETRIC_BANDS)) {
+                        calcBiquad(b.type, b.freqHz.toDouble(), b.gainDb.toDouble(), b.q.toDouble(), fs)?.let { list.add(it) }
+                    }
                 }
+            }
+            if (cfg.toneEnabled) {
+                buildToneShelf(true, cfg.bassDb.toDouble(), fs)?.let { list.add(it) }
+                buildToneShelf(false, cfg.trebleDb.toDouble(), fs)?.let { list.add(it) }
+            }
+
+            val out = FloatArray(points)
+            val preamp = if (cfg.enabled) cfg.preampDb.toDouble() else 0.0
+            for (p in 0 until points) {
+                val frac = p.toDouble() / (points - 1).coerceAtLeast(1)
+                val freq = 20.0 * 1000.0.pow(frac)
+                val w = 2.0 * PI * freq / fs
+                val c1 = cos(w); val s1 = sin(w); val c2 = cos(2.0 * w); val s2 = sin(2.0 * w)
+                var db = preamp
+                for (c in list) db += biquadMagDb(c, c1, s1, c2, s2)
                 out[p] = db.toFloat()
             }
             return out
@@ -133,17 +261,15 @@ class DspEqualizerProcessor : BaseAudioProcessor() {
     private var encoding = C.ENCODING_PCM_16BIT
     private var appliedVersion = -1L
 
-    private var eqEnabled = false
+    private var dspActive = false
     private var limiterEnabled = true
     private var preampGain = 1.0
     private var stereoWidth = 1.0
-    private var bank = buildFilterBank(EqConfig(), 48000)
+    private var stereoBank = buildStereoBank(EqConfig(), 48000)
 
-    // 64-bit DF2T state per channel x 12 filters
-    private var z1: Array<DoubleArray> = Array(2) { DoubleArray(NUM_FILTERS) }
-    private var z2: Array<DoubleArray> = Array(2) { DoubleArray(NUM_FILTERS) }
+    private var z1: Array<DoubleArray> = Array(2) { DoubleArray(MAX_FILTERS) }
+    private var z2: Array<DoubleArray> = Array(2) { DoubleArray(MAX_FILTERS) }
 
-    // Stereo-linked smooth dynamic limiter state
     private var limGain = 1.0
     private var limAttack = 0.02
     private var limRelease = 0.00025
@@ -155,8 +281,8 @@ class DspEqualizerProcessor : BaseAudioProcessor() {
         sampleRate = input.sampleRate.coerceAtLeast(8000)
         channels = input.channelCount.coerceAtLeast(1)
         encoding = input.encoding
-        z1 = Array(channels) { DoubleArray(NUM_FILTERS) }
-        z2 = Array(channels) { DoubleArray(NUM_FILTERS) }
+        z1 = Array(channels) { DoubleArray(MAX_FILTERS) }
+        z2 = Array(channels) { DoubleArray(MAX_FILTERS) }
         limGain = 1.0
         limAttack = 1.0 - exp(-1.0 / (0.0012 * sampleRate))
         limRelease = 1.0 - exp(-1.0 / (0.090 * sampleRate))
@@ -165,13 +291,20 @@ class DspEqualizerProcessor : BaseAudioProcessor() {
     }
 
     private fun refreshConfig(cfg: EqConfig) {
-        val wasEnabled = eqEnabled
-        eqEnabled = cfg.enabled
+        val wasActive = dspActive
+        val nextBank = buildStereoBank(cfg, sampleRate)
+        val hasFilters = nextBank.left.count > 0 || nextBank.right.count > 0
+        val hasPre = cfg.enabled && abs(cfg.preampDb) > 0.04f
+        val hasStereo = cfg.enabled && abs(cfg.stereoWidth - 1f) > 0.005f
+
+        dspActive = hasFilters || hasPre || hasStereo
         limiterEnabled = cfg.limiter
-        preampGain = 10.0.pow(cfg.preampDb.toDouble() / 20.0)
-        stereoWidth = cfg.stereoWidth.toDouble().coerceIn(0.0, 1.5)
-        bank = buildFilterBank(cfg, sampleRate)
-        if (!wasEnabled && eqEnabled) {
+        preampGain = if (cfg.enabled) 10.0.pow(cfg.preampDb.toDouble() / 20.0) else 1.0
+        stereoWidth = if (cfg.enabled) cfg.stereoWidth.toDouble().coerceIn(0.0, 1.5) else 1.0
+
+        val countChanged = nextBank.left.count != stereoBank.left.count || nextBank.right.count != stereoBank.right.count
+        stereoBank = nextBank
+        if ((!wasActive && dspActive) || countChanged) {
             clearStates()
         }
     }
@@ -187,14 +320,14 @@ class DspEqualizerProcessor : BaseAudioProcessor() {
         }
 
         val out = replaceOutputBuffer(rem)
-        if (!eqEnabled) {
+        if (!dspActive) {
             out.put(inputBuffer)
             out.flip()
             return
         }
 
-        val b0 = bank.b0; val b1 = bank.b1; val b2 = bank.b2
-        val a1 = bank.a1; val a2 = bank.a2; val act = bank.active
+        val lb = stereoBank.left
+        val rb = stereoBank.right
         val pre = preampGain
         val width = stereoWidth
         val doStereo = channels == 2 && abs(width - 1.0) > 0.005
@@ -209,25 +342,25 @@ class DspEqualizerProcessor : BaseAudioProcessor() {
         if (channels == 2) {
             val z1L = z1[0]; val z2L = z2[0]
             val z1R = z1[1]; val z2R = z2[1]
+            val lCnt = lb.count; val rCnt = rb.count
+            val lb0 = lb.b0; val lb1 = lb.b1; val lb2 = lb.b2; val la1 = lb.a1; val la2 = lb.a2
+            val rb0 = rb.b0; val rb1 = rb.b1; val rb2 = rb.b2; val ra1 = rb.a1; val ra2 = rb.a2
             var lg = limGain
 
             for (f in 0 until frames) {
                 var l = (if (is16) inputBuffer.short / 32768.0 else inputBuffer.float.toDouble()) * pre
                 var r = (if (is16) inputBuffer.short / 32768.0 else inputBuffer.float.toDouble()) * pre
 
-                for (k in 0 until NUM_FILTERS) {
-                    if (!act[k]) continue
-                    val bk0 = b0[k]; val bk1 = b1[k]; val bk2 = b2[k]
-                    val ak1 = a1[k]; val ak2 = a2[k]
-
-                    val yl = bk0 * l + z1L[k]
-                    z1L[k] = bk1 * l - ak1 * yl + z2L[k]
-                    z2L[k] = bk2 * l - ak2 * yl
+                for (k in 0 until lCnt) {
+                    val yl = lb0[k] * l + z1L[k]
+                    z1L[k] = lb1[k] * l - la1[k] * yl + z2L[k]
+                    z2L[k] = lb2[k] * l - la2[k] * yl
                     l = yl
-
-                    val yr = bk0 * r + z1R[k]
-                    z1R[k] = bk1 * r - ak1 * yr + z2R[k]
-                    z2R[k] = bk2 * r - ak2 * yr
+                }
+                for (k in 0 until rCnt) {
+                    val yr = rb0[k] * r + z1R[k]
+                    z1R[k] = rb1[k] * r - ra1[k] * yr + z2R[k]
+                    z2R[k] = rb2[k] * r - ra2[k] * yr
                     r = yr
                 }
 
@@ -260,6 +393,8 @@ class DspEqualizerProcessor : BaseAudioProcessor() {
             limGain = lg
         } else {
             val ch = channels
+            val lCnt = lb.count
+            val lb0 = lb.b0; val lb1 = lb.b1; val lb2 = lb.b2; val la1 = lb.a1; val la2 = lb.a2
             var lg = limGain
             val tmp = DoubleArray(ch)
             for (f in 0 until frames) {
@@ -267,11 +402,10 @@ class DspEqualizerProcessor : BaseAudioProcessor() {
                 for (c in 0 until ch) {
                     var x = (if (is16) inputBuffer.short / 32768.0 else inputBuffer.float.toDouble()) * pre
                     val z1c = z1[c]; val z2c = z2[c]
-                    for (k in 0 until NUM_FILTERS) {
-                        if (!act[k]) continue
-                        val y = b0[k] * x + z1c[k]
-                        z1c[k] = b1[k] * x - a1[k] * y + z2c[k]
-                        z2c[k] = b2[k] * x - a2[k] * y
+                    for (k in 0 until lCnt) {
+                        val y = lb0[k] * x + z1c[k]
+                        z1c[k] = lb1[k] * x - la1[k] * y + z2c[k]
+                        z2c[k] = lb2[k] * x - la2[k] * y
                         x = y
                     }
                     tmp[c] = x
@@ -305,7 +439,7 @@ class DspEqualizerProcessor : BaseAudioProcessor() {
     private fun sanitizeDenormals() {
         for (c in z1.indices) {
             val a = z1[c]; val b = z2[c]
-            for (k in 0 until NUM_FILTERS) {
+            for (k in 0 until MAX_FILTERS) {
                 if (abs(a[k]) < 1e-24) a[k] = 0.0
                 if (abs(b[k]) < 1e-24) b[k] = 0.0
             }
@@ -322,8 +456,8 @@ class DspEqualizerProcessor : BaseAudioProcessor() {
 
     override fun onFlush() = clearStates()
     override fun onReset() {
-        z1 = Array(2) { DoubleArray(NUM_FILTERS) }
-        z2 = Array(2) { DoubleArray(NUM_FILTERS) }
+        z1 = Array(2) { DoubleArray(MAX_FILTERS) }
+        z2 = Array(2) { DoubleArray(MAX_FILTERS) }
         limGain = 1.0
         appliedVersion = -1L
     }
