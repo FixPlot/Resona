@@ -10,8 +10,17 @@ android {
         applicationId = "com.aidj.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.1"
+        versionCode = 3
+        versionName = "0.3"
+    }
+    signingConfigs {
+        getByName("debug") {
+            storeFile = file("aidj.p12")
+            storeType = "PKCS12"
+            storePassword = "android"
+            keyAlias = "aidj"
+            keyPassword = "android"
+        }
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17

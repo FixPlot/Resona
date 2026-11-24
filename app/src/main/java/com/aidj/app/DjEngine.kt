@@ -72,6 +72,19 @@ object DjEngine {
         if (tickerJob == null) startTicker()
     }
 
+    fun activeAudioSessionId(): Int = activeDeck()?.audioSessionId ?: 0
+
+    private fun broadcastEq(ctx: Context, sid: Int) {
+        if (sid > 0 && openSessions.add(sid)) {
+            ctx.sendBroadcast(Intent(AudioEffect.ACTION_OPEN_AUDIO_EFFECT_CONTROL_SESSION).apply {
+                putExtra(AudioEffect.EXTRA_AUDIO_SESSION, sid)
+                putExtra(AudioEffect.EXTRA_PACKAGE_NAME, ctx.packageName)
+                putExtra(AudioEffect.EXTRA_CONTENT_TYPE, AudioEffect.CONTENT_TYPE_MUSIC)
+            })
+            _state.update { it.copy(eqSessionCount = openSessions.size) }
+        }
+    }
+
     private fun buildDeck(ctx: Context, proc: BassSwapAudioProcessor): ExoPlayer {
         val rf = object : DefaultRenderersFactory(ctx) {
             override fun buildAudioSink(c: Context, f: Boolean, p: Boolean): AudioSink =
@@ -192,6 +205,7 @@ object DjEngine {
         d.prepare()
         if (t.cueInMs > 1000L && t.cueInMs < t.durationMs - 15000L) d.seekTo(t.cueInMs)
         d.play()
+        appCtx?.let { broadcastEq(it, d.audioSessionId) }
         remember(t.id)
         val nxt = TrackRepository.pickNext(t, tracks, recent.toSet(), false)
         _state.update { it.copy(current = t, next = nxt, isPlaying = true, isMixing = false, mixProgress = 0f, durationMs = t.durationMs, status = "В эфире") }
@@ -228,6 +242,7 @@ object DjEngine {
             inD.prepare()
             if (target.cueInMs > 1000L && target.cueInMs < target.durationMs - 15000L) inD.seekTo(target.cueInMs)
             inD.play()
+            broadcastEq(ctx, inD.audioSessionId)
 
             val tag = if (vibeShift) "✨ Меняю вайб → ${target.title}" else "🎛 Свожу → ${target.title}"
             _state.update { it.copy(isMixing = true, mixProgress = 0f, next = target, status = tag) }

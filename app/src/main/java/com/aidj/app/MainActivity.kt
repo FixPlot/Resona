@@ -1,6 +1,10 @@
 package com.aidj.app
 
 import android.Manifest
+import android.content.Context
+import android.content.Intent
+import android.media.audiofx.AudioEffect
+import android.widget.Toast
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -114,7 +118,7 @@ private fun DjScreen(
             ) {
                 Box(
                     modifier = Modifier.clip(RoundedCornerShape(50)).background(Color.White.copy(alpha = 0.12f))
-                        .clickable { showSheet = true }.padding(horizontal = 12.dp, vertical = 6.dp)
+                        .clickable { DjEngine.setMode(if (st.mode == OutputMode.MIXER) OutputMode.POWERAMP else OutputMode.MIXER) }.padding(horizontal = 12.dp, vertical = 6.dp)
                 ) {
                     Text(if (st.mode == OutputMode.MIXER) "MIXER" else "POWERAMP", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
                 }
@@ -192,7 +196,7 @@ private fun DjScreen(
 
                 Box(
                     modifier = Modifier.size(46.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.08f))
-                        .clickable { showSheet = true },
+                        .clickable { openEqualizer(ctx) },
                     contentAlignment = Alignment.Center
                 ) { IconEqBars(Color.White.copy(alpha = 0.9f), 22.dp) }
             }
@@ -332,4 +336,18 @@ private fun WaveformSeekBar(
 private fun fmtTime(ms: Long): String {
     val total = (ms / 1000L).coerceAtLeast(0L)
     return "${total / 60}:${(total % 60).toString().padStart(2, '0')}"
+}
+
+private fun openEqualizer(ctx: Context) {
+    val pm = ctx.packageManager
+    val launch = pm.getLaunchIntentForPackage("com.maxmpz.equalizer")
+    if (launch != null) { ctx.startActivity(launch); return }
+    val sys = Intent(AudioEffect.ACTION_DISPLAY_AUDIO_EFFECT_CONTROL_PANEL).apply {
+        putExtra(AudioEffect.EXTRA_PACKAGE_NAME, ctx.packageName)
+        putExtra(AudioEffect.EXTRA_CONTENT_TYPE, AudioEffect.CONTENT_TYPE_MUSIC)
+        val sid = DjEngine.activeAudioSessionId()
+        if (sid > 0) putExtra(AudioEffect.EXTRA_AUDIO_SESSION, sid)
+    }
+    if (sys.resolveActivity(pm) != null) ctx.startActivity(sys)
+    else Toast.makeText(ctx, "Poweramp Equalizer не найден", Toast.LENGTH_SHORT).show()
 }
