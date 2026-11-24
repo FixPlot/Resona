@@ -15,6 +15,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.*
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.*
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
@@ -27,8 +28,6 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.BlurredEdgeTreatment
-import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
@@ -40,7 +39,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.withContext
+import kotlin.math.abs
 import kotlin.math.absoluteValue
+import kotlin.math.roundToInt
 
 class MainActivity : ComponentActivity() {
     private val indexPicker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -89,16 +93,27 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 private fun PlayerBackground(
-    bgBitmap: Bitmap?, theme: ThemeConfig, bgTop: Color, bgMid: Color, accent: Color
+    trackId: Long, bgBitmap: Bitmap?, defaultBlurBg: ImageBitmap?,
+    theme: ThemeConfig, bgTop: Color, bgMid: Color, accent: Color
 ) {
+    val blurR = (theme.blurDp / 4f).roundToInt().coerceIn(2, 16)
+    val blurred by produceState(initialValue = defaultBlurBg, key1 = trackId, key2 = bgBitmap, key3 = blurR) {
+        val src = bgBitmap ?: run { value = null; return@produceState }
+        val cached = ArtworkLoader.getCachedBlur(trackId, blurR)
+        if (cached != null) value = cached
+        else value = withContext(Dispatchers.Default) { ArtworkLoader.getBlurredBg(trackId, src, blurR) }
+    }
+
     Box(Modifier.fillMaxSize().background(if (theme.colorMode == ThemeColorMode.AMOLED) Color.Black else Color(0xFF0A0B0F))) {
-        if (theme.bgStyle == BgStyle.BLUR_COVER && bgBitmap != null) {
-            Crossfade(targetState = bgBitmap, animationSpec = tween(500), label = "bgblur") { bmp ->
-                Image(
-                    bitmap = bmp.asImageBitmap(), contentDescription = null, contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize().graphicsLayer { scaleX = 1.22f; scaleY = 1.22f }
-                        .blur((theme.blurDp * 0.7f).coerceAtLeast(6f).dp, BlurredEdgeTreatment.Unbounded)
-                )
+        if (theme.bgStyle == BgStyle.BLUR_COVER && blurred != null) {
+            Crossfade(targetState = blurred, animationSpec = tween(420), label = "bgblur") { img ->
+                if (img != null) {
+                    Image(
+                        bitmap = img, contentDescription = null, contentScale = ContentScale.Crop,
+                        filterQuality = FilterQuality.Medium,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
             }
             val grad = if (theme.gradientAngled) Brush.linearGradient(
                 listOf(bgTop.copy(alpha = theme.gradientTint), bgMid.copy(alpha = theme.gradientTint * 0.7f), Color.Black.copy(alpha = theme.scrimDarkness)),
@@ -109,7 +124,7 @@ private fun PlayerBackground(
                 1f to Color.Black.copy(alpha = theme.scrimDarkness)
             )
             Box(Modifier.fillMaxSize().background(grad))
-        } else if (theme.bgStyle == BgStyle.GRADIENT || (theme.bgStyle == BgStyle.BLUR_COVER && bgBitmap == null)) {
+        } else if (theme.bgStyle == BgStyle.GRADIENT || (theme.bgStyle == BgStyle.BLUR_COVER && blurred == null)) {
             val topC = lerp(bgTop, accent, (theme.gradientTint * 0.35f).coerceIn(0f, 0.45f))
             val botC = Color.Black.copy(alpha = (0.35f + theme.scrimDarkness * 0.65f).coerceIn(0.3f, 1f))
             val grad = if (theme.gradientAngled) Brush.linearGradient(listOf(topC, bgMid, botC), Offset.Zero, Offset(1100f, 2200f))
@@ -152,7 +167,11 @@ private fun DjScreen(
     var syncing by remember { mutableStateOf(false) }
     LaunchedEffect(st.queueIndex, st.queue.size) {
         if (st.queue.isNotEmpty() && st.queueIndex in st.queue.indices && pagerState.currentPage != st.queueIndex) {
-            syncing = true; try { pagerState.animateScrollToPage(st.queueIndex) } finally { syncing = false }
+            syncing = true
+            try {
+                if (abs(pagerState.currentPage - st.queueIndex) > 2) pagerState.scrollToPage(st.queueIndex)
+                else pagerState.animateScrollToPage(st.queueIndex)
+            } finally { syncing = false }
         }
     }
     LaunchedEffect(pagerState) {
@@ -170,8 +189,10 @@ private fun DjScreen(
 
     LaunchedEffect(shownTrack?.id) {
         if (shownTrack != null) {
-            visuals = ArtworkLoader.load(ctx, shownTrack)
-            val lyr = LyricsLoader.load(ctx, shownTrack)
+            val visDef = async { ArtworkLoader.load(ctx, shownTrack) }
+            val lyrDef = async { LyricsLoader.load(ctx, shownTrack) }
+            visuals = visDef.await()
+            val lyr = lyrDef.await()
             lyrics = lyr
             if (!lyr.hasLyrics) showLyrics = false
         } else {
@@ -190,21 +211,22 @@ private fun DjScreen(
             } else Triple(Color(0xFF2B2340), Color(0xFF171324), Color(0xFFD0BCFF))
         }
     }
-    val bgTop by animateColorAsState(palette.first, tween(500), label = "top")
-    val bgMid by animateColorAsState(palette.second, tween(500), label = "mid")
-    val accent by animateColorAsState(palette.third, tween(500), label = "acc")
+    val bgTop by animateColorAsState(palette.first, tween(420), label = "top")
+    val bgMid by animateColorAsState(palette.second, tween(420), label = "mid")
+    val accent by animateColorAsState(palette.third, tween(420), label = "acc")
+    val playerAlpha by animateFloatAsState(if (showLyrics) 0f else 1f, tween(200), label = "pa")
 
     Box(Modifier.fillMaxSize()) {
-        PlayerBackground(visuals.bgBitmap ?: visuals.bitmap, theme, bgTop, bgMid, accent)
+        PlayerBackground(shownTrack?.id ?: 0L, visuals.bgBitmap, visuals.defaultBlurBg, theme, bgTop, bgMid, accent)
 
         BoxWithConstraints(
-            Modifier.fillMaxSize().systemBarsPadding().padding(top = 6.dp, bottom = 10.dp)
+            Modifier.fillMaxSize().graphicsLayer { alpha = playerAlpha }.systemBarsPadding().padding(top = 6.dp, bottom = 10.dp)
         ) {
             val coverSize = (maxWidth - 24.dp).coerceAtMost(maxHeight * 0.49f)
             val horizPad = ((maxWidth - coverSize) / 2f).coerceAtLeast(12.dp)
 
             Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
-                // Top-anchored Cover Carousel (Poweramp proportions)
+                // Zero-recomposition Cover Carousel
                 HorizontalPager(
                     state = pagerState,
                     contentPadding = PaddingValues(horizontal = horizPad),
@@ -215,33 +237,34 @@ private fun DjScreen(
                         detectVerticalDragGestures(
                             onDragStart = { dy = 0f },
                             onVerticalDrag = { _, a -> dy += a },
-                            onDragEnd = { if (dy < -85f || dy > 85f) libraryTab = 1 }
+                            onDragEnd = { if (dy < -100f || dy > 100f) libraryTab = 1 }
                         )
                     }
                 ) { page ->
                     val pageTrack = st.queue.getOrNull(page)
                     var pageVis by remember(pageTrack?.id) { mutableStateOf(pageTrack?.let { ArtworkLoader.getCached(it.id) } ?: TrackVisuals()) }
                     LaunchedEffect(pageTrack?.id) { if (pageTrack != null) pageVis = ArtworkLoader.load(ctx, pageTrack) }
-                    val off = ((pagerState.currentPage - page) + pagerState.currentPageOffsetFraction).absoluteValue.coerceIn(0f, 1f)
                     val shape = RoundedCornerShape(theme.coverCornerDp.dp)
                     Box(
                         Modifier.fillMaxSize().graphicsLayer {
-                            scaleX = 1f - 0.05f * off; scaleY = 1f - 0.05f * off; alpha = 1f - 0.25f * off
+                            val off = ((pagerState.currentPage - page) + pagerState.currentPageOffsetFraction).absoluteValue.coerceIn(0f, 1f)
+                            val sc = 1f - 0.05f * off
+                            scaleX = sc; scaleY = sc; alpha = 1f - 0.22f * off
                         },
                         contentAlignment = Alignment.Center
                     ) {
                         Box(
                             modifier = Modifier.fillMaxSize()
-                                .shadow(20.dp, shape, ambientColor = Color.Black, spotColor = Color.Black).clip(shape)
+                                .shadow(14.dp, shape, ambientColor = Color.Black, spotColor = Color.Black).clip(shape)
                                 .border(
-                                    if (st.isMixing && page == st.queueIndex) 2.dp else 0.6.dp,
-                                    if (st.isMixing && page == st.queueIndex) accent else Color.White.copy(alpha = 0.16f),
+                                    if (st.isMixing && page == st.queueIndex) 2.dp else 0.5.dp,
+                                    if (st.isMixing && page == st.queueIndex) accent else Color.White.copy(alpha = 0.14f),
                                     shape
                                 )
                                 .background(Color(0xFF161A25))
                         ) {
-                            val bmp = pageVis.bitmap
-                            if (bmp != null) Image(bmp.asImageBitmap(), "Cover", contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                            val img = pageVis.imageBitmap
+                            if (img != null) Image(img, "Cover", contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
                             else Box(Modifier.fillMaxSize().background(Brush.linearGradient(listOf(bgTop, Color(0xFF10131C)))), contentAlignment = Alignment.Center) {
                                 Text("AI DJ", color = Color.White.copy(alpha = 0.25f), fontSize = 36.sp, fontWeight = FontWeight.Black, letterSpacing = 4.sp)
                             }
@@ -257,19 +280,19 @@ private fun DjScreen(
                             ) {
                                 AnimatedVisibility(
                                     visible = page == pagerState.currentPage && lyrics.hasLyrics,
-                                    enter = fadeIn(tween(220)) + scaleIn(tween(220), initialScale = 0.8f),
-                                    exit = fadeOut(tween(150)) + scaleOut(tween(150), targetScale = 0.8f)
+                                    enter = fadeIn(tween(200)) + scaleIn(tween(200), initialScale = 0.85f),
+                                    exit = fadeOut(tween(140)) + scaleOut(tween(140), targetScale = 0.85f)
                                 ) {
                                     Box(
                                         modifier = Modifier.size(34.dp).clip(CircleShape)
-                                            .background(Color.Black.copy(alpha = 0.45f))
+                                            .background(Color.Black.copy(alpha = 0.30f))
                                             .clickable { showLyrics = true },
                                         contentAlignment = Alignment.Center
                                     ) { IconLyrics(Color.White, 17.dp) }
                                 }
                                 Box(
                                     modifier = Modifier.size(34.dp).clip(CircleShape)
-                                        .background(Color.Black.copy(alpha = 0.45f))
+                                        .background(Color.Black.copy(alpha = 0.30f))
                                         .clickable { showTrackInfo = true },
                                     contentAlignment = Alignment.Center
                                 ) { IconMoreVert(Color.White, 18.dp) }
@@ -280,7 +303,6 @@ private fun DjScreen(
 
                 Spacer(Modifier.height(14.dp))
 
-                // Title & Artist right under cover
                 Column(Modifier.fillMaxWidth().padding(horizontal = 22.dp)) {
                     Text(shownTrack?.title ?: "Готов к запуску", color = Color.White, fontSize = 21.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Spacer(Modifier.height(2.dp))
@@ -289,7 +311,6 @@ private fun DjScreen(
 
                 Spacer(Modifier.height(10.dp))
 
-                // Action Row (raised up, airy)
                 Row(
                     Modifier.fillMaxWidth().padding(horizontal = 18.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -308,7 +329,6 @@ private fun DjScreen(
                     }
                 }
 
-                // Spacious centered Waveform Stage (Poweramp feel)
                 Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
                     if (theme.waveformStyle == WaveformStyle.TAPE) {
                         PowerampTapeWaveform(
@@ -335,7 +355,6 @@ private fun DjScreen(
                     }
                 }
 
-                // Audio spec line
                 val specLine = buildString {
                     if (st.mode == OutputMode.POWERAMP) append("POWERAMP · ")
                     if (visuals.audioSpec.isNotEmpty()) append(visuals.audioSpec) else append("32-BIT FLOAT · MEDIA3")
@@ -349,11 +368,10 @@ private fun DjScreen(
 
                 Spacer(Modifier.height(6.dp))
 
-                // Glass 4-button dock
                 Row(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).height(56.dp)
-                        .clip(RoundedCornerShape(28.dp)).background(Color.Black.copy(alpha = 0.36f))
-                        .border(0.7.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(28.dp)),
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).height(54.dp)
+                        .clip(RoundedCornerShape(27.dp)).background(Color.Black.copy(alpha = 0.26f))
+                        .border(0.6.dp, Color.White.copy(alpha = 0.09f), RoundedCornerShape(27.dp)),
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceEvenly
                 ) {
                     Box(Modifier.weight(1f).fillMaxHeight().clickable { libraryTab = 1 }, contentAlignment = Alignment.Center) { IconGrid(Color.White.copy(alpha = 0.88f), 22.dp) }
@@ -377,11 +395,10 @@ private fun DjScreen(
             }
         }
 
-        // Full-screen Lyrics overlay
         AnimatedVisibility(
             visible = showLyrics && shownTrack != null && lyrics.hasLyrics,
-            enter = fadeIn(tween(240)) + slideInVertically(tween(260)) { it / 10 },
-            exit = fadeOut(tween(180)) + slideOutVertically(tween(200)) { it / 10 }
+            enter = fadeIn(tween(220)) + slideInVertically(tween(240)) { it / 12 },
+            exit = fadeOut(tween(170)) + slideOutVertically(tween(180)) { it / 12 }
         ) {
             if (shownTrack != null) {
                 LyricsOverlay(

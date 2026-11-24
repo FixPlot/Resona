@@ -1,6 +1,7 @@
 package com.aidj.app
 
 import android.content.ContentUris
+import androidx.compose.runtime.Immutable
 import android.content.Context
 import android.net.Uri
 import android.os.Build
@@ -10,6 +11,7 @@ import org.json.JSONObject
 import java.io.File
 import kotlin.math.abs
 
+@Immutable
 data class Track(
     val id: Long,
     val uri: Uri,
@@ -147,8 +149,12 @@ object TrackRepository {
             return (diff.ifEmpty { fresh }).random()
         }
         if (current.bpm > 0f) {
-            val scored = fresh.filter { it.id != current.id }.map { t ->
-                var score = 0f
+            val topT = arrayOfNulls<Track>(6)
+            val topS = FloatArray(6) { Float.NEGATIVE_INFINITY }
+            var found = 0
+            for (t in fresh) {
+                if (t.id == current.id) continue
+                var score = (Math.random() * 10.0).toFloat()
                 if (t.bpm > 0f) {
                     val ratio = t.bpm / current.bpm
                     val diff = minOf(abs(ratio - 1f), abs(ratio - 0.5f), abs(ratio - 2f))
@@ -157,9 +163,17 @@ object TrackRepository {
                 score += camelotScore(current.key, t.key)
                 score += (1f - abs(t.energy - current.energy)) * 25f
                 if (!t.artist.equals(current.artist, true)) score += 10f
-                t to (score + (Math.random() * 10.0).toFloat())
-            }.sortedByDescending { it.second }
-            if (scored.isNotEmpty()) return scored.take(6).random().first
+                var minIdx = 0
+                for (i in 1 until 6) if (topS[i] < topS[minIdx]) minIdx = i
+                if (score > topS[minIdx]) {
+                    if (topT[minIdx] == null) found++
+                    topS[minIdx] = score; topT[minIdx] = t
+                }
+            }
+            if (found > 0) {
+                val cands = topT.filterNotNull()
+                if (cands.isNotEmpty()) return cands.random()
+            }
         }
         return fresh.filter { !it.artist.equals(current.artist, true) }.ifEmpty { fresh }.random()
     }

@@ -18,9 +18,12 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -56,14 +59,14 @@ fun LyricsOverlay(
 
     LaunchedEffect(activeIndex) {
         if (lyrics.isSynced && activeIndex >= 0 && !listState.isScrollInProgress) {
-            listState.animateScrollToItem((activeIndex - 2).coerceAtLeast(0))
+            listState.animateScrollToItem((activeIndex - 3).coerceAtLeast(0))
         }
     }
 
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color.Black.copy(alpha = 0.54f))
+            .background(Color.Black.copy(alpha = 0.26f))
             .clickable(enabled = false) {}
     ) {
         Column(
@@ -72,88 +75,87 @@ fun LyricsOverlay(
                 .systemBarsPadding()
                 .padding(horizontal = 18.dp, vertical = 10.dp)
         ) {
-            // Top bar (Poweramp style)
-            Row(
-                Modifier.fillMaxWidth().padding(bottom = 12.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Box(
-                    Modifier.size(44.dp).clip(RoundedCornerShape(10.dp)).background(Color.White.copy(alpha = 0.1f)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    val bmp = visuals.bitmap
-                    if (bmp != null) Image(bmp.asImageBitmap(), null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
-                    else Text(track.title.take(1).uppercase(), color = accent, fontWeight = FontWeight.Bold)
-                }
-                Spacer(Modifier.width(12.dp))
-                Column(Modifier.weight(1f)) {
-                    Text(track.title, color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text(
-                        text = if (lyrics.isSynced) "${track.artist} · LRC" else track.artist,
-                        color = Color.White.copy(alpha = 0.7f), fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis
-                    )
-                }
-                Box(
-                    Modifier.size(36.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.12f))
-                        .clickable { onClose() },
-                    contentAlignment = Alignment.Center
-                ) { IconClose(Color.White, 16.dp) }
-            }
-
-            // Lyrics list with soft top/bottom fade
-            Box(Modifier.weight(1f).fillMaxWidth()) {
-                LazyColumn(
-                    state = listState,
-                    contentPadding = PaddingValues(vertical = 84.dp),
-                    verticalArrangement = Arrangement.spacedBy(16.dp),
-                    modifier = Modifier.fillMaxSize()
-                ) {
-                    itemsIndexed(lyrics.lines) { idx, line ->
-                        val isActive = !lyrics.isSynced || idx == activeIndex
-                        val col by animateColorAsState(
-                            if (isActive) Color.White else Color.White.copy(alpha = 0.36f),
-                            tween(220), label = "lc"
-                        )
-                        Text(
-                            text = line.text,
-                            color = col,
-                            fontSize = if (lyrics.isSynced && idx == activeIndex) 22.sp else 19.sp,
-                            lineHeight = 28.sp,
-                            fontWeight = if (lyrics.isSynced && idx == activeIndex) FontWeight.ExtraBold else FontWeight.SemiBold,
-                            textAlign = TextAlign.Center,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(10.dp))
-                                .clickable(enabled = lyrics.isSynced && line.timeMs >= 0L) { onSeek(line.timeMs) }
-                                .padding(horizontal = 8.dp, vertical = 4.dp)
+            // Clean lyrics stream with real alpha-fading top & bottom edges (Poweramp style)
+            LazyColumn(
+                state = listState,
+                contentPadding = PaddingValues(top = 96.dp, bottom = 110.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp),
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
+                    .drawWithContent {
+                        drawContent()
+                        drawRect(
+                            brush = Brush.verticalGradient(
+                                0f to Color.Transparent,
+                                0.11f to Color.Black,
+                                0.87f to Color.Black,
+                                1f to Color.Transparent
+                            ),
+                            blendMode = BlendMode.DstIn
                         )
                     }
+            ) {
+                itemsIndexed(lyrics.lines) { idx, line ->
+                    val isActive = !lyrics.isSynced || idx == activeIndex
+                    val col by animateColorAsState(
+                        if (isActive) Color.White else Color.White.copy(alpha = 0.40f),
+                        tween(200), label = "lc"
+                    )
+                    Text(
+                        text = line.text,
+                        color = col,
+                        fontSize = if (lyrics.isSynced && idx == activeIndex) 23.sp else 19.sp,
+                        lineHeight = 29.sp,
+                        fontWeight = if (lyrics.isSynced && idx == activeIndex) FontWeight.ExtraBold else FontWeight.SemiBold,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable(enabled = lyrics.isSynced && line.timeMs >= 0L) { onSeek(line.timeMs) }
+                            .padding(horizontal = 6.dp, vertical = 3.dp)
+                    )
                 }
-                Box(Modifier.fillMaxWidth().height(42.dp).align(Alignment.TopCenter).background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.45f), Color.Transparent))))
-                Box(Modifier.fillMaxWidth().height(42.dp).align(Alignment.BottomCenter).background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.45f)))))
             }
 
-            Spacer(Modifier.height(10.dp))
+            Spacer(Modifier.height(8.dp))
 
-            // Mini-player bar at bottom
+            // Sleek bottom mini-player bar (Poweramp style)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(22.dp))
-                    .background(Color.Black.copy(alpha = 0.55f))
-                    .border(0.7.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(22.dp))
-                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                    .background(Color.Black.copy(alpha = 0.56f))
+                    .border(0.6.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(22.dp))
+                    .clickable { onClose() }
+                    .padding(horizontal = 12.dp, vertical = 9.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column(Modifier.weight(1f).padding(end = 8.dp)) {
+                Box(
+                    Modifier.size(42.dp).clip(RoundedCornerShape(10.dp)).background(Color.White.copy(alpha = 0.1f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    val img = visuals.imageBitmap
+                    if (img != null) Image(img, null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                    else Text(track.title.take(1).uppercase(), color = accent, fontWeight = FontWeight.Bold)
+                }
+                Spacer(Modifier.width(12.dp))
+                Column(Modifier.weight(1f).padding(end = 6.dp)) {
                     Text(track.title, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text(track.artist, color = Color.White.copy(alpha = 0.65f), fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(
+                        text = if (lyrics.isSynced) "${track.artist} · LRC" else track.artist,
+                        color = Color.White.copy(alpha = 0.65f), fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis
+                    )
                 }
-                IconButton(onClick = onToggle) {
-                    if (isPlaying) IconPause(Color.White, 22.dp) else IconPlay(Color.White, 22.dp)
+                IconButton(onClick = onToggle, modifier = Modifier.size(38.dp)) {
+                    if (isPlaying) IconPause(Color.White, 21.dp) else IconPlay(Color.White, 21.dp)
                 }
-                IconButton(onClick = onNext) {
-                    IconNext(Color.White, 22.dp)
+                IconButton(onClick = onNext, modifier = Modifier.size(38.dp)) {
+                    IconNext(Color.White, 21.dp)
+                }
+                IconButton(onClick = onClose, modifier = Modifier.size(36.dp)) {
+                    IconClose(Color.White.copy(alpha = 0.8f), 15.dp)
                 }
             }
         }

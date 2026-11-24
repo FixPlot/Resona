@@ -1,6 +1,7 @@
 package com.aidj.app
 
 import android.content.ComponentName
+import androidx.compose.runtime.Immutable
 import android.content.Context
 import android.content.Intent
 import android.media.audiofx.AudioEffect
@@ -21,6 +22,7 @@ import kotlin.math.*
 enum class OutputMode { MIXER, POWERAMP }
 enum class DjRepeatMode { OFF, ONE }
 
+@Immutable
 data class DjUiState(
     val tracksCount: Int = 0,
     val allTracks: List<Track> = emptyList(),
@@ -69,6 +71,8 @@ object DjEngine {
     private val openSessions = HashSet<Int>()
     private var tickerJob: Job? = null
     private var mixJob: Job? = null
+    private var queueFillJob: Job? = null
+    private var queueGen = 0L
     var onStateChanged: (() -> Unit)? = null
 
     private fun activeDeck() = if (activeIsA) deckA else deckB
@@ -105,20 +109,54 @@ object DjEngine {
                 DefaultAudioSink.Builder(c).setAudioProcessors(arrayOf(proc)).build()
         }
         val attrs = AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build()
-        return ExoPlayer.Builder(ctx, rf).build().apply {
-            setAudioAttributes(attrs, false)
-            addListener(object : Player.Listener {
-                override fun onAudioSessionIdChanged(sid: Int) = broadcastEq(ctx, sid)
-            })
-        }
+        val player = ExoPlayer.Builder(ctx, rf).build()
+        player.setAudioAttributes(attrs, false)
+        player.addListener(object : Player.Listener {
+            override fun onAudioSessionIdChanged(sid: Int) = broadcastEq(ctx, sid)
+            override fun onPlaybackStateChanged(playbackState: Int) {
+                if (playbackState == Player.STATE_ENDED && activeDeck() === player) {
+                    val st = _state.value
+                    if (st.isPlaying && !st.isMixing && st.repeatMode != DjRepeatMode.ONE) nextQuick()
+                }
+            }
+        })
+        return player
     }
+
+    private fun pickPoolTrack(last: Track?, pool: List<Track>, recentIds: Set<Long>, smart: Boolean): Track? =
+        if (smart) TrackRepository.pickNext(last, pool, recentIds, false)
+        else pool.filter { it.id !in recentIds }.ifEmpty { pool }.randomOrNull()
 
     private fun ensureQueueAhead() {
         if (tracks.isEmpty()) return
+        val smart = _state.value.smartDj
         val recentIds = queue.takeLast(45).mapTo(HashSet()) { it.id }
-        while (queue.size - queueIndex < 22) {
-            val nxt = (if (_state.value.smartDj) TrackRepository.pickNext(queue.lastOrNull(), tracks, recentIds, false) else tracks.filter { it.id !in recentIds }.ifEmpty { tracks }.randomOrNull()) ?: break
+        // Synchronously guarantee immediate 3 tracks ahead (< 0.3ms), fill rest off-main-thread
+        while (queue.size - queueIndex < 4) {
+            val nxt = pickPoolTrack(queue.lastOrNull(), tracks, recentIds, smart) ?: break
             queue.add(nxt); recentIds.add(nxt.id)
+        }
+        val need = 22 - (queue.size - queueIndex)
+        if (need <= 0) return
+        val gen = ++queueGen
+        val poolSnap = tracks
+        val seedLast = queue.lastOrNull()
+        val recentSnap = HashSet(recentIds)
+        queueFillJob?.cancel()
+        queueFillJob = scope.launch {
+            val extra = withContext(Dispatchers.Default) {
+                val res = ArrayList<Track>(need)
+                var prev = seedLast
+                repeat(need) {
+                    val nxt = pickPoolTrack(prev, poolSnap, recentSnap, smart) ?: return@withContext res
+                    res.add(nxt); recentSnap.add(nxt.id); prev = nxt
+                }
+                res
+            }
+            if (gen == queueGen && extra.isNotEmpty()) {
+                queue.addAll(extra)
+                _state.update { it.copy(queue = queue.toList(), next = queue.getOrNull(queueIndex + 1)) }
+            }
         }
     }
 

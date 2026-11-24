@@ -19,7 +19,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -41,7 +40,7 @@ fun TrackThumb(track: Track, accent: Color, size: Dp = 44.dp) {
     val shape = RoundedCornerShape(10.dp)
     Box(Modifier.size(size).clip(shape).background(accent.copy(alpha = 0.16f)), contentAlignment = Alignment.Center) {
         val b = bmp
-        if (b != null) Image(b.asImageBitmap(), null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+        if (b != null) Image(b, null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
         else Text(track.title.take(1).uppercase(), color = accent, fontSize = 15.sp, fontWeight = FontWeight.Bold)
     }
 }
@@ -144,7 +143,7 @@ fun LibraryModalSheet(
                     }
                 }
                 LazyColumn(Modifier.fillMaxWidth().weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    items(sortedTracks, key = { it.id }) { tr ->
+                    items(sortedTracks, key = { it.id }, contentType = { "track" }) { tr ->
                         val isCur = st.current?.id == tr.id
                         TrackListRow(tr, isCur, accent, onPlay = { onPlayTrack(tr); onDismiss() }, onAddNext = { onEnqueueNext(tr) })
                     }
@@ -220,7 +219,7 @@ fun SearchModalSheet(
             Text(if (query.isBlank()) "Быстрый выбор · всего ${allTracks.size}" else "Найдено: ${results.size}", color = Color.White.copy(alpha = 0.55f), fontSize = 11.sp)
             Spacer(Modifier.height(8.dp))
             LazyColumn(Modifier.fillMaxWidth().weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                items(results, key = { it.id }) { tr ->
+                items(results, key = { it.id }, contentType = { "track" }) { tr ->
                     TrackListRow(tr, tr.id == currentId, accent, onPlay = { onPlayTrack(tr); onDismiss() }, onAddNext = { onEnqueueNext(tr) })
                 }
             }

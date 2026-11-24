@@ -38,6 +38,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.sin
 
@@ -53,7 +54,7 @@ internal fun synthBars(trackId: Long, n: Int): FloatArray {
         val r = (s % 1000L) / 1000f
         val p = i.toFloat() / (n - 1)
         val env = (0.30f + 0.70f * sin(p * Math.PI).toFloat()) * (0.65f + 0.35f * abs(sin(p * 11f)))
-        (env * (0.28f + 0.72f * abs(sin(i * 0.42f + r * 3.1f)))).coerceIn(0.14f, 1.0f)
+        (env * (0.28f + 0.72f * abs(sin(i * 0.42f + r * 3.1f)))).coerceIn(0.10f, 1.0f)
     }
 }
 
@@ -67,27 +68,47 @@ internal fun decodeBars(trackId: Long, peaks: String, n: Int): FloatArray {
             in 'A'..'Z' -> 10 + (ch - 'A')
             else -> 12
         }
-        (v / 35f).coerceIn(0.10f, 1.0f)
+        (v / 35f).coerceIn(0.06f, 1.0f)
     }
     if (src.size == n) return src
     return FloatArray(n) { i -> src[(i.toFloat() / n * src.size).toInt().coerceIn(0, src.lastIndex)] }
 }
 
+/**
+ * Single persistent MutableLongState driven at native refresh rate (60/120Hz).
+ * Never causes recomposition of the parent waveform composable!
+ */
 @Composable
-private fun rememberSmoothPosMs(trackId: Long, durationMs: Long, isPlaying: Boolean, isScrubbing: Boolean): State<Long> {
-    val enginePos by DjEngine.playbackPosMs.collectAsState()
-    val smooth = remember(trackId) { mutableLongStateOf(enginePos) }
-    val anchor = remember(trackId) { longArrayOf(enginePos, System.nanoTime()) }
+private fun rememberSmoothPosMs(
+    trackId: Long,
+    durationMs: Long,
+    isPlaying: Boolean,
+    isScrubbing: Boolean
+): MutableLongState {
+    val smooth = remember { mutableLongStateOf(DjEngine.playbackPosMs.value) }
+    val anchor = remember { longArrayOf(DjEngine.playbackPosMs.value, System.nanoTime()) }
+    val playingState = rememberUpdatedState(isPlaying)
+    val scrubbingState = rememberUpdatedState(isScrubbing)
 
-    LaunchedEffect(enginePos, isPlaying, trackId) {
-        val diff = enginePos - smooth.longValue
-        if (!isPlaying || abs(diff) > 280L) {
-            smooth.longValue = enginePos
-            anchor[0] = enginePos
-            anchor[1] = System.nanoTime()
-        } else if (abs(diff) > 18L) {
-            anchor[0] = smooth.longValue + (diff * 0.30f).toLong()
-            anchor[1] = System.nanoTime()
+    LaunchedEffect(trackId) {
+        val cur = DjEngine.playbackPosMs.value
+        smooth.longValue = cur
+        anchor[0] = cur
+        anchor[1] = System.nanoTime()
+    }
+
+    LaunchedEffect(Unit) {
+        DjEngine.playbackPosMs.collect { enginePos ->
+            if (scrubbingState.value) return@collect
+            val diff = enginePos - smooth.longValue
+            if (!playingState.value || abs(diff) > 260L) {
+                smooth.longValue = enginePos
+                anchor[0] = enginePos
+                anchor[1] = System.nanoTime()
+            } else if (abs(diff) > 20L) {
+                anchor[0] = smooth.longValue + (diff * 0.35f).toLong()
+                anchor[1] = System.nanoTime()
+            }
         }
     }
 
@@ -107,46 +128,74 @@ private fun rememberSmoothPosMs(trackId: Long, durationMs: Long, isPlaying: Bool
 }
 
 @Composable
+private fun LiveTimeText(
+    posState: LongState,
+    dragState: State<Long?>,
+    durationMs: Long,
+    isRight: Boolean,
+    showRemaining: Boolean,
+    color: Color = Color.White,
+    fontWeight: FontWeight = FontWeight.Bold
+) {
+    val text by remember(durationMs, isRight, showRemaining) {
+        derivedStateOf {
+            val ms = dragState.value ?: posState.longValue
+            val secMs = (ms / 1000L).coerceAtLeast(0L) * 1000L
+            if (!isRight) fmtTime(secMs)
+            else if (durationMs <= 0L) "0:00"
+            else if (showRemaining) "-${fmtTime((durationMs - secMs).coerceAtLeast(0L))}"
+            else fmtTime(durationMs)
+        }
+    }
+    Text(text, color = color, fontSize = 11.sp, fontWeight = fontWeight)
+}
+
+@Composable
 fun PowerampTapeWaveform(
     trackId: Long, peaks: String = "", durationMs: Long, isPlaying: Boolean,
     isMixing: Boolean, accent: Color, showRemaining: Boolean,
     onToggle: () -> Unit, onPrev: () -> Unit, onNext: () -> Unit, onSeek: (Long) -> Unit
 ) {
     val bars = remember(trackId, peaks) { decodeBars(trackId, peaks, 130) }
-    var dragMs by remember { mutableStateOf<Long?>(null) }
-    val isScrubbing = dragMs != null
+    val dragState = remember { mutableStateOf<Long?>(null) }
+    val isScrubbing = dragState.value != null
     val smoothPosState = rememberSmoothPosMs(trackId, durationMs, isPlaying, isScrubbing)
 
     val curDur by rememberUpdatedState(durationMs)
     val curSeek by rememberUpdatedState(onSeek)
-    val shownSec by remember { derivedStateOf { ((dragMs ?: smoothPosState.value) / 1000L).coerceAtLeast(0L) } }
 
-    val ovAlpha by animateFloatAsState(if (isScrubbing) 0f else 1f, tween(160), label = "oa")
-    val ovScale by animateFloatAsState(if (isScrubbing) 0.86f else 1f, tween(160), label = "os")
+    val ovAlpha by animateFloatAsState(if (isScrubbing) 0f else 1f, tween(150), label = "oa")
+    val ovScale by animateFloatAsState(if (isScrubbing) 0.86f else 1f, tween(150), label = "os")
     val scrubAlpha by animateFloatAsState(if (isScrubbing) 1f else 0f, tween(140), label = "sa")
 
-    Box(Modifier.fillMaxWidth().height(136.dp), contentAlignment = Alignment.Center) {
-        // 120Hz Canvas — reads smoothPosState ONLY in draw phase (0 recompositions!)
+    Box(Modifier.fillMaxWidth().height(138.dp), contentAlignment = Alignment.Center) {
+        // Pure 120Hz Canvas — zero recompositions while playing
         Canvas(
             modifier = Modifier.fillMaxSize().pointerInput(Unit) {
                 detectHorizontalDragGestures(
-                    onDragStart = { if (curDur > 0L) dragMs = smoothPosState.value },
+                    onDragStart = { if (curDur > 0L) dragState.value = smoothPosState.longValue },
                     onHorizontalDrag = { ch, dx ->
                         ch.consume()
                         val d = curDur; if (d > 0L) {
-                            val totalW = bars.size * 7.2.dp.toPx()
-                            val base = dragMs ?: smoothPosState.value
-                            dragMs = (base - (dx / totalW) * d).toLong().coerceIn(0L, d)
+                            val totalW = 130 * 7.2.dp.toPx()
+                            val base = dragState.value ?: smoothPosState.longValue
+                            dragState.value = (base - (dx / totalW) * d).toLong().coerceIn(0L, d)
                         }
                     },
-                    onDragEnd = { dragMs?.let { curSeek(it) }; dragMs = null },
-                    onDragCancel = { dragMs = null }
+                    onDragEnd = {
+                        dragState.value?.let { target ->
+                            smoothPosState.longValue = target
+                            curSeek(target)
+                        }
+                        dragState.value = null
+                    },
+                    onDragCancel = { dragState.value = null }
                 )
             }
         ) {
             val step = 7.2.dp.toPx(); val barW = 3.8.dp.toPx()
             val totalW = bars.size * step; val cx = size.width / 2f; val cy = size.height / 2f
-            val pos = dragMs ?: smoothPosState.value
+            val pos = dragState.value ?: smoothPosState.longValue
             val frac = if (curDur > 0L) (pos.toFloat() / curDur).coerceIn(0f, 1f) else 0f
             val headX = frac * totalW
             val upcomingCol = if (isMixing) accent else Color.White
@@ -154,51 +203,52 @@ fun PowerampTapeWaveform(
             for (i in bars.indices) {
                 val x = cx + (i * step - headX)
                 if (x < -barW || x > size.width + barW) continue
-                val edge = (minOf(x, size.width - x) / (size.width * 0.14f)).coerceIn(0.12f, 1f)
-                val h = size.height * 0.84f * bars[i]
-                val col = if (x <= cx) Color.White.copy(alpha = 0.25f * edge) else upcomingCol.copy(alpha = 0.88f * edge)
+                val edge = (minOf(x, size.width - x) / (size.width * 0.14f)).coerceIn(0.10f, 1f)
+                val h = (size.height * 0.82f * bars[i]).coerceAtLeast(barW)
+                val col = if (x <= cx) Color.White.copy(alpha = 0.24f * edge) else upcomingCol.copy(alpha = 0.88f * edge)
                 drawRoundRect(col, Offset(x - barW / 2f, cy - h / 2f), Size(barW, h), CornerRadius(barW / 2f, barW / 2f))
             }
             if (scrubAlpha > 0.02f) {
-                drawLine(Color.White.copy(alpha = 0.95f * scrubAlpha), Offset(cx, 10.dp.toPx()), Offset(cx, size.height - 10.dp.toPx()), strokeWidth = 2.4.dp.toPx(), cap = StrokeCap.Round)
+                drawLine(
+                    Color.White.copy(alpha = 0.95f * scrubAlpha),
+                    Offset(cx, 12.dp.toPx()), Offset(cx, size.height - 12.dp.toPx()),
+                    strokeWidth = 2.4.dp.toPx(), cap = StrokeCap.Round
+                )
             }
         }
 
-        if (scrubAlpha > 0.05f) {
-            Box(
-                modifier = Modifier.align(Alignment.TopCenter).alpha(scrubAlpha)
-                    .clip(RoundedCornerShape(50)).background(Color.Black.copy(alpha = 0.88f))
-                    .padding(horizontal = 12.dp, vertical = 4.dp)
-            ) { Text(fmtTime(shownSec * 1000L), color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold) }
+        // Poweramp-style scrub overlay: [0:16]  |  [2:59]
+        if (scrubAlpha > 0.02f) {
+            Row(
+                modifier = Modifier.alpha(scrubAlpha),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(26.dp)
+            ) {
+                TimePillBox { LiveTimeText(smoothPosState, dragState, durationMs, isRight = false, showRemaining = false) }
+                TimePillBox { LiveTimeText(smoothPosState, dragState, durationMs, isRight = true, showRemaining = showRemaining) }
+            }
         }
 
-        val leftTxt = fmtTime(shownSec * 1000L)
-        val rightTxt = if (durationMs <= 0L) "0:00"
-        else if (showRemaining) "-${fmtTime((durationMs - shownSec * 1000L).coerceAtLeast(0L))}"
-        else fmtTime(durationMs)
-
-        // Subtle edge Prev / Next buttons (don't crowd the center)
+        // Sleek edge Prev / Next buttons (lightweight, no muddy circles)
         Box(
-            Modifier.align(Alignment.CenterStart).padding(start = 12.dp).alpha(ovAlpha * 0.82f)
-                .size(36.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.32f))
-                .clickable(enabled = !isScrubbing) { onPrev() },
+            Modifier.align(Alignment.CenterStart).padding(start = 10.dp).alpha(ovAlpha * 0.78f)
+                .size(40.dp).clip(CircleShape).clickable(enabled = !isScrubbing) { onPrev() },
             contentAlignment = Alignment.Center
-        ) { IconPrev(Color.White, 17.dp) }
+        ) { IconPrev(Color.White, 19.dp) }
 
         Box(
-            Modifier.align(Alignment.CenterEnd).padding(end = 12.dp).alpha(ovAlpha * 0.82f)
-                .size(36.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.32f))
-                .clickable(enabled = !isScrubbing) { onNext() },
+            Modifier.align(Alignment.CenterEnd).padding(end = 10.dp).alpha(ovAlpha * 0.78f)
+                .size(40.dp).clip(CircleShape).clickable(enabled = !isScrubbing) { onNext() },
             contentAlignment = Alignment.Center
-        ) { IconNext(Color.White, 17.dp) }
+        ) { IconNext(Color.White, 19.dp) }
 
-        // Poweramp Play <-> Pause central pill morph
+        // Crisp Play <-> Pause pill morph (zero overlap)
         Box(Modifier.alpha(ovAlpha).scale(ovScale), contentAlignment = Alignment.Center) {
             AnimatedContent(
                 targetState = isPlaying,
                 transitionSpec = {
-                    (fadeIn(tween(180)) + scaleIn(spring(stiffness = Spring.StiffnessMediumLow), initialScale = 0.88f)) togetherWith
-                        (fadeOut(tween(140)) + scaleOut(tween(140), targetScale = 0.88f))
+                    (fadeIn(tween(150, delayMillis = 60)) + scaleIn(spring(stiffness = Spring.StiffnessMedium), initialScale = 0.90f)) togetherWith
+                        (fadeOut(tween(80)) + scaleOut(tween(80), targetScale = 0.92f))
                 },
                 label = "playmorph"
             ) { playing ->
@@ -207,25 +257,25 @@ fun PowerampTapeWaveform(
                         modifier = Modifier
                             .shadow(10.dp, RoundedCornerShape(50))
                             .clip(RoundedCornerShape(50))
-                            .background(Color.Black.copy(alpha = 0.90f))
+                            .background(Color.Black.copy(alpha = 0.92f))
                             .clickable(enabled = !isScrubbing) { onToggle() }
                             .padding(horizontal = 14.dp, vertical = 7.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        Text(leftTxt, color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                        LiveTimeText(smoothPosState, dragState, durationMs, isRight = false, showRemaining = false)
                         IconPause(Color.White, 16.dp)
-                        Text(rightTxt, color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                        LiveTimeText(smoothPosState, dragState, durationMs, isRight = true, showRemaining = showRemaining)
                     }
                 } else {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        TimePill(leftTxt)
+                        TimePillBox { LiveTimeText(smoothPosState, dragState, durationMs, isRight = false, showRemaining = false) }
                         Box(
-                            modifier = Modifier.size(68.dp).shadow(14.dp, CircleShape).clip(CircleShape)
+                            modifier = Modifier.size(66.dp).shadow(12.dp, CircleShape).clip(CircleShape)
                                 .background(Color.Black).clickable(enabled = !isScrubbing) { onToggle() },
                             contentAlignment = Alignment.Center
-                        ) { IconPlay(Color.White, 28.dp) }
-                        TimePill(rightTxt)
+                        ) { IconPlay(Color.White, 27.dp) }
+                        TimePillBox { LiveTimeText(smoothPosState, dragState, durationMs, isRight = true, showRemaining = showRemaining) }
                     }
                 }
             }
@@ -234,9 +284,9 @@ fun PowerampTapeWaveform(
 }
 
 @Composable
-private fun TimePill(text: String) {
-    Box(Modifier.clip(RoundedCornerShape(50)).background(Color.Black.copy(alpha = 0.86f)).padding(horizontal = 10.dp, vertical = 5.dp)) {
-        Text(text, color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+private fun TimePillBox(content: @Composable () -> Unit) {
+    Box(Modifier.clip(RoundedCornerShape(50)).background(Color.Black.copy(alpha = 0.88f)).padding(horizontal = 10.dp, vertical = 5.dp)) {
+        content()
     }
 }
 
@@ -248,42 +298,46 @@ fun StaticWaveformControls(
 ) {
     val bars = remember(trackId, peaks) { decodeBars(trackId, peaks, 54) }
     var widthPx by remember { mutableFloatStateOf(1f) }
-    var dragFrac by remember { mutableStateOf<Float?>(null) }
-    val smoothPosState = rememberSmoothPosMs(trackId, durationMs, isPlaying, dragFrac != null)
+    val dragMsState = remember { mutableStateOf<Long?>(null) }
+    val smoothPosState = rememberSmoothPosMs(trackId, durationMs, isPlaying, dragMsState.value != null)
     val curDur by rememberUpdatedState(durationMs); val curSeek by rememberUpdatedState(onSeek)
-    val shownSec by remember {
-        derivedStateOf {
-            val ms = if (dragFrac != null && durationMs > 0L) (dragFrac!! * durationMs).toLong() else smoothPosState.value
-            (ms / 1000L).coerceAtLeast(0L)
-        }
-    }
 
     Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp)) {
         Canvas(
             modifier = Modifier.fillMaxWidth().height(50.dp).onSizeChanged { widthPx = it.width.toFloat().coerceAtLeast(1f) }
-                .pointerInput(Unit) { detectTapGestures { off -> if (curDur > 0L) curSeek(((off.x / widthPx).coerceIn(0f, 1f) * curDur).toLong()) } }
+                .pointerInput(Unit) {
+                    detectTapGestures { off ->
+                        if (curDur > 0L) {
+                            val target = ((off.x / widthPx).coerceIn(0f, 1f) * curDur).toLong()
+                            smoothPosState.longValue = target; curSeek(target)
+                        }
+                    }
+                }
                 .pointerInput(Unit) {
                     detectHorizontalDragGestures(
-                        onDragStart = { off -> dragFrac = (off.x / widthPx).coerceIn(0f, 1f) },
-                        onHorizontalDrag = { ch, _ -> ch.consume(); dragFrac = (ch.position.x / widthPx).coerceIn(0f, 1f) },
-                        onDragEnd = { dragFrac?.let { if (curDur > 0L) curSeek((it * curDur).toLong()) }; dragFrac = null },
-                        onDragCancel = { dragFrac = null }
+                        onDragStart = { off -> if (curDur > 0L) dragMsState.value = ((off.x / widthPx).coerceIn(0f, 1f) * curDur).toLong() },
+                        onHorizontalDrag = { ch, _ -> ch.consume(); if (curDur > 0L) dragMsState.value = ((ch.position.x / widthPx).coerceIn(0f, 1f) * curDur).toLong() },
+                        onDragEnd = {
+                            dragMsState.value?.let { smoothPosState.longValue = it; curSeek(it) }
+                            dragMsState.value = null
+                        },
+                        onDragCancel = { dragMsState.value = null }
                     )
                 }
         ) {
-            val frac = dragFrac ?: if (curDur > 0L) (smoothPosState.value.toFloat() / curDur).coerceIn(0f, 1f) else 0f
+            val pos = dragMsState.value ?: smoothPosState.longValue
+            val frac = if (curDur > 0L) (pos.toFloat() / curDur).coerceIn(0f, 1f) else 0f
             val slot = size.width / bars.size; val barW = (slot * 0.56f).coerceAtLeast(2f); val cy = size.height / 2f
             val actCol = if (isMixing) accent else Color.White; val inactCol = Color.White.copy(alpha = 0.28f)
             for (i in bars.indices) {
-                val h = size.height * bars[i]; val x = i * slot + (slot - barW) / 2f
+                val h = (size.height * bars[i]).coerceAtLeast(barW); val x = i * slot + (slot - barW) / 2f
                 drawRoundRect(if ((i + 0.5f) / bars.size <= frac) actCol else inactCol, Offset(x, cy - h / 2f), Size(barW, h), CornerRadius(barW / 2f, barW / 2f))
             }
         }
         Spacer(Modifier.height(4.dp))
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            Text(fmtTime(shownSec * 1000L), color = Color.White.copy(alpha = 0.78f), fontSize = 11.sp, fontWeight = FontWeight.Medium)
-            val rightTxt = if (durationMs <= 0L) "0:00" else if (showRemaining) "-${fmtTime((durationMs - shownSec * 1000L).coerceAtLeast(0L))}" else fmtTime(durationMs)
-            Text(rightTxt, color = Color.White.copy(alpha = 0.65f), fontSize = 11.sp, fontWeight = FontWeight.Medium)
+            LiveTimeText(smoothPosState, dragMsState, durationMs, isRight = false, showRemaining = false, color = Color.White.copy(alpha = 0.78f), fontWeight = FontWeight.Medium)
+            LiveTimeText(smoothPosState, dragMsState, durationMs, isRight = true, showRemaining = showRemaining, color = Color.White.copy(alpha = 0.65f), fontWeight = FontWeight.Medium)
         }
         Spacer(Modifier.height(10.dp))
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceEvenly) {

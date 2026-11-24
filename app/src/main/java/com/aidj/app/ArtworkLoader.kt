@@ -8,15 +8,20 @@ import android.media.MediaMetadataRetriever
 import android.os.Build
 import android.util.LruCache
 import android.util.Size
+import androidx.compose.runtime.Immutable
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
 import kotlinx.coroutines.*
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.*
 
+@Immutable
 data class TrackVisuals(
-    val bitmap: Bitmap? = null,
+    val imageBitmap: ImageBitmap? = null,
     val bgBitmap: Bitmap? = null,
+    val defaultBlurBg: ImageBitmap? = null,
     val bgTop: Color = Color(0xFF1F2A44),
     val bgMid: Color = Color(0xFF101522),
     val accent: Color = Color(0xFF38BDF8),
@@ -25,15 +30,25 @@ data class TrackVisuals(
 
 object ArtworkLoader {
     private val cache = LruCache<Long, TrackVisuals>(24)
-    private val thumbCache = LruCache<Long, Bitmap>(160)
+    private val blurCache = LruCache<String, ImageBitmap>(20)
+    private val thumbCache = LruCache<Long, ImageBitmap>(180)
     private val noThumb = ConcurrentHashMap.newKeySet<Long>()
     private val inFlight = ConcurrentHashMap.newKeySet<Long>()
     private val preloadScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     fun getCached(trackId: Long): TrackVisuals? = cache.get(trackId)
-    fun getCachedThumb(trackId: Long): Bitmap? = thumbCache.get(trackId) ?: cache.get(trackId)?.bitmap
+    fun getCachedThumb(trackId: Long): ImageBitmap? = thumbCache.get(trackId) ?: cache.get(trackId)?.imageBitmap
+    fun getCachedBlur(trackId: Long, radius: Int): ImageBitmap? = blurCache.get("$trackId:$radius")
 
-    suspend fun loadThumb(ctx: Context, track: Track): Bitmap? {
+    fun getBlurredBg(trackId: Long, src: Bitmap, radius: Int): ImageBitmap {
+        val key = "$trackId:$radius"
+        blurCache.get(key)?.let { return it }
+        val blurred = fastBlur(src, radius).asImageBitmap()
+        blurCache.put(key, blurred)
+        return blurred
+    }
+
+    suspend fun loadThumb(ctx: Context, track: Track): ImageBitmap? {
         getCachedThumb(track.id)?.let { return it }
         if (noThumb.contains(track.id)) return null
         return withContext(Dispatchers.IO) {
@@ -49,8 +64,9 @@ object ArtworkLoader {
                     mmr.embeddedPicture?.let { bmp = decodeSampled(it, 144) }
                 } catch (_: Exception) {} finally { runCatching { mmr.release() } }
             }
-            if (bmp != null) thumbCache.put(track.id, bmp) else noThumb.add(track.id)
-            bmp
+            val img = bmp?.asImageBitmap()
+            if (img != null) thumbCache.put(track.id, img) else noThumb.add(track.id)
+            img
         }
     }
 
@@ -59,7 +75,12 @@ object ArtworkLoader {
         tracks.forEach { t ->
             if (cache.get(t.id) == null && inFlight.add(t.id)) {
                 preloadScope.launch {
-                    try { load(app, t) } finally { inFlight.remove(t.id) }
+                    try {
+                        load(app, t)
+                        LyricsLoader.load(app, t)
+                    } finally {
+                        inFlight.remove(t.id)
+                    }
                 }
             }
         }
@@ -100,8 +121,58 @@ object ArtworkLoader {
         if (track.key.isNotEmpty()) parts.add(track.key)
 
         val (top, mid, acc) = extractPalette(bmp)
-        val bgBmp = bmp?.let { runCatching { Bitmap.createScaledBitmap(it, 96, 96, true) }.getOrNull() }
-        return TrackVisuals(bmp, bgBmp, top, mid, acc, parts.joinToString(" · "))
+        val bgSmall = bmp?.let {
+            runCatching {
+                val scaled = Bitmap.createScaledBitmap(it, 96, 96, true)
+                if (scaled.config == Bitmap.Config.ARGB_8888) scaled
+                else scaled.copy(Bitmap.Config.ARGB_8888, false).also { c -> if (scaled !== it) scaled.recycle(); c }
+            }.getOrNull()
+        }
+        val defR = (ThemeStore.config.value.blurDp / 4f).roundToInt().coerceIn(2, 16)
+        val defBlur = bgSmall?.let { getBlurredBg(track.id, it, defR) }
+        return TrackVisuals(bmp?.asImageBitmap(), bgSmall, defBlur, top, mid, acc, parts.joinToString(" · "))
+    }
+
+    private fun fastBlur(src: Bitmap, radius: Int): Bitmap {
+        val r = radius.coerceIn(1, 20)
+        val w = src.width; val h = src.height
+        val pix = IntArray(w * h); val tmp = IntArray(w * h)
+        src.getPixels(pix, 0, w, 0, 0, w, h)
+        val div = r * 2 + 1
+        repeat(3) {
+            for (y in 0 until h) {
+                val rowOff = y * w
+                var sr = 0; var sg = 0; var sb = 0
+                for (k in -r..r) {
+                    val p = pix[rowOff + k.coerceIn(0, w - 1)]
+                    sr += (p ushr 16) and 0xFF; sg += (p ushr 8) and 0xFF; sb += p and 0xFF
+                }
+                for (x in 0 until w) {
+                    tmp[rowOff + x] = (0xFF shl 24) or ((sr / div) shl 16) or ((sg / div) shl 8) or (sb / div)
+                    val pOut = pix[rowOff + (x - r).coerceIn(0, w - 1)]
+                    val pIn = pix[rowOff + (x + r + 1).coerceIn(0, w - 1)]
+                    sr += ((pIn ushr 16) and 0xFF) - ((pOut ushr 16) and 0xFF)
+                    sg += ((pIn ushr 8) and 0xFF) - ((pOut ushr 8) and 0xFF)
+                    sb += (pIn and 0xFF) - (pOut and 0xFF)
+                }
+            }
+            for (x in 0 until w) {
+                var sr = 0; var sg = 0; var sb = 0
+                for (k in -r..r) {
+                    val p = tmp[k.coerceIn(0, h - 1) * w + x]
+                    sr += (p ushr 16) and 0xFF; sg += (p ushr 8) and 0xFF; sb += p and 0xFF
+                }
+                for (y in 0 until h) {
+                    pix[y * w + x] = (0xFF shl 24) or ((sr / div) shl 16) or ((sg / div) shl 8) or (sb / div)
+                    val pOut = tmp[(y - r).coerceIn(0, h - 1) * w + x]
+                    val pIn = tmp[(y + r + 1).coerceIn(0, h - 1) * w + x]
+                    sr += ((pIn ushr 16) and 0xFF) - ((pOut ushr 16) and 0xFF)
+                    sg += ((pIn ushr 8) and 0xFF) - ((pOut ushr 8) and 0xFF)
+                    sb += (pIn and 0xFF) - (pOut and 0xFF)
+                }
+            }
+        }
+        return Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888).apply { setPixels(pix, 0, w, 0, 0, w, h) }
     }
 
     private fun decodeSampled(bytes: ByteArray, req: Int): Bitmap? {

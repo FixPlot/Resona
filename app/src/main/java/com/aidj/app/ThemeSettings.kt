@@ -1,6 +1,7 @@
 package com.aidj.app
 
 import android.content.Context
+import androidx.compose.runtime.Immutable
 import android.content.SharedPreferences
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -10,6 +11,7 @@ enum class ThemeColorMode { COVER, MATERIAL_YOU, AMOLED }
 enum class BgStyle { BLUR_COVER, GRADIENT, SOLID }
 enum class WaveformStyle { TAPE, STATIC }
 
+@Immutable
 data class ThemeConfig(
     val colorMode: ThemeColorMode = ThemeColorMode.COVER,
     val bgStyle: BgStyle = BgStyle.BLUR_COVER,

@@ -1,6 +1,7 @@
 package com.aidj.app
 
 import android.content.Context
+import androidx.compose.runtime.Immutable
 import android.os.Environment
 import android.util.LruCache
 import kotlinx.coroutines.Dispatchers
@@ -10,8 +11,10 @@ import java.io.InputStream
 import java.nio.charset.Charset
 import java.util.concurrent.ConcurrentHashMap
 
+@Immutable
 data class LyricLine(val timeMs: Long, val text: String)
 
+@Immutable
 data class TrackLyrics(
     val lines: List<LyricLine> = emptyList(),
     val isSynced: Boolean = false
