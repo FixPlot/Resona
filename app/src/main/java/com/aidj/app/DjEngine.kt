@@ -19,6 +19,7 @@ import kotlinx.coroutines.flow.update
 import kotlin.math.*
 
 enum class OutputMode { MIXER, POWERAMP }
+enum class DjRepeatMode { OFF, ONE }
 
 data class DjUiState(
     val tracksCount: Int = 0,
@@ -36,6 +37,8 @@ data class DjUiState(
     val crossfadeSec: Float = 9f,
     val quickFadeMs: Int = 250,
     val bassSwap: Boolean = true,
+    val repeatMode: DjRepeatMode = DjRepeatMode.OFF,
+    val smartDj: Boolean = true,
     val eqSessionCount: Int = 0,
     val status: String = "Нажми Play — диджей готов",
 )
@@ -69,7 +72,11 @@ object DjEngine {
     fun init(ctx: Context) {
         val c = ctx.applicationContext
         appCtx = c
-        if (deckA == null) { deckA = buildDeck(c, procA); deckB = buildDeck(c, procB) }
+        if (deckA == null) {
+            val pr = c.getSharedPreferences("ai_dj_mixer", Context.MODE_PRIVATE)
+            _state.update { it.copy(crossfadeSec = pr.getFloat("cf", 9f), quickFadeMs = pr.getInt("qf", 250), bassSwap = pr.getBoolean("bs", true), smartDj = pr.getBoolean("sdj", true)) }
+            deckA = buildDeck(c, procA); deckB = buildDeck(c, procB)
+        }
         if (tickerJob == null) startTicker()
     }
 
@@ -102,7 +109,7 @@ object DjEngine {
         if (tracks.isEmpty()) return
         val recentIds = queue.takeLast(45).mapTo(HashSet()) { it.id }
         while (queue.size - queueIndex < 22) {
-            val nxt = TrackRepository.pickNext(queue.lastOrNull(), tracks, recentIds, false) ?: break
+            val nxt = (if (_state.value.smartDj) TrackRepository.pickNext(queue.lastOrNull(), tracks, recentIds, false) else tracks.filter { it.id !in recentIds }.ifEmpty { tracks }.randomOrNull()) ?: break
             queue.add(nxt); recentIds.add(nxt.id)
         }
     }
@@ -152,9 +159,22 @@ object DjEngine {
 
     private fun lufsGain(t: Track) = 10f.pow(((-14f - t.lufs).coerceIn(-8f, 4f)) / 20f).coerceIn(0.35f, 1.0f)
     fun setMode(mode: OutputMode) { if (mode == OutputMode.POWERAMP) pause(); _state.update { it.copy(mode = mode, status = if (mode == OutputMode.MIXER) "Режим: Микшер" else "Режим: Poweramp") } }
-    fun setCrossfade(sec: Float) = _state.update { it.copy(crossfadeSec = sec.coerceIn(4f, 14f)) }
-    fun setQuickFade(ms: Int) = _state.update { it.copy(quickFadeMs = ms.coerceIn(0, 500)) }
-    fun setBassSwap(enabled: Boolean) = _state.update { it.copy(bassSwap = enabled) }
+    private fun saveMixer() {
+        val st = _state.value
+        appCtx?.getSharedPreferences("ai_dj_mixer", Context.MODE_PRIVATE)?.edit()
+            ?.putFloat("cf", st.crossfadeSec)?.putInt("qf", st.quickFadeMs)
+            ?.putBoolean("bs", st.bassSwap)?.putBoolean("sdj", st.smartDj)?.apply()
+    }
+    fun setCrossfade(sec: Float) { _state.update { it.copy(crossfadeSec = sec.coerceIn(4f, 14f)) }; saveMixer() }
+    fun setQuickFade(ms: Int) { _state.update { it.copy(quickFadeMs = ms.coerceIn(0, 500)) }; saveMixer() }
+    fun setBassSwap(enabled: Boolean) { _state.update { it.copy(bassSwap = enabled) }; saveMixer() }
+    fun toggleRepeat() {
+        val nxt = if (_state.value.repeatMode == DjRepeatMode.OFF) DjRepeatMode.ONE else DjRepeatMode.OFF
+        val rm = if (nxt == DjRepeatMode.ONE) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
+        deckA?.repeatMode = rm; deckB?.repeatMode = rm
+        _state.update { it.copy(repeatMode = nxt) }
+    }
+    fun toggleSmartDj() { _state.update { it.copy(smartDj = !it.smartDj) }; saveMixer() }
 
     fun togglePlay(ctx: Context) {
         init(ctx)
@@ -340,7 +360,7 @@ object DjEngine {
                     _state.update { it.copy(positionMs = pos, durationMs = dur) }
                     val cueOut = st.current?.cueOutMs?.takeIf { it > 15000L && it < dur } ?: dur
                     val trigger = (cueOut - (st.crossfadeSec * 1000L).toLong()).coerceAtLeast(5000L)
-                    if (!st.isMixing && dur > 15000L && pos >= trigger) mixNow(false)
+                    if (!st.isMixing && st.repeatMode != DjRepeatMode.ONE && dur > 15000L && pos >= trigger) mixNow(false)
                 }
             }
         }

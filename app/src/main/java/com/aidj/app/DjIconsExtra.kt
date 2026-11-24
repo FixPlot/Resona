@@ -1,0 +1,103 @@
+package com.aidj.app
+
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.layout.size
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+
+@Composable
+fun IconGrid(tint: Color, size: Dp = 22.dp) {
+    Canvas(Modifier.size(size)) {
+        val s = this.size.width * 0.34f; val r = CornerRadius(s * 0.25f)
+        val p1 = this.size.width * 0.12f; val p2 = this.size.width * 0.54f
+        drawRoundRect(tint, Offset(p1, p1), Size(s, s), r)
+        drawRoundRect(tint, Offset(p2, p1), Size(s, s), r)
+        drawRoundRect(tint, Offset(p1, p2), Size(s, s), r)
+        drawRoundRect(tint, Offset(p2, p2), Size(s, s), r)
+    }
+}
+
+@Composable
+fun IconSearch(tint: Color, size: Dp = 22.dp) {
+    Canvas(Modifier.size(size)) {
+        val w = this.size.width; val sw = w * 0.10f
+        drawCircle(tint, radius = w * 0.28f, center = Offset(w * 0.44f, w * 0.44f), style = Stroke(sw))
+        drawLine(tint, Offset(w * 0.65f, w * 0.65f), Offset(w * 0.87f, w * 0.87f), strokeWidth = sw, cap = StrokeCap.Round)
+    }
+}
+
+@Composable
+fun IconMenu(tint: Color, size: Dp = 22.dp) {
+    Canvas(Modifier.size(size)) {
+        val w = this.size.width; val sw = w * 0.10f
+        listOf(0.24f, 0.50f, 0.76f).forEach { y ->
+            drawLine(tint, Offset(w * 0.14f, w * y), Offset(w * 0.86f, w * y), strokeWidth = sw, cap = StrokeCap.Round)
+        }
+    }
+}
+
+@Composable
+fun IconRepeat(tint: Color, one: Boolean = false, size: Dp = 22.dp) {
+    Canvas(Modifier.size(size)) {
+        val w = this.size.width; val sw = w * 0.09f
+        val st = Stroke(sw, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        val p1 = Path().apply {
+            moveTo(w * 0.18f, w * 0.46f); lineTo(w * 0.18f, w * 0.30f); lineTo(w * 0.78f, w * 0.30f)
+            moveTo(w * 0.65f, w * 0.17f); lineTo(w * 0.79f, w * 0.30f); lineTo(w * 0.65f, w * 0.43f)
+        }
+        val p2 = Path().apply {
+            moveTo(w * 0.82f, w * 0.54f); lineTo(w * 0.82f, w * 0.70f); lineTo(w * 0.22f, w * 0.70f)
+            moveTo(w * 0.35f, w * 0.57f); lineTo(w * 0.21f, w * 0.70f); lineTo(w * 0.35f, w * 0.83f)
+        }
+        drawPath(p1, tint, style = st); drawPath(p2, tint, style = st)
+        if (one) drawCircle(tint, radius = w * 0.09f, center = Offset(w * 0.50f, w * 0.50f))
+    }
+}
+
+@Composable
+fun IconShuffle(tint: Color, size: Dp = 22.dp) {
+    Canvas(Modifier.size(size)) {
+        val w = this.size.width; val sw = w * 0.09f
+        val st = Stroke(sw, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        val p1 = Path().apply {
+            moveTo(w * 0.16f, w * 0.30f); lineTo(w * 0.36f, w * 0.30f)
+            lineTo(w * 0.64f, w * 0.70f); lineTo(w * 0.82f, w * 0.70f)
+            moveTo(w * 0.71f, w * 0.59f); lineTo(w * 0.83f, w * 0.70f); lineTo(w * 0.71f, w * 0.81f)
+        }
+        val p2 = Path().apply {
+            moveTo(w * 0.16f, w * 0.70f); lineTo(w * 0.36f, w * 0.70f)
+            lineTo(w * 0.64f, w * 0.30f); lineTo(w * 0.82f, w * 0.30f)
+            moveTo(w * 0.71f, w * 0.19f); lineTo(w * 0.83f, w * 0.30f); lineTo(w * 0.71f, w * 0.41f)
+        }
+        drawPath(p1, tint, style = st); drawPath(p2, tint, style = st)
+    }
+}
+
+@Composable
+fun IconCrossfade(tint: Color, size: Dp = 22.dp) {
+    Canvas(Modifier.size(size)) {
+        val w = this.size.width; val sw = w * 0.09f
+        val st = Stroke(sw, cap = StrokeCap.Round)
+        val p1 = Path().apply { moveTo(w * 0.12f, w * 0.28f); cubicTo(w * 0.48f, w * 0.28f, w * 0.52f, w * 0.72f, w * 0.88f, w * 0.72f) }
+        val p2 = Path().apply { moveTo(w * 0.12f, w * 0.72f); cubicTo(w * 0.48f, w * 0.72f, w * 0.52f, w * 0.28f, w * 0.88f, w * 0.28f) }
+        drawPath(p1, tint, style = st); drawPath(p2, tint.copy(alpha = 0.65f), style = st)
+    }
+}
+
+@Composable
+fun IconMoreVert(tint: Color, size: Dp = 20.dp) {
+    Canvas(Modifier.size(size)) {
+        val cx = this.size.width * 0.5f; val r = this.size.width * 0.085f
+        listOf(0.24f, 0.50f, 0.76f).forEach { y -> drawCircle(tint, r, Offset(cx, this.size.height * y)) }
+    }
+}
