@@ -13,6 +13,7 @@ import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.abs
 
 enum class EqMode { GRAPHIC, PARAMETRIC }
+enum class AudioDriver { AAUDIO, AUDIOTRACK }
 
 enum class EqFilterType(val shortLabel: String) {
     PEAKING("PK"),
@@ -131,7 +132,8 @@ data class EqConfig(
     // Output & DVC
     val balance: Float = 0.0f,
     val dvcEnabled: Boolean = false,
-    val ditherEnabled: Boolean = true
+    val ditherEnabled: Boolean = true,
+    val driver: AudioDriver = AudioDriver.AAUDIO
 ) {
     val enabled: Boolean get() = eqEnabled || toneEnabled || compEnabled
     val anyDspActive: Boolean get() = eqEnabled || toneEnabled || compEnabled || dvcEnabled || abs(balance) > 0.01f
@@ -213,7 +215,8 @@ object EqStore {
             compGainDb = p.getFloat("compGain", 4.0f).coerceIn(0f, 24f),
             balance = p.getFloat("balance", 0f).coerceIn(-1f, 1f),
             dvcEnabled = p.getBoolean("dvcEnabled", false),
-            ditherEnabled = p.getBoolean("ditherEnabled", true)
+            ditherEnabled = p.getBoolean("ditherEnabled", true),
+            driver = runCatching { AudioDriver.valueOf(p.getString("driver", "AAUDIO")!!) }.getOrDefault(AudioDriver.AAUDIO)
         )
         _customPresets.value = loadCustomPresets(app)
         version++
@@ -247,6 +250,7 @@ object EqStore {
             ?.putFloat("balance", next.balance)
             ?.putBoolean("dvcEnabled", next.dvcEnabled)
             ?.putBoolean("ditherEnabled", next.ditherEnabled)
+            ?.putString("driver", next.driver.name)
             ?.apply()
     }
 

@@ -550,7 +550,12 @@ private fun DjScreen(
 
                                         val specLine = buildString {
                                             if (st.mode == OutputMode.POWERAMP) append("POWERAMP · ")
-                                            if (visuals.audioSpec.isNotEmpty()) append(visuals.audioSpec) else append("32-BIT FLOAT · MEDIA3")
+                                            if (st.activeOutputSpec.isNotBlank() && st.mode == OutputMode.MIXER) {
+                                                append(st.activeOutputSpec)
+                                                if (visuals.audioSpec.isNotEmpty()) append(" · ")
+                                            }
+                                            if (visuals.audioSpec.isNotEmpty()) append(visuals.audioSpec)
+                                            else if (st.activeOutputSpec.isBlank()) append("AAUDIO · 32-BIT FLOAT")
                                             if (st.bassSwap && st.mode == OutputMode.MIXER) append(" · BASS SWAP")
                                             if ((eqCfg.eqEnabled || eqCfg.toneEnabled) && st.mode == OutputMode.MIXER) append(" · 64-BIT EQ")
                                             if (eqCfg.compEnabled && st.mode == OutputMode.MIXER) append(" · COMP")

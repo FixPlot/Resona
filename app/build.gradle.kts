@@ -10,8 +10,11 @@ android {
         applicationId = "com.aidj.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 29
-        versionName = "1.9.7"
+        versionCode = 30
+        versionName = "1.9.8"
+        ndk {
+            abiFilters += listOf("arm64-v8a", "armeabi-v7a")
+        }
     }
     signingConfigs {
         getByName("debug") {
@@ -39,6 +42,11 @@ android {
     }
     kotlinOptions { jvmTarget = "17" }
     buildFeatures { compose = true }
+    externalNativeBuild {
+        cmake {
+            path = file("src/main/cpp/CMakeLists.txt")
+        }
+    }
 }
 dependencies {
     implementation("androidx.core:core-ktx:1.13.1")

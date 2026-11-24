@@ -47,6 +47,7 @@ data class DjUiState(
     val prevRewinds: Boolean = true,
     val eqSessionCount: Int = 0,
     val tracksSinceLastDj: Int = 0,
+    val activeOutputSpec: String = "",
     val status: String = "Tap Play — DJ is ready",
 )
 
@@ -161,7 +162,7 @@ object DjEngine {
                     status = AppStrings.current().statusReadyPrompt
                 )
             }
-            deckA = buildDeck(c, procA, eqProcA); deckB = buildDeck(c, procB, eqProcB)
+            deckA = buildDeck(c, procA, eqProcA, true); deckB = buildDeck(c, procB, eqProcB, false)
         }
         if (tickerJob == null) startTicker()
     }
@@ -175,6 +176,31 @@ object DjEngine {
                 putExtra(AudioEffect.EXTRA_CONTENT_TYPE, AudioEffect.CONTENT_TYPE_MUSIC)
             })
             _state.update { it.copy(eqSessionCount = openSessions.size) }
+        }
+    }
+
+
+    fun recreateDecksForAudioConfig() {
+        val ctx = appCtx ?: return
+        val wasPlaying = _state.value.isPlaying
+        val cur = queue.getOrNull(queueIndex)
+        val resumePos = _playbackPosMs.value.coerceAtLeast(0L)
+        val rm = if (_state.value.repeatMode == DjRepeatMode.ONE) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
+
+        mixJob?.cancel(); mixJob = null
+        AudioSpectrumBus.clear()
+        applyDvcSessionMode()
+
+        deckA?.release(); deckB?.release()
+        deckA = buildDeck(ctx, procA, eqProcA, true).apply { repeatMode = rm }
+        deckB = buildDeck(ctx, procB, eqProcB, false).apply { repeatMode = rm }
+        activeIsA = true
+        procA.bassGain = 1f; procB.bassGain = 1f
+
+        if (cur != null && wasPlaying && _state.value.mode == OutputMode.MIXER) {
+            pendingRestoreTrackId = cur.id
+            pendingRestorePosMs = resumePos
+            startDirect(cur)
         }
     }
 
@@ -195,10 +221,23 @@ object DjEngine {
         }
     }
 
-    private fun buildDeck(ctx: Context, proc: BassSwapAudioProcessor, eqProc: DspEqualizerProcessor): ExoPlayer {
+    private fun buildDeck(ctx: Context, proc: BassSwapAudioProcessor, eqProc: DspEqualizerProcessor, isDeckA: Boolean): ExoPlayer {
         val rf = object : DefaultRenderersFactory(ctx) {
-            override fun buildAudioSink(c: Context, f: Boolean, p: Boolean): AudioSink =
-                DefaultAudioSink.Builder(c).setAudioProcessors(arrayOf(proc, eqProc)).build()
+            override fun buildAudioSink(c: Context, f: Boolean, p: Boolean): AudioSink {
+                val fallback = DefaultAudioSink.Builder(c).setAudioProcessors(arrayOf(proc, eqProc)).build()
+                return AAudioSink(
+                    delegate = fallback,
+                    bassProc = proc,
+                    eqProc = eqProc,
+                    isPrimaryDeck = { activeIsA == isDeckA },
+                    onOutputInfo = { spec, sid ->
+                        scope.launch {
+                            _state.update { it.copy(activeOutputSpec = spec) }
+                            if (sid > 0) broadcastEq(ctx, sid)
+                        }
+                    }
+                )
+            }
         }
         val attrs = AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build()
         val player = ExoPlayer.Builder(ctx, rf).build()

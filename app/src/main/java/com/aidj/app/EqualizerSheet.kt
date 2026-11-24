@@ -811,7 +811,7 @@ private fun CompressorOutputPage(
                     accent = accent
                 ) {
                     EqStore.update { it.copy(dvcEnabled = !it.dvcEnabled) }
-                    DjEngine.applyDvcSessionMode()
+                    DjEngine.recreateDecksForAudioConfig()
                 }
                 EqTogglePill(
                     label = if (en) "Comp" else "Комп",
@@ -1033,16 +1033,41 @@ private fun CompressorOutputPage(
 
             Box(Modifier.fillMaxWidth().padding(vertical = 2.dp).height(0.6.dp).background(Color.White.copy(alpha = 0.08f)))
 
+            val djSt by DjEngine.state.collectAsState()
+            Text(
+                if (en) "Audio Output Driver" else "Драйвер вывода звука",
+                color = Color.White.copy(alpha = 0.80f), fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold
+            )
+            SegmentedChoice(
+                options = listOf(
+                    AudioDriver.AAUDIO to "AAudio (32-bit)",
+                    AudioDriver.AUDIOTRACK to "AudioTrack"
+                ),
+                selected = cfg.driver,
+                accent = accent
+            ) { drv ->
+                if (drv != cfg.driver) {
+                    EqStore.update { it.copy(driver = drv) }
+                    DjEngine.recreateDecksForAudioConfig()
+                }
+            }
+            if (djSt.activeOutputSpec.isNotBlank()) {
+                Text(
+                    "● ${djSt.activeOutputSpec}" + if (cfg.dvcEnabled) " · DVC" else "",
+                    color = accent, fontSize = 10.5.sp, fontWeight = FontWeight.Bold
+                )
+            }
+
             // DVC Toggle Row
             DspSwitchRow(
                 title = "DVC (Direct Volume Control)",
-                sub = if (en) "Bypasses system DRC/effects & adds +3.5 dB headroom"
-                else "Отключает системный DRC + даёт чистый запас +3.5 дБ",
+                sub = if (en) "AAudio SESSION_NONE · bypasses system DRC cleanly (no overdrive)"
+                else "AAudio SESSION_NONE · чистый обход системного DRC без перегруза",
                 checked = cfg.dvcEnabled,
                 accent = accent
             ) { on ->
                 EqStore.update { it.copy(dvcEnabled = on) }
-                DjEngine.applyDvcSessionMode()
+                DjEngine.recreateDecksForAudioConfig()
             }
 
             // TPDF Dithering Toggle Row

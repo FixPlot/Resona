@@ -19,3 +19,5 @@
 
 -keep class com.aidj.app.EqBand { *; }
 -keep class com.aidj.app.CustomEqPreset { *; }
+
+-keep class com.aidj.app.NativeAAudio { *; }

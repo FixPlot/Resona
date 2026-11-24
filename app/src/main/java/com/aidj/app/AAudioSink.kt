@@ -1,0 +1,364 @@
+package com.aidj.app
+
+import androidx.annotation.OptIn
+import androidx.media3.common.C
+import androidx.media3.common.Format
+import androidx.media3.common.MimeTypes
+import androidx.media3.common.PlaybackParameters
+import androidx.media3.common.audio.AudioProcessor
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.audio.AudioSink
+import androidx.media3.exoplayer.audio.ForwardingAudioSink
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import java.util.Locale
+
+object NativeAAudio {
+    @Volatile var loaded: Boolean = false
+        private set
+
+    init {
+        loaded = runCatching {
+            System.loadLibrary("aidj_aaudio")
+            true
+        }.getOrDefault(false)
+    }
+
+    external fun create(sampleRate: Int, channels: Int, dvcBypass: Boolean): Long
+    external fun start(handle: Long): Boolean
+    external fun pause(handle: Long)
+    external fun flush(handle: Long)
+    external fun setVolume(handle: Long, volume: Float)
+    external fun setSpeed(handle: Long, speed: Float)
+    external fun getFreeInputFrames(handle: Long): Int
+    external fun writeFloats(handle: Long, data: FloatArray, offsetFloats: Int, frames: Int): Int
+    external fun getBufferedInputFrames(handle: Long): Long
+    external fun getActualSampleRate(handle: Long): Int
+    external fun getSessionId(handle: Long): Int
+    external fun isFloatOutput(handle: Long): Boolean
+    external fun isDisconnected(handle: Long): Boolean
+    external fun destroy(handle: Long)
+}
+
+@OptIn(UnstableApi::class)
+class AAudioSink(
+    delegate: AudioSink,
+    private val bassProc: BassSwapAudioProcessor,
+    private val eqProc: DspEqualizerProcessor,
+    private val isPrimaryDeck: () -> Boolean,
+    private val onOutputInfo: (spec: String, sessionId: Int) -> Unit
+) : ForwardingAudioSink(delegate) {
+
+    private var useAAudio = false
+    private var nativeHandle: Long = 0L
+    private var inSampleRate = 48000
+    private var inChannels = 2
+    private var inEncoding = C.ENCODING_PCM_16BIT
+    private var currentVolume = 1.0f
+    private var playbackParams = PlaybackParameters.DEFAULT
+    private var isPlaying = false
+    private var draining = false
+
+    private var startPtsUs = C.TIME_UNSET
+    private var submittedInputFrames = 0L
+    private var lastReportedPosUs = C.TIME_UNSET
+    private var lastSubmittedEndUs = 0L
+
+    private var floatBuf: ByteBuffer = ByteBuffer.allocateDirect(0).order(ByteOrder.nativeOrder())
+    private var floatScratch = FloatArray(0)
+
+    private fun shouldUseAAudio(): Boolean =
+        NativeAAudio.loaded && EqStore.config.value.driver == AudioDriver.AAUDIO
+
+    private fun isSupportedPcm(enc: Int): Boolean = when (enc) {
+        C.ENCODING_PCM_16BIT,
+        C.ENCODING_PCM_24BIT,
+        C.ENCODING_PCM_24BIT_BIG_ENDIAN,
+        C.ENCODING_PCM_32BIT,
+        C.ENCODING_PCM_32BIT_BIG_ENDIAN,
+        C.ENCODING_PCM_FLOAT -> true
+        else -> false
+    }
+
+    override fun supportsFormat(format: Format): Boolean {
+        if (shouldUseAAudio() && MimeTypes.AUDIO_RAW == format.sampleMimeType && isSupportedPcm(format.pcmEncoding)) {
+            return true
+        }
+        return super.supportsFormat(format)
+    }
+
+    override fun getFormatSupport(format: Format): Int {
+        if (shouldUseAAudio() && MimeTypes.AUDIO_RAW == format.sampleMimeType && isSupportedPcm(format.pcmEncoding)) {
+            return AudioSink.SINK_FORMAT_SUPPORTED_DIRECTLY
+        }
+        return super.getFormatSupport(format)
+    }
+
+    override fun configure(inputFormat: Format, specifiedBufferSize: Int, outputChannels: IntArray?) {
+        destroyNative()
+        val wantAAudio = shouldUseAAudio() &&
+            MimeTypes.AUDIO_RAW == inputFormat.sampleMimeType &&
+            isSupportedPcm(inputFormat.pcmEncoding)
+
+        if (wantAAudio) {
+            inSampleRate = inputFormat.sampleRate.coerceAtLeast(8000)
+            inChannels = inputFormat.channelCount.coerceIn(1, 8)
+            inEncoding = inputFormat.pcmEncoding
+            val dvc = EqStore.config.value.dvcEnabled
+            val h = NativeAAudio.create(inSampleRate, inChannels, dvc)
+            if (h != 0L) {
+                nativeHandle = h
+                useAAudio = true
+                val floatFmt = AudioProcessor.AudioFormat(inSampleRate, inChannels, C.ENCODING_PCM_FLOAT)
+                bassProc.configure(floatFmt); bassProc.flush()
+                eqProc.configure(floatFmt); eqProc.flush()
+                NativeAAudio.setVolume(h, currentVolume)
+                NativeAAudio.setSpeed(h, playbackParams.speed)
+                resetClock()
+                publishSpec(h)
+                return
+            }
+        }
+
+        useAAudio = false
+        val srKhz = fmtKhz(inputFormat.sampleRate.coerceAtLeast(8000))
+        val ditherTag = if (EqStore.config.value.ditherEnabled) "16-BIT TPDF" else "16-BIT"
+        if (isPrimaryDeck()) onOutputInfo("AUDIOTRACK · $srKhz · $ditherTag", 0)
+        super.configure(inputFormat, specifiedBufferSize, outputChannels)
+    }
+
+    private fun publishSpec(h: Long) {
+        val sr = NativeAAudio.getActualSampleRate(h).takeIf { it > 0 } ?: inSampleRate
+        val bits = if (NativeAAudio.isFloatOutput(h)) "32-BIT FLOAT" else "16-BIT"
+        val sid = NativeAAudio.getSessionId(h)
+        if (isPrimaryDeck()) onOutputInfo("AAUDIO · ${fmtKhz(sr)} · $bits", sid)
+    }
+
+    private fun fmtKhz(sr: Int): String =
+        if (sr % 1000 == 0) "${sr / 1000} KHZ" else String.format(Locale.US, "%.1f KHZ", sr / 1000f)
+
+    private fun reopenIfDisconnected() {
+        val h = nativeHandle
+        if (h == 0L || !NativeAAudio.isDisconnected(h)) return
+        NativeAAudio.destroy(h)
+        nativeHandle = 0L
+        val next = NativeAAudio.create(inSampleRate, inChannels, EqStore.config.value.dvcEnabled)
+        if (next != 0L) {
+            nativeHandle = next
+            NativeAAudio.setVolume(next, currentVolume)
+            NativeAAudio.setSpeed(next, playbackParams.speed)
+            if (isPlaying) NativeAAudio.start(next)
+            publishSpec(next)
+        }
+    }
+
+    override fun play() {
+        isPlaying = true
+        if (!useAAudio) { super.play(); return }
+        reopenIfDisconnected()
+        val h = nativeHandle
+        if (h != 0L) NativeAAudio.start(h)
+    }
+
+    override fun pause() {
+        isPlaying = false
+        if (!useAAudio) { super.pause(); return }
+        val h = nativeHandle
+        if (h != 0L) NativeAAudio.pause(h)
+    }
+
+    override fun handleDiscontinuity() {
+        if (!useAAudio) { super.handleDiscontinuity(); return }
+        startPtsUs = C.TIME_UNSET
+    }
+
+    override fun handleBuffer(buffer: ByteBuffer, presentationTimeUs: Long, encodedAccessUnitCount: Int): Boolean {
+        if (!useAAudio) return super.handleBuffer(buffer, presentationTimeUs, encodedAccessUnitCount)
+        reopenIfDisconnected()
+        val h = nativeHandle
+        if (h == 0L) return true
+
+        val rem = buffer.remaining()
+        if (rem == 0) return true
+
+        val bytesPerSample = when (inEncoding) {
+            C.ENCODING_PCM_16BIT -> 2
+            C.ENCODING_PCM_24BIT, C.ENCODING_PCM_24BIT_BIG_ENDIAN -> 3
+            else -> 4
+        }
+        val frameBytes = bytesPerSample * inChannels
+        val inFrames = rem / frameBytes
+        if (inFrames <= 0) {
+            buffer.position(buffer.limit())
+            return true
+        }
+
+        // Lossless backpressure before consuming ExoPlayer's ByteBuffer
+        if (NativeAAudio.getFreeInputFrames(h) < inFrames) return false
+
+        if (startPtsUs == C.TIME_UNSET) {
+            startPtsUs = presentationTimeUs
+            submittedInputFrames = 0L
+            lastReportedPosUs = presentationTimeUs
+        }
+
+        // 1. Convert input PCM -> 32-bit native Float ByteBuffer
+        val floatBytes = inFrames * inChannels * 4
+        if (floatBuf.capacity() < floatBytes) {
+            floatBuf = ByteBuffer.allocateDirect(floatBytes).order(ByteOrder.nativeOrder())
+        }
+        floatBuf.clear()
+        val sampleCount = inFrames * inChannels
+        val prevOrder = buffer.order()
+        buffer.order(ByteOrder.LITTLE_ENDIAN)
+        when (inEncoding) {
+            C.ENCODING_PCM_16BIT -> {
+                for (i in 0 until sampleCount) floatBuf.putFloat(buffer.short / 32768.0f)
+            }
+            C.ENCODING_PCM_24BIT -> {
+                for (i in 0 until sampleCount) {
+                    val b0 = buffer.get().toInt() and 0xFF
+                    val b1 = buffer.get().toInt() and 0xFF
+                    val b2 = buffer.get().toInt()
+                    val v = (b2 shl 16) or (b1 shl 8) or b0
+                    floatBuf.putFloat(v / 8388608.0f)
+                }
+            }
+            C.ENCODING_PCM_24BIT_BIG_ENDIAN -> {
+                for (i in 0 until sampleCount) {
+                    val b2 = buffer.get().toInt()
+                    val b1 = buffer.get().toInt() and 0xFF
+                    val b0 = buffer.get().toInt() and 0xFF
+                    val v = (b2 shl 16) or (b1 shl 8) or b0
+                    floatBuf.putFloat(v / 8388608.0f)
+                }
+            }
+            C.ENCODING_PCM_32BIT -> {
+                for (i in 0 until sampleCount) floatBuf.putFloat((buffer.int / 2147483648.0).toFloat())
+            }
+            C.ENCODING_PCM_32BIT_BIG_ENDIAN -> {
+                buffer.order(ByteOrder.BIG_ENDIAN)
+                for (i in 0 until sampleCount) floatBuf.putFloat((buffer.int / 2147483648.0).toFloat())
+            }
+            C.ENCODING_PCM_FLOAT -> {
+                val lim = buffer.limit()
+                buffer.limit(buffer.position() + floatBytes)
+                floatBuf.put(buffer)
+                buffer.limit(lim)
+            }
+        }
+        buffer.order(prevOrder)
+        floatBuf.flip()
+
+        // 2. Run BassSwap -> 64-bit DSP (EQ + Compressor + 5ms Lookahead Limiter + Stereo + Balance)
+        bassProc.queueInput(floatBuf)
+        val afterBass = bassProc.output
+        eqProc.queueInput(afterBass)
+        val finalOut = eqProc.output
+
+        // 3. Push 32-bit Float directly to C++ AAudio lock-free ring buffer
+        val outFloats = finalOut.remaining() / 4
+        val outFrames = outFloats / inChannels
+        if (outFrames > 0) {
+            if (floatScratch.size < outFloats) floatScratch = FloatArray(outFloats)
+            finalOut.asFloatBuffer().get(floatScratch, 0, outFloats)
+            finalOut.position(finalOut.position() + outFloats * 4)
+            NativeAAudio.writeFloats(h, floatScratch, 0, outFrames)
+        }
+
+        submittedInputFrames += inFrames
+        lastSubmittedEndUs = startPtsUs + (submittedInputFrames * 1_000_000L) / inSampleRate
+        if (isPlaying) NativeAAudio.start(h)
+        return true
+    }
+
+    override fun getCurrentPositionUs(sourceEnded: Boolean): Long {
+        if (!useAAudio) return super.getCurrentPositionUs(sourceEnded)
+        val h = nativeHandle
+        if (h == 0L || startPtsUs == C.TIME_UNSET || submittedInputFrames == 0L) {
+            return AudioSink.CURRENT_POSITION_NOT_SET
+        }
+        val bufferedFrames = NativeAAudio.getBufferedInputFrames(h).coerceAtLeast(0L)
+        val playedFrames = (submittedInputFrames - bufferedFrames).coerceAtLeast(0L)
+        var posUs = startPtsUs + (playedFrames * 1_000_000L) / inSampleRate
+        if (lastReportedPosUs != C.TIME_UNSET && posUs < lastReportedPosUs) {
+            posUs = lastReportedPosUs
+        }
+        lastReportedPosUs = posUs
+        return posUs
+    }
+
+    override fun playToEndOfStream() {
+        if (!useAAudio) { super.playToEndOfStream(); return }
+        draining = true
+    }
+
+    override fun isEnded(): Boolean {
+        if (!useAAudio) return super.isEnded()
+        if (!draining) return false
+        val h = nativeHandle
+        return h == 0L || NativeAAudio.getBufferedInputFrames(h) <= 128L
+    }
+
+    override fun hasPendingData(): Boolean {
+        if (!useAAudio) return super.hasPendingData()
+        val h = nativeHandle
+        return h != 0L && NativeAAudio.getBufferedInputFrames(h) > 64L
+    }
+
+    override fun setPlaybackParameters(playbackParameters: PlaybackParameters) {
+        playbackParams = playbackParameters
+        if (!useAAudio) { super.setPlaybackParameters(playbackParameters); return }
+        val h = nativeHandle
+        if (h != 0L) NativeAAudio.setSpeed(h, playbackParameters.speed)
+    }
+
+    override fun getPlaybackParameters(): PlaybackParameters =
+        if (useAAudio) playbackParams else super.getPlaybackParameters()
+
+    override fun setVolume(volume: Float) {
+        currentVolume = volume.coerceIn(0f, 1f)
+        if (!useAAudio) { super.setVolume(volume); return }
+        val h = nativeHandle
+        if (h != 0L) NativeAAudio.setVolume(h, currentVolume)
+    }
+
+    override fun flush() {
+        if (!useAAudio) { super.flush(); return }
+        val h = nativeHandle
+        if (h != 0L) NativeAAudio.flush(h)
+        bassProc.flush()
+        eqProc.flush()
+        resetClock()
+    }
+
+    override fun reset() {
+        destroyNative()
+        useAAudio = false
+        isPlaying = false
+        resetClock()
+        super.reset()
+    }
+
+    override fun release() {
+        destroyNative()
+        useAAudio = false
+        isPlaying = false
+        super.release()
+    }
+
+    private fun resetClock() {
+        startPtsUs = C.TIME_UNSET
+        submittedInputFrames = 0L
+        lastReportedPosUs = C.TIME_UNSET
+        draining = false
+    }
+
+    private fun destroyNative() {
+        val h = nativeHandle
+        if (h != 0L) {
+            nativeHandle = 0L
+            NativeAAudio.destroy(h)
+        }
+    }
+}
