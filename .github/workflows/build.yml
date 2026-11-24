@@ -3,6 +3,8 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+permissions:
+  contents: write
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -13,7 +15,10 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with: { gradle-version: '8.7' }
       - run: gradle assembleRelease --no-daemon
-      - uses: actions/upload-artifact@v4
-        with:
-          name: ai-dj-release
-          path: app/build/outputs/apk/release/*.apk
+      - name: Publish APK to Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release delete latest -y || true
+          git push origin :refs/tags/latest || true
+          gh release create latest app/build/outputs/apk/release/*.apk --title "AI DJ Latest" --notes "Auto build"
