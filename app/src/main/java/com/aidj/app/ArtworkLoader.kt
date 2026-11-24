@@ -24,10 +24,34 @@ data class TrackVisuals(
 
 object ArtworkLoader {
     private val cache = LruCache<Long, TrackVisuals>(24)
+    private val thumbCache = LruCache<Long, Bitmap>(160)
+    private val noThumb = ConcurrentHashMap.newKeySet<Long>()
     private val inFlight = ConcurrentHashMap.newKeySet<Long>()
     private val preloadScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     fun getCached(trackId: Long): TrackVisuals? = cache.get(trackId)
+    fun getCachedThumb(trackId: Long): Bitmap? = thumbCache.get(trackId) ?: cache.get(trackId)?.bitmap
+
+    suspend fun loadThumb(ctx: Context, track: Track): Bitmap? {
+        getCachedThumb(track.id)?.let { return it }
+        if (noThumb.contains(track.id)) return null
+        return withContext(Dispatchers.IO) {
+            getCachedThumb(track.id)?.let { return@withContext it }
+            var bmp: Bitmap? = null
+            if (Build.VERSION.SDK_INT >= 29) {
+                bmp = runCatching { ctx.contentResolver.loadThumbnail(track.uri, Size(144, 144), null) }.getOrNull()
+            }
+            if (bmp == null) {
+                val mmr = MediaMetadataRetriever()
+                try {
+                    mmr.setDataSource(ctx, track.uri)
+                    mmr.embeddedPicture?.let { bmp = decodeSampled(it, 144) }
+                } catch (_: Exception) {} finally { runCatching { mmr.release() } }
+            }
+            if (bmp != null) thumbCache.put(track.id, bmp) else noThumb.add(track.id)
+            bmp
+        }
+    }
 
     fun preload(ctx: Context, tracks: List<Track>) {
         val app = ctx.applicationContext

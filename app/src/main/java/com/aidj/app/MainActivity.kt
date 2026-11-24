@@ -16,6 +16,8 @@ import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.*
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
@@ -85,7 +87,8 @@ private fun DjScreen(
     val theme by ThemeStore.config.collectAsState()
     val ctx = LocalContext.current
     var settingsTab by remember { mutableStateOf<Int?>(null) }
-    var showQueue by remember { mutableStateOf(false) }
+    var libraryTab by remember { mutableStateOf<Int?>(null) }
+    var showSearch by remember { mutableStateOf(false) }
     var showTrackInfo by remember { mutableStateOf(false) }
 
     val pageCount = st.queue.size.coerceAtLeast(1)
@@ -159,7 +162,10 @@ private fun DjScreen(
                 contentPadding = PaddingValues(horizontal = 16.dp),
                 pageSpacing = 12.dp,
                 beyondViewportPageCount = 1,
-                modifier = Modifier.weight(1f).fillMaxWidth()
+                modifier = Modifier.weight(1f).fillMaxWidth().pointerInput(Unit) {
+                    var dy = 0f
+                    detectVerticalDragGestures(onDragStart = { dy = 0f }, onVerticalDrag = { _, a -> dy += a }, onDragEnd = { if (dy < -85f || dy > 85f) libraryTab = 1 })
+                }
             ) { page ->
                 val pageTrack = st.queue.getOrNull(page)
                 var pageVis by remember(pageTrack?.id) { mutableStateOf(pageTrack?.let { ArtworkLoader.getCached(it.id) } ?: TrackVisuals()) }
@@ -206,7 +212,7 @@ private fun DjScreen(
             Row(Modifier.fillMaxWidth().padding(horizontal = 18.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
                 IconButton(onClick = onVibe) { IconSparkle(accent, 22.dp) }
                 IconButton(onClick = onMix) { IconCrossfade(if (st.isMixing) accent else Color.White.copy(alpha = 0.85f), 22.dp) }
-                Box(Modifier.clip(RoundedCornerShape(50)).clickable { showQueue = true }.padding(horizontal = 10.dp, vertical = 4.dp)) {
+                Box(Modifier.clip(RoundedCornerShape(50)).clickable { libraryTab = 0 }.padding(horizontal = 10.dp, vertical = 4.dp)) {
                     Text("${st.queueIndex + 1} / ${st.tracksCount}", color = Color.White.copy(alpha = 0.9f), fontSize = 12.sp, fontWeight = FontWeight.Bold)
                 }
                 IconButton(onClick = { DjEngine.toggleRepeat() }) {
@@ -242,7 +248,7 @@ private fun DjScreen(
                     .border(0.7.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(28.dp)),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceEvenly
             ) {
-                Box(Modifier.weight(1f).fillMaxHeight().clickable { showQueue = true }, contentAlignment = Alignment.Center) { IconGrid(Color.White.copy(alpha = 0.88f), 22.dp) }
+                Box(Modifier.weight(1f).fillMaxHeight().clickable { libraryTab = 1 }, contentAlignment = Alignment.Center) { IconGrid(Color.White.copy(alpha = 0.88f), 22.dp) }
                 Box(
                     Modifier.weight(1f).fillMaxHeight().combinedClickable(
                         onClick = { openEqualizer(ctx) },
@@ -252,14 +258,31 @@ private fun DjScreen(
                         }
                     ), contentAlignment = Alignment.Center
                 ) { IconEqBars(if (st.eqSessionCount > 0) accent else Color.White.copy(alpha = 0.88f), 22.dp) }
-                Box(Modifier.weight(1f).fillMaxHeight().clickable { settingsTab = 1 }, contentAlignment = Alignment.Center) { IconSliders(Color.White.copy(alpha = 0.88f), 22.dp) }
-                Box(Modifier.weight(1f).fillMaxHeight().clickable { settingsTab = 0 }, contentAlignment = Alignment.Center) { IconMenu(Color.White.copy(alpha = 0.88f), 22.dp) }
+                Box(Modifier.weight(1f).fillMaxHeight().clickable { showSearch = true }, contentAlignment = Alignment.Center) { IconSearch(Color.White.copy(alpha = 0.88f), 22.dp) }
+                Box(Modifier.weight(1f).fillMaxHeight().combinedClickable(onClick = { settingsTab = 0 }, onLongClick = { settingsTab = 1 }), contentAlignment = Alignment.Center) { IconMenu(Color.White.copy(alpha = 0.88f), 22.dp) }
             }
         }
     }
 
     settingsTab?.let { t -> SettingsModalSheet(st, theme, accent, t, onRescan) { settingsTab = null } }
-    if (showQueue) QueueModalSheet(st, accent, { DjEngine.skipToIndex(it, autoPlayIfPaused = true) }, onVibe) { showQueue = false }
+    libraryTab?.let { t ->
+        LibraryModalSheet(
+            st = st, accent = accent, initialTab = t,
+            onJumpQueue = { DjEngine.skipToIndex(it, autoPlayIfPaused = true) },
+            onRemoveQueue = { DjEngine.removeFromQueue(it) },
+            onPlayTrack = { DjEngine.playTrackFromLibrary(it) },
+            onEnqueueNext = { tr -> DjEngine.enqueueNext(tr); Toast.makeText(ctx, "Далее: ${tr.title}", Toast.LENGTH_SHORT).show() },
+            onVibe = onVibe, onRegenQueue = { DjEngine.regenerateQueue() }, onDismiss = { libraryTab = null }
+        )
+    }
+    if (showSearch) {
+        SearchModalSheet(
+            allTracks = st.allTracks, currentId = st.current?.id, accent = accent,
+            onPlayTrack = { DjEngine.playTrackFromLibrary(it) },
+            onEnqueueNext = { tr -> DjEngine.enqueueNext(tr); Toast.makeText(ctx, "Далее: ${tr.title}", Toast.LENGTH_SHORT).show() },
+            onDismiss = { showSearch = false }
+        )
+    }
     if (showTrackInfo && shownTrack != null) TrackInfoSheet(shownTrack, visuals.audioSpec, accent, onMix, onVibe) { showTrackInfo = false }
 }
 

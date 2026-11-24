@@ -101,3 +101,21 @@ fun IconMoreVert(tint: Color, size: Dp = 20.dp) {
         listOf(0.24f, 0.50f, 0.76f).forEach { y -> drawCircle(tint, r, Offset(cx, this.size.height * y)) }
     }
 }
+
+@Composable
+fun IconPlus(tint: Color, size: Dp = 18.dp) {
+    Canvas(Modifier.size(size)) {
+        val w = this.size.width; val sw = w * 0.12f
+        drawLine(tint, Offset(w * 0.50f, w * 0.18f), Offset(w * 0.50f, w * 0.82f), sw, StrokeCap.Round)
+        drawLine(tint, Offset(w * 0.18f, w * 0.50f), Offset(w * 0.82f, w * 0.50f), sw, StrokeCap.Round)
+    }
+}
+
+@Composable
+fun IconClose(tint: Color, size: Dp = 16.dp) {
+    Canvas(Modifier.size(size)) {
+        val w = this.size.width; val sw = w * 0.12f
+        drawLine(tint, Offset(w * 0.22f, w * 0.22f), Offset(w * 0.78f, w * 0.78f), sw, StrokeCap.Round)
+        drawLine(tint, Offset(w * 0.78f, w * 0.22f), Offset(w * 0.22f, w * 0.78f), sw, StrokeCap.Round)
+    }
+}

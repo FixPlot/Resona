@@ -23,6 +23,7 @@ enum class DjRepeatMode { OFF, ONE }
 
 data class DjUiState(
     val tracksCount: Int = 0,
+    val allTracks: List<Track> = emptyList(),
     val indexedCount: Int = 0,
     val queue: List<Track> = emptyList(),
     val queueIndex: Int = 0,
@@ -39,6 +40,9 @@ data class DjUiState(
     val bassSwap: Boolean = true,
     val repeatMode: DjRepeatMode = DjRepeatMode.OFF,
     val smartDj: Boolean = true,
+    val tempoMatch: Boolean = true,
+    val lufsNorm: Boolean = true,
+    val prevRewinds: Boolean = true,
     val eqSessionCount: Int = 0,
     val status: String = "Нажми Play — диджей готов",
 )
@@ -74,7 +78,7 @@ object DjEngine {
         appCtx = c
         if (deckA == null) {
             val pr = c.getSharedPreferences("ai_dj_mixer", Context.MODE_PRIVATE)
-            _state.update { it.copy(crossfadeSec = pr.getFloat("cf", 9f), quickFadeMs = pr.getInt("qf", 250), bassSwap = pr.getBoolean("bs", true), smartDj = pr.getBoolean("sdj", true)) }
+            _state.update { it.copy(crossfadeSec = pr.getFloat("cf", 9f), quickFadeMs = pr.getInt("qf", 250), bassSwap = pr.getBoolean("bs", true), smartDj = pr.getBoolean("sdj", true), tempoMatch = pr.getBoolean("tm", true), lufsNorm = pr.getBoolean("ln", true), prevRewinds = pr.getBoolean("pr", true)) }
             deckA = buildDeck(c, procA); deckB = buildDeck(c, procB)
         }
         if (tickerJob == null) startTicker()
@@ -146,7 +150,7 @@ object DjEngine {
             val cur = queue.getOrNull(queueIndex)
             _state.update {
                 it.copy(
-                    tracksCount = list.size, indexedCount = idxCnt,
+                    tracksCount = list.size, indexedCount = idxCnt, allTracks = list,
                     queue = queue.toList(), queueIndex = queueIndex,
                     current = it.current ?: cur, next = queue.getOrNull(queueIndex + 1),
                     durationMs = (it.current ?: cur)?.durationMs ?: 0L,
@@ -157,13 +161,13 @@ object DjEngine {
         }
     }
 
-    private fun lufsGain(t: Track) = 10f.pow(((-14f - t.lufs).coerceIn(-8f, 4f)) / 20f).coerceIn(0.35f, 1.0f)
+    private fun lufsGain(t: Track) = if (!_state.value.lufsNorm) 1f else 10f.pow(((-14f - t.lufs).coerceIn(-8f, 4f)) / 20f).coerceIn(0.35f, 1.0f)
     fun setMode(mode: OutputMode) { if (mode == OutputMode.POWERAMP) pause(); _state.update { it.copy(mode = mode, status = if (mode == OutputMode.MIXER) "Режим: Микшер" else "Режим: Poweramp") } }
     private fun saveMixer() {
         val st = _state.value
         appCtx?.getSharedPreferences("ai_dj_mixer", Context.MODE_PRIVATE)?.edit()
             ?.putFloat("cf", st.crossfadeSec)?.putInt("qf", st.quickFadeMs)
-            ?.putBoolean("bs", st.bassSwap)?.putBoolean("sdj", st.smartDj)?.apply()
+            ?.putBoolean("bs", st.bassSwap)?.putBoolean("sdj", st.smartDj)?.putBoolean("tm", st.tempoMatch)?.putBoolean("ln", st.lufsNorm)?.putBoolean("pr", st.prevRewinds)?.apply()
     }
     fun setCrossfade(sec: Float) { _state.update { it.copy(crossfadeSec = sec.coerceIn(4f, 14f)) }; saveMixer() }
     fun setQuickFade(ms: Int) { _state.update { it.copy(quickFadeMs = ms.coerceIn(0, 500)) }; saveMixer() }
@@ -175,6 +179,39 @@ object DjEngine {
         _state.update { it.copy(repeatMode = nxt) }
     }
     fun toggleSmartDj() { _state.update { it.copy(smartDj = !it.smartDj) }; saveMixer() }
+    fun setTempoMatch(v: Boolean) { _state.update { it.copy(tempoMatch = v) }; saveMixer() }
+    fun setLufsNorm(v: Boolean) { _state.update { it.copy(lufsNorm = v) }; saveMixer() }
+    fun setPrevRewinds(v: Boolean) { _state.update { it.copy(prevRewinds = v) }; saveMixer() }
+
+    fun playTrackFromLibrary(track: Track) {
+        val ctx = appCtx ?: return
+        if (queue.getOrNull(queueIndex)?.id == track.id) { seekTo(0L); if (!_state.value.isPlaying) togglePlay(ctx); return }
+        if (queue.isEmpty()) { queue.add(track); queueIndex = 0; ensureQueueAhead(); skipToIndex(0, autoPlayIfPaused = true); return }
+        val targetIdx = queueIndex + 1
+        while (queue.size > targetIdx) queue.removeAt(queue.lastIndex)
+        queue.add(track); ensureQueueAhead(); preloadAround(ctx)
+        skipToIndex(targetIdx, autoPlayIfPaused = true)
+    }
+
+    fun enqueueNext(track: Track) {
+        val ctx = appCtx ?: return
+        if (queue.isEmpty()) { queue.add(track); queueIndex = 0; ensureQueueAhead(); syncQueueState(_state.value.isPlaying, _state.value.isMixing); return }
+        queue.add((queueIndex + 1).coerceAtMost(queue.size), track)
+        preloadAround(ctx); syncQueueState(_state.value.isPlaying, _state.value.isMixing)
+    }
+
+    fun removeFromQueue(index: Int) {
+        if (index !in queue.indices || index <= queueIndex) return
+        queue.removeAt(index); ensureQueueAhead(); appCtx?.let { preloadAround(it) }
+        syncQueueState(_state.value.isPlaying, _state.value.isMixing)
+    }
+
+    fun regenerateQueue() {
+        if (tracks.isEmpty()) return
+        if (queue.isNotEmpty()) while (queue.size > queueIndex + 1) queue.removeAt(queue.lastIndex)
+        ensureQueueAhead(); appCtx?.let { preloadAround(it) }
+        syncQueueState(_state.value.isPlaying, _state.value.isMixing)
+    }
 
     fun togglePlay(ctx: Context) {
         init(ctx)
@@ -216,7 +253,7 @@ object DjEngine {
     fun previousQuick(forceTrack: Boolean = false) {
         val st = _state.value
         if (st.mode == OutputMode.POWERAMP) { if (queueIndex > 0) skipToIndex(queueIndex - 1); return }
-        if (!forceTrack && st.positionMs > 4000L && !st.isMixing) { seekTo(0L); return }
+        if (!forceTrack && st.prevRewinds && st.positionMs > 4000L && !st.isMixing) { seekTo(0L); return }
         if (queueIndex > 0) skipToIndex(queueIndex - 1) else seekTo(0L)
     }
 
@@ -303,7 +340,7 @@ object DjEngine {
             val fadeMs = (_state.value.crossfadeSec * 1000f).toLong().coerceAtLeast(3000L)
 
             inD.stop(); inP.bassGain = if (useBass) 0f else 1f; inD.volume = 0f
-            val matchSp = if (cur.bpm > 0f && target.bpm > 0f && (cur.bpm / target.bpm) in 0.94f..1.06f) (cur.bpm / target.bpm) else 1f
+            val matchSp = if (_state.value.tempoMatch && cur.bpm > 0f && target.bpm > 0f && (cur.bpm / target.bpm) in 0.94f..1.06f) (cur.bpm / target.bpm) else 1f
             inD.setPlaybackParameters(PlaybackParameters(matchSp))
             inD.setMediaItem(MediaItem.fromUri(target.uri)); inD.prepare()
             if (target.cueInMs > 1000L && target.cueInMs < target.durationMs - 15000L) inD.seekTo(target.cueInMs)

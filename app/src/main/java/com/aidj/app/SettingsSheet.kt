@@ -41,6 +41,9 @@ fun SettingsModalSheet(
                     Spacer(Modifier.height(14.dp))
                     ToggleRow("Bass Swap (150 Гц)", "Подмена баса при автосведении", st.bassSwap, accent) { DjEngine.setBassSwap(it) }
                     ToggleRow("Умный подбор DJ", "Подбирает треки по BPM, энергии и ключу", st.smartDj, accent) { DjEngine.toggleSmartDj() }
+                    ToggleRow("Tempo Match (подгонка BPM)", "Выравнивает темп на стыке при близком BPM", st.tempoMatch, accent) { DjEngine.setTempoMatch(it) }
+                    ToggleRow("LUFS нормализация", "Ровная громкость между треками", st.lufsNorm, accent) { DjEngine.setLufsNorm(it) }
+                    ToggleRow("«Назад» отматывает в 0:00", "Если прошло > 4 сек, кнопка перезапускает трек", st.prevRewinds, accent) { DjEngine.setPrevRewinds(it) }
                     SliderRow("Авто-сведение", "${st.crossfadeSec.toInt()} сек", st.crossfadeSec, 4f..14f, accent) { DjEngine.setCrossfade(it) }
                     SliderRow("Быстрый скип (микро-фейд)", if (st.quickFadeMs <= 20) "Мгновенно" else "${st.quickFadeMs} мс", st.quickFadeMs.toFloat(), 0f..500f, accent) { DjEngine.setQuickFade(it.toInt()) }
                     Spacer(Modifier.height(8.dp))

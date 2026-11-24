@@ -1,0 +1,229 @@
+package com.aidj.app
+
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.delay
+
+private enum class TrackSort(val label: String) {
+    TITLE("Название"), ARTIST("Артист"), BPM("BPM"), ENERGY("Энергия"), DURATION("Длина")
+}
+
+@Composable
+fun TrackThumb(track: Track, accent: Color, size: Dp = 44.dp) {
+    val ctx = LocalContext.current
+    var bmp by remember(track.id) { mutableStateOf(ArtworkLoader.getCachedThumb(track.id)) }
+    LaunchedEffect(track.id) { if (bmp == null) bmp = ArtworkLoader.loadThumb(ctx, track) }
+    val shape = RoundedCornerShape(10.dp)
+    Box(Modifier.size(size).clip(shape).background(accent.copy(alpha = 0.16f)), contentAlignment = Alignment.Center) {
+        val b = bmp
+        if (b != null) Image(b.asImageBitmap(), null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+        else Text(track.title.take(1).uppercase(), color = accent, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+    }
+}
+
+private fun trackSubLine(tr: Track): String = buildString {
+    append(tr.artist)
+    append(" · "); append(fmtTime(tr.durationMs))
+    if (tr.bpm > 0f) append(" · ${tr.bpm.toInt()} BPM")
+    if (tr.key.isNotEmpty()) append(" · ${tr.key}")
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun LibraryModalSheet(
+    st: DjUiState, accent: Color, initialTab: Int,
+    onJumpQueue: (Int) -> Unit, onRemoveQueue: (Int) -> Unit,
+    onPlayTrack: (Track) -> Unit, onEnqueueNext: (Track) -> Unit,
+    onVibe: () -> Unit, onRegenQueue: () -> Unit, onDismiss: () -> Unit
+) {
+    var tab by remember { mutableIntStateOf(initialTab) }
+    var sortBy by remember { mutableStateOf(TrackSort.TITLE) }
+    var sortAsc by remember { mutableStateOf(true) }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        containerColor = Color(0xFF11141D), contentColor = Color.White
+    ) {
+        Column(Modifier.fillMaxWidth().fillMaxHeight(0.84f).padding(horizontal = 18.dp).padding(bottom = 14.dp)) {
+            Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Color.White.copy(alpha = 0.07f)).padding(3.dp)) {
+                listOf(0 to "Очередь (${st.queue.size})", 1 to "Все треки (${st.allTracks.size})").forEach { (id, lbl) ->
+                    val sel = tab == id
+                    Box(
+                        modifier = Modifier.weight(1f).clip(RoundedCornerShape(9.dp))
+                            .background(if (sel) accent else Color.Transparent)
+                            .clickable { tab = id }.padding(vertical = 9.dp),
+                        contentAlignment = Alignment.Center
+                    ) { Text(lbl, color = if (sel) Color(0xFF0A0B0F) else Color.White.copy(alpha = 0.78f), fontSize = 12.sp, fontWeight = FontWeight.Bold) }
+                }
+            }
+            Spacer(Modifier.height(10.dp))
+
+            if (tab == 0) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text("Текущая волна микса", color = Color.White.copy(alpha = 0.65f), fontSize = 12.sp)
+                    Row {
+                        TextButton(onClick = onRegenQueue) { Text("Пересобрать", color = Color.White.copy(alpha = 0.8f), fontSize = 12.sp) }
+                        TextButton(onClick = { onVibe(); onDismiss() }) { Text("✨ Вайб", color = accent, fontSize = 12.sp, fontWeight = FontWeight.Bold) }
+                    }
+                }
+                val start = (st.queueIndex - 2).coerceAtLeast(0)
+                val slice = if (st.queue.isNotEmpty()) st.queue.subList(start, st.queue.size) else emptyList()
+                LazyColumn(Modifier.fillMaxWidth().weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    itemsIndexed(slice) { offset, tr ->
+                        val realIdx = start + offset
+                        val isCur = realIdx == st.queueIndex
+                        Row(
+                            modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
+                                .background(if (isCur) accent.copy(alpha = 0.16f) else Color.White.copy(alpha = 0.03f))
+                                .clickable { onJumpQueue(realIdx); onDismiss() }.padding(horizontal = 10.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            TrackThumb(tr, accent, 42.dp)
+                            Spacer(Modifier.width(10.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text(tr.title, color = if (isCur) accent else Color.White, fontSize = 14.sp, fontWeight = if (isCur) FontWeight.Bold else FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(if (isCur) "ИГРАЕТ · ${trackSubLine(tr)}" else trackSubLine(tr), color = Color.White.copy(alpha = 0.58f), fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                            if (realIdx > st.queueIndex) {
+                                Box(Modifier.size(32.dp).clip(CircleShape).clickable { onRemoveQueue(realIdx) }, contentAlignment = Alignment.Center) {
+                                    IconClose(Color.White.copy(alpha = 0.55f), 14.dp)
+                                }
+                            }
+                        }
+                    }
+                }
+            } else {
+                val sortedTracks = remember(st.allTracks, sortBy, sortAsc) {
+                    val base = when (sortBy) {
+                        TrackSort.TITLE -> st.allTracks.sortedBy { it.title.lowercase() }
+                        TrackSort.ARTIST -> st.allTracks.sortedWith(compareBy({ it.artist.lowercase() }, { it.title.lowercase() }))
+                        TrackSort.BPM -> if (sortAsc) st.allTracks.sortedWith(compareBy<Track> { it.bpm <= 0f }.thenBy { it.bpm }) else st.allTracks.sortedByDescending { it.bpm }
+                        TrackSort.ENERGY -> st.allTracks.sortedBy { it.energy }
+                        TrackSort.DURATION -> st.allTracks.sortedBy { it.durationMs }
+                    }
+                    if (sortBy == TrackSort.BPM || sortAsc) base else base.reversed()
+                }
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp)) {
+                    items(TrackSort.entries) { opt ->
+                        val sel = sortBy == opt
+                        Box(
+                            modifier = Modifier.clip(RoundedCornerShape(50))
+                                .background(if (sel) accent else Color.White.copy(alpha = 0.08f))
+                                .clickable { if (sortBy == opt) sortAsc = !sortAsc else { sortBy = opt; sortAsc = opt != TrackSort.BPM && opt != TrackSort.ENERGY } }
+                                .padding(horizontal = 12.dp, vertical = 6.dp)
+                        ) {
+                            val arrow = if (sel) (if (sortAsc) " ↑" else " ↓") else ""
+                            Text("${opt.label}$arrow", color = if (sel) Color(0xFF0A0B0F) else Color.White.copy(alpha = 0.8f), fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+                LazyColumn(Modifier.fillMaxWidth().weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    items(sortedTracks, key = { it.id }) { tr ->
+                        val isCur = st.current?.id == tr.id
+                        TrackListRow(tr, isCur, accent, onPlay = { onPlayTrack(tr); onDismiss() }, onAddNext = { onEnqueueNext(tr) })
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TrackListRow(tr: Track, isCur: Boolean, accent: Color, onPlay: () -> Unit, onAddNext: () -> Unit) {
+    Row(
+        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
+            .background(if (isCur) accent.copy(alpha = 0.16f) else Color.White.copy(alpha = 0.03f))
+            .clickable { onPlay() }.padding(horizontal = 10.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        TrackThumb(tr, accent, 44.dp)
+        Spacer(Modifier.width(10.dp))
+        Column(Modifier.weight(1f).padding(end = 6.dp)) {
+            Text(tr.title, color = if (isCur) accent else Color.White, fontSize = 14.sp, fontWeight = if (isCur) FontWeight.Bold else FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(trackSubLine(tr), color = Color.White.copy(alpha = 0.58f), fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        Box(
+            modifier = Modifier.size(34.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.08f))
+                .border(0.6.dp, Color.White.copy(alpha = 0.14f), CircleShape).clickable { onAddNext() },
+            contentAlignment = Alignment.Center
+        ) { IconPlus(Color.White.copy(alpha = 0.9f), 16.dp) }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun SearchModalSheet(
+    allTracks: List<Track>, currentId: Long?, accent: Color,
+    onPlayTrack: (Track) -> Unit, onEnqueueNext: (Track) -> Unit, onDismiss: () -> Unit
+) {
+    var query by remember { mutableStateOf("") }
+    val focusReq = remember { FocusRequester() }
+    LaunchedEffect(Unit) { delay(120); runCatching { focusReq.requestFocus() } }
+
+    val results = remember(query, allTracks) {
+        val q = query.trim().lowercase()
+        if (q.isEmpty()) allTracks.take(80)
+        else allTracks.filter { t ->
+            t.title.lowercase().contains(q) || t.artist.lowercase().contains(q) ||
+                t.fileName.lowercase().contains(q) || (t.key.isNotEmpty() && t.key.lowercase().contains(q)) ||
+                (t.bpm > 0f && t.bpm.toInt().toString().contains(q))
+        }
+    }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        containerColor = Color(0xFF11141D), contentColor = Color.White
+    ) {
+        Column(Modifier.fillMaxWidth().fillMaxHeight(0.86f).padding(horizontal = 18.dp).padding(bottom = 14.dp)) {
+            OutlinedTextField(
+                value = query, onValueChange = { query = it },
+                placeholder = { Text("Трек, артист, BPM или ключ...", color = Color.White.copy(alpha = 0.45f), fontSize = 14.sp) },
+                singleLine = true, shape = RoundedCornerShape(14.dp),
+                trailingIcon = {
+                    if (query.isNotEmpty()) IconButton(onClick = { query = "" }) { IconClose(Color.White.copy(alpha = 0.7f), 16.dp) }
+                },
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedBorderColor = accent, unfocusedBorderColor = Color.White.copy(alpha = 0.2f),
+                    focusedTextColor = Color.White, unfocusedTextColor = Color.White, cursorColor = accent,
+                    focusedContainerColor = Color.White.copy(alpha = 0.06f), unfocusedContainerColor = Color.White.copy(alpha = 0.04f)
+                ),
+                modifier = Modifier.fillMaxWidth().focusRequester(focusReq)
+            )
+            Spacer(Modifier.height(8.dp))
+            Text(if (query.isBlank()) "Быстрый выбор · всего ${allTracks.size}" else "Найдено: ${results.size}", color = Color.White.copy(alpha = 0.55f), fontSize = 11.sp)
+            Spacer(Modifier.height(8.dp))
+            LazyColumn(Modifier.fillMaxWidth().weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                items(results, key = { it.id }) { tr ->
+                    TrackListRow(tr, tr.id == currentId, accent, onPlay = { onPlayTrack(tr); onDismiss() }, onAddNext = { onEnqueueNext(tr) })
+                }
+            }
+        }
+    }
+}
