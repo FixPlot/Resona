@@ -280,14 +280,16 @@ object AiDjController {
         var outFile: File? = null
         var usedEngine = ""
 
-        // 1. Primary: Gemini TTS (unless Economy mode is enabled)
+        var ttsFailReason = ""
+        // 1. Primary: Gemini 3.8 TTS (unless Economy mode is enabled)
         if (!cfg.economyMode && cfg.effectiveTtsKey.isNotBlank()) {
-            val geminiAudio = runCatching {
-                synthesizeGeminiTts(ctx, cfg, script, stamp)
-            }.getOrNull()
+            val ttsRes = runCatching { synthesizeGeminiTts(ctx, cfg, script, stamp) }
+            val geminiAudio = ttsRes.getOrNull()
             if (geminiAudio != null && geminiAudio.exists() && geminiAudio.length() > 200) {
                 outFile = geminiAudio
-                usedEngine = "Gemini TTS · ${cfg.voice.apiName}"
+                usedEngine = "${cfg.ttsModel.label} · ${cfg.voice.apiName}"
+            } else {
+                ttsFailReason = ttsRes.exceptionOrNull()?.message?.take(70).orEmpty()
             }
         }
 
@@ -296,7 +298,13 @@ object AiDjController {
             val localWav = synthesizeAndroidTts(ctx, cfg.language, script, stamp)
             if (localWav != null && localWav.exists() && localWav.length() > 200) {
                 outFile = localWav
-                usedEngine = if (cfg.economyMode) "Android TTS (Эконом)" else "Android TTS (Резерв)"
+                usedEngine = when {
+                    cfg.economyMode -> "Android TTS (Эконом)"
+                    ttsFailReason.isNotEmpty() -> "Android TTS (TTS-ошибка: $ttsFailReason)"
+                    else -> "Android TTS (Резерв)"
+                }
+            } else if (ttsFailReason.isNotEmpty()) {
+                throw IllegalStateException("Gemini TTS: $ttsFailReason")
             }
         }
 
@@ -373,9 +381,7 @@ object AiDjController {
         val genCfg = JSONObject()
             .put("temperature", 0.92)
             .put("maxOutputTokens", 180)
-        if (cfg.textModel == GeminiTextModel.FLASH) {
-            genCfg.put("thinkingConfig", JSONObject().put("thinkingBudget", 0))
-        }
+
 
         val payload = JSONObject()
             .put("systemInstruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", sysText))))
@@ -402,40 +408,40 @@ object AiDjController {
 
     private fun synthesizeGeminiTts(ctx: Context, cfg: AiDjConfig, script: String, stamp: Long): File {
         val styleCue = when (cfg.persona) {
-            DjPersona.NIGHT_FM -> "Speak slowly and smoothly like a warm late-night FM radio host"
-            DjPersona.SPOTIFY_DJ -> "Speak warmly and energetically like a charismatic music radio DJ"
-            DjPersona.BRO -> "Speak casually and playfully like a witty friend hosting a music stream"
-            DjPersona.CUSTOM -> "Speak naturally and expressively like a personal radio DJ"
+            DjPersona.NIGHT_FM -> "warm, calm late-night FM radio host, smooth pacing"
+            DjPersona.SPOTIFY_DJ -> "charismatic, warm and upbeat music radio DJ"
+            DjPersona.BRO -> "casual, playful and witty friend hosting a music stream"
+            DjPersona.CUSTOM -> "natural and expressive personal music DJ"
         }
 
-        val payload = JSONObject()
-            .put(
-                "contents",
-                JSONArray().put(
-                    JSONObject().put(
-                        "parts",
-                        JSONArray().put(JSONObject().put("text", "$styleCue:\n\n$script"))
-                    )
+        fun buildPayload(useShortVoice: Boolean, withMeta: Boolean): JSONObject {
+            val part = JSONObject().put("text", script)
+            if (withMeta) part.put("speechMetadata", JSONObject().put("style", styleCue))
+            val voiceCfg = if (useShortVoice) {
+                JSONObject().put("voice", cfg.voice.apiName)
+            } else {
+                JSONObject().put("prebuiltVoiceConfig", JSONObject().put("voiceName", cfg.voice.apiName))
+            }
+            return JSONObject()
+                .put("contents", JSONArray().put(JSONObject().put("parts", JSONArray().put(part))))
+                .put(
+                    "generationConfig",
+                    JSONObject()
+                        .put("responseModalities", JSONArray().put("AUDIO"))
+                        .put("speechConfig", JSONObject().put("voiceConfig", voiceCfg))
                 )
-            )
-            .put(
-                "generationConfig",
-                JSONObject()
-                    .put("responseModalities", JSONArray().put("AUDIO"))
-                    .put(
-                        "speechConfig",
-                        JSONObject().put(
-                            "voiceConfig",
-                            JSONObject().put(
-                                "prebuiltVoiceConfig",
-                                JSONObject().put("voiceName", cfg.voice.apiName)
-                            )
-                        )
-                    )
-            )
+        }
 
-        val url = "${cfg.effectiveBaseUrl}/v1beta/models/gemini-2.5-flash-preview-tts:generateContent?key=${cfg.effectiveTtsKey}"
-        val resp = postJson(url, payload, timeoutMs = 20_000)
+        val url = "${cfg.effectiveBaseUrl}/v1beta/models/${cfg.ttsModel.modelId}:generateContent?key=${cfg.effectiveTtsKey}"
+        val resp = try {
+            postJson(url, buildPayload(useShortVoice = false, withMeta = true), timeoutMs = 20_000)
+        } catch (firstErr: Exception) {
+            try {
+                postJson(url, buildPayload(useShortVoice = true, withMeta = true), timeoutMs = 20_000)
+            } catch (_: Exception) {
+                postJson(url, buildPayload(useShortVoice = false, withMeta = false), timeoutMs = 20_000)
+            }
+        }
 
         val parts = resp.optJSONArray("candidates")
             ?.optJSONObject(0)
@@ -444,7 +450,7 @@ object AiDjController {
             ?: throw IllegalStateException("Gemini TTS не вернул аудио")
 
         var b64 = ""
-        var mime = "audio/L16;codec=pcm;rate=24000"
+        var mime = "audio/wav"
         for (i in 0 until parts.length()) {
             val inline = parts.optJSONObject(i)?.optJSONObject("inlineData")
             if (inline != null && inline.optString("data").isNotEmpty()) {
@@ -457,8 +463,11 @@ object AiDjController {
 
         val audioBytes = Base64.decode(b64, Base64.DEFAULT)
         val outFile = File(ctx.cacheDir, "dj_speech_$stamp.wav")
+        val isWav = audioBytes.size >= 4 &&
+            audioBytes[0] == 'R'.code.toByte() && audioBytes[1] == 'I'.code.toByte() &&
+            audioBytes[2] == 'F'.code.toByte() && audioBytes[3] == 'F'.code.toByte()
         val lowMime = mime.lowercase(Locale.US)
-        if (lowMime.contains("pcm") || lowMime.contains("l16")) {
+        if (!isWav && (lowMime.contains("pcm") || lowMime.contains("l16"))) {
             val rate = Regex("""rate=(\d+)""").find(lowMime)?.groupValues?.get(1)?.toIntOrNull() ?: 24000
             writePcmAsWav(audioBytes, rate, outFile)
         } else {

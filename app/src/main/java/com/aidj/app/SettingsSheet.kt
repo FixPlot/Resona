@@ -295,6 +295,10 @@ private fun AiDjSettingsTab(st: DjUiState, accent: Color) {
                 AiDjStore.update { it.copy(textModel = m) }
             }
             Spacer(Modifier.height(8.dp))
+            SegmentedChoice(GeminiTtsModel.entries.map { it to it.label }, cfg.ttsModel, accent) { m ->
+                AiDjStore.update { it.copy(ttsModel = m) }
+            }
+            Spacer(Modifier.height(8.dp))
             OutlinedTextField(
                 value = cfg.baseUrl,
                 onValueChange = { v -> AiDjStore.update { it.copy(baseUrl = v) } },
@@ -622,7 +626,7 @@ internal fun <T> SegmentedChoice(options: List<Pair<T, String>>, selected: T, ac
                         ) { onSelect(v) },
                     contentAlignment = Alignment.Center
                 ) {
-                    Text(lbl, color = txtCol, fontSize = 11.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(lbl, color = txtCol, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(horizontal = 3.dp))
                 }
             }
         }
