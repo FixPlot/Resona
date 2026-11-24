@@ -86,7 +86,7 @@ object LastFmStore {
         val user = usernameRaw.trim()
         val key = apiKeyRaw.trim()
         if (user.isBlank() || key.isBlank()) {
-            if (!silent) _state.update { it.copy(error = "Укажи ник Last.fm и API-ключ") }
+            if (!silent) _state.update { it.copy(error = if (AppStrings.current().isEn) "Enter Last.fm username and API key" else "Укажи ник Last.fm и API-ключ") }
             return
         }
         prefs?.edit()?.putString("user", user)?.putString("key", key)?.apply()
@@ -97,7 +97,7 @@ object LastFmStore {
             try {
                 // 1. Account info + avatar URL + Pano-style counters
                 val info = fetchJson(user, key, "user.getinfo")
-                val uObj = info.optJSONObject("user") ?: error("Профиль Last.fm не найден")
+                val uObj = info.optJSONObject("user") ?: error(if (AppStrings.current().isEn) "Last.fm profile not found" else "Профиль Last.fm не найден")
                 val canonicalName = uObj.optString("name", user)
                 val totalScrobbles = uObj.optString("playcount", "0").toLongOrNull() ?: 0L
                 var artistCount = uObj.optString("artist_count", "0").toLongOrNull() ?: 0L
@@ -162,7 +162,7 @@ object LastFmStore {
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                val msg = e.message?.takeIf { it.isNotBlank() } ?: "Ошибка подключения к Last.fm"
+                val msg = e.message?.takeIf { it.isNotBlank() } ?: if (AppStrings.current().isEn) "Failed to connect to Last.fm" else "Ошибка подключения к Last.fm"
                 _state.update { it.copy(isSyncing = false, error = if (silent) null else msg) }
             }
         }
@@ -244,7 +244,9 @@ object LastFmStore {
         return runCatching {
             val conn = (URL(url).openConnection() as HttpURLConnection).apply {
                 connectTimeout = 10_000; readTimeout = 10_000; requestMethod = "GET"
-                setRequestProperty("User-Agent", "AIDJPlayer/0.11")
+                useCaches = false
+                setRequestProperty("User-Agent", "AIDJPlayer/1.2.2")
+                setRequestProperty("Connection", "close")
             }
             try {
                 if (conn.responseCode !in 200..299) return@runCatching loadCachedAvatar(ctx)
@@ -272,7 +274,9 @@ object LastFmStore {
             connectTimeout = 10_000
             readTimeout = 12_000
             requestMethod = "GET"
-            setRequestProperty("User-Agent", "AIDJPlayer/0.11")
+            useCaches = false
+                setRequestProperty("User-Agent", "AIDJPlayer/1.2.2")
+                setRequestProperty("Connection", "close")
         }
         return try {
             val code = conn.responseCode
@@ -281,12 +285,13 @@ object LastFmStore {
             val json = JSONObject(body)
             if (json.has("error")) {
                 val errCode = json.optInt("error")
+                val en = AppStrings.current().isEn
                 val msg = when (errCode) {
-                    6 -> "Пользователь «$user» не найден в Last.fm"
-                    10 -> "Неверный API-ключ Last.fm"
-                    17 -> "История профиля скрыта настройками приватности Last.fm"
-                    29 -> "Лимит запросов Last.fm, попробуй через минуту"
-                    else -> json.optString("message", "Ошибка Last.fm (#$errCode)")
+                    6 -> if (en) "User «$user» not found on Last.fm" else "Пользователь «$user» не найден в Last.fm"
+                    10 -> if (en) "Invalid Last.fm API key" else "Неверный API-ключ Last.fm"
+                    17 -> if (en) "Recent tracks are hidden in Last.fm privacy settings" else "История профиля скрыта настройками приватности Last.fm"
+                    29 -> if (en) "Last.fm rate limit reached, try again in a minute" else "Лимит запросов Last.fm, попробуй через минуту"
+                    else -> json.optString("message", if (en) "Last.fm error (#$errCode)" else "Ошибка Last.fm (#$errCode)")
                 }
                 throw IllegalStateException(msg)
             }

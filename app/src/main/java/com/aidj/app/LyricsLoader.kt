@@ -41,11 +41,20 @@ object LyricsLoader {
         }
     }
 
+    @Suppress("DEPRECATION")
     private fun readSidecarLrc(track: Track): String? {
         val base = track.fileName.substringBeforeLast('.')
         if (base.isBlank()) return null
-        val f = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MUSIC), "SpotifyFLAC/$base.lrc")
-        return runCatching { if (f.exists() && f.canRead() && f.length() in 5..500_000) f.readText() else null }.getOrNull()
+        val candidates = ArrayList<File>(2)
+        if (track.folderPath.isNotBlank()) {
+            candidates.add(File(Environment.getExternalStorageDirectory(), "${track.folderPath}/$base.lrc"))
+        }
+        candidates.add(File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MUSIC), "SpotifyFLAC/$base.lrc"))
+        for (f in candidates) {
+            val txt = runCatching { if (f.exists() && f.canRead() && f.length() in 5..500_000) f.readText() else null }.getOrNull()
+            if (!txt.isNullOrBlank()) return txt
+        }
+        return null
     }
 
     private fun readEmbeddedLyrics(ctx: Context, track: Track): String? {

@@ -35,6 +35,7 @@ data class Track(
     val cueInMs: Long = 0L,
     val cueOutMs: Long = 0L,
     val waveform: String = "",
+    val folderPath: String = "",
 )
 
 object TrackRepository {
@@ -186,10 +187,8 @@ object TrackRepository {
             val fnI = c.getColumnIndexOrThrow(MediaStore.Audio.Media.DISPLAY_NAME)
             val pathI = c.getColumnIndex(pathCol)
             while (c.moveToNext()) {
-                if (allowedFolders != null && pathI >= 0) {
-                    val folder = extractFolder(c.getString(pathI))
-                    if (folder !in allowedFolders) continue
-                }
+                val folder = if (pathI >= 0) extractFolder(c.getString(pathI)) else ""
+                if (allowedFolders != null && folder !in allowedFolders) continue
                 val id = c.getLong(idI)
                 val fn = c.getString(fnI) ?: ""
                 val dur = c.getLong(durI)
@@ -210,6 +209,7 @@ object TrackRepository {
                         cueInMs = ((meta?.optDouble("cue_in", 0.0) ?: 0.0) * 1000).toLong(),
                         cueOutMs = ((meta?.optDouble("cue_out", 0.0) ?: 0.0) * 1000).toLong(),
                         waveform = meta?.optString("peaks", "") ?: "",
+                        folderPath = folder,
                     )
                 )
             }

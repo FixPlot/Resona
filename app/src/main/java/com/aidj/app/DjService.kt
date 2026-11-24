@@ -1,10 +1,13 @@
 package com.aidj.app
 
 import android.app.*
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.graphics.Bitmap
+import android.media.AudioManager
 import android.media.MediaMetadata
 import android.media.session.MediaSession
 import android.media.session.PlaybackState
@@ -20,6 +23,7 @@ class DjService : Service() {
         const val ACT_NEXT = "com.aidj.NEXT"
         const val ACT_PREV = "com.aidj.PREV"
         const val ACT_VIBE = "com.aidj.VIBE"
+        const val ACT_SYNC = "com.aidj.SYNC"
         const val ACT_STOP = "com.aidj.STOP"
 
         fun send(ctx: Context, action: String) {
@@ -33,11 +37,27 @@ class DjService : Service() {
     private var artJob: Job? = null
     private var loadingArtId: Long = -1L
 
+    private val noisyReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action == AudioManager.ACTION_AUDIO_BECOMING_NOISY && DjEngine.state.value.isPlaying) {
+                DjEngine.pause()
+            }
+        }
+    }
+
     override fun onCreate() {
         super.onCreate()
         DjEngine.init(this)
         val nm = getSystemService(NotificationManager::class.java)
         nm.createNotificationChannel(NotificationChannel(CH_ID, "AI DJ Playback", NotificationManager.IMPORTANCE_LOW))
+
+        val noisyFilter = IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY)
+        if (Build.VERSION.SDK_INT >= 33) {
+            registerReceiver(noisyReceiver, noisyFilter, Context.RECEIVER_NOT_EXPORTED)
+        } else {
+            @Suppress("DEPRECATION")
+            registerReceiver(noisyReceiver, noisyFilter)
+        }
 
         session = MediaSession(this, "AIDJSession").apply {
             setCallback(object : MediaSession.Callback() {
@@ -65,6 +85,7 @@ class DjService : Service() {
             ACT_PREV -> DjEngine.previousQuick(false)
             ACT_NEXT -> DjEngine.nextQuick()
             ACT_VIBE -> DjEngine.mixNow(true)
+            ACT_SYNC -> {}
             ACT_STOP -> { DjEngine.pause(); stopForeground(STOP_FOREGROUND_REMOVE); stopSelf(); return START_NOT_STICKY }
         }
         updateNotification()
@@ -148,6 +169,7 @@ class DjService : Service() {
     }
 
     override fun onDestroy() {
+        runCatching { unregisterReceiver(noisyReceiver) }
         DjEngine.onStateChanged = null
         artJob?.cancel()
         serviceScope.cancel()

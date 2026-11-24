@@ -255,8 +255,11 @@ private fun DjScreen(
     val pageCount = st.queue.size.coerceAtLeast(1)
     val pagerState = rememberPagerState(initialPage = st.queueIndex.coerceIn(0, pageCount - 1), pageCount = { pageCount })
     var syncing by remember { mutableStateOf(false) }
-    LaunchedEffect(st.queueIndex, st.queue.size) {
-        if (st.queue.isNotEmpty() && st.queueIndex in st.queue.indices && pagerState.currentPage != st.queueIndex) {
+    val hasQueue = st.queue.isNotEmpty()
+    LaunchedEffect(st.queueIndex, hasQueue) {
+        if (hasQueue && st.queueIndex in st.queue.indices &&
+            (pagerState.currentPage != st.queueIndex || abs(pagerState.currentPageOffsetFraction) > 0.001f)
+        ) {
             syncing = true
             try {
                 if (abs(pagerState.currentPage - st.queueIndex) > 2) pagerState.scrollToPage(st.queueIndex)

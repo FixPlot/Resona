@@ -597,14 +597,23 @@ object AiDjController {
             ttsWaiters.remove(uid)
             return null
         }
-        val ok = withTimeoutOrNull(12_000L) { done.await() } ?: false
-        ttsWaiters.remove(uid)
+        val ok = try {
+            withTimeoutOrNull(12_000L) { done.await() } ?: false
+        } finally {
+            ttsWaiters.remove(uid)
+        }
         return if (ok && outFile.exists() && outFile.length() > 100) outFile else null
     }
 
     private suspend fun ensureAndroidTts(ctx: Context): Boolean {
         val existing = ttsReadyDeferred
-        if (existing != null) return withTimeoutOrNull(5_000L) { existing.await() } ?: false
+        if (existing != null) {
+            val ok = withTimeoutOrNull(5_000L) { existing.await() } ?: false
+            if (ok && androidTts != null) return true
+            ttsReadyDeferred = null
+            runCatching { androidTts?.shutdown() }
+            androidTts = null
+        }
         val def = CompletableDeferred<Boolean>()
         ttsReadyDeferred = def
         withContext(Dispatchers.Main) {
@@ -628,7 +637,13 @@ object AiDjController {
                 def.complete(ok)
             }
         }
-        return withTimeoutOrNull(5_000L) { def.await() } ?: false
+        val ok = withTimeoutOrNull(5_000L) { def.await() } ?: false
+        if (!ok) {
+            ttsReadyDeferred = null
+            runCatching { androidTts?.shutdown() }
+            androidTts = null
+        }
+        return ok
     }
 
     private fun fmtTrackMeta(t: Track): String = buildList {

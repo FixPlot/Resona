@@ -30,7 +30,7 @@ data class TrackVisuals(
 )
 
 object ArtworkLoader {
-    private val cache = LruCache<Long, TrackVisuals>(24)
+    private val cache = LruCache<Long, TrackVisuals>(16)
     private val blurCache = LruCache<String, ImageBitmap>(20)
     private val thumbCache = LruCache<Long, ImageBitmap>(180)
     private val noThumb = ConcurrentHashMap.newKeySet<Long>()
@@ -180,7 +180,7 @@ object ArtworkLoader {
         val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
         var s = 1; val m = max(opts.outWidth, opts.outHeight)
-        while (m / s > req * 2) s *= 2
+        while (m / (s * 2) >= req) s *= 2
         return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = s })
     }
 
