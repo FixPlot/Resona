@@ -1,17 +1,28 @@
 package com.aidj.app
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
@@ -27,12 +38,61 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import java.util.Locale
 import kotlin.math.abs
+import kotlin.math.ln
+import kotlin.math.pow
 import kotlin.math.roundToInt
 
+private val BAND_PALETTE = listOf(
+    Color(0xFFF43F5E), // Rose
+    Color(0xFF38BDF8), // Sky
+    Color(0xFF34D399), // Emerald
+    Color(0xFFFBBF24), // Amber
+    Color(0xFFA78BFA), // Violet
+    Color(0xFFFB7185), // Coral
+    Color(0xFF2DD4BF), // Teal
+    Color(0xFF60A5FA)  // Blue
+)
+
+private fun bandColor(b: EqBand): Color = BAND_PALETTE[b.colorIndex.mod(BAND_PALETTE.size)]
+
+private fun freqToNorm(freqHz: Float): Float =
+    (ln(freqHz.coerceIn(20f, 20000f) / 20.0) / ln(1000.0)).toFloat().coerceIn(0f, 1f)
+
+private fun normToFreq(norm: Float): Float =
+    (20.0 * 1000.0.pow(norm.coerceIn(0f, 1f).toDouble())).toFloat().coerceIn(20f, 20000f)
+
+private fun qToNorm(q: Float): Float =
+    (ln(q.coerceIn(0.1f, 12f) / 0.1) / ln(120.0)).toFloat().coerceIn(0f, 1f)
+
+private fun normToQ(norm: Float): Float =
+    (0.1 * 120.0.pow(norm.coerceIn(0f, 1f).toDouble())).toFloat().coerceIn(0.1f, 12f)
+
+private fun fmtFreq(hz: Float): String = when {
+    hz < 1000f -> "${hz.roundToInt()} Hz"
+    hz < 10000f -> {
+        val khz = (hz / 100f).roundToInt() / 10f
+        if (abs(khz - khz.roundToInt()) < 0.05f) "${khz.roundToInt()} kHz"
+        else String.format(Locale.US, "%.1f kHz", khz)
+    }
+    else -> "${(hz / 1000f).roundToInt()} kHz"
+}
+
+private fun fmtFreqShort(hz: Float): String = when {
+    hz < 1000f -> "${hz.roundToInt()}"
+    else -> {
+        val khz = (hz / 100f).roundToInt() / 10f
+        if (abs(khz - khz.roundToInt()) < 0.05f) "${khz.roundToInt()}K"
+        else String.format(Locale.US, "%.1fK", khz)
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun EqualizerScreenContent(
     accent: Color,
@@ -41,11 +101,27 @@ fun EqualizerScreenContent(
 ) {
     val en = LocalStrings.current.isEn
     val cfg by EqStore.config.collectAsState()
-    var activeBand by remember { mutableIntStateOf(-1) }
-
     val customPresets by EqStore.customPresets.collectAsState()
+
+    var activeGraphicBand by remember { mutableIntStateOf(-1) }
+    var selectedBandId by remember { mutableLongStateOf(cfg.parametricBands.firstOrNull()?.id ?: -1L) }
+    var showSaveDialog by remember { mutableStateOf(false) }
+    var presetToDelete by remember { mutableStateOf<String?>(null) }
+
+    val selectedBand = remember(cfg.parametricBands, selectedBandId) {
+        cfg.parametricBands.firstOrNull { it.id == selectedBandId } ?: cfg.parametricBands.firstOrNull()
+    }
+    LaunchedEffect(selectedBand?.id) {
+        selectedBand?.id?.let { if (selectedBandId != it) selectedBandId = it }
+    }
+
     val responseCurve = remember(cfg) {
         DspEqualizerProcessor.computeResponseCurve(cfg, points = 72)
+    }
+    val parametricLobes = remember(cfg.mode, cfg.eqEnabled, cfg.parametricBands) {
+        if (cfg.mode == EqMode.PARAMETRIC && cfg.eqEnabled) {
+            cfg.parametricBands.map { b -> b to DspEqualizerProcessor.computeBandCurve(b, points = 72) }
+        } else emptyList()
     }
 
     Column(
@@ -56,7 +132,7 @@ fun EqualizerScreenContent(
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 18.dp, vertical = 14.dp)
     ) {
-        // Header: title + EQ & Limiter toggles
+        // Header: title + Limit / Tone / Equ toggles (familiar clean layout)
         Row(
             Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -68,11 +144,16 @@ fun EqualizerScreenContent(
                     fontSize = 20.sp, fontWeight = FontWeight.Bold, color = Color.White
                 )
                 Text(
-                    if (en) "64-bit DSP · 10-band + Tone" else "64-bit DSP · 10 полос + Тембр",
+                    if (cfg.mode == EqMode.PARAMETRIC) {
+                        if (en) "64-bit DSP · Parametric (${cfg.parametricBands.size})"
+                        else "64-bit DSP · Параметрический (${cfg.parametricBands.size})"
+                    } else {
+                        if (en) "64-bit DSP · 10-band + Tone" else "64-bit DSP · 10 полос + Тембр"
+                    },
                     fontSize = 11.sp, color = Color.White.copy(alpha = 0.55f)
                 )
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(horizontalArrangement = Arrangement.spacedBy(7.dp), verticalAlignment = Alignment.CenterVertically) {
                 EqTogglePill(
                     label = if (en) "Limit" else "Лимитер",
                     checked = cfg.limiter,
@@ -93,9 +174,9 @@ fun EqualizerScreenContent(
             }
         }
 
-        Spacer(Modifier.height(14.dp))
+        Spacer(Modifier.height(12.dp))
 
-        // Presets carousel
+        // Presets carousel (long-press custom ★ preset to delete)
         LazyRow(
             horizontalArrangement = Arrangement.spacedBy(7.dp),
             modifier = Modifier.fillMaxWidth()
@@ -107,7 +188,10 @@ fun EqualizerScreenContent(
                 Box(
                     modifier = Modifier.clip(RoundedCornerShape(50))
                         .background(bg)
-                        .clickable { EqStore.applyCustomPreset(cp) }
+                        .combinedClickable(
+                            onClick = { EqStore.applyCustomPreset(cp) },
+                            onLongClick = { presetToDelete = cp.name }
+                        )
                         .padding(horizontal = 13.dp, vertical = 7.dp)
                 ) {
                     Text("★ ${cp.name}", color = tc, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
@@ -134,21 +218,47 @@ fun EqualizerScreenContent(
             }
         }
 
-        Spacer(Modifier.height(14.dp))
+        Spacer(Modifier.height(10.dp))
 
-        // Live Frequency Response Curve (20 Hz .. 20 kHz)
+        // Compact Mode Switcher: Graphic <-> Parametric
+        SegmentedChoice(
+            options = listOf(
+                EqMode.GRAPHIC to (if (en) "Graphic 10-band" else "Графический (10)"),
+                EqMode.PARAMETRIC to (if (en) "Parametric" else "Параметрический")
+            ),
+            selected = cfg.mode,
+            accent = accent
+        ) { m -> EqStore.update { it.copy(mode = m) } }
+
+        Spacer(Modifier.height(10.dp))
+
+        // Live Frequency Response Curve Box (stays in place; upgraded with colored band lobes & nodes in Parametric mode)
+        val curBands by rememberUpdatedState(cfg.parametricBands)
+        val curMode by rememberUpdatedState(cfg.mode)
         Box(
-            modifier = Modifier.fillMaxWidth().height(92.dp)
+            modifier = Modifier.fillMaxWidth().height(98.dp)
                 .clip(RoundedCornerShape(14.dp))
                 .background(Color.White.copy(alpha = 0.04f))
                 .border(0.6.dp, Color.White.copy(alpha = 0.10f), RoundedCornerShape(14.dp))
+                .pointerInput(Unit) {
+                    detectTapGestures { offset ->
+                        if (curMode == EqMode.PARAMETRIC && curBands.isNotEmpty()) {
+                            val padX = 8.dp.toPx()
+                            val w = (size.width - padX * 2f).coerceAtLeast(1f)
+                            val tapNorm = ((offset.x - padX) / w).coerceIn(0f, 1f)
+                            val nearest = curBands.minByOrNull { b -> abs(freqToNorm(b.freqHz) - tapNorm) }
+                            if (nearest != null) selectedBandId = nearest.id
+                        }
+                    }
+                }
         ) {
             val curveAlpha = if (cfg.enabled) 1f else 0.35f
             Canvas(Modifier.fillMaxSize().padding(horizontal = 8.dp, vertical = 8.dp)) {
                 val w = size.width; val h = size.height
                 val midY = h / 2f
-                val maxDb = 15f
+                val maxDb = 16f
 
+                // Reference grid (+6, 0, -6 dB) + subtle log frequency guides (100, 1K, 10K)
                 listOf(-6f, 0f, 6f).forEach { db ->
                     val y = midY - (db / maxDb) * (h / 2f)
                     drawLine(
@@ -157,7 +267,43 @@ fun EqualizerScreenContent(
                         strokeWidth = if (db == 0f) 1.dp.toPx() else 0.7.dp.toPx()
                     )
                 }
+                listOf(100f, 1000f, 10000f).forEach { f ->
+                    val x = freqToNorm(f) * w
+                    drawLine(
+                        color = Color.White.copy(alpha = 0.05f),
+                        start = Offset(x, 0f), end = Offset(x, h),
+                        strokeWidth = 0.7.dp.toPx()
+                    )
+                }
 
+                // Parametric per-band translucent colored lobes
+                if (cfg.mode == EqMode.PARAMETRIC && parametricLobes.isNotEmpty()) {
+                    for ((band, pts) in parametricLobes) {
+                        val isSel = band.id == selectedBand?.id
+                        val col = bandColor(band)
+                        val fillP = Path()
+                        val lineP = Path()
+                        for (i in pts.indices) {
+                            val x = (i.toFloat() / (pts.size - 1)) * w
+                            val y = (midY - (pts[i].coerceIn(-maxDb, maxDb) / maxDb) * (h / 2f)).coerceIn(2f, h - 2f)
+                            if (i == 0) {
+                                fillP.moveTo(x, midY); fillP.lineTo(x, y)
+                                lineP.moveTo(x, y)
+                            } else {
+                                fillP.lineTo(x, y); lineP.lineTo(x, y)
+                            }
+                        }
+                        fillP.lineTo(w, midY); fillP.close()
+                        drawPath(fillP, col.copy(alpha = (if (isSel) 0.24f else 0.11f) * curveAlpha))
+                        drawPath(
+                            lineP,
+                            col.copy(alpha = (if (isSel) 0.78f else 0.34f) * curveAlpha),
+                            style = Stroke(width = (if (isSel) 1.5f else 0.9f).dp.toPx())
+                        )
+                    }
+                }
+
+                // Total combined response curve
                 val strokePath = Path()
                 val fillPath = Path()
                 for (i in responseCurve.indices) {
@@ -175,182 +321,110 @@ fun EqualizerScreenContent(
                 fillPath.lineTo(w, h)
                 fillPath.close()
 
-                drawPath(
-                    path = fillPath,
-                    brush = Brush.verticalGradient(
-                        0f to accent.copy(alpha = 0.32f * curveAlpha),
-                        1f to Color.Transparent
+                if (cfg.mode == EqMode.GRAPHIC) {
+                    drawPath(
+                        path = fillPath,
+                        brush = Brush.verticalGradient(
+                            0f to accent.copy(alpha = 0.32f * curveAlpha),
+                            1f to Color.Transparent
+                        )
                     )
-                )
+                }
                 drawPath(
                     path = strokePath,
-                    color = accent.copy(alpha = 0.95f * curveAlpha),
-                    style = Stroke(width = 2.2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+                    color = (if (cfg.mode == EqMode.PARAMETRIC) Color.White else accent).copy(alpha = 0.95f * curveAlpha),
+                    style = Stroke(width = 2.1.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
                 )
-            }
 
-            if (activeBand in 0..9) {
-                val db = cfg.bands[activeBand]
-                val txt = "${EqStore.BAND_LABELS[activeBand]} Hz · ${fmtDb(db)}"
-                Box(
-                    Modifier.align(Alignment.TopEnd).padding(6.dp)
-                        .clip(RoundedCornerShape(50)).background(Color.Black.copy(alpha = 0.72f))
-                        .padding(horizontal = 9.dp, vertical = 3.dp)
-                ) {
-                    Text(txt, color = accent, fontSize = 10.sp, fontWeight = FontWeight.Bold)
-                }
-            } else {
-                Text(
-                    if (cfg.enabled) "+12 / -12 dB" else (if (en) "BYPASS" else "ВЫКЛ"),
-                    color = Color.White.copy(alpha = 0.38f),
-                    fontSize = 9.5.sp, fontWeight = FontWeight.Bold,
-                    modifier = Modifier.align(Alignment.TopEnd).padding(horizontal = 10.dp, vertical = 6.dp)
-                )
-            }
-        }
-
-        Spacer(Modifier.height(12.dp))
-
-        // 10-Band Multi-Touch Vertical Fader Bank
-        val bandsRef by rememberUpdatedState(cfg.bands)
-        var lastTapBand by remember { mutableIntStateOf(-1) }
-        var lastTapMs by remember { mutableLongStateOf(0L) }
-
-        Column(
-            Modifier.fillMaxWidth()
-                .clip(RoundedCornerShape(14.dp))
-                .background(Color.White.copy(alpha = 0.035f))
-                .border(0.6.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(14.dp))
-                .padding(horizontal = 6.dp, vertical = 10.dp)
-        ) {
-            Canvas(
-                modifier = Modifier.fillMaxWidth().height(196.dp)
-                    .pointerInput(Unit) {
-                        awaitEachGesture {
-                            val down = awaitFirstDown(requireUnconsumed = false)
-                            down.consume()
-                            val padY = 12.dp.toPx()
-                            val trackH = (size.height - padY * 2f).coerceAtLeast(1f)
-                            val downBand = ((down.position.x / size.width) * 10f).toInt().coerceIn(0, 9)
-                            val now = System.currentTimeMillis()
-                            val isDoubleTap = (downBand == lastTapBand && now - lastTapMs < 300L)
-                            lastTapBand = downBand
-                            lastTapMs = now
-
-                            fun applyTouch(pos: Offset) {
-                                val idx = ((pos.x / size.width) * 10f).toInt().coerceIn(0, 9)
-                                activeBand = idx
-                                val norm = 1f - ((pos.y - padY) / trackH).coerceIn(0f, 1f)
-                                val rawDb = norm * 24f - 12f
-                                val snapped = if (abs(rawDb) < 0.45f) 0f else (rawDb * 2f).roundToInt() / 2f
-                                if (abs(bandsRef[idx] - snapped) >= 0.25f) EqStore.setBand(idx, snapped)
-                            }
-
-                            if (isDoubleTap) {
-                                activeBand = downBand
-                                EqStore.setBand(downBand, 0f)
-                                lastTapBand = -1
-                            } else {
-                                applyTouch(down.position)
-                            }
-
-                            var moved = false
-                            while (true) {
-                                val ev = awaitPointerEvent()
-                                val ch = ev.changes.firstOrNull { it.id == down.id } ?: break
-                                if (!ch.pressed) {
-                                    ch.consume()
-                                    break
-                                }
-                                ch.consume()
-                                if (!isDoubleTap || moved || (ch.position - down.position).getDistance() > 14f) {
-                                    moved = true
-                                    applyTouch(ch.position)
-                                }
-                            }
-                            activeBand = -1
+                // Parametric band node markers
+                if (cfg.mode == EqMode.PARAMETRIC) {
+                    for (b in cfg.parametricBands) {
+                        val isSel = b.id == selectedBand?.id
+                        val col = bandColor(b)
+                        val cx = freqToNorm(b.freqHz) * w
+                        val gainForDot = when (b.type) {
+                            EqFilterType.LOW_PASS, EqFilterType.HIGH_PASS, EqFilterType.BAND_PASS -> 0f
+                            else -> b.gainDb
+                        }
+                        val cy = (midY - ((gainForDot + cfg.preampDb).coerceIn(-maxDb, maxDb) / maxDb) * (h / 2f))
+                            .coerceIn(5.dp.toPx(), h - 5.dp.toPx())
+                        val r = if (isSel) 5.5.dp.toPx() else 3.6.dp.toPx()
+                        if (isSel) {
+                            drawCircle(col.copy(alpha = 0.30f), r * 1.9f, Offset(cx, cy))
+                        }
+                        drawCircle(col.copy(alpha = curveAlpha), r, Offset(cx, cy))
+                        if (isSel) {
+                            drawCircle(Color.White, r * 0.42f, Offset(cx, cy))
                         }
                     }
-            ) {
-                val padY = 12.dp.toPx()
-                val trackH = size.height - padY * 2f
-                val midY = padY + trackH / 2f
-                val slotW = size.width / 10f
-                val trackW = 4.dp.toPx()
-                val onAlpha = if (cfg.enabled) 1f else 0.42f
-
-                drawLine(
-                    Color.White.copy(alpha = 0.12f),
-                    Offset(slotW * 0.3f, midY), Offset(size.width - slotW * 0.3f, midY),
-                    strokeWidth = 1.dp.toPx()
-                )
-
-                for (i in 0 until 10) {
-                    val cx = slotW * (i + 0.5f)
-                    val db = cfg.bands.getOrElse(i) { 0f }.coerceIn(-12f, 12f)
-                    val norm = (db + 12f) / 24f
-                    val thumbY = padY + (1f - norm) * trackH
-                    val isAct = i == activeBand
-
-                    drawRoundRect(
-                        Color.White.copy(alpha = if (isAct) 0.18f else 0.09f),
-                        Offset(cx - trackW / 2f, padY),
-                        Size(trackW, trackH),
-                        CornerRadius(trackW / 2f)
-                    )
-
-                    val fillTop = minOf(midY, thumbY)
-                    val fillH = abs(thumbY - midY)
-                    if (fillH > 1f) {
-                        drawRoundRect(
-                            accent.copy(alpha = (if (isAct) 1f else 0.85f) * onAlpha),
-                            Offset(cx - trackW / 2f, fillTop),
-                            Size(trackW, fillH),
-                            CornerRadius(trackW / 2f)
-                        )
-                    }
-
-                    val r = if (isAct) 8.5.dp.toPx() else 6.2.dp.toPx()
-                    if (isAct) {
-                        drawCircle(accent.copy(alpha = 0.28f), r * 1.65f, Offset(cx, thumbY))
-                    }
-                    drawCircle(
-                        if (isAct || abs(db) > 0.1f) accent.copy(alpha = onAlpha) else Color.White.copy(alpha = 0.82f * onAlpha),
-                        r, Offset(cx, thumbY)
-                    )
-                    drawCircle(Color(0xFF0E1119), r * 0.36f, Offset(cx, thumbY))
                 }
             }
 
-            Row(Modifier.fillMaxWidth()) {
-                for (i in 0 until 10) {
-                    val db = cfg.bands.getOrElse(i) { 0f }
-                    val isAct = i == activeBand
-                    Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text(
-                            EqStore.BAND_LABELS[i],
-                            color = if (isAct) accent else Color.White.copy(alpha = 0.72f),
-                            fontSize = 9.5.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center, maxLines = 1
-                        )
-                        Text(
-                            if (abs(db) < 0.05f) "0" else String.format(Locale.US, "%+.0f", db),
-                            color = if (abs(db) >= 0.05f && cfg.enabled) accent.copy(alpha = 0.9f) else Color.White.copy(alpha = 0.38f),
-                            fontSize = 8.5.sp, fontWeight = FontWeight.Medium, textAlign = TextAlign.Center, maxLines = 1
-                        )
-                    }
-                }
+            // Top-right live badge
+            val badgeText = when {
+                cfg.mode == EqMode.GRAPHIC && activeGraphicBand in 0..9 ->
+                    "${EqStore.BAND_LABELS[activeGraphicBand]} Hz · ${fmtDb(cfg.bands[activeGraphicBand])}"
+                cfg.mode == EqMode.PARAMETRIC && selectedBand != null ->
+                    "${fmtFreq(selectedBand.freqHz)} · ${fmtDb(selectedBand.gainDb)} · Q ${String.format(Locale.US, "%.2f", selectedBand.q)}"
+                cfg.enabled -> if (cfg.mode == EqMode.PARAMETRIC) "+15 / -15 dB" else "+12 / -12 dB"
+                else -> if (en) "BYPASS" else "ВЫКЛ"
+            }
+            val isHighlightedBadge = (cfg.mode == EqMode.GRAPHIC && activeGraphicBand in 0..9) ||
+                (cfg.mode == EqMode.PARAMETRIC && selectedBand != null && cfg.enabled)
+            Box(
+                Modifier.align(Alignment.TopEnd).padding(6.dp)
+                    .clip(RoundedCornerShape(50))
+                    .background(if (isHighlightedBadge) Color.Black.copy(alpha = 0.65f) else Color.Transparent)
+                    .padding(horizontal = 8.dp, vertical = 2.dp)
+            ) {
+                Text(
+                    badgeText,
+                    color = if (isHighlightedBadge) (if (cfg.mode == EqMode.PARAMETRIC && selectedBand != null) bandColor(selectedBand) else accent) else Color.White.copy(alpha = 0.38f),
+                    fontSize = 9.5.sp, fontWeight = FontWeight.Bold
+                )
             }
         }
 
         Spacer(Modifier.height(12.dp))
 
-        // 2x2 Tone & Stage controls
+        // Everything under the response curve switches cleanly between Graphic and Parametric!
+        AnimatedContent(
+            targetState = cfg.mode,
+            transitionSpec = {
+                fadeIn(tween(220, easing = FastOutSlowInEasing)) togetherWith
+                    fadeOut(tween(140, easing = FastOutSlowInEasing))
+            },
+            label = "eqModeBody"
+        ) { mode ->
+            if (mode == EqMode.GRAPHIC) {
+                GraphicFaderBank(
+                    cfg = cfg,
+                    accent = accent,
+                    activeBand = activeGraphicBand,
+                    onActiveBandChange = { activeGraphicBand = it }
+                )
+            } else {
+                ParametricEditorPanel(
+                    cfg = cfg,
+                    selectedBand = selectedBand,
+                    accent = accent,
+                    onSelectBand = { selectedBandId = it },
+                    onAddBand = {
+                        EqStore.addParametricBand()?.let { selectedBandId = it.id }
+                    }
+                )
+            }
+        }
+
+        Spacer(Modifier.height(12.dp))
+
+        // Shared 2x2 Tone & Stage controls (Preamp, Stereo, Bass, Treble)
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             CompactToneSlider(
                 title = if (en) "Preamp" else "Преамп",
                 valueText = fmtDb(cfg.preampDb),
-                value = cfg.preampDb,
-                range = -12f..6f,
+                value = cfg.preampDb.coerceIn(-15f, 12f),
+                range = -15f..12f,
                 accent = accent,
                 modifier = Modifier.weight(1f)
             ) { v ->
@@ -399,17 +473,17 @@ fun EqualizerScreenContent(
 
         Spacer(Modifier.height(10.dp))
 
+        // Footer actions
         Row(
             Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            Text(
-                if (en) "Double-tap band to reset · drag across to draw"
-                else "2× тап — сброс полосы · проведи поперёк чтобы нарисовать",
-                color = Color.White.copy(alpha = 0.42f), fontSize = 9.5.sp,
-                modifier = Modifier.weight(1f).padding(end = 6.dp)
-            )
+            TextButton(
+                onClick = { showSaveDialog = true },
+                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
+            ) { Text(if (en) "+ Save" else "+ Сохранить", color = accent, fontSize = 12.sp, fontWeight = FontWeight.Bold) }
+
             Row {
                 TextButton(
                     onClick = { EqStore.reset() },
@@ -424,9 +498,530 @@ fun EqualizerScreenContent(
                 TextButton(
                     onClick = onOpenExternalEq,
                     contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
-                ) { Text(if (en) "Ext EQ" else "Внешн.", color = Color.White.copy(alpha = 0.65f), fontSize = 12.sp) }
+                ) { Text(if (en) "Ext EQ" else "Внешн.", color = Color.White.copy(alpha = 0.60f), fontSize = 12.sp) }
             }
         }
+    }
+
+    if (showSaveDialog) {
+        var nameInput by remember { mutableStateOf(cfg.activeCustomPreset ?: "") }
+        AlertDialog(
+            onDismissRequest = { showSaveDialog = false },
+            containerColor = Color(0xFF141824),
+            titleContentColor = Color.White,
+            textContentColor = Color.White,
+            title = { Text(if (en) "Save EQ Preset" else "Сохранить пресет EQ", fontSize = 17.sp, fontWeight = FontWeight.Bold) },
+            text = {
+                OutlinedTextField(
+                    value = nameInput,
+                    onValueChange = { nameInput = it },
+                    placeholder = { Text(if (en) "Preset name..." else "Название пресета...", color = Color.White.copy(alpha = 0.4f)) },
+                    singleLine = true,
+                    shape = RoundedCornerShape(12.dp),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = accent, unfocusedBorderColor = Color.White.copy(alpha = 0.22f),
+                        focusedTextColor = Color.White, unfocusedTextColor = Color.White, cursorColor = accent
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        if (nameInput.isNotBlank()) {
+                            EqStore.saveCustomPreset(nameInput)
+                            showSaveDialog = false
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = accent)
+                ) { Text(if (en) "Save" else "Сохранить", color = Color(0xFF0A0B0F), fontWeight = FontWeight.Bold) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showSaveDialog = false }) {
+                    Text(if (en) "Cancel" else "Отмена", color = Color.White.copy(alpha = 0.7f))
+                }
+            }
+        )
+    }
+
+    presetToDelete?.let { name ->
+        AlertDialog(
+            onDismissRequest = { presetToDelete = null },
+            containerColor = Color(0xFF141824),
+            titleContentColor = Color.White,
+            textContentColor = Color.White.copy(alpha = 0.8f),
+            title = { Text(if (en) "Delete preset?" else "Удалить пресет?", fontSize = 17.sp, fontWeight = FontWeight.Bold) },
+            text = { Text("«$name»") },
+            confirmButton = {
+                TextButton(onClick = { EqStore.deleteCustomPreset(name); presetToDelete = null }) {
+                    Text(if (en) "Delete" else "Удалить", color = Color(0xFFF87171), fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { presetToDelete = null }) {
+                    Text(if (en) "Cancel" else "Отмена", color = Color.White.copy(alpha = 0.7f))
+                }
+            }
+        )
+    }
+}
+
+@Composable
+private fun GraphicFaderBank(
+    cfg: EqConfig,
+    accent: Color,
+    activeBand: Int,
+    onActiveBandChange: (Int) -> Unit
+) {
+    val bandsRef by rememberUpdatedState(cfg.bands)
+    var lastTapBand by remember { mutableIntStateOf(-1) }
+    var lastTapMs by remember { mutableLongStateOf(0L) }
+
+    Column(
+        Modifier.fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .background(Color.White.copy(alpha = 0.035f))
+            .border(0.6.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(14.dp))
+            .padding(horizontal = 6.dp, vertical = 10.dp)
+    ) {
+        Canvas(
+            modifier = Modifier.fillMaxWidth().height(192.dp)
+                .pointerInput(Unit) {
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = false)
+                        down.consume()
+                        val padY = 12.dp.toPx()
+                        val trackH = (size.height - padY * 2f).coerceAtLeast(1f)
+                        val downBand = ((down.position.x / size.width) * 10f).toInt().coerceIn(0, 9)
+                        val now = System.currentTimeMillis()
+                        val isDoubleTap = (downBand == lastTapBand && now - lastTapMs < 300L)
+                        lastTapBand = downBand
+                        lastTapMs = now
+
+                        fun applyTouch(pos: Offset) {
+                            val idx = ((pos.x / size.width) * 10f).toInt().coerceIn(0, 9)
+                            onActiveBandChange(idx)
+                            val norm = 1f - ((pos.y - padY) / trackH).coerceIn(0f, 1f)
+                            val rawDb = norm * 24f - 12f
+                            val snapped = if (abs(rawDb) < 0.45f) 0f else (rawDb * 2f).roundToInt() / 2f
+                            if (abs(bandsRef[idx] - snapped) >= 0.25f) EqStore.setBand(idx, snapped)
+                        }
+
+                        if (isDoubleTap) {
+                            onActiveBandChange(downBand)
+                            EqStore.setBand(downBand, 0f)
+                            lastTapBand = -1
+                        } else {
+                            applyTouch(down.position)
+                        }
+
+                        var moved = false
+                        while (true) {
+                            val ev = awaitPointerEvent()
+                            val ch = ev.changes.firstOrNull { it.id == down.id } ?: break
+                            if (!ch.pressed) {
+                                ch.consume()
+                                break
+                            }
+                            ch.consume()
+                            if (!isDoubleTap || moved || (ch.position - down.position).getDistance() > 14f) {
+                                moved = true
+                                applyTouch(ch.position)
+                            }
+                        }
+                        onActiveBandChange(-1)
+                    }
+                }
+        ) {
+            val padY = 12.dp.toPx()
+            val trackH = size.height - padY * 2f
+            val midY = padY + trackH / 2f
+            val slotW = size.width / 10f
+            val trackW = 4.dp.toPx()
+            val onAlpha = if (cfg.eqEnabled) 1f else 0.42f
+
+            drawLine(
+                Color.White.copy(alpha = 0.12f),
+                Offset(slotW * 0.3f, midY), Offset(size.width - slotW * 0.3f, midY),
+                strokeWidth = 1.dp.toPx()
+            )
+
+            for (i in 0 until 10) {
+                val cx = slotW * (i + 0.5f)
+                val db = cfg.bands.getOrElse(i) { 0f }.coerceIn(-12f, 12f)
+                val norm = (db + 12f) / 24f
+                val thumbY = padY + (1f - norm) * trackH
+                val isAct = i == activeBand
+
+                drawRoundRect(
+                    Color.White.copy(alpha = if (isAct) 0.18f else 0.09f),
+                    Offset(cx - trackW / 2f, padY),
+                    Size(trackW, trackH),
+                    CornerRadius(trackW / 2f)
+                )
+
+                val fillTop = minOf(midY, thumbY)
+                val fillH = abs(thumbY - midY)
+                if (fillH > 1f) {
+                    drawRoundRect(
+                        accent.copy(alpha = (if (isAct) 1f else 0.85f) * onAlpha),
+                        Offset(cx - trackW / 2f, fillTop),
+                        Size(trackW, fillH),
+                        CornerRadius(trackW / 2f)
+                    )
+                }
+
+                val r = if (isAct) 8.5.dp.toPx() else 6.2.dp.toPx()
+                if (isAct) drawCircle(accent.copy(alpha = 0.28f), r * 1.65f, Offset(cx, thumbY))
+                drawCircle(
+                    if (isAct || abs(db) > 0.1f) accent.copy(alpha = onAlpha) else Color.White.copy(alpha = 0.82f * onAlpha),
+                    r, Offset(cx, thumbY)
+                )
+                drawCircle(Color(0xFF0E1119), r * 0.36f, Offset(cx, thumbY))
+            }
+        }
+
+        Row(Modifier.fillMaxWidth()) {
+            for (i in 0 until 10) {
+                val db = cfg.bands.getOrElse(i) { 0f }
+                val isAct = i == activeBand
+                Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(
+                        EqStore.BAND_LABELS[i],
+                        color = if (isAct) accent else Color.White.copy(alpha = 0.72f),
+                        fontSize = 9.5.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center, maxLines = 1
+                    )
+                    Text(
+                        if (abs(db) < 0.05f) "0" else String.format(Locale.US, "%+.0f", db),
+                        color = if (abs(db) >= 0.05f && cfg.eqEnabled) accent.copy(alpha = 0.9f) else Color.White.copy(alpha = 0.38f),
+                        fontSize = 8.5.sp, fontWeight = FontWeight.Medium, textAlign = TextAlign.Center, maxLines = 1
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ParametricEditorPanel(
+    cfg: EqConfig,
+    selectedBand: EqBand?,
+    accent: Color,
+    onSelectBand: (Long) -> Unit,
+    onAddBand: () -> Unit
+) {
+    val en = LocalStrings.current.isEn
+    val stripState = rememberLazyListState()
+
+    LaunchedEffect(selectedBand?.id) {
+        val idx = cfg.parametricBands.indexOfFirst { it.id == selectedBand?.id }
+        if (idx >= 0) stripState.animateScrollToItem(idx)
+    }
+
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        // Horizontal band chips strip + "+ Band"
+        LazyRow(
+            state = stripState,
+            horizontalArrangement = Arrangement.spacedBy(7.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            itemsIndexed(cfg.parametricBands, key = { _, b -> b.id }) { idx, b ->
+                val isSel = b.id == selectedBand?.id
+                val col = bandColor(b)
+                Column(
+                    modifier = Modifier
+                        .width(68.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(if (isSel) col.copy(alpha = 0.22f) else Color.White.copy(alpha = 0.045f))
+                        .border(
+                            width = if (isSel) 1.2.dp else 0.6.dp,
+                            color = if (isSel) col else Color.White.copy(alpha = 0.09f),
+                            shape = RoundedCornerShape(12.dp)
+                        )
+                        .clickable { onSelectBand(b.id) }
+                        .padding(horizontal = 6.dp, vertical = 7.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Box(Modifier.size(6.dp).clip(CircleShape).background(col))
+                        Text(
+                            "#${idx + 1} ${b.type.shortLabel}",
+                            color = if (isSel) Color.White else Color.White.copy(alpha = 0.7f),
+                            fontSize = 9.5.sp, fontWeight = FontWeight.Bold, maxLines = 1
+                        )
+                    }
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        fmtFreqShort(b.freqHz),
+                        color = Color.White,
+                        fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1
+                    )
+                    Text(
+                        when (b.type) {
+                            EqFilterType.LOW_PASS, EqFilterType.HIGH_PASS, EqFilterType.BAND_PASS -> "Q ${String.format(Locale.US, "%.1f", b.q)}"
+                            else -> if (abs(b.gainDb) < 0.05f) "0.0 dB" else String.format(Locale.US, "%+.1f", b.gainDb)
+                        },
+                        color = if (isSel) col else Color.White.copy(alpha = 0.54f),
+                        fontSize = 9.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1
+                    )
+                }
+            }
+
+            if (cfg.parametricBands.size < EqStore.MAX_PARAMETRIC_BANDS) {
+                item(key = "add_band") {
+                    Column(
+                        modifier = Modifier
+                            .width(64.dp)
+                            .height(60.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(accent.copy(alpha = 0.12f))
+                            .border(0.7.dp, accent.copy(alpha = 0.38f), RoundedCornerShape(12.dp))
+                            .clickable { onAddBand() },
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center
+                    ) {
+                        IconPlus(accent, 18.dp)
+                        Spacer(Modifier.height(2.dp))
+                        Text(if (en) "Band" else "Полоса", color = accent, fontSize = 9.5.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+        }
+
+        // Selected Band Inspector Card
+        if (selectedBand != null) {
+            val b = selectedBand
+            val col = bandColor(b)
+            val idx = cfg.parametricBands.indexOfFirst { it.id == b.id }.coerceAtLeast(0)
+            val gainApplies = b.type == EqFilterType.PEAKING || b.type == EqFilterType.LOW_SHELF || b.type == EqFilterType.HIGH_SHELF
+
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(Color.White.copy(alpha = 0.04f))
+                    .border(0.7.dp, col.copy(alpha = 0.42f), RoundedCornerShape(14.dp))
+                    .padding(horizontal = 12.dp, vertical = 10.dp)
+            ) {
+                // Inspector header: Band # + Channel cycle + Lock + Delete
+                Row(
+                    Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Box(Modifier.size(10.dp).clip(CircleShape).background(col))
+                        Text(
+                            if (en) "Band #${idx + 1}" else "Полоса #${idx + 1}",
+                            color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold
+                        )
+                        // Channel selector chip (L+R -> L -> R)
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(Color.White.copy(alpha = 0.09f))
+                                .clickable(enabled = !b.locked) {
+                                    val nextCh = when (b.channel) {
+                                        EqChannel.STEREO -> EqChannel.LEFT
+                                        EqChannel.LEFT -> EqChannel.RIGHT
+                                        EqChannel.RIGHT -> EqChannel.STEREO
+                                    }
+                                    EqStore.updateParametricBand(b.id) { it.copy(channel = nextCh) }
+                                }
+                                .padding(horizontal = 9.dp, vertical = 4.dp)
+                        ) {
+                            Text(b.channel.label, color = col, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
+
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(if (b.locked) col.copy(alpha = 0.24f) else Color.White.copy(alpha = 0.07f))
+                                .clickable { EqStore.toggleBandLock(b.id) }
+                                .padding(horizontal = 8.dp, vertical = 5.dp)
+                        ) {
+                            Text(
+                                if (b.locked) (if (en) "Locked" else "Замок") else (if (en) "Lock" else "Блок"),
+                                color = if (b.locked) col else Color.White.copy(alpha = 0.72f),
+                                fontSize = 10.5.sp, fontWeight = FontWeight.Bold
+                            )
+                        }
+
+                        if (cfg.parametricBands.size > 1 && !b.locked) {
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(Color(0xFFF87171).copy(alpha = 0.14f))
+                                    .clickable { EqStore.removeParametricBands(setOf(b.id)) }
+                                    .padding(horizontal = 8.dp, vertical = 5.dp)
+                            ) {
+                                Text(
+                                    if (en) "Del" else "Удал.",
+                                    color = Color(0xFFF87171), fontSize = 10.5.sp, fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+                    }
+                }
+
+                Spacer(Modifier.height(9.dp))
+
+                // 6 Filter Types row with clean vector curve icons
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                    EqFilterType.entries.forEach { ft ->
+                        val sel = b.type == ft
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(9.dp))
+                                .background(if (sel) col else Color.White.copy(alpha = 0.06f))
+                                .clickable(enabled = !b.locked) {
+                                    EqStore.updateParametricBand(b.id) { it.copy(type = ft) }
+                                }
+                                .padding(vertical = 5.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            FilterShapeIcon(
+                                type = ft,
+                                tint = if (sel) Color(0xFF0A0B0F) else Color.White.copy(alpha = 0.78f),
+                                size = 16.dp
+                            )
+                            Text(
+                                ft.shortLabel,
+                                color = if (sel) Color(0xFF0A0B0F) else Color.White.copy(alpha = 0.65f),
+                                fontSize = 9.sp, fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+                }
+
+                Spacer(Modifier.height(8.dp))
+
+                // Precision Frequency (log 20Hz..20kHz)
+                ParamSliderRow(
+                    label = if (en) "Frequency" else "Частота",
+                    valueText = fmtFreq(b.freqHz),
+                    value = freqToNorm(b.freqHz),
+                    range = 0f..1f,
+                    color = col,
+                    enabled = !b.locked
+                ) { norm ->
+                    val raw = normToFreq(norm)
+                    val rounded = when {
+                        raw < 100f -> raw.roundToInt().toFloat()
+                        raw < 1000f -> (raw / 5f).roundToInt() * 5f
+                        else -> (raw / 50f).roundToInt() * 50f
+                    }
+                    EqStore.updateParametricBand(b.id) { it.copy(freqHz = rounded) }
+                }
+
+                // Precision Gain (-15..+15 dB, snap to 0)
+                ParamSliderRow(
+                    label = if (en) "Gain" else "Усиление",
+                    valueText = if (gainApplies) fmtDb(b.gainDb) else "—",
+                    value = if (gainApplies) b.gainDb else 0f,
+                    range = -15f..15f,
+                    color = col,
+                    enabled = !b.locked && gainApplies
+                ) { g ->
+                    val snapped = if (abs(g) < 0.35f) 0f else (g * 2f).roundToInt() / 2f
+                    EqStore.updateParametricBand(b.id) { it.copy(gainDb = snapped) }
+                }
+
+                // Precision Q (log 0.1..12.0)
+                ParamSliderRow(
+                    label = "Q",
+                    valueText = String.format(Locale.US, "%.2f", b.q),
+                    value = qToNorm(b.q),
+                    range = 0f..1f,
+                    color = col,
+                    enabled = !b.locked
+                ) { norm ->
+                    val rounded = (normToQ(norm) * 20f).roundToInt() / 20f
+                    EqStore.updateParametricBand(b.id) { it.copy(q = rounded.coerceIn(0.1f, 12f)) }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ParamSliderRow(
+    label: String,
+    valueText: String,
+    value: Float,
+    range: ClosedFloatingPointRange<Float>,
+    color: Color,
+    enabled: Boolean,
+    onChange: (Float) -> Unit
+) {
+    Column(Modifier.fillMaxWidth().padding(top = 2.dp)) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+            Text(label, color = Color.White.copy(alpha = if (enabled) 0.80f else 0.38f), fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
+            Text(valueText, color = if (enabled) color else Color.White.copy(alpha = 0.35f), fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+        }
+        Slider(
+            value = value.coerceIn(range.start, range.endInclusive),
+            onValueChange = onChange,
+            enabled = enabled,
+            valueRange = range,
+            colors = SliderDefaults.colors(
+                thumbColor = color,
+                activeTrackColor = color,
+                inactiveTrackColor = Color.White.copy(alpha = 0.14f),
+                disabledThumbColor = Color.White.copy(alpha = 0.25f),
+                disabledActiveTrackColor = Color.White.copy(alpha = 0.18f)
+            ),
+            modifier = Modifier.fillMaxWidth().height(28.dp)
+        )
+    }
+}
+
+@Composable
+private fun FilterShapeIcon(type: EqFilterType, tint: Color, size: Dp = 16.dp) {
+    Canvas(Modifier.size(width = size * 1.35f, height = size)) {
+        val w = this.size.width; val h = this.size.height
+        val p = Path()
+        when (type) {
+            EqFilterType.PEAKING -> {
+                p.moveTo(w * 0.08f, h * 0.72f)
+                p.cubicTo(w * 0.32f, h * 0.72f, w * 0.36f, h * 0.20f, w * 0.50f, h * 0.20f)
+                p.cubicTo(w * 0.64f, h * 0.20f, w * 0.68f, h * 0.72f, w * 0.92f, h * 0.72f)
+            }
+            EqFilterType.LOW_SHELF -> {
+                p.moveTo(w * 0.08f, h * 0.28f)
+                p.lineTo(w * 0.34f, h * 0.28f)
+                p.cubicTo(w * 0.52f, h * 0.28f, w * 0.52f, h * 0.72f, w * 0.70f, h * 0.72f)
+                p.lineTo(w * 0.92f, h * 0.72f)
+            }
+            EqFilterType.HIGH_SHELF -> {
+                p.moveTo(w * 0.08f, h * 0.72f)
+                p.lineTo(w * 0.30f, h * 0.72f)
+                p.cubicTo(w * 0.48f, h * 0.72f, w * 0.48f, h * 0.28f, w * 0.66f, h * 0.28f)
+                p.lineTo(w * 0.92f, h * 0.28f)
+            }
+            EqFilterType.LOW_PASS -> {
+                p.moveTo(w * 0.08f, h * 0.30f)
+                p.lineTo(w * 0.46f, h * 0.30f)
+                p.cubicTo(w * 0.64f, h * 0.30f, w * 0.74f, h * 0.58f, w * 0.88f, h * 0.85f)
+            }
+            EqFilterType.HIGH_PASS -> {
+                p.moveTo(w * 0.12f, h * 0.85f)
+                p.cubicTo(w * 0.26f, h * 0.58f, w * 0.36f, h * 0.30f, w * 0.54f, h * 0.30f)
+                p.lineTo(w * 0.92f, h * 0.30f)
+            }
+            EqFilterType.BAND_PASS -> {
+                p.moveTo(w * 0.10f, h * 0.84f)
+                p.cubicTo(w * 0.28f, h * 0.55f, w * 0.38f, h * 0.22f, w * 0.50f, h * 0.22f)
+                p.cubicTo(w * 0.62f, h * 0.22f, w * 0.72f, h * 0.55f, w * 0.90f, h * 0.84f)
+            }
+        }
+        drawPath(p, tint, style = Stroke(width = 1.6.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
     }
 }
 
@@ -438,9 +1033,9 @@ private fun EqTogglePill(label: String, checked: Boolean, accent: Color, onClick
         modifier = Modifier.clip(RoundedCornerShape(50))
             .background(bg)
             .clickable { onClick() }
-            .padding(horizontal = 13.dp, vertical = 6.dp)
+            .padding(horizontal = 11.dp, vertical = 6.dp)
     ) {
-        Text(label, color = tc, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+        Text(label, color = tc, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
     }
 }
 
@@ -466,7 +1061,7 @@ private fun CompactToneSlider(
             Text(valueText, color = accent, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
         }
         Slider(
-            value = value,
+            value = value.coerceIn(range.start, range.endInclusive),
             onValueChange = onChange,
             valueRange = range,
             colors = SliderDefaults.colors(

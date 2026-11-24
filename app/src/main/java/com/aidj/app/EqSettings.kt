@@ -385,6 +385,8 @@ object EqStore {
         val bandsArr = obj.optJSONArray("bands") ?: return null
         val name = obj.optString("name", fallbackName).trim().ifEmpty { fallbackName }.take(32)
         val preamp = obj.optDouble("preamp", 0.0).toFloat().coerceIn(-15f, 12f)
+        var importedBass = 0f
+        var importedTreble = 0f
         val out = ArrayList<EqBand>()
 
         for (i in 0 until bandsArr.length()) {
@@ -394,18 +396,35 @@ object EqStore {
             val q = b.optDouble("q", 1.41).toFloat().coerceIn(0.1f, 12f)
             val gain = b.optDouble("gain", 0.0).toFloat().coerceIn(-15f, 15f)
             val chInt = b.optInt("channels", 0)
-            val fType = when (typeInt) {
-                0 -> EqFilterType.LOW_PASS
-                1 -> EqFilterType.HIGH_PASS
-                2 -> EqFilterType.BAND_PASS
-                4 -> EqFilterType.LOW_SHELF
-                5 -> EqFilterType.HIGH_SHELF
-                else -> EqFilterType.PEAKING
-            }
             val ch = when (chInt) {
                 1 -> EqChannel.LEFT
                 2 -> EqChannel.RIGHT
                 else -> EqChannel.STEREO
+            }
+            // Poweramp JSON: type 0 = Bass tone shelf, type 1 = Treble tone shelf
+            if (typeInt == 0) {
+                if (kotlin.math.abs(gain) < 0.04f) continue
+                if (freq in 70f..115f && ch == EqChannel.STEREO) {
+                    importedBass = gain.coerceIn(-10f, 10f)
+                    continue
+                }
+            }
+            if (typeInt == 1) {
+                if (kotlin.math.abs(gain) < 0.04f) continue
+                if (freq in 7000f..13000f && ch == EqChannel.STEREO) {
+                    importedTreble = gain.coerceIn(-10f, 10f)
+                    continue
+                }
+            }
+            val fType = when (typeInt) {
+                0 -> EqFilterType.LOW_SHELF
+                1 -> EqFilterType.HIGH_SHELF
+                2 -> EqFilterType.BAND_PASS
+                4 -> EqFilterType.LOW_SHELF
+                5 -> EqFilterType.HIGH_SHELF
+                6 -> EqFilterType.LOW_PASS
+                7 -> EqFilterType.HIGH_PASS
+                else -> EqFilterType.PEAKING
             }
             if (out.size < MAX_PARAMETRIC_BANDS) {
                 out.add(EqBand(nextBandId(), freq, gain, q, fType, ch, out.size % 8))
@@ -416,8 +435,8 @@ object EqStore {
             name = name,
             mode = EqMode.PARAMETRIC,
             preampDb = preamp,
-            bassDb = _config.value.bassDb,
-            trebleDb = _config.value.trebleDb,
+            bassDb = importedBass,
+            trebleDb = importedTreble,
             stereoWidth = _config.value.stereoWidth,
             graphicBands = _config.value.bands,
             parametricBands = out
@@ -514,7 +533,23 @@ object EqStore {
                     locked = o.optBoolean("lk", false)
                 )
             }
-        }.getOrNull()?.takeIf { it.isNotEmpty() } ?: defaultParametricBands()
+        }.getOrNull()?.let { healLegacyPowerampBands(it) }?.takeIf { it.isNotEmpty() } ?: defaultParametricBands()
+    }
+
+
+    private fun healLegacyPowerampBands(list: List<EqBand>): List<EqBand> {
+        if (list.size < 2) return list
+        val b0 = list[0]; val b1 = list[1]
+        if (b0.type == EqFilterType.LOW_PASS && b0.freqHz <= 150f &&
+            b1.type == EqFilterType.HIGH_PASS && b1.freqHz >= 6000f
+        ) {
+            val fixed = ArrayList<EqBand>(list.size)
+            if (kotlin.math.abs(b0.gainDb) >= 0.04f) fixed.add(b0.copy(type = EqFilterType.LOW_SHELF))
+            if (kotlin.math.abs(b1.gainDb) >= 0.04f) fixed.add(b1.copy(type = EqFilterType.HIGH_SHELF))
+            fixed.addAll(list.drop(2))
+            return fixed
+        }
+        return list
     }
 
     private fun saveCustomPresets(ctx: Context, list: List<CustomEqPreset>) {
