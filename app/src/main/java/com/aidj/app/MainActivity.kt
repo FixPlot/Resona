@@ -66,6 +66,7 @@ class MainActivity : ComponentActivity() {
             navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
         )
         ThemeStore.init(this)
+        LastFmStore.init(this)
         DjEngine.init(this)
         val perms = buildList {
             if (Build.VERSION.SDK_INT >= 33) {
