@@ -67,6 +67,8 @@ class MainActivity : ComponentActivity() {
         )
         ThemeStore.init(this)
         LastFmStore.init(this)
+        AiDjStore.init(this)
+        AiDjController.init(this)
         DjEngine.init(this)
         val perms = buildList {
             if (Build.VERSION.SDK_INT >= 33) {
@@ -152,6 +154,66 @@ private fun PlayerBackground(
                 Modifier.fillMaxSize().graphicsLayer { alpha = solidAlpha }
                     .background(Brush.verticalGradient(0f to bgTop.copy(alpha = 0.28f), 0.45f to Color(0xFF0A0B0F)))
             )
+        }
+    }
+}
+
+
+@Composable
+private fun OnAirCoverOverlay(accent: Color, modifier: Modifier = Modifier) {
+    val aiUi by AiDjController.uiState.collectAsState()
+    val aiCfg by AiDjStore.config.collectAsState()
+
+    Column(
+        modifier = modifier.fillMaxWidth().padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        AnimatedVisibility(
+            visible = aiUi.isSpeaking || aiUi.isLiveLoading,
+            enter = fadeIn(tween(220)) + scaleIn(tween(220), initialScale = 0.88f),
+            exit = fadeOut(tween(180)) + scaleOut(tween(180), targetScale = 0.88f)
+        ) {
+            Row(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(50))
+                    .background(Color.Black.copy(alpha = 0.76f))
+                    .border(0.8.dp, accent.copy(alpha = 0.65f), RoundedCornerShape(50))
+                    .clickable { AiDjController.stopSpeaking() }
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(7.dp)
+            ) {
+                Box(Modifier.size(8.dp).clip(CircleShape).background(if (aiUi.isSpeaking) Color(0xFFEF4444) else accent))
+                Text(
+                    if (aiUi.isSpeaking) "ON AIR · тап чтобы заглушить" else "AI DJ готовит фразу...",
+                    color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold
+                )
+            }
+        }
+
+        AnimatedVisibility(
+            visible = aiUi.isSpeaking && aiCfg.showSubtitles && aiUi.currentScript.isNotBlank(),
+            enter = fadeIn(tween(240)) + slideInVertically(tween(240)) { -it / 6 },
+            exit = fadeOut(tween(180))
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(Color.Black.copy(alpha = 0.68f))
+                    .border(0.6.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(14.dp))
+                    .clickable { AiDjController.stopSpeaking() }
+                    .padding(horizontal = 12.dp, vertical = 9.dp)
+            ) {
+                Text(
+                    text = aiUi.currentScript,
+                    color = Color.White.copy(alpha = 0.96f),
+                    fontSize = 12.sp,
+                    lineHeight = 17.sp,
+                    maxLines = 4,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
         }
     }
 }
@@ -289,6 +351,9 @@ private fun DjScreen(
                                 Text("AI DJ", color = Color.White.copy(alpha = 0.25f), fontSize = 36.sp, fontWeight = FontWeight.Black, letterSpacing = 4.sp)
                             }
 
+                            if (page == st.queueIndex) {
+                                OnAirCoverOverlay(accent, Modifier.align(Alignment.TopStart))
+                            }
                             if (st.isMixing && page == st.queueIndex) {
                                 MixBadge(accent, Modifier.align(Alignment.BottomStart).padding(12.dp))
                             }
@@ -336,7 +401,20 @@ private fun DjScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    IconButton(onClick = onVibe) { IconSparkle(accent, 22.dp) }
+                    Box(
+                        modifier = Modifier.size(44.dp).clip(CircleShape).combinedClickable(
+                            onClick = onVibe,
+                            onLongClick = {
+                                if (AiDjStore.config.value.enabled) {
+                                    DjEngine.summonDjNow()
+                                    Toast.makeText(ctx, "Зову AI DJ в эфир...", Toast.LENGTH_SHORT).show()
+                                } else {
+                                    settingsTab = 1
+                                }
+                            }
+                        ),
+                        contentAlignment = Alignment.Center
+                    ) { IconSparkle(accent, 22.dp) }
                     IconButton(onClick = onMix) { IconCrossfade(if (st.isMixing) accent else Color.White.copy(alpha = 0.85f), 22.dp) }
                     Box(Modifier.clip(RoundedCornerShape(50)).clickable { libraryTab = 0 }.padding(horizontal = 10.dp, vertical = 4.dp)) {
                         Text("${st.queueIndex + 1} / ${st.tracksCount}", color = Color.White.copy(alpha = 0.9f), fontSize = 12.sp, fontWeight = FontWeight.Bold)
@@ -408,7 +486,7 @@ private fun DjScreen(
                     Box(
                         Modifier.weight(1f).fillMaxHeight().combinedClickable(
                             onClick = { settingsTab = 0 },
-                            onLongClick = { settingsTab = 1 }
+                            onLongClick = { settingsTab = 2 }
                         ), contentAlignment = Alignment.Center
                     ) { IconMenu(Color.White.copy(alpha = 0.88f), 22.dp) }
                 }

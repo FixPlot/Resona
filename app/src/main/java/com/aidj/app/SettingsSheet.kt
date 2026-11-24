@@ -11,6 +11,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -27,6 +29,8 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -51,7 +55,7 @@ fun SettingsModalSheet(
             Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = 26.dp)
                 .animateContentSize(spring(dampingRatio = 0.86f, stiffness = Spring.StiffnessMediumLow))
         ) {
-            SegmentedChoice(listOf(0 to "Микшер", 1 to "Тема", 2 to "Last.fm"), tab, accent) { tab = it }
+            SegmentedChoice(listOf(0 to "Микшер", 1 to "AI DJ", 2 to "Тема", 3 to "Last.fm"), tab, accent) { tab = it }
             Spacer(Modifier.height(16.dp))
 
             AnimatedContent(
@@ -64,7 +68,7 @@ fun SettingsModalSheet(
                 },
                 label = "settingsTab"
             ) { currentTab ->
-                Column(Modifier.fillMaxWidth().heightIn(max = 520.dp).verticalScroll(rememberScrollState())) {
+                Column(Modifier.fillMaxWidth().heightIn(max = 530.dp).verticalScroll(rememberScrollState())) {
                     when (currentTab) {
                         0 -> {
                             SectionLabel("Вывод звука")
@@ -86,7 +90,8 @@ fun SettingsModalSheet(
                                 }
                             }
                         }
-                        1 -> {
+                        1 -> AiDjSettingsTab(st, accent)
+                        2 -> {
                             SectionLabel("Цветовая палитра")
                             SegmentedChoice(listOf(ThemeColorMode.COVER to "Обложка", ThemeColorMode.MATERIAL_YOU to "Material You", ThemeColorMode.AMOLED to "AMOLED"), theme.colorMode, accent) { m -> ThemeStore.update { it.copy(colorMode = m) } }
                             Spacer(Modifier.height(12.dp))
@@ -132,6 +137,209 @@ fun SettingsModalSheet(
 }
 
 @Composable
+private fun AiDjSettingsTab(st: DjUiState, accent: Color) {
+    val cfg by AiDjStore.config.collectAsState()
+    val aiUi by AiDjController.uiState.collectAsState()
+    val ctx = LocalContext.current
+
+    var showKeys by remember { mutableStateOf(false) }
+    var showAdvanced by remember { mutableStateOf(false) }
+
+    val fieldColors = OutlinedTextFieldDefaults.colors(
+        focusedBorderColor = accent, unfocusedBorderColor = Color.White.copy(alpha = 0.18f),
+        focusedTextColor = Color.White, unfocusedTextColor = Color.White, cursorColor = accent,
+        focusedContainerColor = Color.White.copy(alpha = 0.05f), unfocusedContainerColor = Color.White.copy(alpha = 0.03f)
+    )
+    val keyVisual = if (showKeys) VisualTransformation.None else PasswordVisualTransformation()
+
+    ToggleRow(
+        "Голосовой AI DJ (Deck C)",
+        "Выходит в эфир поверх бита с мягким приглушением музыки",
+        cfg.enabled, accent
+    ) { on ->
+        AiDjStore.update { it.copy(enabled = on) }
+        if (!on) AiDjController.stopSpeaking()
+    }
+
+    Spacer(Modifier.height(10.dp))
+
+    // API keys header + link + show/hide toggle
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+        Text("Ключи Google AI Studio", color = Color.White.copy(alpha = 0.65f), fontSize = 12.sp, fontWeight = FontWeight.Medium)
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text(
+                if (showKeys) "Скрыть" else "Показать",
+                color = Color.White.copy(alpha = 0.7f), fontSize = 11.sp, fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.clickable { showKeys = !showKeys }
+            )
+            Text(
+                "Получить ключ →",
+                color = accent, fontSize = 11.sp, fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.clickable {
+                    runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://aistudio.google.com/apikey"))) }
+                }
+            )
+        }
+    }
+    Spacer(Modifier.height(6.dp))
+
+    OutlinedTextField(
+        value = cfg.djApiKey,
+        onValueChange = { v -> AiDjStore.update { it.copy(djApiKey = v) } },
+        label = { Text("Ключ #1 — Мозги (DJ текст)", fontSize = 12.sp) },
+        singleLine = true, visualTransformation = keyVisual, shape = RoundedCornerShape(12.dp), colors = fieldColors,
+        modifier = Modifier.fillMaxWidth()
+    )
+    Spacer(Modifier.height(8.dp))
+    OutlinedTextField(
+        value = cfg.ttsApiKey,
+        onValueChange = { v -> AiDjStore.update { it.copy(ttsApiKey = v) } },
+        label = { Text("Ключ #2 — Озвучка (Gemini TTS)", fontSize = 12.sp) },
+        placeholder = { Text("Пусто = использовать Ключ #1", color = Color.White.copy(alpha = 0.35f), fontSize = 12.sp) },
+        singleLine = true, visualTransformation = keyVisual, shape = RoundedCornerShape(12.dp), colors = fieldColors,
+        modifier = Modifier.fillMaxWidth()
+    )
+
+    Spacer(Modifier.height(12.dp))
+
+    SectionLabel("Язык ведущего")
+    SegmentedChoice(listOf(DjLanguage.RU to "Русский", DjLanguage.EN to "English"), cfg.language, accent) { l ->
+        AiDjStore.update { it.copy(language = l) }
+    }
+
+    Spacer(Modifier.height(12.dp))
+
+    SectionLabel("Характер ведущего")
+    SegmentedChoice(
+        DjPersona.entries.map { it to it.label },
+        cfg.persona, accent
+    ) { p -> AiDjStore.update { it.copy(persona = p) } }
+
+    AnimatedVisibility(
+        visible = cfg.persona == DjPersona.CUSTOM,
+        enter = expandVertically(tween(240, easing = FastOutSlowInEasing)) + fadeIn(tween(220)),
+        exit = shrinkVertically(tween(200, easing = FastOutSlowInEasing)) + fadeOut(tween(140))
+    ) {
+        OutlinedTextField(
+            value = cfg.customPrompt,
+            onValueChange = { v -> AiDjStore.update { it.copy(customPrompt = v) } },
+            label = { Text("Свой промпт характера", fontSize = 12.sp) },
+            placeholder = { Text("Например: Ты энергичный ночной DnB-диджей из 2099 года...", color = Color.White.copy(alpha = 0.38f), fontSize = 12.sp) },
+            minLines = 2, maxLines = 4, shape = RoundedCornerShape(12.dp), colors = fieldColors,
+            modifier = Modifier.fillMaxWidth().padding(top = 8.dp)
+        )
+    }
+
+    Spacer(Modifier.height(10.dp))
+
+    ToggleRow(
+        "Экономный режим (Android TTS)",
+        "Локальный голос без квоты Gemini TTS (всегда работает и как резерв)",
+        cfg.economyMode, accent
+    ) { eco -> AiDjStore.update { it.copy(economyMode = eco) } }
+
+    AnimatedVisibility(
+        visible = !cfg.economyMode,
+        enter = expandVertically(tween(250, easing = FastOutSlowInEasing)) + fadeIn(tween(220)),
+        exit = shrinkVertically(tween(200, easing = FastOutSlowInEasing)) + fadeOut(tween(140))
+    ) {
+        Column(Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 6.dp)) {
+            SectionLabel("Голос Gemini TTS")
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                items(GeminiVoice.entries) { v ->
+                    val sel = cfg.voice == v
+                    Column(
+                        modifier = Modifier.clip(RoundedCornerShape(12.dp))
+                            .background(if (sel) accent else Color.White.copy(alpha = 0.07f))
+                            .clickable { AiDjStore.update { it.copy(voice = v) } }
+                            .padding(horizontal = 13.dp, vertical = 8.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Text(v.apiName, color = if (sel) Color(0xFF0A0B0F) else Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        Text(v.hint, color = if (sel) Color(0xFF0A0B0F).copy(alpha = 0.72f) else Color.White.copy(alpha = 0.55f), fontSize = 10.sp)
+                    }
+                }
+            }
+        }
+    }
+
+    SliderRow(
+        "Выходить в эфир каждые",
+        "${cfg.everyNTracks} трек" + when {
+            cfg.everyNTracks in 2..4 -> "а"
+            else -> "ов"
+        },
+        cfg.everyNTracks.toFloat(), 2f..10f, accent
+    ) { v -> AiDjStore.update { it.copy(everyNTracks = v.toInt().coerceIn(2, 10)) } }
+
+    ToggleRow("Комментировать смену вайба (✨)", "Включается при нажатии на ✨ (долгий тап — вызвать сейчас)", cfg.speakOnVibe, accent) { v ->
+        AiDjStore.update { it.copy(speakOnVibe = v) }
+    }
+    ToggleRow("Субтитры на обложке", "Показывать реплику диджея, пока он говорит", cfg.showSubtitles, accent) { v ->
+        AiDjStore.update { it.copy(showSubtitles = v) }
+    }
+
+    // Collapsible advanced section (model + custom proxy base URL)
+    Text(
+        if (showAdvanced) "▾ Скрыть модель и Proxy URL" else "▸ Модель и свой Proxy Base URL",
+        color = Color.White.copy(alpha = 0.58f), fontSize = 11.sp, fontWeight = FontWeight.SemiBold,
+        modifier = Modifier.clickable { showAdvanced = !showAdvanced }.padding(vertical = 6.dp)
+    )
+    AnimatedVisibility(
+        visible = showAdvanced,
+        enter = expandVertically(tween(240, easing = FastOutSlowInEasing)) + fadeIn(tween(220)),
+        exit = shrinkVertically(tween(200, easing = FastOutSlowInEasing)) + fadeOut(tween(140))
+    ) {
+        Column(Modifier.fillMaxWidth().padding(bottom = 8.dp)) {
+            SegmentedChoice(GeminiTextModel.entries.map { it to it.label }, cfg.textModel, accent) { m ->
+                AiDjStore.update { it.copy(textModel = m) }
+            }
+            Spacer(Modifier.height(8.dp))
+            OutlinedTextField(
+                value = cfg.baseUrl,
+                onValueChange = { v -> AiDjStore.update { it.copy(baseUrl = v) } },
+                label = { Text("Proxy Base URL (необязательно)", fontSize = 12.sp) },
+                placeholder = { Text("https://generativelanguage.googleapis.com", color = Color.White.copy(alpha = 0.35f), fontSize = 11.sp) },
+                singleLine = true, shape = RoundedCornerShape(12.dp), colors = fieldColors,
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
+    }
+
+    aiUi.lastError?.let { err ->
+        Spacer(Modifier.height(6.dp))
+        Text(err, color = Color(0xFFF87171), fontSize = 12.sp, lineHeight = 16.sp)
+    }
+
+    if (aiUi.lastEngine.isNotEmpty() && aiUi.lastError == null) {
+        Text("Последний эфир: ${aiUi.lastEngine}", color = Color.White.copy(alpha = 0.52f), fontSize = 11.sp)
+    }
+
+    Spacer(Modifier.height(10.dp))
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Button(
+            onClick = { AiDjController.speakLive(st.current, st.next, isVibeShift = false, isTest = true) },
+            enabled = !aiUi.isLiveLoading,
+            modifier = Modifier.weight(1f),
+            colors = ButtonDefaults.buttonColors(containerColor = accent)
+        ) {
+            if (aiUi.isLiveLoading) {
+                CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = Color(0xFF0A0B0F))
+                Spacer(Modifier.width(8.dp))
+                Text("Генерирую...", color = Color(0xFF0A0B0F), fontWeight = FontWeight.Bold)
+            } else {
+                Text("Проверить в эфире", color = Color(0xFF0A0B0F), fontWeight = FontWeight.Bold)
+            }
+        }
+        if (aiUi.isSpeaking) {
+            OutlinedButton(onClick = { AiDjController.stopSpeaking() }) {
+                Text("Стоп", color = Color(0xFFF87171), fontWeight = FontWeight.Bold)
+            }
+        }
+    }
+}
+
+@Composable
 private fun LastFmSettingsTab(accent: Color) {
     val lfm by LastFmStore.state.collectAsState()
     val ctx = LocalContext.current
@@ -164,7 +372,6 @@ private fun LastFmSettingsTab(accent: Color) {
             val chevRot by animateFloatAsState(if (showAccountMenu) 180f else 0f, tween(240), label = "chev")
 
             Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-                // Pano Scrobbler-style big rounded-square avatar
                 val avShape = RoundedCornerShape(26.dp)
                 Box(
                     modifier = Modifier.size(152.dp).shadow(16.dp, avShape)
@@ -182,7 +389,6 @@ private fun LastFmSettingsTab(accent: Color) {
 
                 Spacer(Modifier.height(14.dp))
 
-                // Username + circular dropdown chevron (just like Pano Scrobbler)
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -203,7 +409,6 @@ private fun LastFmSettingsTab(accent: Color) {
                 }
                 Text("Last.fm · обновлено $syncStr", color = Color.White.copy(alpha = 0.56f), fontSize = 12.sp)
 
-                // Expandable account actions (replaces cluttered input fields)
                 AnimatedVisibility(
                     visible = showAccountMenu,
                     enter = expandVertically(tween(240, easing = FastOutSlowInEasing)) + fadeIn(tween(220)),
@@ -238,7 +443,6 @@ private fun LastFmSettingsTab(accent: Color) {
 
                 Spacer(Modifier.height(14.dp))
 
-                // Pano Scrobbler 4-stat bar: Scrobbles · Artists · Albums · Tracks
                 Row(
                     Modifier.fillMaxWidth().padding(horizontal = 4.dp),
                     horizontalArrangement = Arrangement.SpaceEvenly,
@@ -252,7 +456,6 @@ private fun LastFmSettingsTab(accent: Color) {
 
                 Spacer(Modifier.height(14.dp))
 
-                // Refresh pill button
                 Button(
                     onClick = { LastFmStore.sync(lfm.username, lfm.apiKey) },
                     enabled = !lfm.isSyncing,
@@ -276,7 +479,6 @@ private fun LastFmSettingsTab(accent: Color) {
 
                 Spacer(Modifier.height(14.dp))
 
-                // Compact cached rotation summary for AI DJ
                 Column(
                     Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
                         .background(Color.White.copy(alpha = 0.045f))
@@ -306,7 +508,6 @@ private fun LastFmSettingsTab(accent: Color) {
                 }
             }
         } else {
-            // Initial setup / edit credentials form
             Column(Modifier.fillMaxWidth()) {
                 Text(
                     "Подключи Last.fm — плеер загрузит всю твою историю прослушивания, топ артистов и избранное, чтобы AI DJ в эфире понимал твои вкусы.",
@@ -421,7 +622,7 @@ internal fun <T> SegmentedChoice(options: List<Pair<T, String>>, selected: T, ac
                         ) { onSelect(v) },
                     contentAlignment = Alignment.Center
                 ) {
-                    Text(lbl, color = txtCol, fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(lbl, color = txtCol, fontSize = 11.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
         }

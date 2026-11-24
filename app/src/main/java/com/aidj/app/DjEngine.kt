@@ -1,12 +1,12 @@
 package com.aidj.app
 
 import android.content.ComponentName
-import androidx.compose.runtime.Immutable
 import android.content.Context
 import android.content.Intent
 import android.media.audiofx.AudioEffect
 import android.os.Build
 import androidx.annotation.OptIn
+import androidx.compose.runtime.Immutable
 import androidx.media3.common.*
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.DefaultRenderersFactory
@@ -65,6 +65,12 @@ object DjEngine {
     private val procA = BassSwapAudioProcessor()
     private val procB = BassSwapAudioProcessor()
     private var activeIsA = true
+    private var rawVolA = 1f
+    private var rawVolB = 1f
+    @Volatile private var duckMultiplier = 1f
+    private var duckJob: Job? = null
+    private var tracksSinceLastDj = 0
+
     private var tracks: List<Track> = emptyList()
     private val queue = ArrayList<Track>()
     private var queueIndex = 0
@@ -81,12 +87,63 @@ object DjEngine {
     private fun spareProc() = if (activeIsA) procB else procA
     fun activeAudioSessionId(): Int = activeDeck()?.audioSessionId ?: 0
 
+    private fun setDeckVol(deck: ExoPlayer?, vol: Float) {
+        val v = vol.coerceIn(0f, 1f)
+        if (deck === deckA) rawVolA = v else if (deck === deckB) rawVolB = v
+        deck?.volume = (v * duckMultiplier).coerceIn(0f, 1f)
+    }
+
+    private fun rawDeckVol(deck: ExoPlayer?): Float = when {
+        deck === deckA -> rawVolA
+        deck === deckB -> rawVolB
+        else -> 1f
+    }
+
+    fun setDucked(ducked: Boolean) {
+        duckJob?.cancel()
+        val target = if (ducked) 0.24f else 1.0f
+        val start = duckMultiplier
+        if (abs(start - target) < 0.01f) {
+            duckMultiplier = target
+            deckA?.volume = (rawVolA * duckMultiplier).coerceIn(0f, 1f)
+            deckB?.volume = (rawVolB * duckMultiplier).coerceIn(0f, 1f)
+            return
+        }
+        val durationMs = if (ducked) 380L else 560L
+        val steps = (durationMs / 20L).coerceAtLeast(6L)
+        duckJob = scope.launch {
+            for (i in 1..steps) {
+                delay(20L)
+                val p = i.toFloat() / steps
+                val ease = p * p * (3f - 2f * p)
+                duckMultiplier = start + (target - start) * ease
+                deckA?.volume = (rawVolA * duckMultiplier).coerceIn(0f, 1f)
+                deckB?.volume = (rawVolB * duckMultiplier).coerceIn(0f, 1f)
+            }
+            duckMultiplier = target
+            deckA?.volume = (rawVolA * duckMultiplier).coerceIn(0f, 1f)
+            deckB?.volume = (rawVolB * duckMultiplier).coerceIn(0f, 1f)
+        }
+    }
+
     fun init(ctx: Context) {
         val c = ctx.applicationContext
         appCtx = c
+        AiDjStore.init(c)
+        AiDjController.init(c)
         if (deckA == null) {
             val pr = c.getSharedPreferences("ai_dj_mixer", Context.MODE_PRIVATE)
-            _state.update { it.copy(crossfadeSec = pr.getFloat("cf", 9f), quickFadeMs = pr.getInt("qf", 250), bassSwap = pr.getBoolean("bs", true), smartDj = pr.getBoolean("sdj", true), tempoMatch = pr.getBoolean("tm", true), lufsNorm = pr.getBoolean("ln", true), prevRewinds = pr.getBoolean("pr", true)) }
+            _state.update {
+                it.copy(
+                    crossfadeSec = pr.getFloat("cf", 9f),
+                    quickFadeMs = pr.getInt("qf", 250),
+                    bassSwap = pr.getBoolean("bs", true),
+                    smartDj = pr.getBoolean("sdj", true),
+                    tempoMatch = pr.getBoolean("tm", true),
+                    lufsNorm = pr.getBoolean("ln", true),
+                    prevRewinds = pr.getBoolean("pr", true)
+                )
+            }
             deckA = buildDeck(c, procA); deckB = buildDeck(c, procB)
         }
         if (tickerJob == null) startTicker()
@@ -131,7 +188,6 @@ object DjEngine {
         if (tracks.isEmpty()) return
         val smart = _state.value.smartDj
         val recentIds = queue.takeLast(45).mapTo(HashSet()) { it.id }
-        // Synchronously guarantee immediate 3 tracks ahead (< 0.3ms), fill rest off-main-thread
         while (queue.size - queueIndex < 4) {
             val nxt = pickPoolTrack(queue.lastOrNull(), tracks, recentIds, smart) ?: break
             queue.add(nxt); recentIds.add(nxt.id)
@@ -211,7 +267,8 @@ object DjEngine {
         val st = _state.value
         appCtx?.getSharedPreferences("ai_dj_mixer", Context.MODE_PRIVATE)?.edit()
             ?.putFloat("cf", st.crossfadeSec)?.putInt("qf", st.quickFadeMs)
-            ?.putBoolean("bs", st.bassSwap)?.putBoolean("sdj", st.smartDj)?.putBoolean("tm", st.tempoMatch)?.putBoolean("ln", st.lufsNorm)?.putBoolean("pr", st.prevRewinds)?.apply()
+            ?.putBoolean("bs", st.bassSwap)?.putBoolean("sdj", st.smartDj)?.putBoolean("tm", st.tempoMatch)
+            ?.putBoolean("ln", st.lufsNorm)?.putBoolean("pr", st.prevRewinds)?.apply()
     }
     fun setCrossfade(sec: Float) { _state.update { it.copy(crossfadeSec = sec.coerceIn(4f, 14f)) }; saveMixer() }
     fun setQuickFade(ms: Int) { _state.update { it.copy(quickFadeMs = ms.coerceIn(0, 500)) }; saveMixer() }
@@ -266,6 +323,7 @@ object DjEngine {
         if (st.mode == OutputMode.POWERAMP) { sendToPoweramp(ctx, cur, false); return }
         val d = activeDeck() ?: return
         if (st.isPlaying) {
+            AiDjController.stopSpeaking()
             mixJob?.cancel(); d.pause(); spareDeck()?.pause()
             syncQueueState(isPlaying = false, isMixing = false, status = "Пауза")
         } else if (d.playbackState == Player.STATE_IDLE || d.playbackState == Player.STATE_ENDED || d.currentMediaItem == null) {
@@ -276,6 +334,7 @@ object DjEngine {
     }
 
     fun pause() {
+        AiDjController.stopSpeaking()
         mixJob?.cancel(); deckA?.pause(); deckB?.pause()
         syncQueueState(isPlaying = false, isMixing = false, status = "Пауза")
     }
@@ -301,9 +360,10 @@ object DjEngine {
         if (queueIndex > 0) skipToIndex(queueIndex - 1) else seekTo(0L)
     }
 
-    fun skipToIndex(targetIdx: Int, autoPlayIfPaused: Boolean = false) {
+    fun skipToIndex(targetIdx: Int, autoPlayIfPaused: Boolean = false, keepDj: Boolean = false) {
         val ctx = appCtx ?: return
         if (targetIdx !in queue.indices) return
+        if (!keepDj) AiDjController.stopSpeaking()
         val wasPlaying = _state.value.isPlaying
         val wasMixing = _state.value.isMixing
         mixJob?.cancel(); mixJob = null
@@ -321,13 +381,13 @@ object DjEngine {
 
         val outD = activeDeck() ?: run { startDirect(target); return }
         val inD = spareDeck() ?: run { startDirect(target); return }
-        val outBase = outD.volume.coerceIn(0f, 1f)
+        val outBase = rawDeckVol(outD)
         val inBase = lufsGain(target)
         activeIsA = !activeIsA
         procA.bassGain = 1f; procB.bassGain = 1f
         val cue = target.cueInMs.takeIf { it > 1000L && it < target.durationMs - 15000L } ?: 0L
 
-        inD.stop(); inD.setPlaybackParameters(PlaybackParameters.DEFAULT); inD.volume = 0f
+        inD.stop(); inD.setPlaybackParameters(PlaybackParameters.DEFAULT); setDeckVol(inD, 0f)
         inD.setMediaItem(MediaItem.fromUri(target.uri)); inD.prepare()
         if (cue > 0L) inD.seekTo(cue)
         inD.play(); broadcastEq(ctx, inD.audioSessionId)
@@ -338,10 +398,10 @@ object DjEngine {
             val dt = (fadeMs / steps).toLong().coerceAtLeast(15L)
             for (i in 1..steps) {
                 delay(dt); val p = i.toFloat() / steps
-                outD.volume = ((1f - p) * outBase).coerceIn(0f, 1f)
-                inD.volume = (p * inBase).coerceIn(0f, 1f)
+                setDeckVol(outD, (1f - p) * outBase)
+                setDeckVol(inD, p * inBase)
             }
-            outD.stop(); outD.setPlaybackParameters(PlaybackParameters.DEFAULT); inD.volume = inBase
+            outD.stop(); outD.setPlaybackParameters(PlaybackParameters.DEFAULT); setDeckVol(inD, inBase)
         }
     }
 
@@ -350,11 +410,16 @@ object DjEngine {
         spareDeck()?.stop(); procA.bassGain = 1f; procB.bassGain = 1f
         val d = activeDeck() ?: return
         val cue = t.cueInMs.takeIf { it > 1000L && it < t.durationMs - 15000L } ?: 0L
-        d.setPlaybackParameters(PlaybackParameters.DEFAULT); d.volume = lufsGain(t)
+        d.setPlaybackParameters(PlaybackParameters.DEFAULT); setDeckVol(d, lufsGain(t))
         d.setMediaItem(MediaItem.fromUri(t.uri)); d.prepare()
         if (cue > 0L) d.seekTo(cue)
         d.play(); appCtx?.let { broadcastEq(it, d.audioSessionId) }
         syncQueueState(isPlaying = true, isMixing = false, posMs = cue, status = "В эфире")
+    }
+
+    fun summonDjNow() {
+        val st = _state.value
+        AiDjController.speakLive(st.current, null, isVibeShift = false, isTest = false)
     }
 
     fun mixNow(vibeShift: Boolean = false) {
@@ -374,7 +439,36 @@ object DjEngine {
         val cur = queue.getOrNull(queueIndex)
         val target = queue.getOrNull(targetIdx) ?: return
         if (st.mode == OutputMode.POWERAMP) { queueIndex = targetIdx; ensureQueueAhead(); preloadAround(ctx); sendToPoweramp(ctx, target, vibeShift); return }
-        if (cur == null || !st.isPlaying || st.isMixing) { skipToIndex(targetIdx, autoPlayIfPaused = true); return }
+
+        val aiCfg = AiDjStore.config.value
+        if (cur == null || !st.isPlaying || st.isMixing) {
+            skipToIndex(targetIdx, autoPlayIfPaused = true, keepDj = vibeShift)
+            if (vibeShift && aiCfg.enabled && aiCfg.speakOnVibe) {
+                tracksSinceLastDj = 0
+                AiDjController.speakLive(cur, target, isVibeShift = true)
+            }
+            return
+        }
+
+        // Voice DJ triggers: ✨ Vibe Shift OR every N tracks
+        if (vibeShift) {
+            if (aiCfg.enabled && aiCfg.speakOnVibe) {
+                tracksSinceLastDj = 0
+                AiDjController.speakLive(cur, target, isVibeShift = true)
+            }
+        } else {
+            tracksSinceLastDj++
+            if (aiCfg.enabled && tracksSinceLastDj >= aiCfg.everyNTracks) {
+                val played = AiDjController.playPreparedForTransition(target.id)
+                if (played) {
+                    tracksSinceLastDj = 0
+                } else {
+                    // Fallback if user seeked close to the end before pre-gen window
+                    tracksSinceLastDj = 0
+                    AiDjController.speakLive(cur, target, isVibeShift = false)
+                }
+            }
+        }
 
         mixJob = scope.launch {
             val outD = activeDeck() ?: return@launch; val inD = spareDeck() ?: return@launch
@@ -383,7 +477,7 @@ object DjEngine {
             val useBass = _state.value.bassSwap
             val fadeMs = (_state.value.crossfadeSec * 1000f).toLong().coerceAtLeast(3000L)
 
-            inD.stop(); inP.bassGain = if (useBass) 0f else 1f; inD.volume = 0f
+            inD.stop(); inP.bassGain = if (useBass) 0f else 1f; setDeckVol(inD, 0f)
             val matchSp = if (_state.value.tempoMatch && cur.bpm > 0f && target.bpm > 0f && (cur.bpm / target.bpm) in 0.94f..1.06f) (cur.bpm / target.bpm) else 1f
             inD.setPlaybackParameters(PlaybackParameters(matchSp))
             inD.setMediaItem(MediaItem.fromUri(target.uri)); inD.prepare()
@@ -394,15 +488,15 @@ object DjEngine {
             val steps = (fadeMs / 50L).coerceAtLeast(20L)
             for (i in 1..steps) {
                 delay(50L); val p = i.toFloat() / steps
-                outD.volume = (cos(p * PI / 2.0).toFloat() * outBase).coerceIn(0f, 1f)
-                inD.volume = (sin(p * PI / 2.0).toFloat() * inBase).coerceIn(0f, 1f)
+                setDeckVol(outD, cos(p * PI / 2.0).toFloat() * outBase)
+                setDeckVol(inD, sin(p * PI / 2.0).toFloat() * inBase)
                 if (useBass) {
                     outP.bassGain = (1f - ((p - 0.30f) / 0.25f)).coerceIn(0f, 1f)
                     inP.bassGain = ((p - 0.45f) / 0.25f).coerceIn(0f, 1f)
                 }
                 _mixProgress.value = p
             }
-            outD.stop(); outP.bassGain = 1f; inP.bassGain = 1f; inD.volume = inBase
+            outD.stop(); outP.bassGain = 1f; inP.bassGain = 1f; setDeckVol(inD, inBase)
             activeIsA = !activeIsA; queueIndex = targetIdx; ensureQueueAhead(); preloadAround(ctx)
             syncQueueState(isPlaying = true, isMixing = false, posMs = inD.currentPosition, status = "В эфире")
 
@@ -442,6 +536,15 @@ object DjEngine {
                     if (dur != st.durationMs) _state.update { it.copy(durationMs = dur) }
                     val cueOut = st.current?.cueOutMs?.takeIf { it > 15000L && it < dur } ?: dur
                     val trigger = (cueOut - (st.crossfadeSec * 1000L).toLong()).coerceAtLeast(5000L)
+
+                    // Pre-generate AI DJ voice ~26 seconds before the transition
+                    val aiCfg = AiDjStore.config.value
+                    if (aiCfg.enabled && !st.isMixing && st.repeatMode != DjRepeatMode.ONE && dur > 25000L &&
+                        tracksSinceLastDj + 1 >= aiCfg.everyNTracks && pos >= (trigger - 26_000L).coerceAtLeast(4_000L)
+                    ) {
+                        AiDjController.prepareForUpcoming(st.current, st.next)
+                    }
+
                     if (!st.isMixing && st.repeatMode != DjRepeatMode.ONE && dur > 15000L && pos >= trigger) mixNow(false)
                 }
             }
@@ -449,7 +552,8 @@ object DjEngine {
     }
 
     fun release() {
-        mixJob?.cancel(); tickerJob?.cancel(); tickerJob = null
+        AiDjController.release()
+        duckJob?.cancel(); mixJob?.cancel(); tickerJob?.cancel(); tickerJob = null
         appCtx?.let { ctx ->
             openSessions.forEach { sid ->
                 ctx.sendBroadcast(Intent(AudioEffect.ACTION_CLOSE_AUDIO_EFFECT_CONTROL_SESSION).apply {

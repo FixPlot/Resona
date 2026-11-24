@@ -3,3 +3,6 @@
 -keep class com.aidj.app.DjUiState { *; }
 -keep class com.aidj.app.ThemeConfig { *; }
 -dontwarn androidx.media3.**
+
+-keep class com.aidj.app.AiDjConfig { *; }
+-keep class com.aidj.app.AiDjUiState { *; }

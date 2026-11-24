@@ -12,6 +12,7 @@
         <package android:name="com.maxmpz.equalizer" />
         <package android:name="com.maxmpz.audioplayer" />
         <intent><action android:name="android.media.action.DISPLAY_AUDIO_EFFECT_CONTROL_PANEL" /></intent>
+        <intent><action android:name="android.intent.action.TTS_SERVICE" /></intent>
     </queries>
 
     <application
