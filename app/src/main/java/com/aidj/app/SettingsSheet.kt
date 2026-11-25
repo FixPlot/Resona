@@ -398,6 +398,16 @@ private fun AiDjSettingsTab(st: DjUiState, accent: Color) {
     ToggleRow(s.subtitlesTitle, s.subtitlesSub, cfg.showSubtitles, accent) { v ->
         AiDjStore.update { it.copy(showSubtitles = v) }
     }
+    ToggleRow(
+        if (s.isEn) "Radio studio voice FX" else "Радийный голос (EQ + комп)",
+        if (s.isEn) "Warm proximity EQ & broadcast compression on Deck C" else "Тёплый близкий микрофон и компрессор на голосе DJ",
+        cfg.radioVoiceFx, accent
+    ) { v -> AiDjStore.update { it.copy(radioVoiceFx = v) } }
+    ToggleRow(
+        if (s.isEn) "Intro jingle chime" else "Фирменный джингл перед речью",
+        if (s.isEn) "Soft warm chord cue before DJ starts speaking" else "Мягкий тёплый аккорд-отбивка перед выходом в эфир",
+        cfg.playJingle, accent
+    ) { v -> AiDjStore.update { it.copy(playJingle = v) } }
 
     Text(
         if (showAdvanced) s.hideAdvanced else s.showAdvanced,

@@ -115,7 +115,7 @@ object DjEngine {
 
     fun setDucked(ducked: Boolean) {
         duckJob?.cancel()
-        val target = if (ducked) 0.24f else 1.0f
+        val target = if (ducked) 0.18f else 1.0f
         val start = duckMultiplier
         if (abs(start - target) < 0.01f) {
             duckMultiplier = target

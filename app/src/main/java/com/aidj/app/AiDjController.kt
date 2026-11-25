@@ -14,7 +14,15 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.audio.AudioSink
+import androidx.media3.exoplayer.audio.DefaultAudioSink
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -52,6 +60,15 @@ object AiDjController {
     private var cueDropJob: Job? = null
     private var pendingDropCallback: ((Boolean) -> Unit)? = null
     private var currentSpeechCued = false
+    private var hasLeadingJingle = false
+    private val voiceProc = VoiceRadioProcessor()
+    private val httpClient by lazy {
+        OkHttpClient.Builder()
+            .connectTimeout(15, TimeUnit.SECONDS)
+            .readTimeout(30, TimeUnit.SECONDS)
+            .writeTimeout(15, TimeUnit.SECONDS)
+            .build()
+    }
 
     private class ApiHttpException(val code: Int, message: String) : IllegalStateException(message)
 
@@ -83,21 +100,32 @@ object AiDjController {
             .setUsage(C.USAGE_MEDIA)
             .setContentType(C.CONTENT_TYPE_SPEECH)
             .build()
-        return ExoPlayer.Builder(ctx).build().apply {
+        val rf = object : DefaultRenderersFactory(ctx) {
+            override fun buildAudioSink(c: Context, f: Boolean, p: Boolean): AudioSink =
+                DefaultAudioSink.Builder(c).setAudioProcessors(arrayOf(voiceProc)).build()
+        }
+        return ExoPlayer.Builder(ctx, rf).build().apply {
             setAudioAttributes(attrs, false)
             setWakeMode(C.WAKE_MODE_LOCAL)
             addListener(object : Player.Listener {
-                override fun onPlaybackStateChanged(state: Int) {
-                    if (state == Player.STATE_READY && !currentSpeechCued && pendingDropCallback != null) {
+                private fun scheduleCueDrop() {
+                    if (currentSpeechCued || pendingDropCallback == null) return
+                    val dur = duration
+                    if (dur > 2200L) {
                         currentSpeechCued = true
-                        val dur = duration
-                        if (dur > 2400L) {
-                            cueDropJob?.cancel()
-                            cueDropJob = scope.launch {
-                                delay((dur - 1150L).coerceAtLeast(800L))
-                                pendingDropCallback?.invoke(true)
-                            }
+                        cueDropJob?.cancel()
+                        cueDropJob = scope.launch {
+                            delay((dur - 1150L).coerceAtLeast(800L))
+                            pendingDropCallback?.invoke(true)
                         }
+                    }
+                }
+                override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                    if (hasLeadingJingle && currentMediaItemIndex == 1) scheduleCueDrop()
+                }
+                override fun onPlaybackStateChanged(state: Int) {
+                    if (state == Player.STATE_READY) {
+                        if (!hasLeadingJingle || currentMediaItemIndex == 1) scheduleCueDrop()
                     } else if (state == Player.STATE_ENDED) {
                         finishSpeaking()
                     }
@@ -300,7 +328,14 @@ object AiDjController {
         val p = ensureDeckC(ctx)
         p.stop()
         p.volume = 1.0f
-        p.setMediaItem(MediaItem.fromUri(Uri.fromFile(file)))
+        if (AiDjStore.config.value.playJingle) {
+            hasLeadingJingle = true
+            val jFile = DjJingle.ensureFile(ctx)
+            p.setMediaItems(listOf(MediaItem.fromUri(Uri.fromFile(jFile)), MediaItem.fromUri(Uri.fromFile(file))))
+        } else {
+            hasLeadingJingle = false
+            p.setMediaItem(MediaItem.fromUri(Uri.fromFile(file)))
+        }
         p.prepare()
         DjEngine.setDucked(true)
         p.play()
@@ -363,11 +398,16 @@ object AiDjController {
             val r = runCatching { synthesizeGeminiTts(ctx, cfg, script, stamp) }
             r.getOrNull()?.takeIf { it.exists() && it.length() > 200 }?.let { outFile = it; usedEngine = "${cfg.ttsModel.label} · ${cfg.voice.apiName}" }
                 ?: run { ttsFailReason = r.exceptionOrNull()?.message?.take(130).orEmpty() }
-        } else if (cfg.economyMode && cfg.economyTts == EconomyTtsEngine.EDGE) {
-            ttsSrc = "Edge TTS"
+        }
+        if (outFile == null && (!cfg.economyMode || cfg.economyTts == EconomyTtsEngine.EDGE)) {
             val r = runCatching { EdgeTtsClient.synthesize(ctx, cfg, script, stamp) }
-            r.getOrNull()?.takeIf { it.exists() && it.length() > 200 }?.let { outFile = it; usedEngine = "Edge TTS · ${cfg.effectiveEdgeVoice.displayName}" }
-                ?: run { ttsFailReason = r.exceptionOrNull()?.message?.take(130).orEmpty() }
+            r.getOrNull()?.takeIf { it.exists() && it.length() > 200 }?.let {
+                outFile = it
+                usedEngine = if (ttsFailReason.isNotEmpty()) "Edge TTS (авто-резерв) · ${cfg.effectiveEdgeVoice.displayName}"
+                else "Edge TTS · ${cfg.effectiveEdgeVoice.displayName}"
+            } ?: run {
+                if (ttsFailReason.isEmpty()) { ttsSrc = "Edge TTS"; ttsFailReason = r.exceptionOrNull()?.message?.take(130).orEmpty() }
+            }
         }
         if (outFile == null) {
             val wav = synthesizeAndroidTts(ctx, cfg.language, script, stamp)
@@ -416,8 +456,10 @@ object AiDjController {
         val sysText = buildString {
             appendLine(personaPrompt)
             appendLine(langRule)
-            appendLine("Правила формата:")
-            appendLine("- Напиши ТОЛЬКО саму реплику для озвучки вслух: 1–2 коротких естественных предложения (до 32 слов).")
+            appendLine("Правила формата (как живой Spotify DJ X):")
+            appendLine("- Напиши ТОЛЬКО саму реплику для озвучки вслух: 1–2 коротких, приземлённых разговорных предложения (14–24 слова).")
+            appendLine("- Говори просто и по-человечески: без пафоса, без шаблонных восторгов вроде «этот вайб унесёт нас в космос» и без зачитывания цифр BPM в лоб.")
+            appendLine("- Если упоминаешь статистику Last.fm, делай это вскользь и естественно, не как отчёт.")
             appendLine("- Никаких звёздочек, эмодзи, кавычек, ремарок вроде *смеётся* или «Диджей:».")
             appendLine("- Не здоровайся каждый раз заново, если эфир уже идёт. Не повторяй прошлые фразы.")
         }
@@ -656,32 +698,26 @@ object AiDjController {
     }.joinToString(", ")
 
     private fun postJson(urlStr: String, body: JSONObject, timeoutMs: Int, stage: String = "Gemini"): JSONObject {
-        val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
-            connectTimeout = 15_000
-            readTimeout = timeoutMs
-            requestMethod = "POST"
-            doOutput = true
-            useCaches = false
-            setRequestProperty("Content-Type", "application/json; charset=utf-8")
-            setRequestProperty("Connection", "close")
-        }
+        val req = Request.Builder()
+            .url(urlStr)
+            .post(body.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
+            .build()
+        val cli = if (timeoutMs == 30_000) httpClient else httpClient.newBuilder().readTimeout(timeoutMs.toLong(), TimeUnit.MILLISECONDS).build()
         return try {
-            conn.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
-            val code = conn.responseCode
-            val stream = if (code in 200..299) conn.inputStream else (conn.errorStream ?: conn.inputStream)
-            val txt = stream.bufferedReader().use { it.readText() }
-            val json = runCatching { JSONObject(txt) }.getOrNull()
-            if (code !in 200..299) {
-                val errMsg = json?.optJSONObject("error")?.optString("message")?.take(140) ?: "HTTP $code"
-                throw ApiHttpException(code, "$stage ($code): $errMsg")
+            cli.newCall(req).execute().use { resp ->
+                val code = resp.code
+                val txt = resp.body?.string().orEmpty()
+                val json = runCatching { JSONObject(txt) }.getOrNull()
+                if (code !in 200..299) {
+                    val errMsg = json?.optJSONObject("error")?.optString("message")?.take(140) ?: "HTTP $code"
+                    throw ApiHttpException(code, "$stage ($code): $errMsg")
+                }
+                json ?: throw IllegalStateException("$stage: ${AppStrings.current().errBadResponse}")
             }
-            json ?: throw IllegalStateException("$stage: ${AppStrings.current().errBadResponse}")
         } catch (e: java.net.SocketTimeoutException) {
             throw IllegalStateException(String.format(AppStrings.current().errTimeout, stage))
         } catch (e: java.io.IOException) {
             throw IllegalStateException(String.format(AppStrings.current().errNetwork, stage, e.message ?: "offline"))
-        } finally {
-            conn.disconnect()
         }
     }
 }

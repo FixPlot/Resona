@@ -588,7 +588,6 @@ private fun DjScreen(
                                         }
 
                                         val specLine = buildString {
-                                            if (false) append("POWERAMP · ")
                                             if (st.activeOutputSpec.isNotBlank()) {
                                                 append(st.activeOutputSpec)
                                                 if (visuals.audioSpec.isNotEmpty()) append(" · ")

@@ -39,7 +39,9 @@ enum class GeminiVoice(val apiName: String, val hint: String) {
     FENRIR("Fenrir", "Драйв"),
     KORE("Kore", "Чёткий"),
     AOEDE("Aoede", "Мягкий"),
-    ZEPHYR("Zephyr", "Лёгкий")
+    ZEPHYR("Zephyr", "Лёгкий"),
+    ENCELADUS("Enceladus", "Бархат"),
+    SULAFAT("Sulafat", "Тёплый")
 }
 
 enum class GeminiTextModel(val modelId: String, val label: String) {
@@ -69,7 +71,9 @@ data class AiDjConfig(
     val customPrompt: String = "",
     val everyNTracks: Int = 4,
     val speakOnVibe: Boolean = true,
-    val showSubtitles: Boolean = true
+    val showSubtitles: Boolean = true,
+    val radioVoiceFx: Boolean = true,
+    val playJingle: Boolean = true
 ) {
     val effectiveTtsKey: String get() = ttsApiKey.trim().ifEmpty { djApiKey.trim() }
     val effectiveDjKey: String get() = djApiKey.trim().ifEmpty { ttsApiKey.trim() }
@@ -103,7 +107,9 @@ object AiDjStore {
             customPrompt = p.getString("customPrompt", "") ?: "",
             everyNTracks = p.getInt("everyNTracks", 4).coerceIn(2, 10),
             speakOnVibe = p.getBoolean("speakOnVibe", true),
-            showSubtitles = p.getBoolean("showSubtitles", true)
+            showSubtitles = p.getBoolean("showSubtitles", true),
+            radioVoiceFx = p.getBoolean("radioVoiceFx", true),
+            playJingle = p.getBoolean("playJingle", true)
         )
     }
 
@@ -127,6 +133,8 @@ object AiDjStore {
             ?.putInt("everyNTracks", next.everyNTracks)
             ?.putBoolean("speakOnVibe", next.speakOnVibe)
             ?.putBoolean("showSubtitles", next.showSubtitles)
+            ?.putBoolean("radioVoiceFx", next.radioVoiceFx)
+            ?.putBoolean("playJingle", next.playJingle)
             ?.apply()
     }
 }

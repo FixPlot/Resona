@@ -183,6 +183,8 @@ data class Strings(
         GeminiVoice.KORE -> "Crisp"
         GeminiVoice.AOEDE -> "Soft"
         GeminiVoice.ZEPHYR -> "Airy"
+        GeminiVoice.ENCELADUS -> "Velvet"
+        GeminiVoice.SULAFAT -> "Warm"
     } else v.hint
 
     fun everyNTracksValue(n: Int): String = if (isEn) {
