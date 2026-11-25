@@ -165,8 +165,8 @@ class DspEqualizerProcessor(
             }
         }
 
-        fun computeResponseCurve(cfg: EqConfig, points: Int = 72): FloatArray {
-            val fs = 48000.0
+        fun computeResponseCurve(cfg: EqConfig, points: Int = 72, sampleRate: Int = 48000): FloatArray {
+            val fs = sampleRate.coerceAtLeast(8000).toDouble()
             val list = ArrayList<BiquadCoeffs>(16)
             if (cfg.eqEnabled) {
                 if (cfg.mode == EqMode.GRAPHIC) {

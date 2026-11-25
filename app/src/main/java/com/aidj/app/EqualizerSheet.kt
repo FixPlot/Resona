@@ -378,10 +378,11 @@ private fun EqualizerMainPage(
         selectedBand?.id?.let { if (selectedBandId != it) selectedBandId = it }
     }
 
+    val srForCurve = AudioSpectrumBus.sampleRate
     val responseCurve = remember(
-        cfg.mode, cfg.eqEnabled, cfg.toneEnabled, cfg.bands, cfg.parametricBands, cfg.bassDb, cfg.trebleDb, cfg.preampDb
+        cfg.mode, cfg.eqEnabled, cfg.toneEnabled, cfg.bands, cfg.parametricBands, cfg.bassDb, cfg.trebleDb, cfg.preampDb, srForCurve
     ) {
-        DspEqualizerProcessor.computeResponseCurve(cfg, points = 72)
+        DspEqualizerProcessor.computeResponseCurve(cfg, points = 72, sampleRate = srForCurve)
     }
     val parametricLobes = remember(cfg.mode, cfg.eqEnabled, cfg.parametricBands) {
         if (cfg.mode == EqMode.PARAMETRIC && cfg.eqEnabled) {
@@ -1351,6 +1352,19 @@ private fun CompressorOutputPage(
                 Haptics.snap(ctx, view)
                 EqStore.update { it.copy(dvcEnabled = on) }
                 DjEngine.recreateDecksForAudioConfig()
+            }
+
+            DspSwitchRow(
+                title = if (en) "External EQ Session" else "Сессия внешнего EQ",
+                sub = if (en) "Broadcasts audio session to Poweramp EQ / Dolby (off = prevents double EQ)"
+                else "Передаёт сессию во внешний EQ / Dolby (выкл = защита от двойного перегруза)",
+                checked = !cfg.dvcEnabled && cfg.allowExternalEq,
+                accent = accent
+            ) { on ->
+                Haptics.tick(ctx, view)
+                EqStore.update { it.copy(allowExternalEq = on, dvcEnabled = if (on) false else it.dvcEnabled) }
+                DjEngine.applyDvcSessionMode()
+                if (on) DjEngine.recreateDecksForAudioConfig()
             }
 
             DspSwitchRow(

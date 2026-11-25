@@ -133,6 +133,7 @@ data class EqConfig(
     // Output & DVC
     val balance: Float = 0.0f,
     val dvcEnabled: Boolean = false,
+    val allowExternalEq: Boolean = false,
     val ditherEnabled: Boolean = true,
     val driver: AudioDriver = AudioDriver.AAUDIO
 ) {
@@ -217,6 +218,7 @@ object EqStore {
             compGainDb = p.getFloat("compGain", 0.0f).coerceIn(0f, 24f),
             balance = p.getFloat("balance", 0f).coerceIn(-1f, 1f),
             dvcEnabled = p.getBoolean("dvcEnabled", false),
+            allowExternalEq = p.getBoolean("allowExternalEq", false),
             ditherEnabled = p.getBoolean("ditherEnabled", true),
             driver = runCatching { AudioDriver.valueOf(p.getString("driver", "AAUDIO")!!) }.getOrDefault(AudioDriver.AAUDIO)
         )
@@ -252,6 +254,7 @@ object EqStore {
             ?.putFloat("compGain", next.compGainDb)
             ?.putFloat("balance", next.balance)
             ?.putBoolean("dvcEnabled", next.dvcEnabled)
+            ?.putBoolean("allowExternalEq", next.allowExternalEq)
             ?.putBoolean("ditherEnabled", next.ditherEnabled)
             ?.putString("driver", next.driver.name)
             ?.apply()
@@ -379,7 +382,7 @@ object EqStore {
         update {
             it.copy(
                 eqEnabled = true,
-                toneEnabled = it.toneEnabled || hasTone,
+                toneEnabled = hasTone,
                 mode = p.mode,
                 preset = EqPreset.CUSTOM,
                 activeCustomPreset = p.name,

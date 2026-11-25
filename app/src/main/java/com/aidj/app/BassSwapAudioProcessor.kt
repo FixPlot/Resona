@@ -79,7 +79,7 @@ class BassSwapAudioProcessor : BaseAudioProcessor() {
                 val x = inputBuffer.float
                 val l1 = lp1[c] + a * (x - lp1[c]); lp1[c] = l1
                 val l2 = lp2[c] + a * (l1 - lp2[c]); lp2[c] = l2
-                out.putFloat(softLimit((x - l2) + l2 * g))
+                out.putFloat((x - l2) + l2 * g)
                 c++; if (c == ch) c = 0
             }
         }

@@ -166,7 +166,8 @@ object DjEngine {
     }
 
     private fun broadcastEq(ctx: Context, sid: Int) {
-        if (EqStore.config.value.dvcEnabled) return
+        val cfg = EqStore.config.value
+        if (cfg.dvcEnabled || !cfg.allowExternalEq) return
         if (sid > 0 && openSessions.add(sid)) {
             ctx.sendBroadcast(Intent(AudioEffect.ACTION_OPEN_AUDIO_EFFECT_CONTROL_SESSION).apply {
                 putExtra(AudioEffect.EXTRA_AUDIO_SESSION, sid)
@@ -204,7 +205,8 @@ object DjEngine {
 
     fun applyDvcSessionMode() {
         val ctx = appCtx ?: return
-        if (EqStore.config.value.dvcEnabled) {
+        val cfg = EqStore.config.value
+        if (cfg.dvcEnabled || !cfg.allowExternalEq) {
             openSessions.forEach { sid ->
                 ctx.sendBroadcast(Intent(AudioEffect.ACTION_CLOSE_AUDIO_EFFECT_CONTROL_SESSION).apply {
                     putExtra(AudioEffect.EXTRA_AUDIO_SESSION, sid)

@@ -11,7 +11,6 @@
 
 namespace {
 
-// Dynamic symbols for API 28+ AAudio features (keeps minSdk 26 compatibility)
 using SetUsageFn = void (*)(AAudioStreamBuilder*, int32_t);
 using SetContentTypeFn = void (*)(AAudioStreamBuilder*, int32_t);
 using SetSessionIdFn = void (*)(AAudioStreamBuilder*, int32_t);
@@ -22,7 +21,7 @@ constexpr int32_t kContentTypeMusic = 2;
 constexpr int32_t kSessionIdNone = -1;
 constexpr int32_t kSessionIdAllocate = 0;
 
-constexpr uint64_t kRingFrames = 32768; // Power of 2 (~680ms @ 48kHz)
+constexpr uint64_t kRingFrames = 32768;
 constexpr uint64_t kRingMask = kRingFrames - 1;
 
 struct AAudioEngine {
@@ -47,20 +46,23 @@ struct AAudioEngine {
     float curVolume = 1.0f;
     double fracPos = 0.0;
     float hist[4][8] = {};
+    float lastOut[8] = {};
+    float aaZ1[8] = {};
+    float aaZ2[8] = {};
+    double aaCachedStep = 0.0;
+    double aaB0 = 1.0, aaB1 = 0.0, aaB2 = 0.0, aaA1 = 0.0, aaA2 = 0.0;
 
     static aaudio_data_callback_result_t dataCallback(
         AAudioStream* /*s*/, void* userData, void* audioData, int32_t numFrames
     ) {
-        auto* e = static_cast<AAudioEngine*>(userData);
-        return e->render(audioData, numFrames);
+        return static_cast<AAudioEngine*>(userData)->render(audioData, numFrames);
     }
 
     static void errorCallback(
         AAudioStream* /*s*/, void* userData, aaudio_result_t error
     ) {
-        auto* e = static_cast<AAudioEngine*>(userData);
         if (error == AAUDIO_ERROR_DISCONNECTED) {
-            e->disconnected.store(true, std::memory_order_release);
+            static_cast<AAudioEngine*>(userData)->disconnected.store(true, std::memory_order_release);
         }
     }
 
@@ -78,6 +80,20 @@ struct AAudioEngine {
     inline void zeroOut(void* audioData, int32_t numFrames) const {
         size_t bytes = static_cast<size_t>(numFrames) * static_cast<size_t>(channels) * (isFloat ? sizeof(float) : sizeof(int16_t));
         std::memset(audioData, 0, bytes);
+    }
+
+    void updateAntiAlias(double step) {
+        if (std::abs(step - aaCachedStep) < 1e-4) return;
+        aaCachedStep = step;
+        const double w0 = std::clamp(2.701769682087222 / step, 0.05, 2.89); // 0.43 * Nyquist_out
+        const double cs = std::cos(w0);
+        const double alpha = std::sin(w0) * 0.7071067811865475;
+        const double a0 = 1.0 + alpha;
+        aaB0 = ((1.0 - cs) * 0.5) / a0;
+        aaB1 = (1.0 - cs) / a0;
+        aaB2 = aaB0;
+        aaA1 = (-2.0 * cs) / a0;
+        aaA2 = (1.0 - alpha) / a0;
     }
 
     static inline float catmullRom(float y0, float y1, float y2, float y3, float t) {
@@ -102,11 +118,13 @@ struct AAudioEngine {
         const double step = (static_cast<double>(inputSampleRate) / static_cast<double>(std::max(8000, actualSampleRate)))
                             * static_cast<double>(std::clamp(speed.load(std::memory_order_relaxed), 0.5f, 2.0f));
         const bool directCopy = std::abs(step - 1.0) < 1e-5 && std::abs(fracPos) < 1e-5;
+        const bool useAntiAlias = step > 1.02;
+        if (useAntiAlias) updateAntiAlias(step);
 
         uint64_t r = readFrame.load(std::memory_order_relaxed);
         const uint64_t w = writeFrame.load(std::memory_order_acquire);
         float vol = curVolume;
-        const float volStep = 0.0022f; // ~10ms smooth de-zipper ramp
+        const float volStep = 0.0022f;
 
         if (directCopy) {
             for (int32_t f = 0; f < numFrames; ++f) {
@@ -118,17 +136,17 @@ struct AAudioEngine {
                     for (int32_t c = 0; c < ch; ++c) {
                         float s = ring[base + c];
                         if (c < 8) {
-                            hist[0][c] = hist[1][c];
-                            hist[1][c] = hist[2][c];
-                            hist[2][c] = hist[3][c];
-                            hist[3][c] = s;
+                            hist[0][c] = hist[1][c]; hist[1][c] = hist[2][c];
+                            hist[2][c] = hist[3][c]; hist[3][c] = s;
+                            lastOut[c] = s;
                         }
                         writeOutSample(audioData, f * ch + c, s * vol);
                     }
                     ++r;
                 } else {
                     for (int32_t c = 0; c < ch; ++c) {
-                        writeOutSample(audioData, f * ch + c, 0.0f);
+                        float s = (c < 8) ? (lastOut[c] *= 0.95f) : 0.0f;
+                        writeOutSample(audioData, f * ch + c, s * vol);
                     }
                 }
             }
@@ -141,10 +159,15 @@ struct AAudioEngine {
                 while (pos >= 1.0 && r < w) {
                     const size_t base = static_cast<size_t>(r & kRingMask) * static_cast<size_t>(ch);
                     for (int32_t c = 0; c < std::min(ch, 8); ++c) {
-                        hist[0][c] = hist[1][c];
-                        hist[1][c] = hist[2][c];
-                        hist[2][c] = hist[3][c];
-                        hist[3][c] = ring[base + c];
+                        double x = static_cast<double>(ring[base + c]);
+                        if (useAntiAlias) {
+                            double y = aaB0 * x + aaZ1[c];
+                            aaZ1[c] = static_cast<float>(aaB1 * x - aaA1 * y + aaZ2[c]);
+                            aaZ2[c] = static_cast<float>(aaB2 * x - aaA2 * y);
+                            x = y;
+                        }
+                        hist[0][c] = hist[1][c]; hist[1][c] = hist[2][c];
+                        hist[2][c] = hist[3][c]; hist[3][c] = static_cast<float>(x);
                     }
                     ++r;
                     pos -= 1.0;
@@ -154,12 +177,14 @@ struct AAudioEngine {
                     const float t = static_cast<float>(std::clamp(pos, 0.0, 1.0));
                     for (int32_t c = 0; c < ch; ++c) {
                         float s = (c < 8) ? catmullRom(hist[0][c], hist[1][c], hist[2][c], hist[3][c], t) : 0.0f;
+                        if (c < 8) lastOut[c] = s;
                         writeOutSample(audioData, f * ch + c, s * vol);
                     }
                     pos += step;
                 } else {
                     for (int32_t c = 0; c < ch; ++c) {
-                        writeOutSample(audioData, f * ch + c, 0.0f);
+                        float s = (c < 8) ? (lastOut[c] *= 0.95f) : 0.0f;
+                        writeOutSample(audioData, f * ch + c, s * vol);
                     }
                 }
             }
@@ -216,13 +241,12 @@ struct AAudioEngine {
             int32_t burst = AAudioStream_getFramesPerBurst(s);
             if (burst > 0) {
                 int32_t cap = AAudioStream_getBufferCapacityInFrames(s);
-                int32_t targetBuf = std::min(cap, burst * 6);
+                int32_t targetBuf = std::min(cap, burst * 8);
                 if (targetBuf > 0) AAudioStream_setBufferSizeInFrames(s, targetBuf);
             }
             return true;
         };
 
-        // 1. Native Follow-Track 32-bit Float -> 2. Device-native 32-bit Float -> 3. Native 16-bit fallback
         if (tryOpen(inputSampleRate, AAUDIO_FORMAT_PCM_FLOAT)) return true;
         if (tryOpen(AAUDIO_UNSPECIFIED, AAUDIO_FORMAT_PCM_FLOAT)) return true;
         if (tryOpen(inputSampleRate, AAUDIO_FORMAT_PCM_I16)) return true;
@@ -277,6 +301,9 @@ JNIEXPORT void JNICALL Java_com_aidj_app_NativeAAudio_flush(JNIEnv*, jclass, jlo
     e->readFrame.store(e->writeFrame.load(std::memory_order_relaxed), std::memory_order_release);
     e->fracPos = 0.0;
     std::memset(e->hist, 0, sizeof(e->hist));
+    std::memset(e->lastOut, 0, sizeof(e->lastOut));
+    std::memset(e->aaZ1, 0, sizeof(e->aaZ1));
+    std::memset(e->aaZ2, 0, sizeof(e->aaZ2));
     e->flushLock.clear(std::memory_order_release);
 }
 
@@ -296,7 +323,7 @@ JNIEXPORT jint JNICALL Java_com_aidj_app_NativeAAudio_getFreeInputFrames(JNIEnv*
     uint64_t w = e->writeFrame.load(std::memory_order_relaxed);
     uint64_t r = e->readFrame.load(std::memory_order_acquire);
     uint64_t used = (w >= r) ? (w - r) : 0;
-    uint64_t maxFill = std::clamp<uint64_t>(static_cast<uint64_t>(e->inputSampleRate) * 160ULL / 1000ULL, 6144ULL, 16384ULL);
+    uint64_t maxFill = std::clamp<uint64_t>(static_cast<uint64_t>(e->inputSampleRate) * 240ULL / 1000ULL, 8192ULL, 20480ULL);
     if (used >= maxFill) return 0;
     uint64_t freeFrames = (used < kRingFrames - 64) ? (kRingFrames - 64 - used) : 0;
     return static_cast<jint>(freeFrames);
