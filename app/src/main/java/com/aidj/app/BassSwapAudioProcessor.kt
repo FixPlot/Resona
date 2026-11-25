@@ -42,7 +42,8 @@ class BassSwapAudioProcessor : BaseAudioProcessor() {
     private var echoWrite = 0
     private var echoLpL = 0.0; private var echoLpR = 0.0
     private var echoHpL = 0.0; private var echoHpR = 0.0
-    private var echoTailFrames = 0
+    @Volatile private var echoTailFrames = 0
+    private var smpBuf = DoubleArray(2)
 
     private var curLow = 1.0; private var curMid = 1.0; private var curHigh = 1.0
     private var curHpfLog = ln(20.0); private var curLpfLog = ln(20000.0)
@@ -79,7 +80,7 @@ class BassSwapAudioProcessor : BaseAudioProcessor() {
             abs(curMid - 1.0) < 0.004 &&
             abs(curHigh - 1.0) < 0.004 &&
             curHpfLog <= ln(23.0) &&
-            curLpfLog >= ln(19000.0) &&
+            curLpfLog >= ln(min(19000.0, sampleRate * 0.435)) &&
             abs(curDry - 1.0) < 0.004 &&
             curWet < 0.003
 
@@ -101,6 +102,7 @@ class BassSwapAudioProcessor : BaseAudioProcessor() {
         lpH1 = DoubleArray(channels); lpH2 = DoubleArray(channels)
         hpfIc1 = DoubleArray(channels); hpfIc2 = DoubleArray(channels)
         lpfIc1 = DoubleArray(channels); lpfIc2 = DoubleArray(channels)
+        smpBuf = DoubleArray(channels)
 
         echoCap = (sampleRate * 1.08).roundToInt().coerceIn(8800, 110000)
         echoBufL = FloatArray(echoCap)
@@ -165,7 +167,7 @@ class BassSwapAudioProcessor : BaseAudioProcessor() {
 
         val fs = sampleRate.toDouble()
         val maxHpf = min(6500.0, fs * 0.35)
-        val maxLpf = min(20000.0, fs * 0.43)
+        val maxLpf = min(20000.0, fs * 0.455)
         val tgtLow = bassGain.toDouble().coerceIn(0.0, 1.3)
         val tgtMid = midGain.toDouble().coerceIn(0.0, 1.3)
         val tgtHigh = highGain.toDouble().coerceIn(0.0, 1.3)
@@ -198,7 +200,7 @@ class BassSwapAudioProcessor : BaseAudioProcessor() {
         var hA1 = 1.0; var hA2 = 0.0; var hA3 = 0.0; var hBlend = 0.0
         var lA1 = 1.0; var lA2 = 0.0; var lA3 = 0.0; var lBlend = 0.0
 
-        val smp = DoubleArray(ch)
+        val smp = if (smpBuf.size >= ch) smpBuf else DoubleArray(ch).also { smpBuf = it }
         var eW = echoWrite
         var eLpL = echoLpL; var eLpR = echoLpR
         var eHpL = echoHpL; var eHpR = echoHpR
@@ -221,7 +223,7 @@ class BassSwapAudioProcessor : BaseAudioProcessor() {
                     hA1 = 1.0 / (1.0 + g * (g + svfK)); hA2 = g * hA1; hA3 = g * hA2
                 }
                 val lFc = exp(cLpfL).coerceIn(350.0, maxLpf)
-                lBlend = ((19200.0 - lFc) / 1600.0).coerceIn(0.0, 1.0)
+                lBlend = (((maxLpf - 180.0) - lFc) / 1400.0).coerceIn(0.0, 1.0)
                 if (lBlend > 0.001) {
                     val g = tan(PI * lFc / fs)
                     lA1 = 1.0 / (1.0 + g * (g + svfK)); lA2 = g * lA1; lA3 = g * lA2

@@ -27,6 +27,7 @@ class VoiceRadioProcessor : BaseAudioProcessor() {
     private var env = 0.0
     private var att = 0.01
     private var rel = 0.001
+    private var sampleBuf = DoubleArray(2)
 
     override fun onConfigure(input: AudioProcessor.AudioFormat): AudioProcessor.AudioFormat {
         if (input.encoding != C.ENCODING_PCM_16BIT && input.encoding != C.ENCODING_PCM_FLOAT) {
@@ -37,6 +38,7 @@ class VoiceRadioProcessor : BaseAudioProcessor() {
         encoding = input.encoding
         z1 = Array(channels) { DoubleArray(3) }
         z2 = Array(channels) { DoubleArray(3) }
+        sampleBuf = DoubleArray(channels)
         env = 0.0
         att = 1.0 - exp(-1.0 / (0.008 * sampleRate))
         rel = 1.0 - exp(-1.0 / (0.085 * sampleRate))
@@ -83,7 +85,7 @@ class VoiceRadioProcessor : BaseAudioProcessor() {
 
         for (f in 0 until frames) {
             var peak = 0.0
-            val s = DoubleArray(channels)
+            val s = if (sampleBuf.size >= channels) sampleBuf else DoubleArray(channels).also { sampleBuf = it }
             for (c in 0 until channels) {
                 var x = if (is16) inputBuffer.short / 32768.0 else inputBuffer.float.toDouble()
                 val c1 = z1[c]; val c2 = z2[c]

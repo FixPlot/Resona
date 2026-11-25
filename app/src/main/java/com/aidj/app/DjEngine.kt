@@ -98,8 +98,12 @@ object DjEngine {
 
     private fun cancelTail() {
         tailJob?.cancel(); tailJob = null
-        cancelTail()
+        val sd = spareDeck()
+        sd?.stop()
+        sd?.setPlaybackParameters(PlaybackParameters.DEFAULT)
         spareProc().resetTransition()
+        setDeckVol(sd, 0f)
+        AudioSpectrumBus.clearLane(if (activeIsA) 1 else 0)
     }
 
     private fun ensureDecksReady(): Boolean {
@@ -509,7 +513,7 @@ object DjEngine {
             AiDjController.stopSpeaking()
             mixJob?.cancel(); mixJob = null; tailJob?.cancel(); tailJob = null
             procA.resetTransition(); procB.resetTransition()
-            d.pause(); cancelTail()
+            d.pause(); d.setPlaybackParameters(PlaybackParameters.DEFAULT); cancelTail()
             AudioSpectrumBus.clear()
             activeEqProc().inputGain = lufsGain(cur); setDeckVol(d, 1f)
             syncQueueState(isPlaying = false, isMixing = false, status = AppStrings.current().statusPaused)
@@ -526,7 +530,7 @@ object DjEngine {
         AiDjController.stopSpeaking()
         mixJob?.cancel(); mixJob = null; tailJob?.cancel(); tailJob = null
         procA.resetTransition(); procB.resetTransition()
-        activeDeck()?.pause(); cancelTail()
+        activeDeck()?.pause(); activeDeck()?.setPlaybackParameters(PlaybackParameters.DEFAULT); cancelTail()
         AudioSpectrumBus.clear()
         queue.getOrNull(queueIndex)?.let { activeEqProc().inputGain = lufsGain(it); setDeckVol(activeDeck(), 1f) }
         syncQueueState(isPlaying = false, isMixing = false, status = AppStrings.current().statusPaused)
