@@ -39,12 +39,19 @@ object ArtworkLoader {
 
     fun getCached(trackId: Long): TrackVisuals? = cache.get(trackId)
     fun getCachedThumb(trackId: Long): ImageBitmap? = thumbCache.get(trackId) ?: cache.get(trackId)?.imageBitmap
-    fun getCachedBlur(trackId: Long, radius: Int): ImageBitmap? = blurCache.get("$trackId:$radius")
+    fun getCachedBlur(trackId: Long, blurLevel: Int, detailsLevel: Int): ImageBitmap? =
+        blurCache.get("$trackId:$blurLevel:$detailsLevel")
 
-    fun getBlurredBg(trackId: Long, src: Bitmap, radius: Int): ImageBitmap {
-        val key = "$trackId:$radius"
+    fun getBlurredBg(trackId: Long, src: Bitmap, blurLevel: Int, detailsLevel: Int): ImageBitmap {
+        val b = blurLevel.coerceIn(1, 10)
+        val d = detailsLevel.coerceIn(1, 10)
+        val key = "$trackId:$b:$d"
         blurCache.get(key)?.let { return it }
-        val blurred = fastBlur(src, radius).asImageBitmap()
+        val workSz = (18 + d * 17).coerceIn(32, 192)
+        val work = if (src.width != workSz || src.height != workSz) Bitmap.createScaledBitmap(src, workSz, workSz, true) else src
+        val r = (workSz * (0.010f + (b - 1) * 0.0085f)).roundToInt().coerceIn(1, 24)
+        val blurred = fastBlur(work, r).asImageBitmap()
+        if (work !== src) work.recycle()
         blurCache.put(key, blurred)
         return blurred
     }
@@ -124,13 +131,13 @@ object ArtworkLoader {
         val (top, mid, acc) = extractPalette(bmp)
         val bgSmall = bmp?.let {
             runCatching {
-                val scaled = Bitmap.createScaledBitmap(it, 96, 96, true)
+                val scaled = Bitmap.createScaledBitmap(it, 192, 192, true)
                 if (scaled.config == Bitmap.Config.ARGB_8888) scaled
                 else scaled.copy(Bitmap.Config.ARGB_8888, false).also { c -> if (scaled !== it) scaled.recycle(); c }
             }.getOrNull()
         }
-        val defR = (ThemeStore.config.value.blurDp / 4f).roundToInt().coerceIn(2, 16)
-        val defBlur = bgSmall?.let { getBlurredBg(track.id, it, defR) }
+        val th = ThemeStore.config.value
+        val defBlur = bgSmall?.let { getBlurredBg(track.id, it, th.bgBlurLevel, th.bgDetails) }
         return TrackVisuals(bmp?.asImageBitmap(), bmp, bgSmall, defBlur, top, mid, acc, parts.joinToString(" · "))
     }
 
@@ -139,7 +146,7 @@ object ArtworkLoader {
         val w = src.width; val h = src.height
         val pix = IntArray(w * h); val tmp = IntArray(w * h)
         src.getPixels(pix, 0, w, 0, 0, w, h)
-        val div = r * 2 + 1
+        val div = r * 2 + 1; val half = div / 2
         repeat(3) {
             for (y in 0 until h) {
                 val rowOff = y * w
@@ -149,7 +156,7 @@ object ArtworkLoader {
                     sr += (p ushr 16) and 0xFF; sg += (p ushr 8) and 0xFF; sb += p and 0xFF
                 }
                 for (x in 0 until w) {
-                    tmp[rowOff + x] = (0xFF shl 24) or ((sr / div) shl 16) or ((sg / div) shl 8) or (sb / div)
+                    tmp[rowOff + x] = (0xFF shl 24) or (((sr + half) / div) shl 16) or (((sg + half) / div) shl 8) or ((sb + half) / div)
                     val pOut = pix[rowOff + (x - r).coerceIn(0, w - 1)]
                     val pIn = pix[rowOff + (x + r + 1).coerceIn(0, w - 1)]
                     sr += ((pIn ushr 16) and 0xFF) - ((pOut ushr 16) and 0xFF)
@@ -164,7 +171,7 @@ object ArtworkLoader {
                     sr += (p ushr 16) and 0xFF; sg += (p ushr 8) and 0xFF; sb += p and 0xFF
                 }
                 for (y in 0 until h) {
-                    pix[y * w + x] = (0xFF shl 24) or ((sr / div) shl 16) or ((sg / div) shl 8) or (sb / div)
+                    pix[y * w + x] = (0xFF shl 24) or (((sr + half) / div) shl 16) or (((sg + half) / div) shl 8) or ((sb + half) / div)
                     val pOut = tmp[(y - r).coerceIn(0, h - 1) * w + x]
                     val pIn = tmp[(y + r + 1).coerceIn(0, h - 1) * w + x]
                     sr += ((pIn ushr 16) and 0xFF) - ((pOut ushr 16) and 0xFF)

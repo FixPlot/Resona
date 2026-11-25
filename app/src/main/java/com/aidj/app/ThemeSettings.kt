@@ -25,6 +25,10 @@ data class ThemeConfig(
     val bottomGradStrength: Int = 3,
     val bottomGradColor: Int = 0,
     val bottomGradForLists: Boolean = true,
+    val bgBlurLevel: Int = 7,
+    val bgDetails: Int = 7,
+    val bgIntensity: Float = 1.0f,
+    val bgSaturation: Float = 1.50f,
 )
 
 object ThemeStore {
@@ -50,6 +54,10 @@ object ThemeStore {
             bottomGradStrength = p.getInt("bottomGradStrength", 3).coerceIn(0, 10),
             bottomGradColor = p.getInt("bottomGradColor", 0),
             bottomGradForLists = p.getBoolean("bottomGradForLists", true),
+            bgBlurLevel = p.getInt("bgBlurLevel", 7).coerceIn(1, 10),
+            bgDetails = p.getInt("bgDetails", 7).coerceIn(1, 10),
+            bgIntensity = p.getFloat("bgIntensity", 1.0f).coerceIn(0.25f, 1.25f),
+            bgSaturation = p.getFloat("bgSaturation", 1.50f).coerceIn(0f, 2.0f),
         )
     }
 
@@ -70,6 +78,10 @@ object ThemeStore {
             ?.putInt("bottomGradStrength", next.bottomGradStrength)
             ?.putInt("bottomGradColor", next.bottomGradColor)
             ?.putBoolean("bottomGradForLists", next.bottomGradForLists)
+            ?.putInt("bgBlurLevel", next.bgBlurLevel)
+            ?.putInt("bgDetails", next.bgDetails)
+            ?.putFloat("bgIntensity", next.bgIntensity)
+            ?.putFloat("bgSaturation", next.bgSaturation)
             ?.apply()
     }
 

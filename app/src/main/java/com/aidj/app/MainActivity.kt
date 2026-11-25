@@ -146,12 +146,19 @@ private fun PlayerBackground(
     theme: ThemeConfig, bgTop: Color, bgMid: Color, accent: Color,
     isPlayerScreen: Boolean = true
 ) {
-    val blurR = (theme.blurDp / 4f).roundToInt().coerceIn(2, 16)
-    val blurred by produceState(initialValue = defaultBlurBg, key1 = trackId, key2 = bgBitmap, key3 = blurR) {
+    val blurLvl = theme.bgBlurLevel
+    val detLvl = theme.bgDetails
+    val blurred by produceState(initialValue = defaultBlurBg, keys = arrayOf(trackId, bgBitmap, blurLvl, detLvl)) {
         val src = bgBitmap ?: run { value = null; return@produceState }
-        val cached = ArtworkLoader.getCachedBlur(trackId, blurR)
+        val cached = ArtworkLoader.getCachedBlur(trackId, blurLvl, detLvl)
         if (cached != null) value = cached
-        else value = withContext(Dispatchers.Default) { ArtworkLoader.getBlurredBg(trackId, src, blurR) }
+        else value = withContext(Dispatchers.Default) { ArtworkLoader.getBlurredBg(trackId, src, blurLvl, detLvl) }
+    }
+    val blurColorFilter = remember(theme.bgSaturation, theme.bgIntensity) {
+        val satM = ColorMatrix().apply { setToSaturation(theme.bgSaturation.coerceIn(0f, 2f)) }
+        val k = (theme.bgIntensity * 0.88f).coerceIn(0.15f, 1.25f)
+        satM.timesAssign(ColorMatrix(floatArrayOf(k,0f,0f,0f,0f, 0f,k,0f,0f,0f, 0f,0f,k,0f,0f, 0f,0f,0f,1f,0f)))
+        ColorFilter.colorMatrix(satM)
     }
 
     val baseBg by animateColorAsState(
@@ -173,20 +180,22 @@ private fun PlayerBackground(
                     if (img != null) {
                         Image(
                             bitmap = img, contentDescription = null, contentScale = ContentScale.Crop,
-                            filterQuality = FilterQuality.Medium,
+                            filterQuality = FilterQuality.High,
+                            colorFilter = blurColorFilter,
                             modifier = Modifier.fillMaxSize()
                         )
                     }
                 }
-                val grad = if (theme.gradientAngled) Brush.linearGradient(
-                    listOf(bgTop.copy(alpha = theme.gradientTint), bgMid.copy(alpha = theme.gradientTint * 0.7f), Color.Black.copy(alpha = theme.scrimDarkness)),
-                    start = Offset.Zero, end = Offset(1000f, 2200f)
-                ) else Brush.verticalGradient(
-                    0f to bgTop.copy(alpha = theme.gradientTint * 0.85f),
-                    0.5f to bgMid.copy(alpha = (theme.gradientTint * 0.65f).coerceAtLeast(0.12f)),
-                    1f to Color.Black.copy(alpha = theme.scrimDarkness)
+                Box(
+                    Modifier.fillMaxSize().background(
+                        Brush.verticalGradient(
+                            0f to Color.Black.copy(alpha = 0.24f),
+                            0.28f to Color.Transparent,
+                            0.68f to Color.Black.copy(alpha = 0.08f),
+                            1f to Color.Black.copy(alpha = 0.44f)
+                        )
+                    )
                 )
-                Box(Modifier.fillMaxSize().background(grad))
             }
         }
         if (gradAlpha > 0.01f) {
@@ -209,16 +218,16 @@ private fun PlayerBackground(
         val botColor by animateColorAsState(botTarget, tween(380), label = "botgcol")
         val botFrac by animateFloatAsState(if (showBotGrad) theme.bottomGradStrength / 10f else 0f, tween(320), label = "botgfrac")
         if (botFrac > 0.005f) {
-            val startY = (0.72f - botFrac * 0.68f).coerceIn(0f, 0.72f)
-            val maxA = (0.44f + botFrac * 0.56f).coerceIn(0f, 1f)
-            val s1 = startY + (1f - startY) * 0.35f
-            val s2 = startY + (1f - startY) * 0.70f
+            val startY = (0.74f - botFrac * 0.68f).coerceIn(0.02f, 0.74f)
+            val maxA = (0.84f + botFrac * 0.16f).coerceIn(0.84f, 1.0f)
+            val span = 1f - startY
             Box(
                 Modifier.fillMaxSize().background(
                     Brush.verticalGradient(
                         startY to Color.Transparent,
-                        s1 to botColor.copy(alpha = maxA * 0.28f),
-                        s2 to botColor.copy(alpha = maxA * 0.74f),
+                        (startY + span * 0.28f) to botColor.copy(alpha = maxA * 0.18f),
+                        (startY + span * 0.56f) to botColor.copy(alpha = maxA * 0.56f),
+                        (startY + span * 0.82f) to botColor.copy(alpha = maxA * 0.88f),
                         1f to botColor.copy(alpha = maxA)
                     )
                 )
@@ -390,7 +399,7 @@ private fun DjScreen(
     val accent by animateColorAsState(palette.third, tween(420), label = "acc")
     val dockBg by animateColorAsState(
         when {
-            activeScreen == ActiveScreen.PLAYER && theme.bottomGradStrength > 0 -> Color.Black.copy(alpha = 0.12f)
+            activeScreen == ActiveScreen.PLAYER && theme.bottomGradStrength > 0 -> Color.Black.copy(alpha = 0.20f)
             activeScreen == ActiveScreen.PLAYER -> Color.Black.copy(alpha = 0.28f)
             theme.bottomGradStrength > 0 && theme.bottomGradForLists -> Color(0xFF0A0D14).copy(alpha = 0.52f)
             else -> Color(0xFF0A0D14).copy(alpha = 0.96f)

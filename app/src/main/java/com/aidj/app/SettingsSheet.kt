@@ -133,11 +133,16 @@ fun SettingsModalSheet(
                                 enter = expandVertically(tween(260, easing = FastOutSlowInEasing)) + fadeIn(tween(240)),
                                 exit = shrinkVertically(tween(220, easing = FastOutSlowInEasing)) + fadeOut(tween(150))
                             ) {
-                                SliderRow(s.blurStrength, "${theme.blurDp.toInt()} dp", theme.blurDp, 8f..64f, accent) { v -> ThemeStore.update { it.copy(blurDp = v) } }
+                                Column(Modifier.fillMaxWidth()) {
+                                    SliderRow(if (s.isEn) "Background Blur" else "Размытие фона", "${theme.bgBlurLevel}", theme.bgBlurLevel.toFloat(), 1f..10f, accent) { v -> ThemeStore.update { it.copy(bgBlurLevel = v.roundToInt().coerceIn(1, 10)) } }
+                                    SliderRow(if (s.isEn) "Background Details" else "Детализация фона", "${theme.bgDetails}", theme.bgDetails.toFloat(), 1f..10f, accent) { v -> ThemeStore.update { it.copy(bgDetails = v.roundToInt().coerceIn(1, 10)) } }
+                                    SliderRow(if (s.isEn) "Background Intensity" else "Яркость фона", "${(theme.bgIntensity * 100).roundToInt()}%", theme.bgIntensity, 0.25f..1.25f, accent) { v -> ThemeStore.update { it.copy(bgIntensity = v) } }
+                                    SliderRow(if (s.isEn) "Background Saturation" else "Насыщенность фона", "${(theme.bgSaturation * 100).roundToInt()}%", theme.bgSaturation, 0f..2.0f, accent) { v -> ThemeStore.update { it.copy(bgSaturation = v) } }
+                                }
                             }
 
                             AnimatedVisibility(
-                                visible = theme.bgStyle != BgStyle.SOLID,
+                                visible = theme.bgStyle == BgStyle.GRADIENT,
                                 enter = expandVertically(tween(280, easing = FastOutSlowInEasing)) + fadeIn(tween(240)),
                                 exit = shrinkVertically(tween(230, easing = FastOutSlowInEasing)) + fadeOut(tween(150))
                             ) {
