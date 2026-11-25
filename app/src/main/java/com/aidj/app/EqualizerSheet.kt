@@ -370,6 +370,7 @@ private fun EqualizerMainPage(
     var selectedBandId by remember { mutableLongStateOf(cfg.parametricBands.firstOrNull()?.id ?: -1L) }
     var showSaveDialog by remember { mutableStateOf(false) }
     var presetToDelete by remember { mutableStateOf<String?>(null) }
+    var toneTuneIsBass by remember { mutableStateOf<Boolean?>(null) }
 
     val selectedBand = remember(cfg.parametricBands, selectedBandId) {
         cfg.parametricBands.firstOrNull { it.id == selectedBandId } ?: cfg.parametricBands.firstOrNull()
@@ -380,7 +381,7 @@ private fun EqualizerMainPage(
 
     val srForCurve = AudioSpectrumBus.sampleRate
     val responseCurve = remember(
-        cfg.mode, cfg.eqEnabled, cfg.toneEnabled, cfg.bands, cfg.parametricBands, cfg.bassDb, cfg.trebleDb, cfg.preampDb, srForCurve
+        cfg.mode, cfg.eqEnabled, cfg.toneEnabled, cfg.bands, cfg.parametricBands, cfg.bassDb, cfg.trebleDb, cfg.bassFreqHz, cfg.bassQ, cfg.trebleFreqHz, cfg.trebleQ, cfg.preampDb, srForCurve
     ) {
         DspEqualizerProcessor.computeResponseCurve(cfg, points = 72, sampleRate = srForCurve)
     }
@@ -782,6 +783,8 @@ private fun EqualizerMainPage(
             CompactToneSlider(
                 title = if (en) "Bass" else "Бас",
                 valueText = fmtDb(cfg.bassDb),
+                extraChipText = "${cfg.bassFreqHz.roundToInt()}Hz",
+                onExtraChipClick = { Haptics.tick(ctx, view); toneTuneIsBass = true },
                 value = cfg.bassDb,
                 range = -10f..10f,
                 snapTarget = 0f,
@@ -806,6 +809,8 @@ private fun EqualizerMainPage(
             CompactToneSlider(
                 title = if (en) "Treble" else "Верха",
                 valueText = fmtDb(cfg.trebleDb),
+                extraChipText = fmtFreqShort(cfg.trebleFreqHz),
+                onExtraChipClick = { Haptics.tick(ctx, view); toneTuneIsBass = false },
                 value = cfg.trebleDb,
                 range = -10f..10f,
                 snapTarget = 0f,
@@ -830,28 +835,33 @@ private fun EqualizerMainPage(
 
         Spacer(Modifier.height(8.dp))
 
-        Box(
+        Column(
             Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
                 .background(Color.White.copy(alpha = 0.04f))
                 .border(0.5.dp, Color.White.copy(alpha = 0.09f), RoundedCornerShape(12.dp))
-                .padding(horizontal = 12.dp, vertical = 4.dp)
+                .padding(horizontal = 12.dp, vertical = 9.dp),
+            verticalArrangement = Arrangement.spacedBy(7.dp)
         ) {
-            val cut = AudioSpectrumBus.autoPreampCutDb
-            DspSwitchRow(
-                title = if (en) "Auto-Preamp (Headroom)" else "Авто-преамп (запас от хрипа)",
-                sub = if (cfg.autoPreamp && cut > 0.05f) {
-                    if (en) "Active: -${String.format(Locale.US, "%.1f", cut)} dB auto headroom"
-                    else "Активно: -${String.format(Locale.US, "%.1f", cut)} дБ защиты от клиппинга"
-                } else {
-                    if (en) "Prevents EQ boost clipping & limiter pumping"
-                    else "Убирает перегруз от плюсовых полос EQ и пампинг"
-                },
-                checked = cfg.autoPreamp,
-                accent = accent
-            ) { on ->
-                Haptics.tick(ctx, view)
-                EqStore.update { it.copy(autoPreamp = on) }
+            val cut = remember(cfg, srForCurve) { DspEqualizerProcessor.computeAutoPreampCutDb(cfg, srForCurve) }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Text(if (en) "Auto-Preamp (Headroom)" else "Авто-преамп (запас)", color = Color.White, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+                Text(
+                    if (cfg.autoPreampMode != AutoPreampMode.OFF && cut > 0.05f) String.format(Locale.US, "-%.1f dB", cut)
+                    else if (cfg.autoPreampMode == AutoPreampMode.OFF) (if (en) "Max Loudness" else "Макс. громкость")
+                    else "0.0 dB",
+                    color = if (cut > 0.05f) accent else Color.White.copy(alpha = 0.55f),
+                    fontSize = 11.sp, fontWeight = FontWeight.Bold
+                )
             }
+            SegmentedChoice(
+                options = listOf(
+                    AutoPreampMode.OFF to (if (en) "Off (Loud)" else "Выкл"),
+                    AutoPreampMode.HALF to (if (en) "50% Balance" else "50% Баланс"),
+                    AutoPreampMode.FULL to (if (en) "100% Pure" else "100% Чистый")
+                ),
+                selected = cfg.autoPreampMode,
+                accent = accent
+            ) { m -> Haptics.tick(ctx, view); EqStore.update { it.copy(autoPreampMode = m) } }
         }
 
         Spacer(Modifier.height(10.dp))
@@ -926,6 +936,8 @@ private fun EqualizerMainPage(
             }
         )
     }
+
+    toneTuneIsBass?.let { isBass -> ToneShelfTuningDialog(isBass, cfg, accent) { toneTuneIsBass = null } }
 
     presetToDelete?.let { name ->
         AlertDialog(
@@ -1300,6 +1312,15 @@ private fun CompressorOutputPage(
             }
 
             ParamSliderRow(
+                label = if (en) "DVC / Output Boost" else "Усиление выхода (DVC Boost)",
+                valueText = fmtDb(cfg.outputBoostDb), value = cfg.outputBoostDb, range = -6f..6f, snapTarget = 0f, color = accent, enabled = true,
+                onValueClick = {
+                    Haptics.tick(ctx, view)
+                    onRequestNumericEdit(NumericEditRequest(if (en) "Output Boost" else "Усиление выхода", "dB", fmtPlain(cfg.outputBoostDb, 1), -6f, 6f, 0f) { v -> EqStore.update { it.copy(outputBoostDb = v) } })
+                }
+            ) { v -> EqStore.update { it.copy(outputBoostDb = if (abs(v) < 0.3f) 0f else (v * 2f).roundToInt() / 2f) } }
+
+            ParamSliderRow(
                 label = if (en) "Volume" else "Громкость",
                 valueText = "${(volNorm * 100f).roundToInt()}%",
                 value = volNorm,
@@ -1365,6 +1386,24 @@ private fun CompressorOutputPage(
                 EqStore.update { it.copy(allowExternalEq = on, dvcEnabled = if (on) false else it.dvcEnabled) }
                 DjEngine.applyDvcSessionMode()
                 if (on) DjEngine.recreateDecksForAudioConfig()
+            }
+
+            Text(if (en) "Limiter Ceiling" else "Потолок лимитера", color = Color.White.copy(alpha = 0.80f), fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
+            SegmentedChoice(listOf(LimiterCeiling.CLEAN to (if (en) "Clean (-1.0 dB)" else "Чистый (-1.0 дБ)"), LimiterCeiling.LOUD to (if (en) "Loud (-0.3 dB)" else "Громкий (-0.3 дБ)")), cfg.limiterCeiling, accent) { c -> Haptics.tick(ctx, view); EqStore.update { it.copy(limiterCeiling = c) } }
+
+            if (cfg.driver == AudioDriver.AAUDIO) {
+                Text(if (en) "Resampler (Kaiser-Sinc)" else "Ресемплер (Kaiser-Sinc)", color = Color.White.copy(alpha = 0.80f), fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
+                SegmentedChoice(listOf(ResamplerQuality.STANDARD to "Standard (16t)", ResamplerQuality.SOX_HIGH to "SoX High (32t)"), cfg.resamplerQuality, accent) { q ->
+                    if (q != cfg.resamplerQuality) { Haptics.snap(ctx, view); EqStore.update { it.copy(resamplerQuality = q) }; DjEngine.recreateDecksForAudioConfig() }
+                }
+                Text(if (en) "Output Sample Rate" else "Частота вывода", color = Color.White.copy(alpha = 0.80f), fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
+                SegmentedChoice(listOf(OutputSampleRate.AUTO to (if (en) "Follow track" else "Под трек"), OutputSampleRate.SR_48K to "48 kHz", OutputSampleRate.SR_96K to "96 kHz"), cfg.outputSampleRate, accent) { sr ->
+                    if (sr != cfg.outputSampleRate) { Haptics.snap(ctx, view); EqStore.update { it.copy(outputSampleRate = sr) }; DjEngine.recreateDecksForAudioConfig() }
+                }
+                Text(if (en) "AAudio Buffer Size" else "Буфер AAudio", color = Color.White.copy(alpha = 0.80f), fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
+                SegmentedChoice(listOf(AAudioBufferPreset.FAST_120 to "120 ms", AAudioBufferPreset.STANDARD_240 to "240 ms", AAudioBufferPreset.SAFE_400 to "400 ms"), cfg.aaudioBuffer, accent) { b ->
+                    if (b != cfg.aaudioBuffer) { Haptics.snap(ctx, view); EqStore.update { it.copy(aaudioBuffer = b) }; DjEngine.recreateDecksForAudioConfig() }
+                }
             }
 
             DspSwitchRow(
@@ -1928,6 +1967,8 @@ private fun ParamSliderRow(
     color: Color,
     enabled: Boolean,
     snapTarget: Float? = null,
+    extraChipText: String? = null,
+    onExtraChipClick: (() -> Unit)? = null,
     onValueClick: (() -> Unit)? = null,
     onChange: (Float) -> Unit
 ) {
@@ -2062,7 +2103,10 @@ private fun CompactToneSlider(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text(title, color = Color.White.copy(alpha = 0.82f), fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                Text(title, color = Color.White.copy(alpha = 0.82f), fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
+                if (extraChipText != null && onExtraChipClick != null) { Box(Modifier.clip(RoundedCornerShape(6.dp)).background(Color.White.copy(alpha = 0.08f)).clickable { onExtraChipClick() }.padding(horizontal = 5.dp, vertical = 1.dp)) { Text(extraChipText, color = Color.White.copy(alpha = 0.68f), fontSize = 9.5.sp, fontWeight = FontWeight.Bold) } }
+            }
             ValueBadgeChip(valueText, accent, enabled = true, editable = onValueClick != null)
         }
         Slider(
@@ -2089,3 +2133,28 @@ private fun CompactToneSlider(
 
 private fun fmtDb(db: Float): String =
     if (abs(db) < 0.05f) "0.0 dB" else String.format(Locale.US, "%+.1f dB", db)
+
+@Composable
+private fun ToneShelfTuningDialog(isBass: Boolean, cfg: EqConfig, accent: Color, onDismiss: () -> Unit) {
+    val en = LocalStrings.current.isEn; val ctx = LocalContext.current; val view = LocalView.current
+    val freq = if (isBass) cfg.bassFreqHz else cfg.trebleFreqHz
+    val qVal = if (isBass) cfg.bassQ else cfg.trebleQ
+    AlertDialog(
+        onDismissRequest = onDismiss, containerColor = Color(0xFF141824), titleContentColor = Color.White, textContentColor = Color.White,
+        title = { Text(if (isBass) (if (en) "Bass Tone Shelf" else "Полка тембра: Бас") else (if (en) "Treble Tone Shelf" else "Полка тембра: Верха"), fontSize = 16.sp, fontWeight = FontWeight.Bold) },
+        text = {
+            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                ParamSliderRow(if (en) "Cutoff Frequency" else "Частота среза", fmtFreq(freq), freq, if (isBass) 40f..200f else 4000f..16000f, accent, true) { v ->
+                    val r = if (isBass) (v / 5f).roundToInt() * 5f else (v / 100f).roundToInt() * 100f
+                    EqStore.update { if (isBass) it.copy(bassFreqHz = r) else it.copy(trebleFreqHz = r) }
+                }
+                ParamSliderRow(if (en) "Slope (Q)" else "Крутизна (Q)", String.format(Locale.US, "%.2f", qVal), qVal, 0.40f..1.50f, accent, true, snapTarget = 0.85f) { v ->
+                    val r = (v * 20f).roundToInt() / 20f
+                    EqStore.update { if (isBass) it.copy(bassQ = r) else it.copy(trebleQ = r) }
+                }
+            }
+        },
+        confirmButton = { Button(onClick = { Haptics.tick(ctx, view); onDismiss() }, colors = ButtonDefaults.buttonColors(containerColor = accent)) { Text("OK", color = Color(0xFF0A0B0F), fontWeight = FontWeight.Bold) } },
+        dismissButton = { TextButton(onClick = { Haptics.snap(ctx, view); EqStore.update { if (isBass) it.copy(bassFreqHz = 95f, bassQ = 0.85f) else it.copy(trebleFreqHz = 8500f, trebleQ = 0.85f) } }) { Text(if (en) "Reset" else "Сброс", color = accent, fontWeight = FontWeight.SemiBold) } }
+    )
+}

@@ -14,6 +14,11 @@ import kotlin.math.abs
 
 enum class EqMode { GRAPHIC, PARAMETRIC }
 enum class AudioDriver { AAUDIO, AUDIOTRACK }
+enum class AutoPreampMode { OFF, HALF, FULL }
+enum class ResamplerQuality { STANDARD, SOX_HIGH }
+enum class OutputSampleRate(val hz: Int) { AUTO(0), SR_48K(48000), SR_96K(96000) }
+enum class AAudioBufferPreset(val ms: Int, val burstMult: Int) { FAST_120(120, 5), STANDARD_240(240, 8), SAFE_400(400, 12) }
+enum class LimiterCeiling(val linear: Double, val dbLabel: String) { CLEAN(0.89125, "-1.0 dB"), LOUD(0.96605, "-0.3 dB") }
 
 enum class EqFilterType(val shortLabel: String) {
     PEAKING("PK"),
@@ -112,13 +117,18 @@ data class EqConfig(
     val eqEnabled: Boolean = false,
     val toneEnabled: Boolean = false,
     val limiter: Boolean = true,
-    val autoPreamp: Boolean = true,
+    val autoPreampMode: AutoPreampMode = AutoPreampMode.HALF,
+    val limiterCeiling: LimiterCeiling = LimiterCeiling.CLEAN,
     val mode: EqMode = EqMode.GRAPHIC,
     val preset: EqPreset = EqPreset.FLAT,
     val activeCustomPreset: String? = null,
     val preampDb: Float = 0f,
     val bassDb: Float = 0f,
     val trebleDb: Float = 0f,
+    val bassFreqHz: Float = 95f,
+    val bassQ: Float = 0.85f,
+    val trebleFreqHz: Float = 8500f,
+    val trebleQ: Float = 0.85f,
     val stereoWidth: Float = 1.0f,
     val bands: List<Float> = List(10) { 0f },
     val parametricBands: List<EqBand> = EqStore.defaultParametricBands(),
@@ -135,10 +145,14 @@ data class EqConfig(
     val dvcEnabled: Boolean = false,
     val allowExternalEq: Boolean = false,
     val ditherEnabled: Boolean = true,
+    val outputBoostDb: Float = 0f,
+    val resamplerQuality: ResamplerQuality = ResamplerQuality.SOX_HIGH,
+    val outputSampleRate: OutputSampleRate = OutputSampleRate.AUTO,
+    val aaudioBuffer: AAudioBufferPreset = AAudioBufferPreset.STANDARD_240,
     val driver: AudioDriver = AudioDriver.AAUDIO
 ) {
     val enabled: Boolean get() = eqEnabled || toneEnabled || compEnabled
-    val anyDspActive: Boolean get() = eqEnabled || toneEnabled || compEnabled || dvcEnabled || abs(balance) > 0.01f
+    val anyDspActive: Boolean get() = eqEnabled || toneEnabled || compEnabled || dvcEnabled || abs(balance) > 0.01f || abs(outputBoostDb) > 0.05f
 }
 
 object EqStore {
@@ -199,13 +213,18 @@ object EqStore {
             eqEnabled = eqOn,
             toneEnabled = toneOn,
             limiter = p.getBoolean("limiter", true),
-            autoPreamp = p.getBoolean("autoPreamp", true),
+            autoPreampMode = p.getString("autoPreampMode", null)?.let { runCatching { AutoPreampMode.valueOf(it) }.getOrNull() } ?: if (p.getBoolean("autoPreamp", true)) AutoPreampMode.HALF else AutoPreampMode.OFF,
+            limiterCeiling = runCatching { LimiterCeiling.valueOf(p.getString("limiterCeiling", "CLEAN")!!) }.getOrDefault(LimiterCeiling.CLEAN),
             mode = runCatching { EqMode.valueOf(p.getString("mode", "GRAPHIC")!!) }.getOrDefault(EqMode.GRAPHIC),
             preset = runCatching { EqPreset.valueOf(p.getString("preset", "FLAT")!!) }.getOrDefault(EqPreset.FLAT),
             activeCustomPreset = p.getString("activeCustom", null)?.takeIf { it.isNotBlank() },
             preampDb = p.getFloat("preamp", 0f).coerceIn(-15f, 12f),
             bassDb = bassVal,
             trebleDb = trebleVal,
+            bassFreqHz = p.getFloat("bassFreqHz", 95f).coerceIn(40f, 200f),
+            bassQ = p.getFloat("bassQ", 0.85f).coerceIn(0.4f, 1.5f),
+            trebleFreqHz = p.getFloat("trebleFreqHz", 8500f).coerceIn(4000f, 16000f),
+            trebleQ = p.getFloat("trebleQ", 0.85f).coerceIn(0.4f, 1.5f),
             stereoWidth = p.getFloat("stereo", 1.0f).coerceIn(0f, 1.5f),
             bands = graphicBands,
             parametricBands = pBands,
@@ -220,6 +239,10 @@ object EqStore {
             dvcEnabled = p.getBoolean("dvcEnabled", false),
             allowExternalEq = p.getBoolean("allowExternalEq", false),
             ditherEnabled = p.getBoolean("ditherEnabled", true),
+            outputBoostDb = p.getFloat("outputBoostDb", 0f).coerceIn(-6f, 6f),
+            resamplerQuality = runCatching { ResamplerQuality.valueOf(p.getString("resamplerQuality", "SOX_HIGH")!!) }.getOrDefault(ResamplerQuality.SOX_HIGH),
+            outputSampleRate = runCatching { OutputSampleRate.valueOf(p.getString("outputSampleRate", "AUTO")!!) }.getOrDefault(OutputSampleRate.AUTO),
+            aaudioBuffer = runCatching { AAudioBufferPreset.valueOf(p.getString("aaudioBuffer", "STANDARD_240")!!) }.getOrDefault(AAudioBufferPreset.STANDARD_240),
             driver = runCatching { AudioDriver.valueOf(p.getString("driver", "AAUDIO")!!) }.getOrDefault(AudioDriver.AAUDIO)
         )
         _customPresets.value = loadCustomPresets(app)
@@ -235,13 +258,18 @@ object EqStore {
             ?.putBoolean("toneEnabled", next.toneEnabled)
             ?.putBoolean("enabled", next.enabled)
             ?.putBoolean("limiter", next.limiter)
-            ?.putBoolean("autoPreamp", next.autoPreamp)
+            ?.putString("autoPreampMode", next.autoPreampMode.name)
+            ?.putString("limiterCeiling", next.limiterCeiling.name)
             ?.putString("mode", next.mode.name)
             ?.putString("preset", next.preset.name)
             ?.putString("activeCustom", next.activeCustomPreset ?: "")
             ?.putFloat("preamp", next.preampDb)
             ?.putFloat("bass", next.bassDb)
             ?.putFloat("treble", next.trebleDb)
+            ?.putFloat("bassFreqHz", next.bassFreqHz)
+            ?.putFloat("bassQ", next.bassQ)
+            ?.putFloat("trebleFreqHz", next.trebleFreqHz)
+            ?.putFloat("trebleQ", next.trebleQ)
             ?.putFloat("stereo", next.stereoWidth)
             ?.putString("bands", next.bands.joinToString(","))
             ?.putString("paramBands", bandsToJson(next.parametricBands).toString())
@@ -256,6 +284,10 @@ object EqStore {
             ?.putBoolean("dvcEnabled", next.dvcEnabled)
             ?.putBoolean("allowExternalEq", next.allowExternalEq)
             ?.putBoolean("ditherEnabled", next.ditherEnabled)
+            ?.putFloat("outputBoostDb", next.outputBoostDb)
+            ?.putString("resamplerQuality", next.resamplerQuality.name)
+            ?.putString("outputSampleRate", next.outputSampleRate.name)
+            ?.putString("aaudioBuffer", next.aaudioBuffer.name)
             ?.putString("driver", next.driver.name)
             ?.apply()
     }
@@ -543,7 +575,8 @@ object EqStore {
                 compFreqHz = 24000f,
                 compThresholdDb = -15.0f,
                 compGainDb = 0.0f,
-                balance = 0.0f
+                balance = 0.0f,
+                outputBoostDb = 0.0f
             )
         }
     }

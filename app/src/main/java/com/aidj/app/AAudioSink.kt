@@ -24,7 +24,7 @@ object NativeAAudio {
         }.getOrDefault(false)
     }
 
-    external fun create(sampleRate: Int, channels: Int, dvcBypass: Boolean): Long
+    external fun create(inRate: Int, outRate: Int, channels: Int, dvcBypass: Boolean, highSinc: Boolean, bufMs: Int, burstMult: Int): Long
     external fun start(handle: Long): Boolean
     external fun pause(handle: Long)
     external fun flush(handle: Long)
@@ -106,8 +106,8 @@ class AAudioSink(
             inSampleRate = inputFormat.sampleRate.coerceAtLeast(8000)
             inChannels = inputFormat.channelCount.coerceIn(1, 8)
             inEncoding = inputFormat.pcmEncoding
-            val dvc = EqStore.config.value.dvcEnabled
-            val h = NativeAAudio.create(inSampleRate, inChannels, dvc)
+            val cfg = EqStore.config.value
+            val h = NativeAAudio.create(inSampleRate, cfg.outputSampleRate.hz, inChannels, cfg.dvcEnabled, cfg.resamplerQuality == ResamplerQuality.SOX_HIGH, cfg.aaudioBuffer.ms, cfg.aaudioBuffer.burstMult)
             if (h != 0L) {
                 nativeHandle = h
                 useAAudio = true
@@ -144,7 +144,8 @@ class AAudioSink(
         if (h == 0L || !NativeAAudio.isDisconnected(h)) return
         NativeAAudio.destroy(h)
         nativeHandle = 0L
-        val next = NativeAAudio.create(inSampleRate, inChannels, EqStore.config.value.dvcEnabled)
+        val cfg = EqStore.config.value
+        val next = NativeAAudio.create(inSampleRate, cfg.outputSampleRate.hz, inChannels, cfg.dvcEnabled, cfg.resamplerQuality == ResamplerQuality.SOX_HIGH, cfg.aaudioBuffer.ms, cfg.aaudioBuffer.burstMult)
         if (next != 0L) {
             nativeHandle = next
             NativeAAudio.setVolume(next, currentVolume)

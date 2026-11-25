@@ -40,6 +40,7 @@ data class DjUiState(
     val smartDj: Boolean = true,
     val tempoMatch: Boolean = true,
     val lufsNorm: Boolean = true,
+    val lufsTarget: Float = -14f,
     val prevRewinds: Boolean = true,
     val eqSessionCount: Int = 0,
     val tracksSinceLastDj: Int = 0,
@@ -156,6 +157,7 @@ object DjEngine {
                     smartDj = pr.getBoolean("sdj", true),
                     tempoMatch = pr.getBoolean("tm", true),
                     lufsNorm = pr.getBoolean("ln", true),
+                    lufsTarget = pr.getFloat("lufs_t", -14f).coerceIn(-16f, -8f),
                     prevRewinds = pr.getBoolean("pr", true),
                     status = AppStrings.current().statusReadyPrompt
                 )
@@ -409,7 +411,7 @@ object DjEngine {
         }
     }
 
-    private fun lufsGain(t: Track) = if (!_state.value.lufsNorm) 1f else 10f.pow(((-14f - t.lufs).coerceIn(-8f, 4f)) / 20f).coerceIn(0.35f, 1.0f)
+    private fun lufsGain(t: Track) = if (!_state.value.lufsNorm) 1f else 10f.pow(((_state.value.lufsTarget - t.lufs).coerceIn(-9f, 4f)) / 20f).coerceIn(0.35f, 1.58f)
     fun savePlaybackCheckpoint(overridePosMs: Long? = null) {
         val cur = queue.getOrNull(queueIndex) ?: return
         val pos = (overridePosMs ?: _playbackPosMs.value).coerceIn(0L, cur.durationMs.coerceAtLeast(0L))
@@ -426,7 +428,7 @@ object DjEngine {
         appCtx?.getSharedPreferences("ai_dj_mixer", Context.MODE_PRIVATE)?.edit()
             ?.putFloat("cf", st.crossfadeSec)?.putInt("qf", st.quickFadeMs)
             ?.putBoolean("bs", st.bassSwap)?.putBoolean("sdj", st.smartDj)?.putBoolean("tm", st.tempoMatch)
-            ?.putBoolean("ln", st.lufsNorm)?.putBoolean("pr", st.prevRewinds)?.apply()
+            ?.putBoolean("ln", st.lufsNorm)?.putFloat("lufs_t", st.lufsTarget)?.putBoolean("pr", st.prevRewinds)?.apply()
     }
     fun setCrossfade(sec: Float) { _state.update { it.copy(crossfadeSec = sec.coerceIn(4f, 14f)) }; saveMixer() }
     fun setQuickFade(ms: Int) { _state.update { it.copy(quickFadeMs = ms.coerceIn(0, 500)) }; saveMixer() }
@@ -440,6 +442,7 @@ object DjEngine {
     fun toggleSmartDj() { _state.update { it.copy(smartDj = !it.smartDj) }; saveMixer() }
     fun setTempoMatch(v: Boolean) { _state.update { it.copy(tempoMatch = v) }; saveMixer() }
     fun setLufsNorm(v: Boolean) { _state.update { it.copy(lufsNorm = v) }; saveMixer(); queue.getOrNull(queueIndex)?.let { activeEqProc().inputGain = lufsGain(it) } }
+    fun setLufsTarget(target: Float) { _state.update { it.copy(lufsTarget = target.coerceIn(-16f, -8f)) }; saveMixer(); queue.getOrNull(queueIndex)?.let { activeEqProc().inputGain = lufsGain(it) } }
     fun setPrevRewinds(v: Boolean) { _state.update { it.copy(prevRewinds = v) }; saveMixer() }
 
     fun playTrackFromLibrary(track: Track) {

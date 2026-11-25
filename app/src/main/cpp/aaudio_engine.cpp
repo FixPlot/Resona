@@ -16,13 +16,28 @@ using SetContentTypeFn = void (*)(AAudioStreamBuilder*, int32_t);
 using SetSessionIdFn = void (*)(AAudioStreamBuilder*, int32_t);
 using GetSessionIdFn = int32_t (*)(AAudioStream*);
 
+constexpr double kPi = 3.14159265358979323846;
 constexpr int32_t kUsageMedia = 1;
 constexpr int32_t kContentTypeMusic = 2;
 constexpr int32_t kSessionIdNone = -1;
 constexpr int32_t kSessionIdAllocate = 0;
 
-constexpr uint64_t kRingFrames = 32768;
+constexpr uint64_t kRingFrames = 65536;
 constexpr uint64_t kRingMask = kRingFrames - 1;
+constexpr int32_t kMaxTaps = 32;
+constexpr int32_t kHistMask = kMaxTaps - 1;
+constexpr int32_t kMaxPhases = 128;
+
+static double besselI0(double x) {
+    double sum = 1.0, term = 1.0;
+    const double x2 = x * x * 0.25;
+    for (int k = 1; k <= 24; ++k) {
+        term *= x2 / (static_cast<double>(k) * static_cast<double>(k));
+        sum += term;
+        if (term < 1e-15 * sum) break;
+    }
+    return sum;
+}
 
 struct AAudioEngine {
     AAudioStream* stream = nullptr;
@@ -30,10 +45,15 @@ struct AAudioEngine {
     int32_t actualSampleRate = 48000;
     int32_t channels = 2;
     int32_t sessionId = 0;
+    int32_t bufferMs = 240;
+    int32_t burstMult = 8;
+    int32_t sincTaps = 32;
+    int32_t sincPhases = 128;
     bool isFloat = true;
     bool dvcBypass = false;
 
     std::vector<float> ring;
+    std::vector<float> sincTable;
     std::atomic<uint64_t> writeFrame{0};
     std::atomic<uint64_t> readFrame{0};
     std::atomic<bool> playing{false};
@@ -42,15 +62,13 @@ struct AAudioEngine {
     std::atomic<float> speed{1.0f};
     std::atomic_flag flushLock = ATOMIC_FLAG_INIT;
 
-    // Callback-only state (real-time thread)
+    // Callback-only state (real-time thread, zero allocations)
     float curVolume = 1.0f;
     double fracPos = 0.0;
-    float hist[4][8] = {};
+    double sincCachedStep = 0.0;
+    float hist[kMaxTaps][8] = {};
+    int32_t histPos = 0;
     float lastOut[8] = {};
-    float aaZ1[8] = {};
-    float aaZ2[8] = {};
-    double aaCachedStep = 0.0;
-    double aaB0 = 1.0, aaB1 = 0.0, aaB2 = 0.0, aaA1 = 0.0, aaA2 = 0.0;
 
     static aaudio_data_callback_result_t dataCallback(
         AAudioStream* /*s*/, void* userData, void* audioData, int32_t numFrames
@@ -82,29 +100,35 @@ struct AAudioEngine {
         std::memset(audioData, 0, bytes);
     }
 
-    void updateAntiAlias(double step) {
-        if (std::abs(step - aaCachedStep) < 1e-4) return;
-        aaCachedStep = step;
-        const double w0 = std::clamp(2.701769682087222 / step, 0.05, 2.89); // 0.43 * Nyquist_out
-        const double cs = std::cos(w0);
-        const double alpha = std::sin(w0) * 0.7071067811865475;
-        const double a0 = 1.0 + alpha;
-        aaB0 = ((1.0 - cs) * 0.5) / a0;
-        aaB1 = (1.0 - cs) / a0;
-        aaB2 = aaB0;
-        aaA1 = (-2.0 * cs) / a0;
-        aaA2 = (1.0 - alpha) / a0;
-    }
+    void buildSincTable(double step) {
+        if (std::abs(step - sincCachedStep) < 0.015 && sincCachedStep > 0.0) return;
+        sincCachedStep = step;
+        const int32_t taps = sincTaps;
+        const int32_t half = taps / 2;
+        const int32_t phases = sincPhases;
+        const double fc = (step > 1.0) ? (0.47 / step) : 0.47;
+        const double beta = 8.5;
+        const double invI0 = 1.0 / besselI0(beta);
 
-    static inline float catmullRom(float y0, float y1, float y2, float y3, float t) {
-        float t2 = t * t;
-        float t3 = t2 * t;
-        return 0.5f * (
-            (2.0f * y1) +
-            (-y0 + y2) * t +
-            (2.0f * y0 - 5.0f * y1 + 4.0f * y2 - y3) * t2 +
-            (-y0 + 3.0f * y1 - 3.0f * y2 + y3) * t3
-        );
+        for (int32_t p = 0; p <= phases; ++p) {
+            const double frac = static_cast<double>(p) / static_cast<double>(phases);
+            float* row = sincTable.data() + static_cast<size_t>(p) * static_cast<size_t>(taps);
+            double sum = 0.0;
+            for (int32_t m = 0; m < taps; ++m) {
+                const double d = static_cast<double>(m - half) + frac;
+                const double u = d / static_cast<double>(half);
+                double w = 0.0;
+                if (std::abs(u) < 1.0) {
+                    const double arg = 2.0 * kPi * fc * d;
+                    const double s = (std::abs(arg) < 1e-12) ? (2.0 * fc) : (std::sin(arg) / (kPi * d));
+                    w = s * besselI0(beta * std::sqrt(std::max(0.0, 1.0 - u * u))) * invI0;
+                }
+                row[m] = static_cast<float>(w);
+                sum += w;
+            }
+            const float invSum = (std::abs(sum) > 1e-9) ? static_cast<float>(1.0 / sum) : 1.0f;
+            for (int32_t m = 0; m < taps; ++m) row[m] *= invSum;
+        }
     }
 
     aaudio_data_callback_result_t render(void* audioData, int32_t numFrames) {
@@ -114,12 +138,11 @@ struct AAudioEngine {
         }
 
         const int32_t ch = channels;
+        const int32_t maxCh = std::min(ch, 8);
         const float tgtVol = targetVolume.load(std::memory_order_relaxed);
         const double step = (static_cast<double>(inputSampleRate) / static_cast<double>(std::max(8000, actualSampleRate)))
                             * static_cast<double>(std::clamp(speed.load(std::memory_order_relaxed), 0.5f, 2.0f));
         const bool directCopy = std::abs(step - 1.0) < 1e-5 && std::abs(fracPos) < 1e-5;
-        const bool useAntiAlias = step > 1.02;
-        if (useAntiAlias) updateAntiAlias(step);
 
         uint64_t r = readFrame.load(std::memory_order_relaxed);
         const uint64_t w = writeFrame.load(std::memory_order_acquire);
@@ -135,13 +158,10 @@ struct AAudioEngine {
                     const size_t base = static_cast<size_t>(r & kRingMask) * static_cast<size_t>(ch);
                     for (int32_t c = 0; c < ch; ++c) {
                         float s = ring[base + c];
-                        if (c < 8) {
-                            hist[0][c] = hist[1][c]; hist[1][c] = hist[2][c];
-                            hist[2][c] = hist[3][c]; hist[3][c] = s;
-                            lastOut[c] = s;
-                        }
+                        if (c < 8) { hist[histPos][c] = s; lastOut[c] = s; }
                         writeOutSample(audioData, f * ch + c, s * vol);
                     }
+                    histPos = (histPos + 1) & kHistMask;
                     ++r;
                 } else {
                     for (int32_t c = 0; c < ch; ++c) {
@@ -151,33 +171,41 @@ struct AAudioEngine {
                 }
             }
         } else {
+            buildSincTable(step);
+            const int32_t taps = sincTaps;
+            const int32_t phases = sincPhases;
+            const float* tbl = sincTable.data();
             double pos = fracPos;
+
             for (int32_t f = 0; f < numFrames; ++f) {
                 if (std::abs(tgtVol - vol) <= volStep) vol = tgtVol;
                 else vol += (tgtVol > vol ? volStep : -volStep);
 
                 while (pos >= 1.0 && r < w) {
                     const size_t base = static_cast<size_t>(r & kRingMask) * static_cast<size_t>(ch);
-                    for (int32_t c = 0; c < std::min(ch, 8); ++c) {
-                        double x = static_cast<double>(ring[base + c]);
-                        if (useAntiAlias) {
-                            double y = aaB0 * x + aaZ1[c];
-                            aaZ1[c] = static_cast<float>(aaB1 * x - aaA1 * y + aaZ2[c]);
-                            aaZ2[c] = static_cast<float>(aaB2 * x - aaA2 * y);
-                            x = y;
-                        }
-                        hist[0][c] = hist[1][c]; hist[1][c] = hist[2][c];
-                        hist[2][c] = hist[3][c]; hist[3][c] = static_cast<float>(x);
-                    }
+                    for (int32_t c = 0; c < maxCh; ++c) hist[histPos][c] = ring[base + c];
+                    histPos = (histPos + 1) & kHistMask;
                     ++r;
                     pos -= 1.0;
                 }
 
                 if (r < w) {
-                    const float t = static_cast<float>(std::clamp(pos, 0.0, 1.0));
+                    const double phF = std::clamp(pos, 0.0, 1.0) * static_cast<double>(phases);
+                    const int32_t p0 = std::min(static_cast<int32_t>(phF), phases - 1);
+                    const float a = static_cast<float>(phF - static_cast<double>(p0));
+                    const float* w0 = tbl + static_cast<size_t>(p0) * static_cast<size_t>(taps);
+                    const float* w1 = w0 + taps;
+                    const int32_t newest = (histPos - 1) & kHistMask;
+
                     for (int32_t c = 0; c < ch; ++c) {
-                        float s = (c < 8) ? catmullRom(hist[0][c], hist[1][c], hist[2][c], hist[3][c], t) : 0.0f;
-                        if (c < 8) lastOut[c] = s;
+                        float s = 0.0f;
+                        if (c < 8) {
+                            for (int32_t m = 0; m < taps; ++m) {
+                                const float coef = w0[m] + a * (w1[m] - w0[m]);
+                                s += hist[(newest - m) & kHistMask][c] * coef;
+                            }
+                            lastOut[c] = s;
+                        }
                         writeOutSample(audioData, f * ch + c, s * vol);
                     }
                     pos += step;
@@ -197,16 +225,21 @@ struct AAudioEngine {
         return AAUDIO_CALLBACK_RESULT_CONTINUE;
     }
 
-    bool openStream(int32_t reqRate, int32_t reqCh, bool bypassDvc) {
-        inputSampleRate = std::max(8000, reqRate);
+    bool openStream(int32_t reqInRate, int32_t reqOutRate, int32_t reqCh, bool bypassDvc, bool highSinc, int32_t bufMs, int32_t bMult) {
+        inputSampleRate = std::max(8000, reqInRate);
         channels = std::clamp(reqCh, 1, 8);
         dvcBypass = bypassDvc;
+        sincTaps = highSinc ? 32 : 16;
+        sincPhases = highSinc ? 128 : 64;
+        bufferMs = std::clamp(bufMs, 80, 600);
+        burstMult = std::clamp(bMult, 4, 16);
         ring.assign(static_cast<size_t>(kRingFrames) * static_cast<size_t>(channels), 0.0f);
+        sincTable.assign(static_cast<size_t>(kMaxPhases + 1) * static_cast<size_t>(kMaxTaps), 0.0f);
+        sincCachedStep = 0.0;
 
         auto tryOpen = [&](int32_t sr, aaudio_format_t fmt) -> bool {
             AAudioStreamBuilder* builder = nullptr;
             if (AAudio_createStreamBuilder(&builder) != AAUDIO_OK || !builder) return false;
-
             AAudioStreamBuilder_setDirection(builder, AAUDIO_DIRECTION_OUTPUT);
             AAudioStreamBuilder_setSharingMode(builder, AAUDIO_SHARING_MODE_SHARED);
             AAudioStreamBuilder_setPerformanceMode(builder, AAUDIO_PERFORMANCE_MODE_NONE);
@@ -214,15 +247,9 @@ struct AAudioEngine {
             AAudioStreamBuilder_setFormat(builder, fmt);
             if (sr > 0) AAudioStreamBuilder_setSampleRate(builder, sr);
 
-            if (auto setUsage = reinterpret_cast<SetUsageFn>(dlsym(RTLD_DEFAULT, "AAudioStreamBuilder_setUsage"))) {
-                setUsage(builder, kUsageMedia);
-            }
-            if (auto setContent = reinterpret_cast<SetContentTypeFn>(dlsym(RTLD_DEFAULT, "AAudioStreamBuilder_setContentType"))) {
-                setContent(builder, kContentTypeMusic);
-            }
-            if (auto setSession = reinterpret_cast<SetSessionIdFn>(dlsym(RTLD_DEFAULT, "AAudioStreamBuilder_setSessionId"))) {
-                setSession(builder, dvcBypass ? kSessionIdNone : kSessionIdAllocate);
-            }
+            if (auto fn = reinterpret_cast<SetUsageFn>(dlsym(RTLD_DEFAULT, "AAudioStreamBuilder_setUsage"))) fn(builder, kUsageMedia);
+            if (auto fn = reinterpret_cast<SetContentTypeFn>(dlsym(RTLD_DEFAULT, "AAudioStreamBuilder_setContentType"))) fn(builder, kContentTypeMusic);
+            if (auto fn = reinterpret_cast<SetSessionIdFn>(dlsym(RTLD_DEFAULT, "AAudioStreamBuilder_setSessionId"))) fn(builder, dvcBypass ? kSessionIdNone : kSessionIdAllocate);
 
             AAudioStreamBuilder_setDataCallback(builder, &AAudioEngine::dataCallback, this);
             AAudioStreamBuilder_setErrorCallback(builder, &AAudioEngine::errorCallback, this);
@@ -235,31 +262,30 @@ struct AAudioEngine {
             stream = s;
             actualSampleRate = AAudioStream_getSampleRate(s);
             isFloat = (AAudioStream_getFormat(s) == AAUDIO_FORMAT_PCM_FLOAT);
-            if (auto getSession = reinterpret_cast<GetSessionIdFn>(dlsym(RTLD_DEFAULT, "AAudioStream_getSessionId"))) {
-                sessionId = getSession(s);
-            }
+            if (auto fn = reinterpret_cast<GetSessionIdFn>(dlsym(RTLD_DEFAULT, "AAudioStream_getSessionId"))) sessionId = fn(s);
             int32_t burst = AAudioStream_getFramesPerBurst(s);
             if (burst > 0) {
                 int32_t cap = AAudioStream_getBufferCapacityInFrames(s);
-                int32_t targetBuf = std::min(cap, burst * 8);
+                int32_t targetBuf = std::min(cap, burst * burstMult);
                 if (targetBuf > 0) AAudioStream_setBufferSizeInFrames(s, targetBuf);
+            }
+            if (actualSampleRate != inputSampleRate) {
+                buildSincTable(static_cast<double>(inputSampleRate) / static_cast<double>(std::max(8000, actualSampleRate)));
             }
             return true;
         };
 
-        if (tryOpen(inputSampleRate, AAUDIO_FORMAT_PCM_FLOAT)) return true;
+        const int32_t prefRate = (reqOutRate > 0) ? reqOutRate : inputSampleRate;
+        if (tryOpen(prefRate, AAUDIO_FORMAT_PCM_FLOAT)) return true;
+        if (reqOutRate > 0 && tryOpen(inputSampleRate, AAUDIO_FORMAT_PCM_FLOAT)) return true;
         if (tryOpen(AAUDIO_UNSPECIFIED, AAUDIO_FORMAT_PCM_FLOAT)) return true;
-        if (tryOpen(inputSampleRate, AAUDIO_FORMAT_PCM_I16)) return true;
+        if (tryOpen(prefRate, AAUDIO_FORMAT_PCM_I16)) return true;
         return tryOpen(AAUDIO_UNSPECIFIED, AAUDIO_FORMAT_PCM_I16);
     }
 
     void closeStream() {
         playing.store(false, std::memory_order_release);
-        if (stream) {
-            AAudioStream_requestStop(stream);
-            AAudioStream_close(stream);
-            stream = nullptr;
-        }
+        if (stream) { AAudioStream_requestStop(stream); AAudioStream_close(stream); stream = nullptr; }
     }
 };
 
@@ -268,10 +294,10 @@ struct AAudioEngine {
 extern "C" {
 
 JNIEXPORT jlong JNICALL Java_com_aidj_app_NativeAAudio_create(
-    JNIEnv*, jclass, jint sampleRate, jint channels, jboolean dvcBypass
+    JNIEnv*, jclass, jint inRate, jint outRate, jint channels, jboolean dvcBypass, jboolean highSinc, jint bufMs, jint burstMult
 ) {
     auto* e = new AAudioEngine();
-    if (!e->openStream(sampleRate, channels, dvcBypass == JNI_TRUE)) {
+    if (!e->openStream(inRate, outRate, channels, dvcBypass == JNI_TRUE, highSinc == JNI_TRUE, bufMs, burstMult)) {
         delete e;
         return 0L;
     }
@@ -300,10 +326,9 @@ JNIEXPORT void JNICALL Java_com_aidj_app_NativeAAudio_flush(JNIEnv*, jclass, jlo
     while (e->flushLock.test_and_set(std::memory_order_acquire)) {}
     e->readFrame.store(e->writeFrame.load(std::memory_order_relaxed), std::memory_order_release);
     e->fracPos = 0.0;
+    e->histPos = 0;
     std::memset(e->hist, 0, sizeof(e->hist));
     std::memset(e->lastOut, 0, sizeof(e->lastOut));
-    std::memset(e->aaZ1, 0, sizeof(e->aaZ1));
-    std::memset(e->aaZ2, 0, sizeof(e->aaZ2));
     e->flushLock.clear(std::memory_order_release);
 }
 
@@ -323,7 +348,7 @@ JNIEXPORT jint JNICALL Java_com_aidj_app_NativeAAudio_getFreeInputFrames(JNIEnv*
     uint64_t w = e->writeFrame.load(std::memory_order_relaxed);
     uint64_t r = e->readFrame.load(std::memory_order_acquire);
     uint64_t used = (w >= r) ? (w - r) : 0;
-    uint64_t maxFill = std::clamp<uint64_t>(static_cast<uint64_t>(e->inputSampleRate) * 240ULL / 1000ULL, 8192ULL, 20480ULL);
+    uint64_t maxFill = std::clamp<uint64_t>(static_cast<uint64_t>(e->inputSampleRate) * static_cast<uint64_t>(e->bufferMs) / 1000ULL, 4096ULL, kRingFrames - 4096ULL);
     if (used >= maxFill) return 0;
     uint64_t freeFrames = (used < kRingFrames - 64) ? (kRingFrames - 64 - used) : 0;
     return static_cast<jint>(freeFrames);
@@ -337,19 +362,17 @@ JNIEXPORT jlong JNICALL Java_com_aidj_app_NativeAAudio_getOutputLatencyMs(JNIEnv
     int64_t ringFrames = (w >= r) ? static_cast<int64_t>(w - r) : 0;
     double sp = static_cast<double>(std::clamp(e->speed.load(std::memory_order_relaxed), 0.5f, 2.0f));
     double ringMs = (static_cast<double>(ringFrames) * 1000.0) / (static_cast<double>(std::max(8000, e->inputSampleRate)) * sp);
+    double sincMs = (e->actualSampleRate != e->inputSampleRate) ? (static_cast<double>(e->sincTaps) * 500.0 / static_cast<double>(std::max(8000, e->inputSampleRate))) : 0.0;
 
     double hwMs = -1.0;
     if (e->stream) {
         int64_t hwWritten = AAudioStream_getFramesWritten(e->stream);
-        int64_t tsFrame = 0;
-        int64_t tsTimeNs = 0;
+        int64_t tsFrame = 0, tsTimeNs = 0;
         if (AAudioStream_getTimestamp(e->stream, CLOCK_MONOTONIC, &tsFrame, &tsTimeNs) == AAUDIO_OK && tsTimeNs > 0) {
             struct timespec nowTs{};
             clock_gettime(CLOCK_MONOTONIC, &nowTs);
             int64_t nowNs = static_cast<int64_t>(nowTs.tv_sec) * 1000000000LL + static_cast<int64_t>(nowTs.tv_nsec);
-            double framesToPlay = static_cast<double>(hwWritten - tsFrame);
-            double timeDeltaMs = static_cast<double>(nowNs - tsTimeNs) / 1000000.0;
-            double est = (framesToPlay * 1000.0) / static_cast<double>(std::max(8000, e->actualSampleRate)) - timeDeltaMs;
+            double est = (static_cast<double>(hwWritten - tsFrame) * 1000.0) / static_cast<double>(std::max(8000, e->actualSampleRate)) - static_cast<double>(nowNs - tsTimeNs) / 1000000.0;
             if (std::isfinite(est) && est >= 0.0 && est <= 800.0) hwMs = est;
         }
         if (hwMs < 0.0) {
@@ -357,10 +380,8 @@ JNIEXPORT jlong JNICALL Java_com_aidj_app_NativeAAudio_getOutputLatencyMs(JNIEnv
             int64_t hwPending = std::clamp<int64_t>(hwWritten - hwRead, 0, AAudioStream_getBufferSizeInFrames(e->stream));
             hwMs = (static_cast<double>(hwPending) * 1000.0) / static_cast<double>(std::max(8000, e->actualSampleRate));
         }
-    } else {
-        hwMs = 0.0;
-    }
-    return static_cast<jlong>(std::clamp(ringMs + hwMs, 0.0, 1500.0));
+    } else hwMs = 0.0;
+    return static_cast<jlong>(std::clamp(ringMs + sincMs + hwMs, 0.0, 1500.0));
 }
 
 JNIEXPORT jint JNICALL Java_com_aidj_app_NativeAAudio_writeFloats(
@@ -368,27 +389,22 @@ JNIEXPORT jint JNICALL Java_com_aidj_app_NativeAAudio_writeFloats(
 ) {
     auto* e = reinterpret_cast<AAudioEngine*>(handle);
     if (!e || !data || frames <= 0) return 0;
-
     uint64_t w = e->writeFrame.load(std::memory_order_relaxed);
     uint64_t r = e->readFrame.load(std::memory_order_acquire);
     uint64_t used = (w >= r) ? (w - r) : 0;
     uint64_t freeFrames = (used < kRingFrames - 64) ? (kRingFrames - 64 - used) : 0;
     int32_t toWrite = static_cast<int32_t>(std::min<uint64_t>(freeFrames, static_cast<uint64_t>(frames)));
     if (toWrite <= 0) return 0;
-
     jfloat* src = env->GetFloatArrayElements(data, nullptr);
     if (!src) return 0;
-
     const int32_t ch = e->channels;
     const float* inPtr = src + offsetFloats;
     const uint64_t startIdx = w & kRingMask;
     const uint64_t firstChunk = std::min<uint64_t>(static_cast<uint64_t>(toWrite), kRingFrames - startIdx);
     std::memcpy(e->ring.data() + startIdx * ch, inPtr, static_cast<size_t>(firstChunk) * ch * sizeof(float));
     if (firstChunk < static_cast<uint64_t>(toWrite)) {
-        const uint64_t rem = static_cast<uint64_t>(toWrite) - firstChunk;
-        std::memcpy(e->ring.data(), inPtr + firstChunk * ch, static_cast<size_t>(rem) * ch * sizeof(float));
+        std::memcpy(e->ring.data(), inPtr + firstChunk * ch, static_cast<size_t>(static_cast<uint64_t>(toWrite) - firstChunk) * ch * sizeof(float));
     }
-
     env->ReleaseFloatArrayElements(data, src, JNI_ABORT);
     e->writeFrame.store(w + static_cast<uint64_t>(toWrite), std::memory_order_release);
     return toWrite;
