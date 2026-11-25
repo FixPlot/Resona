@@ -89,6 +89,8 @@ object DjEngine {
     private fun spareDeck() = if (activeIsA) deckB else deckA
     private fun activeProc() = if (activeIsA) procA else procB
     private fun spareProc() = if (activeIsA) procB else procA
+    private fun activeEqProc() = if (activeIsA) eqProcA else eqProcB
+    private fun spareEqProc() = if (activeIsA) eqProcB else eqProcA
     fun activeAudioSessionId(): Int = activeDeck()?.audioSessionId ?: 0
 
     private fun ensureDecksReady(): Boolean {
@@ -435,7 +437,7 @@ object DjEngine {
     }
     fun toggleSmartDj() { _state.update { it.copy(smartDj = !it.smartDj) }; saveMixer() }
     fun setTempoMatch(v: Boolean) { _state.update { it.copy(tempoMatch = v) }; saveMixer() }
-    fun setLufsNorm(v: Boolean) { _state.update { it.copy(lufsNorm = v) }; saveMixer() }
+    fun setLufsNorm(v: Boolean) { _state.update { it.copy(lufsNorm = v) }; saveMixer(); queue.getOrNull(queueIndex)?.let { activeEqProc().inputGain = lufsGain(it) } }
     fun setPrevRewinds(v: Boolean) { _state.update { it.copy(prevRewinds = v) }; saveMixer() }
 
     fun playTrackFromLibrary(track: Track) {
@@ -486,12 +488,12 @@ object DjEngine {
             procA.bassGain = 1f; procB.bassGain = 1f
             d.pause(); spareDeck()?.stop()
             AudioSpectrumBus.clear()
-            setDeckVol(d, lufsGain(cur))
+            activeEqProc().inputGain = lufsGain(cur); setDeckVol(d, 1f)
             syncQueueState(isPlaying = false, isMixing = false, status = AppStrings.current().statusPaused)
         } else if (d.playbackState == Player.STATE_IDLE || d.playbackState == Player.STATE_ENDED || d.currentMediaItem == null) {
             startDirect(cur)
         } else {
-            setDeckVol(d, lufsGain(cur))
+            activeEqProc().inputGain = lufsGain(cur); setDeckVol(d, 1f)
             d.play(); syncQueueState(isPlaying = true, isMixing = false, status = AppStrings.current().statusOnAir)
         }
     }
@@ -503,7 +505,7 @@ object DjEngine {
         procA.bassGain = 1f; procB.bassGain = 1f
         activeDeck()?.pause(); spareDeck()?.stop()
         AudioSpectrumBus.clear()
-        queue.getOrNull(queueIndex)?.let { setDeckVol(activeDeck(), lufsGain(it)) }
+        queue.getOrNull(queueIndex)?.let { activeEqProc().inputGain = lufsGain(it); setDeckVol(activeDeck(), 1f) }
         syncQueueState(isPlaying = false, isMixing = false, status = AppStrings.current().statusPaused)
     }
 
@@ -566,8 +568,9 @@ object DjEngine {
         val outD = activeDeck() ?: run { startDirect(target); return }
         val inD = spareDeck() ?: run { startDirect(target); return }
         val outBase = rawDeckVol(outD)
-        val inBase = lufsGain(target)
+        val inBase = 1f
         activeIsA = !activeIsA
+        activeEqProc().inputGain = lufsGain(target)
         procA.bassGain = 1f; procB.bassGain = 1f
         val cue = target.cueInMs.takeIf { it > 1000L && it < target.durationMs - 15000L } ?: 0L
 
@@ -602,7 +605,7 @@ object DjEngine {
         } else {
             t.cueInMs.takeIf { it > 1000L && it < t.durationMs - 15000L } ?: 0L
         }
-        d.setPlaybackParameters(PlaybackParameters.DEFAULT); setDeckVol(d, lufsGain(t))
+        activeEqProc().inputGain = lufsGain(t); d.setPlaybackParameters(PlaybackParameters.DEFAULT); setDeckVol(d, 1f)
         d.setMediaItem(MediaItem.fromUri(t.uri)); d.prepare()
         if (cue > 0L) d.seekTo(cue)
         d.play(); appCtx?.let { broadcastEq(it, d.audioSessionId) }
@@ -616,7 +619,8 @@ object DjEngine {
         val cur = queue.getOrNull(queueIndex) ?: return
         if (cur.id != trackId) return
         val d = activeDeck() ?: return
-        val targetVol = lufsGain(cur)
+        activeEqProc().inputGain = lufsGain(cur)
+        val targetVol = 1f
         spareDeck()?.stop()
 
         if (underVoice) setDucked(true) else setDucked(false)
@@ -767,7 +771,8 @@ object DjEngine {
         mixJob = scope.launch {
             val outD = activeDeck() ?: return@launch; val inD = spareDeck() ?: return@launch
             val outP = activeProc(); val inP = spareProc()
-            val outBase = lufsGain(cur); val inBase = lufsGain(target)
+            activeEqProc().inputGain = lufsGain(cur); spareEqProc().inputGain = lufsGain(target)
+            val outBase = 1f; val inBase = 1f
             val useBass = _state.value.bassSwap
             val fadeMs = (_state.value.crossfadeSec * 1000f).toLong().coerceAtLeast(3000L)
 

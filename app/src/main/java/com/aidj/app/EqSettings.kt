@@ -112,6 +112,7 @@ data class EqConfig(
     val eqEnabled: Boolean = false,
     val toneEnabled: Boolean = false,
     val limiter: Boolean = true,
+    val autoPreamp: Boolean = true,
     val mode: EqMode = EqMode.GRAPHIC,
     val preset: EqPreset = EqPreset.FLAT,
     val activeCustomPreset: String? = null,
@@ -128,7 +129,7 @@ data class EqConfig(
     val compRatio: Float = 2.0f,
     val compFreqHz: Float = 24000f,
     val compThresholdDb: Float = -15.0f,
-    val compGainDb: Float = 4.0f,
+    val compGainDb: Float = 0.0f,
     // Output & DVC
     val balance: Float = 0.0f,
     val dvcEnabled: Boolean = false,
@@ -197,6 +198,7 @@ object EqStore {
             eqEnabled = eqOn,
             toneEnabled = toneOn,
             limiter = p.getBoolean("limiter", true),
+            autoPreamp = p.getBoolean("autoPreamp", true),
             mode = runCatching { EqMode.valueOf(p.getString("mode", "GRAPHIC")!!) }.getOrDefault(EqMode.GRAPHIC),
             preset = runCatching { EqPreset.valueOf(p.getString("preset", "FLAT")!!) }.getOrDefault(EqPreset.FLAT),
             activeCustomPreset = p.getString("activeCustom", null)?.takeIf { it.isNotBlank() },
@@ -212,7 +214,7 @@ object EqStore {
             compRatio = p.getFloat("compRatio", 2.0f).coerceIn(1.0f, 20f),
             compFreqHz = p.getFloat("compFreq", 24000f).coerceIn(20f, 24000f),
             compThresholdDb = p.getFloat("compThresh", -15.0f).coerceIn(-40f, 0f),
-            compGainDb = p.getFloat("compGain", 4.0f).coerceIn(0f, 24f),
+            compGainDb = p.getFloat("compGain", 0.0f).coerceIn(0f, 24f),
             balance = p.getFloat("balance", 0f).coerceIn(-1f, 1f),
             dvcEnabled = p.getBoolean("dvcEnabled", false),
             ditherEnabled = p.getBoolean("ditherEnabled", true),
@@ -231,6 +233,7 @@ object EqStore {
             ?.putBoolean("toneEnabled", next.toneEnabled)
             ?.putBoolean("enabled", next.enabled)
             ?.putBoolean("limiter", next.limiter)
+            ?.putBoolean("autoPreamp", next.autoPreamp)
             ?.putString("mode", next.mode.name)
             ?.putString("preset", next.preset.name)
             ?.putString("activeCustom", next.activeCustomPreset ?: "")
@@ -536,7 +539,7 @@ object EqStore {
                 compRatio = 2.0f,
                 compFreqHz = 24000f,
                 compThresholdDb = -15.0f,
-                compGainDb = 4.0f,
+                compGainDb = 0.0f,
                 balance = 0.0f
             )
         }

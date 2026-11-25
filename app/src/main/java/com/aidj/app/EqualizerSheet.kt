@@ -827,6 +827,32 @@ private fun EqualizerMainPage(
             }
         }
 
+        Spacer(Modifier.height(8.dp))
+
+        Box(
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
+                .background(Color.White.copy(alpha = 0.04f))
+                .border(0.5.dp, Color.White.copy(alpha = 0.09f), RoundedCornerShape(12.dp))
+                .padding(horizontal = 12.dp, vertical = 4.dp)
+        ) {
+            val cut = AudioSpectrumBus.autoPreampCutDb
+            DspSwitchRow(
+                title = if (en) "Auto-Preamp (Headroom)" else "Авто-преамп (запас от хрипа)",
+                sub = if (cfg.autoPreamp && cut > 0.05f) {
+                    if (en) "Active: -${String.format(Locale.US, "%.1f", cut)} dB auto headroom"
+                    else "Активно: -${String.format(Locale.US, "%.1f", cut)} дБ защиты от клиппинга"
+                } else {
+                    if (en) "Prevents EQ boost clipping & limiter pumping"
+                    else "Убирает перегруз от плюсовых полос EQ и пампинг"
+                },
+                checked = cfg.autoPreamp,
+                accent = accent
+            ) { on ->
+                Haptics.tick(ctx, view)
+                EqStore.update { it.copy(autoPreamp = on) }
+            }
+        }
+
         Spacer(Modifier.height(10.dp))
 
         Row(
@@ -1139,7 +1165,7 @@ private fun CompressorOutputPage(
                             title = if (en) "Makeup Gain" else "Усиление (Gain)",
                             unit = "dB",
                             initialText = fmtPlain(cfg.compGainDb, 1),
-                            min = 0f, max = 24f, defaultValue = 4.0f
+                            min = 0f, max = 24f, defaultValue = 0f
                         ) { v -> EqStore.update { it.copy(compEnabled = true, compGainDb = v) } }
                     )
                 }
