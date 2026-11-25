@@ -63,8 +63,8 @@ object DjEngine {
     private var deckB: ExoPlayer? = null
     private val procA = BassSwapAudioProcessor()
     private val procB = BassSwapAudioProcessor()
-    private val eqProcA = DspEqualizerProcessor { activeIsA }
-    private val eqProcB = DspEqualizerProcessor { !activeIsA }
+    private val eqProcA = DspEqualizerProcessor(deckLane = 0) { activeIsA }
+    private val eqProcB = DspEqualizerProcessor(deckLane = 1) { !activeIsA }
     @Volatile private var activeIsA = true
     private var rawVolA = 1f
     private var rawVolB = 1f
@@ -101,10 +101,19 @@ object DjEngine {
         return deckA != null && deckB != null
     }
 
+    private fun applyDeckVolumes() {
+        val va = (rawVolA * duckMultiplier).coerceIn(0f, 1f)
+        val vb = (rawVolB * duckMultiplier).coerceIn(0f, 1f)
+        eqProcA.spectrumGain = va
+        eqProcB.spectrumGain = vb
+        deckA?.volume = va
+        deckB?.volume = vb
+    }
+
     private fun setDeckVol(deck: ExoPlayer?, vol: Float) {
         val v = vol.coerceIn(0f, 1f)
         if (deck === deckA) rawVolA = v else if (deck === deckB) rawVolB = v
-        deck?.volume = (v * duckMultiplier).coerceIn(0f, 1f)
+        applyDeckVolumes()
     }
 
     private fun rawDeckVol(deck: ExoPlayer?): Float = when {
@@ -115,15 +124,14 @@ object DjEngine {
 
     fun setDucked(ducked: Boolean) {
         duckJob?.cancel()
-        val target = if (ducked) 0.18f else 1.0f
+        val target = if (ducked) 0.22f else 1.0f
         val start = duckMultiplier
         if (abs(start - target) < 0.01f) {
             duckMultiplier = target
-            deckA?.volume = (rawVolA * duckMultiplier).coerceIn(0f, 1f)
-            deckB?.volume = (rawVolB * duckMultiplier).coerceIn(0f, 1f)
+            applyDeckVolumes()
             return
         }
-        val durationMs = if (ducked) 380L else 560L
+        val durationMs = if (ducked) 320L else 480L
         val steps = (durationMs / 20L).coerceAtLeast(6L)
         duckJob = scope.launch {
             for (i in 1..steps) {
@@ -131,12 +139,10 @@ object DjEngine {
                 val p = i.toFloat() / steps
                 val ease = p * p * (3f - 2f * p)
                 duckMultiplier = start + (target - start) * ease
-                deckA?.volume = (rawVolA * duckMultiplier).coerceIn(0f, 1f)
-                deckB?.volume = (rawVolB * duckMultiplier).coerceIn(0f, 1f)
+                applyDeckVolumes()
             }
             duckMultiplier = target
-            deckA?.volume = (rawVolA * duckMultiplier).coerceIn(0f, 1f)
-            deckB?.volume = (rawVolB * duckMultiplier).coerceIn(0f, 1f)
+            applyDeckVolumes()
         }
     }
 
@@ -231,6 +237,7 @@ object DjEngine {
                     delegate = fallback,
                     bassProc = proc,
                     eqProc = eqProc,
+                    deckLane = if (isDeckA) 0 else 1,
                     isPrimaryDeck = { activeIsA == isDeckA },
                     onOutputInfo = { spec, sid ->
                         scope.launch {
@@ -649,9 +656,9 @@ object DjEngine {
         if (underVoice) {
             mixJob?.cancel()
             mixJob = scope.launch {
-                val steps = 16
+                val steps = 20
                 for (i in 1..steps) {
-                    delay(25L)
+                    delay(30L)
                     setDeckVol(d, (i.toFloat() / steps) * targetVol)
                 }
                 setDeckVol(d, targetVol)

@@ -10,10 +10,12 @@ import kotlin.math.*
 
 @OptIn(UnstableApi::class)
 class DspEqualizerProcessor(
+    private val deckLane: Int = 0,
     private val isPrimaryDeck: () -> Boolean = { true }
 ) : BaseAudioProcessor() {
 
     @Volatile var inputGain: Float = 1.0f
+    @Volatile var spectrumGain: Float = 1.0f
 
     companion object {
         private const val MAX_FILTERS = 34
@@ -362,8 +364,10 @@ class DspEqualizerProcessor(
             appliedVersion = v
         }
 
-        val feedSpec = AudioSpectrumBus.isActive() && isPrimaryDeck()
-        if (feedSpec) AudioSpectrumBus.beginInputChunk(sampleRate)
+        if (isPrimaryDeck() && AudioSpectrumBus.sampleRate != sampleRate) AudioSpectrumBus.sampleRate = sampleRate
+        val sg = spectrumGain.coerceIn(0f, 1f)
+        val feedSpec = AudioSpectrumBus.isActive() && sg >= 0.005f
+        if (feedSpec) AudioSpectrumBus.beginInputChunk(sampleRate, deckLane)
         val is16 = encoding == C.ENCODING_PCM_16BIT
         val frameBytes = (if (is16) 2 else 4) * channels
         val frames = rem / frameBytes
@@ -382,10 +386,10 @@ class DspEqualizerProcessor(
                 for (f in 0 until frames) {
                     var sum = 0f
                     for (c in 0 until channels) sum += if (is16) inputBuffer.short / 32768f else inputBuffer.float
-                    specChunk[sc++] = sum / channels
-                    if (sc == specChunk.size) { AudioSpectrumBus.pushBlock(specChunk, sc); sc = 0 }
+                    specChunk[sc++] = (sum / channels) * sg
+                    if (sc == specChunk.size) { AudioSpectrumBus.pushBlock(specChunk, sc, deckLane); sc = 0 }
                 }
-                if (sc > 0) AudioSpectrumBus.pushBlock(specChunk, sc)
+                if (sc > 0) AudioSpectrumBus.pushBlock(specChunk, sc, deckLane)
                 inputBuffer.position(savedPos)
             }
             out.put(inputBuffer)
@@ -515,8 +519,8 @@ class DspEqualizerProcessor(
                 }
 
                 if (feedSpec) {
-                    specChunk[scIdx++] = ((l + r) * 0.5).toFloat()
-                    if (scIdx == specChunk.size) { AudioSpectrumBus.pushBlock(specChunk, scIdx); scIdx = 0 }
+                    specChunk[scIdx++] = ((l + r) * 0.5 * sg).toFloat()
+                    if (scIdx == specChunk.size) { AudioSpectrumBus.pushBlock(specChunk, scIdx, deckLane); scIdx = 0 }
                 }
                 if (is16) {
                     val dl = if (doDither) nextTpdfLsb() else 0.0
@@ -527,7 +531,7 @@ class DspEqualizerProcessor(
                     out.putFloat(l.toFloat()); out.putFloat(r.toFloat())
                 }
             }
-            if (feedSpec && scIdx > 0) AudioSpectrumBus.pushBlock(specChunk, scIdx)
+            if (feedSpec && scIdx > 0) AudioSpectrumBus.pushBlock(specChunk, scIdx, deckLane)
             limDelayPos = dPos; limSampleCounter = sCnt; mqHead = qH; mqTail = qT
             limGain = lg; limGrSlow = grS; limHoldCnt = hCnt
             tpL1 = tL1; tpL2 = tL2; tpL3 = tL3; tpR1 = tR1; tpR2 = tR2; tpR3 = tR3
@@ -588,11 +592,11 @@ class DspEqualizerProcessor(
                     } else out.putFloat(v.toFloat())
                 }
                 if (feedSpec) {
-                    specChunk[scIdx++] = (monoSum / ch).toFloat()
-                    if (scIdx == specChunk.size) { AudioSpectrumBus.pushBlock(specChunk, scIdx); scIdx = 0 }
+                    specChunk[scIdx++] = ((monoSum / ch) * sg).toFloat()
+                    if (scIdx == specChunk.size) { AudioSpectrumBus.pushBlock(specChunk, scIdx, deckLane); scIdx = 0 }
                 }
             }
-            if (feedSpec && scIdx > 0) AudioSpectrumBus.pushBlock(specChunk, scIdx)
+            if (feedSpec && scIdx > 0) AudioSpectrumBus.pushBlock(specChunk, scIdx, deckLane)
             limGain = lg; limGrSlow = grS; limHoldCnt = hCnt; compEnvDb = cEnv; compRmsSq = cRms
         }
 
@@ -649,7 +653,7 @@ class DspEqualizerProcessor(
         compEnvDb = 0.0; compRmsSq = 0.0; compScL = 0.0; compScR = 0.0
     }
 
-    override fun onFlush() { clearStates(); if (isPrimaryDeck()) AudioSpectrumBus.clear() }
+    override fun onFlush() { clearStates(); AudioSpectrumBus.clearLane(deckLane) }
     override fun onReset() {
         z1 = Array(2) { DoubleArray(MAX_FILTERS) }; z2 = Array(2) { DoubleArray(MAX_FILTERS) }
         dcX = DoubleArray(2); dcY = DoubleArray(2)

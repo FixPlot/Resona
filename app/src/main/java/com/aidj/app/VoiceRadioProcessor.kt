@@ -53,9 +53,9 @@ class VoiceRadioProcessor : BaseAudioProcessor() {
             a1[0] = (-2.0 * cs) / a0; a2[0] = (1.0 - alpha) / a0
         }
         // 1: Warm proximity +2.5 dB @ 150Hz Q=0.9
-        setPeak(1, 150.0, 2.5, 0.9, fs)
+        setPeak(1, 145.0, 2.2, 0.9, fs)
         // 2: Vocal clarity +2.0 dB @ 3500Hz Q=1.2
-        setPeak(2, 3500.0, 2.0, 1.2, fs)
+        setPeak(2, 3200.0, 1.8, 1.2, fs)
     }
 
     private fun setPeak(idx: Int, freq: Double, gainDb: Double, q: Double, fs: Double) {
@@ -78,7 +78,7 @@ class VoiceRadioProcessor : BaseAudioProcessor() {
         }
         val is16 = encoding == C.ENCODING_PCM_16BIT
         val frames = rem / ((if (is16) 2 else 4) * channels)
-        val makeup = 1.42 // ~+3 dB broadcast presence
+        val makeup = 1.36 // ~+3 dB broadcast presence
         val thresh = 0.14 // ~-17 dBFS
 
         for (f in 0 until frames) {
@@ -116,16 +116,16 @@ class VoiceRadioProcessor : BaseAudioProcessor() {
 
 object DjJingle {
     fun ensureFile(ctx: Context): File {
-        val f = File(ctx.cacheDir, "dj_jingle_v1.wav")
+        val f = File(ctx.cacheDir, "dj_jingle_v2.wav")
         if (f.exists() && f.length() > 1000L) return f
         val sr = 24000
-        val durSec = 0.85
+        val durSec = 0.36
         val n = (sr * durSec).toInt()
         val pcm = ByteArray(n * 2)
         // Warm Spotify-like Rhodes major-9 chord (F#3, A#3, C#4, E#4, G#4)
-        val freqs = doubleArrayOf(185.00, 233.08, 277.18, 349.23, 415.30)
-        val amps = doubleArrayOf(0.24, 0.22, 0.20, 0.16, 0.12)
-        val delays = doubleArrayOf(0.0, 0.035, 0.070, 0.110, 0.155)
+        val freqs = doubleArrayOf(277.18, 349.23, 415.30)
+        val amps = doubleArrayOf(0.26, 0.22, 0.18)
+        val delays = doubleArrayOf(0.0, 0.045, 0.095)
 
         for (i in 0 until n) {
             val t = i.toDouble() / sr
@@ -134,12 +134,12 @@ object DjJingle {
                 val tk = t - delays[k]
                 if (tk <= 0.0) continue
                 val attack = (tk / 0.018).coerceIn(0.0, 1.0)
-                val decay = exp(-tk * (3.2 + k * 0.45))
+                val decay = exp(-tk * (6.8 + k * 0.8))
                 val tone = sin(2.0 * PI * freqs[k] * tk) + 0.22 * sin(4.0 * PI * freqs[k] * tk) * exp(-tk * 7.0)
                 sum += tone * amps[k] * attack * decay
             }
             val fadeOut = if (t > durSec - 0.12) ((durSec - t) / 0.12).coerceIn(0.0, 1.0) else 1.0
-            val v = (sum * fadeOut * 0.62 * 32767.0).roundToInt().coerceIn(-32768, 32767)
+            val v = (sum * fadeOut * 0.50 * 32767.0).roundToInt().coerceIn(-32768, 32767)
             pcm[i * 2] = (v and 0xFF).toByte()
             pcm[i * 2 + 1] = ((v ushr 8) and 0xFF).toByte()
         }

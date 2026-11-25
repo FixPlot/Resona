@@ -34,7 +34,7 @@ object EdgeTtsClient {
         val url = "wss://speech.platform.bing.com/consumer/speech/synthesize/readaloud/edge/v1?TrustedClientToken=$TOKEN&Sec-MS-GEC=$gec&Sec-MS-GEC-Version=$gecVer&ConnectionId=$cid"
         val (rate, pitch) = when (cfg.persona) {
             DjPersona.NIGHT_FM -> "-4%" to "-2Hz"
-            DjPersona.SPOTIFY_DJ -> "+6%" to "+0Hz"
+            DjPersona.SPOTIFY_DJ -> "+2%" to "-1Hz"
             DjPersona.BRO -> "+4%" to "+0Hz"
             DjPersona.CUSTOM -> "+2%" to "+0Hz"
         }

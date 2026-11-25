@@ -111,11 +111,12 @@ object AiDjController {
                 private fun scheduleCueDrop() {
                     if (currentSpeechCued || pendingDropCallback == null) return
                     val dur = duration
-                    if (dur > 2200L) {
+                    if (dur > 1400L) {
                         currentSpeechCued = true
                         cueDropJob?.cancel()
+                        val dropDelay = (dur - 1750L).coerceIn(650L, (dur - 450L).coerceAtLeast(650L))
                         cueDropJob = scope.launch {
-                            delay((dur - 1150L).coerceAtLeast(800L))
+                            delay(dropDelay)
                             pendingDropCallback?.invoke(true)
                         }
                     }
@@ -429,55 +430,84 @@ object AiDjController {
         isVibeShift: Boolean,
         isStandalone: Boolean
     ): String {
-        val hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
+        val cal = Calendar.getInstance()
+        val hour = cal.get(Calendar.HOUR_OF_DAY)
+        val dow = cal.get(Calendar.DAY_OF_WEEK)
+        val isRu = cfg.language == DjLanguage.RU
+
+        val dayName = if (isRu) when (dow) {
+            Calendar.MONDAY -> "понедельник"; Calendar.TUESDAY -> "вторник"; Calendar.WEDNESDAY -> "среда"
+            Calendar.THURSDAY -> "четверг"; Calendar.FRIDAY -> "пятница"; Calendar.SATURDAY -> "суббота"; else -> "воскресенье"
+        } else when (dow) {
+            Calendar.MONDAY -> "Monday"; Calendar.TUESDAY -> "Tuesday"; Calendar.WEDNESDAY -> "Wednesday"
+            Calendar.THURSDAY -> "Thursday"; Calendar.FRIDAY -> "Friday"; Calendar.SATURDAY -> "Saturday"; else -> "Sunday"
+        }
+
         val timeHint = when (hour) {
-            in 0..4 -> if (cfg.language == DjLanguage.RU) "глубокая ночь ($hour:00)" else "late night ($hour:00)"
-            in 5..11 -> if (cfg.language == DjLanguage.RU) "утро ($hour:00)" else "morning ($hour:00)"
-            in 12..17 -> if (cfg.language == DjLanguage.RU) "день ($hour:00)" else "afternoon ($hour:00)"
-            else -> if (cfg.language == DjLanguage.RU) "вечер ($hour:00)" else "evening ($hour:00)"
+            in 0..4 -> if (isRu) "$dayName, глубокая ночь ($hour:00)" else "$dayName late night ($hour:00)"
+            in 5..11 -> if (isRu) "$dayName, утро ($hour:00)" else "$dayName morning ($hour:00)"
+            in 12..17 -> if (isRu) "$dayName, день ($hour:00)" else "$dayName afternoon ($hour:00)"
+            else -> if (isRu) "$dayName, вечер ($hour:00)" else "$dayName evening ($hour:00)"
         }
 
-        val langRule = if (cfg.language == DjLanguage.RU)
-            "Отвечай строго на естественном живом русском языке (названия треков и артистов оставляй в оригинале)."
-        else
-            "Speak strictly in natural, conversational English."
-
-        val personaPrompt = when (cfg.persona) {
-            DjPersona.NIGHT_FM ->
-                "Ты спокойный, атмосферный ведущий ночной FM-радиостанции. Тёплый тон, без лишней суеты и криков, мягкие переходы между треками."
-            DjPersona.SPOTIFY_DJ ->
-                "Ты харизматичный персональный AI DJ в стиле Spotify DJ. Бодрый, живой, дружелюбный, любишь ввернуть точный факт из статистики Last.fm слушателя."
-            DjPersona.BRO ->
-                "Ты свойский диджей-кореш с лёгким юмором и иронией. Говоришь просто, живо, без официоза, можешь по-доброму подколоть про время суток или заезженный трек."
-            DjPersona.CUSTOM ->
-                cfg.customPrompt.trim().ifEmpty { "Ты живой, харизматичный персональный AI DJ." }
-        }
-
-        val sysText = buildString {
-            appendLine(personaPrompt)
-            appendLine(langRule)
-            appendLine("Правила формата (как живой Spotify DJ X):")
-            appendLine("- Напиши ТОЛЬКО саму реплику для озвучки вслух: 1–2 коротких, приземлённых разговорных предложения (14–24 слова).")
-            appendLine("- Говори просто и по-человечески: без пафоса, без шаблонных восторгов вроде «этот вайб унесёт нас в космос» и без зачитывания цифр BPM в лоб.")
-            appendLine("- Если упоминаешь статистику Last.fm, делай это вскользь и естественно, не как отчёт.")
-            appendLine("- Никаких звёздочек, эмодзи, кавычек, ремарок вроде *смеётся* или «Диджей:».")
-            appendLine("- Не здоровайся каждый раз заново, если эфир уже идёт. Не повторяй прошлые фразы.")
+        val sysText = if (isRu) {
+            val persona = when (cfg.persona) {
+                DjPersona.NIGHT_FM -> "Ты спокойный ведущий ночного FM-радио. Тёплый, неторопливый, без пафоса."
+                DjPersona.SPOTIFY_DJ -> buildString {
+                    appendLine("Ты персональный AI DJ в точности в стиле Spotify DJ X — спокойный, уверенный, свойский.")
+                    appendLine("Примеры твоей идеальной подачи:")
+                    appendLine("- Ладно, сменим волну. Дальше в твоём духе — начнём с Rival.")
+                    appendLine("- Окей, поехали дальше. Сегодня четверг, самое время поставить Clarx.")
+                    appendLine("- Хорошо, переключимся. Собрал пару треков в одной связке — первым идёт Geoxor.")
+                }
+                DjPersona.BRO -> "Ты диджей-кореш с лёгким сухим юмором. Говоришь просто и коротко, без клоунады."
+                DjPersona.CUSTOM -> cfg.customPrompt.trim().ifEmpty { "Ты живой персональный AI DJ." }
+            }
+            buildString {
+                appendLine(persona)
+                appendLine("Отвечай строго на естественном живом русском (имена артистов и треков оставляй в оригинале).")
+                appendLine("Жёсткие правила:")
+                appendLine("- Строго 10–18 слов, максимум два коротких предложения: короткий заход + плавный вывод на артиста/трек.")
+                appendLine("- Без пафоса, без «улетаем в космос», без перечисления BPM и сухих отчётов из Last.fm.")
+                appendLine("- Никаких звёздочек, эмодзи, кавычек и ремарок. Не здоровайся заново, если эфир уже идёт.")
+            }
+        } else {
+            val persona = when (cfg.persona) {
+                DjPersona.NIGHT_FM -> "You are a warm, laid-back late-night FM radio host. Smooth, effortless, unhurried."
+                DjPersona.SPOTIFY_DJ -> buildString {
+                    appendLine("You are Spotify DJ X — effortless, warm, grounded, and conversational.")
+                    appendLine("Match this exact concise two-beat rhythm:")
+                    appendLine("- Okay, let's change it up. Up next, it's Wednesday, gotta put on some Rival.")
+                    appendLine("- Alright, on to something else. Next up, more in your zone — Clarx first.")
+                    appendLine("- Okay, let's move on. Coming up, a few tracks in the same lane — Geoxor up first.")
+                }
+                DjPersona.BRO -> "You are a chill friend running the aux with subtle dry humor. Short and natural."
+                DjPersona.CUSTOM -> cfg.customPrompt.trim().ifEmpty { "You are a natural personal music DJ." }
+            }
+            buildString {
+                appendLine(persona)
+                appendLine("Speak strictly in natural, conversational English.")
+                appendLine("Strict rules:")
+                appendLine("- Keep it ultra-tight: 10 to 18 words max, in 2 short beats (casual pivot + artist/vibe lead-in).")
+                appendLine("- Zero hype clichés, never recite BPM numbers, mention Last.fm taste only casually if relevant.")
+                appendLine("- No asterisks, emojis, quotes, or stage directions. Don't repeat recent lines.")
+            }
         }
 
         val lastFmCtx = LastFmStore.buildAiContextPrompt(current, next)
         val userText = buildString {
-            appendLine("Сейчас: $timeHint.")
+            appendLine(if (isRu) "Сейчас: $timeHint." else "Now: $timeHint.")
             if (isStandalone) {
-                appendLine("Ситуация: короткий выход в эфир поверх текущего трека.")
-                current?.let { appendLine("Играет сейчас: ${it.artist} — ${it.title} (${fmtTrackMeta(it)}).") }
+                appendLine(if (isRu) "Ситуация: короткий выход в эфир поверх текущего трека." else "Context: brief drop-in over the current track.")
+                current?.let { appendLine("Playing: ${it.artist} — ${it.title} (${fmtTrackMeta(it)}).") }
             } else if (isVibeShift) {
-                appendLine("Ситуация: слушатель нажал «Сменить вайб», музыка стихла, и сейчас ты объявляешь смену настроения и сам запускаешь новый трек в эфир.")
-                current?.let { appendLine("Только что играло: ${it.artist} — ${it.title} (${fmtTrackMeta(it)}).") }
-                next?.let { appendLine("Запускаешь новый вайб: ${it.artist} — ${it.title} (${fmtTrackMeta(it)}).") }
+                appendLine(if (isRu) "Ситуация: слушатель переключил вайб. Сначала короткая фраза-переключение (3–4 слова), затем сразу подводка к новому артисту/треку." else "Context: listener hit vibe shift. Start with a 3-4 word pivot ('Okay, let's change it up.' / 'Alright, on to something else.') then introduce the next artist/vibe.")
+                current?.let { appendLine("Previous: ${it.artist} — ${it.title}.") }
+                next?.let { appendLine("Up next: ${it.artist} — ${it.title} (${fmtTrackMeta(it)}).") }
             } else {
-                appendLine("Ситуация: плавное DJ-сведение к следующему треку.")
-                current?.let { appendLine("Заканчивается: ${it.artist} — ${it.title} (${fmtTrackMeta(it)}).") }
-                next?.let { appendLine("Входит в микс: ${it.artist} — ${it.title} (${fmtTrackMeta(it)}).") }
+                appendLine(if (isRu) "Ситуация: короткая подводка при плавном сведении к следующему треку." else "Context: quick lead-in during a smooth crossfade to the next track.")
+                current?.let { appendLine("Finishing: ${it.artist} — ${it.title}.") }
+                next?.let { appendLine("Up next: ${it.artist} — ${it.title} (${fmtTrackMeta(it)}).") }
             }
             if (lastFmCtx.isNotEmpty()) {
                 appendLine()
@@ -486,7 +516,7 @@ object AiDjController {
             val prev = synchronized(recentScripts) { recentScripts.toList() }
             if (prev.isNotEmpty()) {
                 appendLine()
-                appendLine("Не повторяй эти недавние реплики: ${prev.joinToString(" | ")}")
+                appendLine("Avoid repeating: ${prev.joinToString(" | ")}")
             }
         }
 
@@ -520,7 +550,7 @@ object AiDjController {
     private fun synthesizeGeminiTts(ctx: Context, cfg: AiDjConfig, script: String, stamp: Long): File {
         val styleCue = when (cfg.persona) {
             DjPersona.NIGHT_FM -> "warm, calm late-night FM radio host, smooth pacing"
-            DjPersona.SPOTIFY_DJ -> "charismatic, warm and upbeat music radio DJ"
+            DjPersona.SPOTIFY_DJ -> "relaxed, warm, charismatic Spotify DJ host, effortless conversational pacing with a brief natural pause between sentences"
             DjPersona.BRO -> "casual, playful and witty friend hosting a music stream"
             DjPersona.CUSTOM -> "natural and expressive personal music DJ"
         }
