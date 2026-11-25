@@ -10,8 +10,8 @@ android {
         applicationId = "com.aidj.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 33
-        versionName = "2.0.1"
+        versionCode = 34
+        versionName = "2.1"
         ndk {
             abiFilters += listOf("arm64-v8a", "armeabi-v7a")
         }
@@ -58,4 +58,5 @@ dependencies {
     implementation("androidx.media3:media3-exoplayer:1.4.1")
     implementation("androidx.media3:media3-common:1.4.1")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
+    implementation("com.squareup.okhttp3:okhttp:4.12.0")
 }

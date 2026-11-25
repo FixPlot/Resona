@@ -358,29 +358,24 @@ object AiDjController {
         var usedEngine = ""
 
         var ttsFailReason = ""
+        var ttsSrc = "Gemini TTS"
         if (!cfg.economyMode && cfg.effectiveTtsKey.isNotBlank()) {
-            val ttsRes = runCatching { synthesizeGeminiTts(ctx, cfg, script, stamp) }
-            val geminiAudio = ttsRes.getOrNull()
-            if (geminiAudio != null && geminiAudio.exists() && geminiAudio.length() > 200) {
-                outFile = geminiAudio
-                usedEngine = "${cfg.ttsModel.label} · ${cfg.voice.apiName}"
-            } else {
-                ttsFailReason = ttsRes.exceptionOrNull()?.message?.take(130).orEmpty()
-            }
+            val r = runCatching { synthesizeGeminiTts(ctx, cfg, script, stamp) }
+            r.getOrNull()?.takeIf { it.exists() && it.length() > 200 }?.let { outFile = it; usedEngine = "${cfg.ttsModel.label} · ${cfg.voice.apiName}" }
+                ?: run { ttsFailReason = r.exceptionOrNull()?.message?.take(130).orEmpty() }
+        } else if (cfg.economyMode && cfg.economyTts == EconomyTtsEngine.EDGE) {
+            ttsSrc = "Edge TTS"
+            val r = runCatching { EdgeTtsClient.synthesize(ctx, cfg, script, stamp) }
+            r.getOrNull()?.takeIf { it.exists() && it.length() > 200 }?.let { outFile = it; usedEngine = "Edge TTS · ${cfg.effectiveEdgeVoice.displayName}" }
+                ?: run { ttsFailReason = r.exceptionOrNull()?.message?.take(130).orEmpty() }
         }
-
         if (outFile == null) {
-            val localWav = synthesizeAndroidTts(ctx, cfg.language, script, stamp)
-            if (localWav != null && localWav.exists() && localWav.length() > 200) {
-                outFile = localWav
-                usedEngine = when {
-                    cfg.economyMode -> AppStrings.current().engineEconomy
-                    ttsFailReason.isNotEmpty() -> String.format(AppStrings.current().engineTtsErr, ttsFailReason)
-                    else -> AppStrings.current().engineFallback
-                }
-            } else if (ttsFailReason.isNotEmpty()) {
-                throw IllegalStateException("Gemini TTS: $ttsFailReason")
-            }
+            val wav = synthesizeAndroidTts(ctx, cfg.language, script, stamp)
+            if (wav != null && wav.exists() && wav.length() > 200) {
+                outFile = wav
+                usedEngine = if (ttsFailReason.isNotEmpty()) "Android TTS ($ttsSrc: $ttsFailReason)"
+                else if (cfg.economyMode) AppStrings.current().engineEconomy else AppStrings.current().engineFallback
+            } else if (ttsFailReason.isNotEmpty()) throw IllegalStateException("$ttsSrc: $ttsFailReason")
         }
 
         return outFile?.let { PreparedSpeech(targetId, script, it, usedEngine) }

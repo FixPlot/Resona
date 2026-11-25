@@ -260,6 +260,28 @@ private fun AiDjSettingsTab(st: DjUiState, accent: Color) {
         AiDjStore.update { it.copy(economyMode = eco) }
     }
 
+    AnimatedVisibility(visible = cfg.economyMode, enter = expandVertically(tween(250, easing = FastOutSlowInEasing)) + fadeIn(tween(220)), exit = shrinkVertically(tween(200, easing = FastOutSlowInEasing)) + fadeOut(tween(140))) {
+        Column(Modifier.fillMaxWidth().padding(top = 6.dp, bottom = 6.dp)) {
+            SegmentedChoice(listOf(EconomyTtsEngine.EDGE to "Edge TTS (Neural)", EconomyTtsEngine.ANDROID to "Android TTS"), cfg.economyTts, accent) { eng -> AiDjStore.update { it.copy(economyTts = eng) } }
+            AnimatedVisibility(visible = cfg.economyTts == EconomyTtsEngine.EDGE) {
+                val voices = remember(cfg.language) { EdgeVoice.forLanguage(cfg.language) }
+                val active = cfg.effectiveEdgeVoice
+                Column(Modifier.fillMaxWidth().padding(top = 8.dp)) {
+                    SectionLabel(if (s.isEn) "Edge Neural voice" else "Голос Edge TTS")
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(voices) { ev ->
+                            val sel = active == ev
+                            Column(Modifier.clip(RoundedCornerShape(12.dp)).background(if (sel) accent else Color.White.copy(alpha = 0.07f)).clickable { AiDjStore.update { it.copy(edgeVoice = ev) } }.padding(horizontal = 13.dp, vertical = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                                Text(ev.displayName, color = if (sel) Color(0xFF0A0B0F) else Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                Text(ev.hint(s.isEn), color = if (sel) Color(0xFF0A0B0F).copy(alpha = 0.72f) else Color.White.copy(alpha = 0.55f), fontSize = 10.sp)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     AnimatedVisibility(
         visible = !cfg.economyMode,
         enter = expandVertically(tween(250, easing = FastOutSlowInEasing)) + fadeIn(tween(220)),

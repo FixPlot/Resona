@@ -546,7 +546,7 @@ object DjEngine {
         val wasMixing = _state.value.isMixing
         val prevTrackId = queue.getOrNull(queueIndex)?.id
         val nextTrackId = queue.getOrNull(targetIdx)?.id
-        if (wasPlaying && !keepDj && _playbackPosMs.value >= 15_000L && prevTrackId != null && prevTrackId != nextTrackId) {
+        if (AiDjStore.config.value.enabled && AiDjStore.config.value.effectiveDjKey.isNotBlank() && wasPlaying && !keepDj && _playbackPosMs.value >= 15_000L && prevTrackId != null && prevTrackId != nextTrackId) {
             val maxBeforeAuto = (AiDjStore.config.value.everyNTracks - 1).coerceAtLeast(0)
             if (tracksSinceLastDj < maxBeforeAuto) tracksSinceLastDj++
         }
@@ -751,9 +751,9 @@ object DjEngine {
         }
 
         // Periodic auto-DJ trigger every N tracks
-        if (!vibeShift) {
+        if (!vibeShift && aiCfg.enabled && aiCfg.effectiveDjKey.isNotBlank()) {
             tracksSinceLastDj++
-            if (aiCfg.enabled && aiCfg.effectiveDjKey.isNotBlank() && tracksSinceLastDj >= aiCfg.everyNTracks) {
+            if (tracksSinceLastDj >= aiCfg.everyNTracks) {
                 tracksSinceLastDj = 0
                 val played = AiDjController.playPreparedForTransition(target.id) {
                     val curSt = _state.value

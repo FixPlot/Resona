@@ -18,6 +18,21 @@ enum class DjPersona(val label: String) {
     CUSTOM("Свой")
 }
 
+enum class EconomyTtsEngine { EDGE, ANDROID }
+
+enum class EdgeVoice(val shortName: String, val displayName: String, val lang: DjLanguage, val ml: Boolean, val hRu: String, val hEn: String) {
+    RU_DMITRY("ru-RU-DmitryNeural", "Dmitry", DjLanguage.RU, false, "Ночной · Муж", "Warm · Male"),
+    RU_SVETLANA("ru-RU-SvetlanaNeural", "Svetlana", DjLanguage.RU, false, "Мягкий · Жен", "Soft · Female"),
+    EN_ANDREW("en-US-AndrewMultilingualNeural", "Andrew", DjLanguage.EN, true, "Радио · ML", "Radio · ML"),
+    EN_AVA("en-US-AvaMultilingualNeural", "Ava", DjLanguage.EN, true, "Тёплый · ML", "Warm · ML"),
+    EN_BRIAN("en-US-BrianMultilingualNeural", "Brian", DjLanguage.EN, true, "Бодрый · Муж", "Upbeat · Male"),
+    EN_EMMA("en-US-EmmaMultilingualNeural", "Emma", DjLanguage.EN, true, "Живой · Жен", "Crisp · Female");
+    fun hint(en: Boolean) = if (en) hEn else hRu
+    companion object {
+        fun forLanguage(l: DjLanguage) = if (l == DjLanguage.RU) listOf(RU_DMITRY, RU_SVETLANA, EN_ANDREW, EN_AVA) else listOf(EN_ANDREW, EN_BRIAN, EN_AVA, EN_EMMA)
+    }
+}
+
 enum class GeminiVoice(val apiName: String, val hint: String) {
     CHARON("Charon", "Ночной"),
     PUCK("Puck", "Бодрый"),
@@ -46,6 +61,8 @@ data class AiDjConfig(
     val textModel: GeminiTextModel = GeminiTextModel.FLASH_LITE,
     val ttsModel: GeminiTtsModel = GeminiTtsModel.FLASH_LITE_TTS,
     val economyMode: Boolean = false,
+    val economyTts: EconomyTtsEngine = EconomyTtsEngine.EDGE,
+    val edgeVoice: EdgeVoice = EdgeVoice.RU_DMITRY,
     val voice: GeminiVoice = GeminiVoice.CHARON,
     val language: DjLanguage = DjLanguage.RU,
     val persona: DjPersona = DjPersona.SPOTIFY_DJ,
@@ -56,6 +73,7 @@ data class AiDjConfig(
 ) {
     val effectiveTtsKey: String get() = ttsApiKey.trim().ifEmpty { djApiKey.trim() }
     val effectiveDjKey: String get() = djApiKey.trim().ifEmpty { ttsApiKey.trim() }
+    val effectiveEdgeVoice: EdgeVoice get() = if (edgeVoice.lang == language || edgeVoice.ml) edgeVoice else if (language == DjLanguage.RU) EdgeVoice.RU_DMITRY else EdgeVoice.EN_ANDREW
     val effectiveBaseUrl: String
         get() = baseUrl.trim().trimEnd('/').ifEmpty { "https://generativelanguage.googleapis.com" }
 }
@@ -77,6 +95,8 @@ object AiDjStore {
             textModel = runCatching { GeminiTextModel.valueOf(p.getString("textModel", "FLASH_LITE")!!) }.getOrDefault(GeminiTextModel.FLASH_LITE),
             ttsModel = runCatching { GeminiTtsModel.valueOf(p.getString("ttsModel", "FLASH_LITE_TTS")!!) }.getOrDefault(GeminiTtsModel.FLASH_LITE_TTS),
             economyMode = p.getBoolean("economyMode", false),
+            economyTts = runCatching { EconomyTtsEngine.valueOf(p.getString("economyTts", "EDGE")!!) }.getOrDefault(EconomyTtsEngine.EDGE),
+            edgeVoice = runCatching { EdgeVoice.valueOf(p.getString("edgeVoice", "RU_DMITRY")!!) }.getOrDefault(EdgeVoice.RU_DMITRY),
             voice = runCatching { GeminiVoice.valueOf(p.getString("voice", "CHARON")!!) }.getOrDefault(GeminiVoice.CHARON),
             language = runCatching { DjLanguage.valueOf(p.getString("language", "RU")!!) }.getOrDefault(DjLanguage.RU),
             persona = runCatching { DjPersona.valueOf(p.getString("persona", "SPOTIFY_DJ")!!) }.getOrDefault(DjPersona.SPOTIFY_DJ),
@@ -98,6 +118,8 @@ object AiDjStore {
             ?.putString("textModel", next.textModel.name)
             ?.putString("ttsModel", next.ttsModel.name)
             ?.putBoolean("economyMode", next.economyMode)
+            ?.putString("economyTts", next.economyTts.name)
+            ?.putString("edgeVoice", next.edgeVoice.name)
             ?.putString("voice", next.voice.name)
             ?.putString("language", next.language.name)
             ?.putString("persona", next.persona.name)
