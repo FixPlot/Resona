@@ -51,7 +51,7 @@ object TrackAnalyzer {
     private val majorCamelot = arrayOf("8B", "3B", "10B", "5B", "12B", "7B", "2B", "9B", "4B", "11B", "6B", "1B")
     private val minorCamelot = arrayOf("5A", "12A", "7A", "2A", "9A", "4A", "11A", "6A", "1A", "8A", "3A", "10A")
 
-    fun needsAnalysis(t: Track): Boolean = (t.bpm <= 0f || t.waveform.length < 16) && t.id !in failedIds
+    fun needsAnalysis(t: Track): Boolean = (t.bpm <= 0f || t.waveform.length < 16 || t.beatMs < 0L) && t.id !in failedIds
 
     fun analyzeUpcoming(ctx: Context, candidates: List<Track>) {
         if (batchJob?.isActive == true) return
@@ -323,6 +323,8 @@ object TrackAnalyzer {
 
             val hopRate = sampleRate.toDouble() / HOP_SAMPLES
             val (bpm, fluxActivity) = estimateBpmAndFlux(hopLowE, hopFullE, hopRate)
+            val beatMs = estimateBeatPhaseMs(hopLowE, hopFullE, hopRate, bpm)
+            val (introBass, outroBass) = estimateIntroOutroBass(hopLowE, hopRate, cueInSec, cueOutSec)
 
             val loudNorm = ((lufs + 22.0) / 15.0).coerceIn(0.0, 1.0)
             val energy = (0.65 * loudNorm + 0.35 * fluxActivity).coerceIn(0.10, 0.98)
@@ -336,6 +338,9 @@ object TrackAnalyzer {
                 put("cue_in", (cueInSec * 10.0).roundToInt() / 10.0)
                 put("cue_out", (cueOutSec * 10.0).roundToInt() / 10.0)
                 put("peaks", peaksStr)
+                put("beat_ms", beatMs)
+                put("intro_bass", (introBass * 100.0).roundToInt() / 100.0)
+                put("outro_bass", (outroBass * 100.0).roundToInt() / 100.0)
             }
         } finally {
             runCatching { codec?.stop() }
@@ -447,6 +452,60 @@ object TrackAnalyzer {
         val bpm = ((hopRate * 60.0) / refinedLag).coerceIn(68.0, 192.0)
         val fluxActivity = (mean * 2.4).coerceIn(0.0, 1.0)
         return bpm to fluxActivity
+    }
+
+
+    private fun estimateBeatPhaseMs(lowE: List<Float>, fullE: List<Float>, hopRate: Double, bpm: Double): Long {
+        val n = minOf(lowE.size, fullE.size)
+        if (n < 200 || bpm <= 0.0) return 0L
+        val maxHops = (hopRate * 50.0).toInt().coerceAtMost(n)
+        val start = ((n - maxHops) / 2).coerceAtLeast(0)
+        val len = (n - start).coerceAtMost(maxHops)
+        val periodHops = hopRate * 60.0 / bpm
+        val bins = periodHops.roundToInt().coerceIn(8, 256)
+        val acc = DoubleArray(bins)
+
+        var prevL = ln(1.0 + 400.0 * lowE[start])
+        var prevF = ln(1.0 + 400.0 * fullE[start])
+        for (i in 1 until len) {
+            val curL = ln(1.0 + 400.0 * lowE[start + i])
+            val curF = ln(1.0 + 400.0 * fullE[start + i])
+            val v = 0.78 * (curL - prevL).coerceAtLeast(0.0) + 0.22 * (curF - prevF).coerceAtLeast(0.0)
+            prevL = curL; prevF = curF
+            if (v > 0.0) {
+                val frac = (((start + i).toDouble() % periodHops) / periodHops).coerceIn(0.0, 0.9999)
+                val b = (frac * bins).toInt().coerceIn(0, bins - 1)
+                acc[b] += v
+            }
+        }
+        var bestB = 0; var bestV = -1.0
+        for (b in 0 until bins) {
+            val sm = 0.25 * acc[(b - 1 + bins) % bins] + 0.50 * acc[b] + 0.25 * acc[(b + 1) % bins]
+            if (sm > bestV) { bestV = sm; bestB = b }
+        }
+        val periodMs = 60_000.0 / bpm
+        return ((bestB.toDouble() / bins) * periodMs).roundToLong().coerceIn(0L, periodMs.roundToLong())
+    }
+
+    private fun estimateIntroOutroBass(lowE: List<Float>, hopRate: Double, cueInSec: Double, cueOutSec: Double): Pair<Double, Double> {
+        if (lowE.size < 100) return 0.5 to 0.5
+        val sampleStep = (lowE.size / 300).coerceAtLeast(1)
+        val sampled = ArrayList<Float>(320)
+        var i = 0
+        while (i < lowE.size) { sampled.add(lowE[i]); i += sampleStep }
+        sampled.sort()
+        val refAmp = sqrt(sampled[(sampled.size * 0.78).toInt().coerceIn(0, sampled.lastIndex)].toDouble().coerceAtLeast(1e-6))
+
+        fun avgAmp(sSec: Double, eSec: Double): Double {
+            val a = (sSec * hopRate).toInt().coerceIn(0, lowE.lastIndex)
+            val b = (eSec * hopRate).toInt().coerceIn(a + 1, lowE.size)
+            var sum = 0.0
+            for (k in a until b) sum += lowE[k].toDouble()
+            return sqrt((sum / (b - a)).coerceAtLeast(0.0))
+        }
+        val inBass = (avgAmp(cueInSec, cueInSec + 11.0) / refAmp).coerceIn(0.05, 1.0)
+        val outBass = (avgAmp((cueOutSec - 11.0).coerceAtLeast(0.0), cueOutSec) / refAmp).coerceIn(0.05, 1.0)
+        return inBass to outBass
     }
 
     private fun accumulateChroma(win: FloatArray, fs: Double, chroma: DoubleArray) {

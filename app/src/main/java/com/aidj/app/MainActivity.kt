@@ -549,7 +549,20 @@ private fun DjScreen(
                                                 ),
                                                 contentAlignment = Alignment.Center
                                             ) { IconSparkle(accent, 22.dp) }
-                                            IconButton(onClick = onMix) { IconCrossfade(if (st.isMixing) accent else Color.White.copy(alpha = 0.85f), 22.dp) }
+                                            Box(
+                                                modifier = Modifier.size(44.dp).clip(CircleShape).combinedClickable(
+                                                    onClick = {
+                                                        Haptics.tick(ctx, view)
+                                                        val on = DjEngine.toggleAutoMix()
+                                                        Toast.makeText(ctx, if (on) s.autoMixOnToast else s.autoMixOffToast, Toast.LENGTH_SHORT).show()
+                                                    },
+                                                    onLongClick = {
+                                                        Haptics.snap(ctx, view)
+                                                        onMix()
+                                                    }
+                                                ),
+                                                contentAlignment = Alignment.Center
+                                            ) { IconCrossfade(if (st.autoMix || st.isMixing) accent else Color.White.copy(alpha = 0.52f), 22.dp) }
                                             Box(Modifier.clip(RoundedCornerShape(50)).clickable { libraryTab = 0; activeScreen = ActiveScreen.LIBRARY }.padding(horizontal = 10.dp, vertical = 4.dp)) {
                                                 Text("${st.queueIndex + 1} / ${st.tracksCount}", color = Color.White.copy(alpha = 0.9f), fontSize = 12.sp, fontWeight = FontWeight.Bold)
                                             }
@@ -594,7 +607,7 @@ private fun DjScreen(
                                             }
                                             if (visuals.audioSpec.isNotEmpty()) append(visuals.audioSpec)
                                             else if (st.activeOutputSpec.isBlank()) append("AAUDIO · 32-BIT FLOAT")
-                                            if (st.bassSwap) append(" · BASS SWAP")
+                                            if (st.autoMix) append(" · AUTO-MIX") else if (st.bassSwap) append(" · BASS SWAP")
                                             if ((eqCfg.eqEnabled || eqCfg.toneEnabled)) append(" · 64-BIT EQ")
                                             if (eqCfg.compEnabled) append(" · COMP")
                                             if (eqCfg.dvcEnabled) append(" · DVC")

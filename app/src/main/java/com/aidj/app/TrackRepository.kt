@@ -37,6 +37,9 @@ data class Track(
     val waveform: String = "",
     val folderPath: String = "",
     val album: String = "",
+    val beatMs: Long = -1L,
+    val introBass: Float = 0.5f,
+    val outroBass: Float = 0.5f,
 )
 
 object TrackRepository {
@@ -103,6 +106,9 @@ object TrackRepository {
         cueInMs = ((meta.optDouble("cue_in", t.cueInMs / 1000.0)) * 1000.0).toLong(),
         cueOutMs = ((meta.optDouble("cue_out", t.cueOutMs / 1000.0)) * 1000.0).toLong(),
         waveform = meta.optString("peaks", t.waveform),
+        beatMs = if (meta.has("beat_ms")) meta.optLong("beat_ms", 0L) else t.beatMs,
+        introBass = meta.optDouble("intro_bass", t.introBass.toDouble()).toFloat(),
+        outroBass = meta.optDouble("outro_bass", t.outroBass.toDouble()).toFloat(),
     )
 
     private fun writeIndexAtomically(context: Context, root: JSONObject) {
@@ -252,6 +258,9 @@ object TrackRepository {
                         waveform = meta?.optString("peaks", "") ?: "",
                         folderPath = folder,
                         album = if (albI >= 0) c.getString(albI)?.takeUnless { it.isBlank() || it == "<unknown>" } ?: "" else "",
+                        beatMs = if (meta != null && meta.has("beat_ms")) meta.optLong("beat_ms", 0L) else -1L,
+                        introBass = meta?.optDouble("intro_bass", 0.5)?.toFloat() ?: 0.5f,
+                        outroBass = meta?.optDouble("outro_bass", 0.5)?.toFloat() ?: 0.5f,
                     )
                 )
             }
