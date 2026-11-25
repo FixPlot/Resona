@@ -143,7 +143,8 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun PlayerBackground(
     trackId: Long, bgBitmap: Bitmap?, defaultBlurBg: ImageBitmap?,
-    theme: ThemeConfig, bgTop: Color, bgMid: Color, accent: Color
+    theme: ThemeConfig, bgTop: Color, bgMid: Color, accent: Color,
+    isPlayerScreen: Boolean = true
 ) {
     val blurR = (theme.blurDp / 4f).roundToInt().coerceIn(2, 16)
     val blurred by produceState(initialValue = defaultBlurBg, key1 = trackId, key2 = bgBitmap, key3 = blurR) {
@@ -199,6 +200,28 @@ private fun PlayerBackground(
             Box(
                 Modifier.fillMaxSize().graphicsLayer { alpha = solidAlpha }
                     .background(Brush.verticalGradient(0f to bgTop.copy(alpha = 0.28f), 0.45f to Color(0xFF0A0B0F)))
+            )
+        }
+        val showBotGrad = theme.bottomGradStrength > 0 && (isPlayerScreen || theme.bottomGradForLists)
+        val botTarget = remember(theme.bottomGradColor, bgTop, accent) {
+            if (theme.bottomGradColor != 0) Color(theme.bottomGradColor) else lerp(bgTop, accent, 0.22f)
+        }
+        val botColor by animateColorAsState(botTarget, tween(380), label = "botgcol")
+        val botFrac by animateFloatAsState(if (showBotGrad) theme.bottomGradStrength / 10f else 0f, tween(320), label = "botgfrac")
+        if (botFrac > 0.005f) {
+            val startY = (0.72f - botFrac * 0.68f).coerceIn(0f, 0.72f)
+            val maxA = (0.44f + botFrac * 0.56f).coerceIn(0f, 1f)
+            val s1 = startY + (1f - startY) * 0.35f
+            val s2 = startY + (1f - startY) * 0.70f
+            Box(
+                Modifier.fillMaxSize().background(
+                    Brush.verticalGradient(
+                        startY to Color.Transparent,
+                        s1 to botColor.copy(alpha = maxA * 0.28f),
+                        s2 to botColor.copy(alpha = maxA * 0.74f),
+                        1f to botColor.copy(alpha = maxA)
+                    )
+                )
             )
         }
     }
@@ -366,14 +389,18 @@ private fun DjScreen(
     val bgMid by animateColorAsState(palette.second, tween(420), label = "mid")
     val accent by animateColorAsState(palette.third, tween(420), label = "acc")
     val dockBg by animateColorAsState(
-        if (activeScreen == ActiveScreen.PLAYER) Color.Black.copy(alpha = 0.28f)
-        else Color(0xFF0A0D14).copy(alpha = 0.96f),
+        when {
+            activeScreen == ActiveScreen.PLAYER && theme.bottomGradStrength > 0 -> Color.Black.copy(alpha = 0.12f)
+            activeScreen == ActiveScreen.PLAYER -> Color.Black.copy(alpha = 0.28f)
+            theme.bottomGradStrength > 0 && theme.bottomGradForLists -> Color(0xFF0A0D14).copy(alpha = 0.52f)
+            else -> Color(0xFF0A0D14).copy(alpha = 0.96f)
+        },
         tween(220), label = "dockbg"
     )
 
     CompositionLocalProvider(LocalStrings provides s) {
         Box(Modifier.fillMaxSize()) {
-            PlayerBackground(shownTrack?.id ?: 0L, visuals.bgBitmap, visuals.defaultBlurBg, theme, bgTop, bgMid, accent)
+            PlayerBackground(shownTrack?.id ?: 0L, visuals.bgBitmap, visuals.defaultBlurBg, theme, bgTop, bgMid, accent, activeScreen == ActiveScreen.PLAYER)
 
             Column(Modifier.fillMaxSize()) {
                 // Main screen area above Mini-Player + Bottom Bar

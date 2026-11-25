@@ -132,6 +132,7 @@ fun EqualizerScreenContent(
     val ctx = LocalContext.current
     val view = LocalView.current
     val cfg by EqStore.config.collectAsState()
+    val th by ThemeStore.config.collectAsState()
     val pagerState = rememberPagerState(initialPage = 0, pageCount = { 2 })
     val scope = rememberCoroutineScope()
     var editRequest by remember { mutableStateOf<NumericEditRequest?>(null) }
@@ -144,7 +145,7 @@ fun EqualizerScreenContent(
     Column(
         Modifier
             .fillMaxSize()
-            .background(Color(0xFF0A0D14).copy(alpha = 0.78f))
+            .background(Color(0xFF0A0D14).copy(alpha = if (th.bottomGradStrength > 0 && th.bottomGradForLists) 0.48f else 0.78f))
             .statusBarsPadding()
     ) {
         Row(

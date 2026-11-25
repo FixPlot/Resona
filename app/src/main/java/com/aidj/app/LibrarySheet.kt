@@ -77,13 +77,14 @@ fun LibraryScreenContent(
     onOpenPlayer: () -> Unit
 ) {
     val s = LocalStrings.current
+    val th by ThemeStore.config.collectAsState()
     var sortBy by remember { mutableStateOf(TrackSort.TITLE) }
     var sortAsc by remember { mutableStateOf(true) }
 
     Column(
         Modifier
             .fillMaxSize()
-            .background(Color(0xFF0A0D14).copy(alpha = 0.72f))
+            .background(Color(0xFF0A0D14).copy(alpha = if (th.bottomGradStrength > 0 && th.bottomGradForLists) 0.44f else 0.72f))
             .statusBarsPadding()
             .padding(horizontal = 16.dp)
             .padding(top = 12.dp, bottom = 6.dp)
@@ -221,6 +222,7 @@ fun SearchScreenContent(
     onOpenPlayer: () -> Unit
 ) {
     val s = LocalStrings.current
+    val th by ThemeStore.config.collectAsState()
     var query by remember { mutableStateOf("") }
     val focusReq = remember { FocusRequester() }
     LaunchedEffect(Unit) { delay(140); runCatching { focusReq.requestFocus() } }
@@ -238,7 +240,7 @@ fun SearchScreenContent(
     Column(
         Modifier
             .fillMaxSize()
-            .background(Color(0xFF0A0D14).copy(alpha = 0.74f))
+            .background(Color(0xFF0A0D14).copy(alpha = if (th.bottomGradStrength > 0 && th.bottomGradForLists) 0.46f else 0.74f))
             .statusBarsPadding()
             .padding(horizontal = 16.dp)
             .padding(top = 12.dp, bottom = 6.dp)

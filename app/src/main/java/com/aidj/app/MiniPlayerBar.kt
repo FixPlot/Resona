@@ -37,6 +37,7 @@ fun MiniPlayerBar(
     onExpand: () -> Unit
 ) {
     val aiUi by AiDjController.uiState.collectAsState()
+    val th by ThemeStore.config.collectAsState()
     val ctx = LocalContext.current
     val view = LocalView.current
     val pageCount = st.queue.size.coerceAtLeast(1)
@@ -77,7 +78,7 @@ fun MiniPlayerBar(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .background(Color(0xFF0E111A).copy(alpha = 0.94f))
+            .background(Color(0xFF0E111A).copy(alpha = if (th.bottomGradStrength > 0 && th.bottomGradForLists) 0.56f else 0.94f))
             .pointerInput(Unit) {
                 var dy = 0f
                 detectVerticalDragGestures(

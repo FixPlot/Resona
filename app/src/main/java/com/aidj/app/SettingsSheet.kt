@@ -38,6 +38,7 @@ import java.text.NumberFormat
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlin.math.roundToInt
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -47,6 +48,7 @@ fun SettingsModalSheet(
 ) {
     val s = LocalStrings.current
     var tab by remember { mutableIntStateOf(initialTab) }
+    var showGradColorPicker by remember { mutableStateOf(false) }
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
@@ -146,6 +148,49 @@ fun SettingsModalSheet(
                                 }
                             }
 
+                            SliderRow(
+                                if (s.isEn) "Bottom gradient" else "Нижний градиент",
+                                if (theme.bottomGradStrength == 0) (if (s.isEn) "Off" else "Выкл") else "${theme.bottomGradStrength}",
+                                theme.bottomGradStrength.toFloat(), 0f..10f, accent
+                            ) { v -> ThemeStore.update { it.copy(bottomGradStrength = v.roundToInt().coerceIn(0, 10)) } }
+
+                            AnimatedVisibility(
+                                visible = theme.bottomGradStrength > 0,
+                                enter = expandVertically(tween(240, easing = FastOutSlowInEasing)) + fadeIn(tween(220)),
+                                exit = shrinkVertically(tween(200, easing = FastOutSlowInEasing)) + fadeOut(tween(140))
+                            ) {
+                                Column(Modifier.fillMaxWidth().padding(bottom = 6.dp)) {
+                                    val previewCol = if (theme.bottomGradColor != 0) Color(theme.bottomGradColor) else accent
+                                    val colorLabel = if (theme.bottomGradColor == 0) (if (s.isEn) "Auto · Cover" else "Авто · Обложка")
+                                        else String.format(Locale.US, "#%06X", theme.bottomGradColor and 0xFFFFFF)
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .background(Color.White.copy(alpha = 0.05f))
+                                            .border(0.6.dp, Color.White.copy(alpha = 0.10f), RoundedCornerShape(12.dp))
+                                            .clickable { showGradColorPicker = true }
+                                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Column(Modifier.weight(1f)) {
+                                            Text(if (s.isEn) "Bottom gradient color" else "Цвет нижнего градиента", color = Color.White, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold)
+                                            Text(colorLabel, color = Color.White.copy(alpha = 0.56f), fontSize = 11.sp)
+                                        }
+                                        Box(
+                                            Modifier.width(42.dp).height(24.dp).clip(RoundedCornerShape(50))
+                                                .background(previewCol)
+                                                .border(0.8.dp, Color.White.copy(alpha = 0.25f), RoundedCornerShape(50))
+                                        )
+                                    }
+                                    ToggleRow(
+                                        if (s.isEn) "Gradient for lists & EQ" else "Градиент в списках и EQ",
+                                        if (s.isEn) "Apply bottom gradient to library, search & equalizer" else "Применять нижний градиент в библиотеке, поиске и EQ",
+                                        theme.bottomGradForLists, accent
+                                    ) { v -> ThemeStore.update { it.copy(bottomGradForLists = v) } }
+                                }
+                            }
+
                             SliderRow(s.coverCorners, "${theme.coverCornerDp.toInt()} dp", theme.coverCornerDp, 8f..34f, accent) { v -> ThemeStore.update { it.copy(coverCornerDp = v) } }
                             SectionLabel(s.waveformStyle)
                             SegmentedChoice(listOf(WaveformStyle.TAPE to s.waveTape, WaveformStyle.STATIC to s.waveStatic), theme.waveformStyle, accent) { w -> ThemeStore.update { it.copy(waveformStyle = w) } }
@@ -161,6 +206,15 @@ fun SettingsModalSheet(
                 }
             }
         }
+    }
+    if (showGradColorPicker) {
+        BottomGradientColorDialog(
+            initialArgb = theme.bottomGradColor,
+            fallbackCoverColor = accent,
+            accent = accent,
+            onSelect = { argb -> ThemeStore.update { it.copy(bottomGradColor = argb) } },
+            onDismiss = { showGradColorPicker = false }
+        )
     }
 }
 

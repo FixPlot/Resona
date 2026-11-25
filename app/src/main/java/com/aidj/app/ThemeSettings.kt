@@ -22,6 +22,9 @@ data class ThemeConfig(
     val coverCornerDp: Float = 22f,
     val waveformStyle: WaveformStyle = WaveformStyle.TAPE,
     val showRemaining: Boolean = false,
+    val bottomGradStrength: Int = 3,
+    val bottomGradColor: Int = 0,
+    val bottomGradForLists: Boolean = true,
 )
 
 object ThemeStore {
@@ -44,6 +47,9 @@ object ThemeStore {
             coverCornerDp = p.getFloat("coverCornerDp", 22f).coerceIn(8f, 34f),
             waveformStyle = runCatching { WaveformStyle.valueOf(p.getString("waveformStyle", "TAPE")!!) }.getOrDefault(WaveformStyle.TAPE),
             showRemaining = p.getBoolean("showRemaining", false),
+            bottomGradStrength = p.getInt("bottomGradStrength", 3).coerceIn(0, 10),
+            bottomGradColor = p.getInt("bottomGradColor", 0),
+            bottomGradForLists = p.getBoolean("bottomGradForLists", true),
         )
     }
 
@@ -61,6 +67,9 @@ object ThemeStore {
             ?.putFloat("coverCornerDp", next.coverCornerDp)
             ?.putString("waveformStyle", next.waveformStyle.name)
             ?.putBoolean("showRemaining", next.showRemaining)
+            ?.putInt("bottomGradStrength", next.bottomGradStrength)
+            ?.putInt("bottomGradColor", next.bottomGradColor)
+            ?.putBoolean("bottomGradForLists", next.bottomGradForLists)
             ?.apply()
     }
 
