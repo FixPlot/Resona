@@ -1967,8 +1967,6 @@ private fun ParamSliderRow(
     color: Color,
     enabled: Boolean,
     snapTarget: Float? = null,
-    extraChipText: String? = null,
-    onExtraChipClick: (() -> Unit)? = null,
     onValueClick: (() -> Unit)? = null,
     onChange: (Float) -> Unit
 ) {
@@ -2080,6 +2078,8 @@ private fun CompactToneSlider(
     accent: Color,
     modifier: Modifier = Modifier,
     snapTarget: Float? = null,
+    extraChipText: String? = null,
+    onExtraChipClick: (() -> Unit)? = null,
     onValueClick: (() -> Unit)? = null,
     onChange: (Float) -> Unit
 ) {
