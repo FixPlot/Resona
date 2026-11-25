@@ -149,6 +149,7 @@ data class EqConfig(
     val resamplerQuality: ResamplerQuality = ResamplerQuality.SOX_HIGH,
     val outputSampleRate: OutputSampleRate = OutputSampleRate.AUTO,
     val aaudioBuffer: AAudioBufferPreset = AAudioBufferPreset.STANDARD_240,
+    val spectrumDelayMs: Int = 0,
     val driver: AudioDriver = AudioDriver.AAUDIO
 ) {
     val enabled: Boolean get() = eqEnabled || toneEnabled || compEnabled
@@ -166,6 +167,14 @@ object EqStore {
 
     private val _customPresets = MutableStateFlow<List<CustomEqPreset>>(emptyList())
     val customPresets = _customPresets.asStateFlow()
+
+    private val _deviceProfilesEnabled = MutableStateFlow(true)
+    val deviceProfilesEnabled = _deviceProfilesEnabled.asStateFlow()
+    private val _activeRoute = MutableStateFlow(AudioOutputRoute.SPEAKER)
+    val activeRoute = _activeRoute.asStateFlow()
+    private val _activeDeviceName = MutableStateFlow("")
+    val activeDeviceName = _activeDeviceName.asStateFlow()
+    private var appliedRoute: AudioOutputRoute? = null
 
     @Volatile var version: Long = 1L
         private set
@@ -243,16 +252,22 @@ object EqStore {
             resamplerQuality = runCatching { ResamplerQuality.valueOf(p.getString("resamplerQuality", "SOX_HIGH")!!) }.getOrDefault(ResamplerQuality.SOX_HIGH),
             outputSampleRate = runCatching { OutputSampleRate.valueOf(p.getString("outputSampleRate", "AUTO")!!) }.getOrDefault(OutputSampleRate.AUTO),
             aaudioBuffer = runCatching { AAudioBufferPreset.valueOf(p.getString("aaudioBuffer", "STANDARD_240")!!) }.getOrDefault(AAudioBufferPreset.STANDARD_240),
+            spectrumDelayMs = p.getInt("spectrumDelayMs", 0).coerceIn(-300, 500),
             driver = runCatching { AudioDriver.valueOf(p.getString("driver", "AAUDIO")!!) }.getOrDefault(AudioDriver.AAUDIO)
         )
         _customPresets.value = loadCustomPresets(app)
+        _deviceProfilesEnabled.value = p.getBoolean("deviceProfilesEnabled", true)
+        AudioSpectrumBus.userDelayOffsetMs = _config.value.spectrumDelayMs.toLong()
         version++
+        AudioProfileManager.init(app)
     }
 
     fun update(block: (EqConfig) -> EqConfig) {
         val next = block(_config.value)
         _config.value = next
+        AudioSpectrumBus.userDelayOffsetMs = next.spectrumDelayMs.toLong()
         version++
+        if (_deviceProfilesEnabled.value) saveRouteProfile(_activeRoute.value, next)
         prefs?.edit()
             ?.putBoolean("eqEnabled", next.eqEnabled)
             ?.putBoolean("toneEnabled", next.toneEnabled)
@@ -288,6 +303,7 @@ object EqStore {
             ?.putString("resamplerQuality", next.resamplerQuality.name)
             ?.putString("outputSampleRate", next.outputSampleRate.name)
             ?.putString("aaudioBuffer", next.aaudioBuffer.name)
+            ?.putInt("spectrumDelayMs", next.spectrumDelayMs)
             ?.putString("driver", next.driver.name)
             ?.apply()
     }
@@ -671,4 +687,113 @@ object EqStore {
             )
         }
     }.getOrDefault(emptyList())
+
+    fun setDeviceProfilesEnabled(enabled: Boolean) {
+        _deviceProfilesEnabled.value = enabled
+        prefs?.edit()?.putBoolean("deviceProfilesEnabled", enabled)?.apply()
+        if (enabled) saveRouteProfile(_activeRoute.value, _config.value)
+    }
+
+    fun onAudioRouteChanged(route: AudioOutputRoute, deviceName: String) {
+        _activeDeviceName.value = deviceName
+        val prev = appliedRoute
+        _activeRoute.value = route
+        appliedRoute = route
+        if (!_deviceProfilesEnabled.value) return
+        if (prev == null) {
+            val existing = prefs?.getString("profile_${route.name}", null)
+            if (existing != null) {
+                jsonToConfig(existing, _config.value)?.let { loaded ->
+                    _config.value = loaded
+                    AudioSpectrumBus.userDelayOffsetMs = loaded.spectrumDelayMs.toLong()
+                    version++
+                }
+            } else {
+                saveRouteProfile(route, _config.value)
+            }
+            return
+        }
+        if (prev == route) return
+        val old = _config.value
+        saveRouteProfile(prev, old)
+        val raw = prefs?.getString("profile_${route.name}", null)
+        val next = raw?.let { jsonToConfig(it, old) } ?: defaultProfileFor(route, old)
+        if (raw == null) saveRouteProfile(route, next)
+        val needReopen = old.driver != next.driver || old.dvcEnabled != next.dvcEnabled ||
+            old.allowExternalEq != next.allowExternalEq || old.resamplerQuality != next.resamplerQuality ||
+            old.outputSampleRate != next.outputSampleRate || old.aaudioBuffer != next.aaudioBuffer
+        _config.value = next
+        AudioSpectrumBus.userDelayOffsetMs = next.spectrumDelayMs.toLong()
+        version++
+        if (needReopen) DjEngine.recreateDecksForAudioConfig()
+    }
+
+    private fun defaultProfileFor(route: AudioOutputRoute, base: EqConfig): EqConfig =
+        if (route == AudioOutputRoute.SPEAKER) base.copy(
+            eqEnabled = false, toneEnabled = false, compEnabled = false,
+            dvcEnabled = false, outputBoostDb = 0f, balance = 0f, spectrumDelayMs = 0
+        ) else base.copy(spectrumDelayMs = if (route == AudioOutputRoute.WIRED) 0 else base.spectrumDelayMs)
+
+    private fun saveRouteProfile(route: AudioOutputRoute, c: EqConfig) {
+        val j = JSONObject()
+            .put("eq", c.eqEnabled).put("tn", c.toneEnabled).put("lim", c.limiter)
+            .put("ap", c.autoPreampMode.name).put("lc", c.limiterCeiling.name)
+            .put("m", c.mode.name).put("pr", c.preset.name).put("ac", c.activeCustomPreset ?: "")
+            .put("pre", c.preampDb.toDouble()).put("b", c.bassDb.toDouble()).put("tr", c.trebleDb.toDouble())
+            .put("bf", c.bassFreqHz.toDouble()).put("bq", c.bassQ.toDouble())
+            .put("tf", c.trebleFreqHz.toDouble()).put("tq", c.trebleQ.toDouble())
+            .put("st", c.stereoWidth.toDouble()).put("gb", c.bands.joinToString(","))
+            .put("pb", bandsToJson(c.parametricBands))
+            .put("ce", c.compEnabled).put("ca", c.compAttackMs.toDouble()).put("cr", c.compReleaseMs.toDouble())
+            .put("crt", c.compRatio.toDouble()).put("cf", c.compFreqHz.toDouble())
+            .put("ct", c.compThresholdDb.toDouble()).put("cg", c.compGainDb.toDouble())
+            .put("bal", c.balance.toDouble()).put("dvc", c.dvcEnabled).put("ext", c.allowExternalEq)
+            .put("dith", c.ditherEnabled).put("ob", c.outputBoostDb.toDouble())
+            .put("rq", c.resamplerQuality.name).put("sr", c.outputSampleRate.name)
+            .put("buf", c.aaudioBuffer.name).put("sd", c.spectrumDelayMs).put("drv", c.driver.name)
+        prefs?.edit()?.putString("profile_${route.name}", j.toString())?.apply()
+    }
+
+    private fun jsonToConfig(raw: String, base: EqConfig): EqConfig? = runCatching {
+        val o = JSONObject(raw)
+        val gb = o.optString("gb").split(',').mapNotNull { it.toFloatOrNull()?.coerceIn(-12f, 12f) }
+        base.copy(
+            eqEnabled = o.optBoolean("eq", base.eqEnabled),
+            toneEnabled = o.optBoolean("tn", base.toneEnabled),
+            limiter = o.optBoolean("lim", base.limiter),
+            autoPreampMode = runCatching { AutoPreampMode.valueOf(o.optString("ap", base.autoPreampMode.name)) }.getOrDefault(base.autoPreampMode),
+            limiterCeiling = runCatching { LimiterCeiling.valueOf(o.optString("lc", base.limiterCeiling.name)) }.getOrDefault(base.limiterCeiling),
+            mode = runCatching { EqMode.valueOf(o.optString("m", base.mode.name)) }.getOrDefault(base.mode),
+            preset = runCatching { EqPreset.valueOf(o.optString("pr", base.preset.name)) }.getOrDefault(base.preset),
+            activeCustomPreset = o.optString("ac", "").takeIf { it.isNotBlank() },
+            preampDb = o.optDouble("pre", base.preampDb.toDouble()).toFloat().coerceIn(-15f, 12f),
+            bassDb = o.optDouble("b", base.bassDb.toDouble()).toFloat().coerceIn(-10f, 10f),
+            trebleDb = o.optDouble("tr", base.trebleDb.toDouble()).toFloat().coerceIn(-10f, 10f),
+            bassFreqHz = o.optDouble("bf", base.bassFreqHz.toDouble()).toFloat().coerceIn(40f, 200f),
+            bassQ = o.optDouble("bq", base.bassQ.toDouble()).toFloat().coerceIn(0.4f, 1.5f),
+            trebleFreqHz = o.optDouble("tf", base.trebleFreqHz.toDouble()).toFloat().coerceIn(4000f, 16000f),
+            trebleQ = o.optDouble("tq", base.trebleQ.toDouble()).toFloat().coerceIn(0.4f, 1.5f),
+            stereoWidth = o.optDouble("st", base.stereoWidth.toDouble()).toFloat().coerceIn(0f, 1.5f),
+            bands = if (gb.size == 10) gb else base.bands,
+            parametricBands = loadParametricBands(o.optJSONArray("pb")?.toString()),
+            compEnabled = o.optBoolean("ce", base.compEnabled),
+            compAttackMs = o.optDouble("ca", base.compAttackMs.toDouble()).toFloat().coerceIn(0.5f, 200f),
+            compReleaseMs = o.optDouble("cr", base.compReleaseMs.toDouble()).toFloat().coerceIn(5f, 1000f),
+            compRatio = o.optDouble("crt", base.compRatio.toDouble()).toFloat().coerceIn(1f, 20f),
+            compFreqHz = o.optDouble("cf", base.compFreqHz.toDouble()).toFloat().coerceIn(20f, 24000f),
+            compThresholdDb = o.optDouble("ct", base.compThresholdDb.toDouble()).toFloat().coerceIn(-40f, 0f),
+            compGainDb = o.optDouble("cg", base.compGainDb.toDouble()).toFloat().coerceIn(0f, 24f),
+            balance = o.optDouble("bal", base.balance.toDouble()).toFloat().coerceIn(-1f, 1f),
+            dvcEnabled = o.optBoolean("dvc", base.dvcEnabled),
+            allowExternalEq = o.optBoolean("ext", base.allowExternalEq),
+            ditherEnabled = o.optBoolean("dith", base.ditherEnabled),
+            outputBoostDb = o.optDouble("ob", base.outputBoostDb.toDouble()).toFloat().coerceIn(-6f, 6f),
+            resamplerQuality = runCatching { ResamplerQuality.valueOf(o.optString("rq", base.resamplerQuality.name)) }.getOrDefault(base.resamplerQuality),
+            outputSampleRate = runCatching { OutputSampleRate.valueOf(o.optString("sr", base.outputSampleRate.name)) }.getOrDefault(base.outputSampleRate),
+            aaudioBuffer = runCatching { AAudioBufferPreset.valueOf(o.optString("buf", base.aaudioBuffer.name)) }.getOrDefault(base.aaudioBuffer),
+            spectrumDelayMs = o.optInt("sd", base.spectrumDelayMs).coerceIn(-300, 500),
+            driver = runCatching { AudioDriver.valueOf(o.optString("drv", base.driver.name)) }.getOrDefault(base.driver)
+        )
+    }.getOrNull()
+
 }

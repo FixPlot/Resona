@@ -116,6 +116,12 @@ private fun fmtFreqShort(hz: Float): String = when {
 private fun fmtMs(ms: Float): String =
     if (ms < 100f) String.format(Locale.US, "%.1f ms", ms) else "${ms.roundToInt()} ms"
 
+private fun routeLabel(route: AudioOutputRoute, devName: String, en: Boolean): String = when (route) {
+    AudioOutputRoute.BLUETOOTH -> if (devName.isNotBlank()) "BT · $devName" else "Bluetooth"
+    AudioOutputRoute.WIRED -> if (devName.isNotBlank()) (if (en) "Wired · $devName" else "Провод · $devName") else (if (en) "Wired / USB" else "Проводные / USB")
+    AudioOutputRoute.SPEAKER -> if (en) "Speaker" else "Динамик"
+}
+
 private fun fmtPlain(v: Float, decimals: Int = 1): String =
     if (decimals == 0) v.roundToInt().toString()
     else String.format(Locale.US, "%.${decimals}f", v)
@@ -365,6 +371,9 @@ private fun EqualizerMainPage(
     val ctx = LocalContext.current
     val view = LocalView.current
     val customPresets by EqStore.customPresets.collectAsState()
+    val activeRoute by EqStore.activeRoute.collectAsState()
+    val activeDev by EqStore.activeDeviceName.collectAsState()
+    val profilesOn by EqStore.deviceProfilesEnabled.collectAsState()
 
     var activeGraphicBand by remember { mutableIntStateOf(-1) }
     var selectedBandId by remember { mutableLongStateOf(cfg.parametricBands.firstOrNull()?.id ?: -1L) }
@@ -452,11 +461,13 @@ private fun EqualizerMainPage(
                     fontSize = 20.sp, fontWeight = FontWeight.Bold, color = Color.White
                 )
                 Text(
-                    if (cfg.mode == EqMode.PARAMETRIC) {
-                        if (en) "64-bit DSP · Parametric (${cfg.parametricBands.size})"
-                        else "64-bit DSP · Параметрический (${cfg.parametricBands.size})"
-                    } else {
-                        if (en) "64-bit DSP · 10-band + Tone" else "64-bit DSP · 10 полос + Тембр"
+                    buildString {
+                        append(if (cfg.mode == EqMode.PARAMETRIC) {
+                            if (en) "Parametric (${cfg.parametricBands.size})" else "Параметрик (${cfg.parametricBands.size})"
+                        } else {
+                            if (en) "10-band + Tone" else "10 полос + Тембр"
+                        })
+                        if (profilesOn) append(" · " + routeLabel(activeRoute, activeDev, en))
                     },
                     fontSize = 11.sp, color = Color.White.copy(alpha = 0.55f)
                 )
@@ -1335,9 +1346,36 @@ private fun CompressorOutputPage(
                 }
             }
 
+            ParamSliderRow(
+                label = if (en) "Spectrum Delay (BT Sync)" else "Задержка спектра (BT)",
+                valueText = if (cfg.spectrumDelayMs == 0) "0 ms" else String.format(Locale.US, "%+d ms", cfg.spectrumDelayMs),
+                value = cfg.spectrumDelayMs.toFloat(),
+                range = -300f..500f,
+                snapTarget = 0f,
+                color = accent,
+                enabled = true,
+                onValueClick = {
+                    Haptics.tick(ctx, view)
+                    onRequestNumericEdit(
+                        NumericEditRequest(
+                            title = if (en) "Spectrum Delay" else "Задержка спектра",
+                            unit = "ms",
+                            initialText = cfg.spectrumDelayMs.toString(),
+                            min = -300f, max = 500f, defaultValue = 0f
+                        ) { v -> EqStore.update { it.copy(spectrumDelayMs = v.roundToInt().coerceIn(-300, 500)) } }
+                    )
+                }
+            ) { v ->
+                val snapped = if (abs(v) < 12f) 0 else (v / 5f).roundToInt() * 5
+                EqStore.update { it.copy(spectrumDelayMs = snapped.coerceIn(-300, 500)) }
+            }
+
             Box(Modifier.fillMaxWidth().padding(vertical = 2.dp).height(0.6.dp).background(Color.White.copy(alpha = 0.08f)))
 
             val djSt by DjEngine.state.collectAsState()
+            val activeRoute by EqStore.activeRoute.collectAsState()
+            val activeDev by EqStore.activeDeviceName.collectAsState()
+            val profilesOn by EqStore.deviceProfilesEnabled.collectAsState()
             Text(
                 if (en) "Audio Output Driver" else "Драйвер вывода звука",
                 color = Color.White.copy(alpha = 0.80f), fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold
@@ -1415,6 +1453,21 @@ private fun CompressorOutputPage(
             ) { on ->
                 Haptics.tick(ctx, view)
                 EqStore.update { it.copy(ditherEnabled = on) }
+            }
+            DspSwitchRow(
+                title = if (en) "Device Audio Profiles" else "Профили устройств",
+                sub = if (profilesOn) {
+                    (if (en) "Active: " else "Активен: ") + routeLabel(activeRoute, activeDev, en) +
+                        (if (en) " · auto-switches EQ, DVC & BT delay" else " · авто-смена EQ, DVC и задержки")
+                } else {
+                    if (en) "Separate EQ, DVC & spectrum delay for BT / Wired / Speaker"
+                    else "Отдельные EQ, DVC и задержка для BT / Провода / Динамика"
+                },
+                checked = profilesOn,
+                accent = accent
+            ) { on ->
+                Haptics.snap(ctx, view)
+                EqStore.setDeviceProfilesEnabled(on)
             }
         }
         Spacer(Modifier.height(4.dp))

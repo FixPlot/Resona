@@ -23,6 +23,7 @@ object AudioSpectrumBus {
     @Volatile var compGrDb: Float = 0f
     @Volatile var autoPreampCutDb: Float = 0f
     @Volatile var pipelineLeadMs: Long = 220L
+    @Volatile var userDelayOffsetMs: Long = 0L
 
     private val rawRing = FloatArray(RAW_CAP)
     private val rawWrite = AtomicLong(0L)
@@ -166,26 +167,27 @@ object AudioSpectrumBus {
 
     fun sampleAt(nowMs: Long, dst: FloatArray): Boolean {
         val n = min(dst.size, BARS)
+        val targetMs = nowMs - userDelayOffsetMs.coerceIn(-400L, 600L)
         synchronized(ringLock) {
             if (ringCount <= 0) return false
             while (ringCount >= 2) {
                 val nextIdx = (ringRead + 1) % RING_CAP
-                if (ringTime[nextIdx] <= nowMs) { ringRead = nextIdx; ringCount-- } else break
+                if (ringTime[nextIdx] <= targetMs) { ringRead = nextIdx; ringCount-- } else break
             }
             val t0 = ringTime[ringRead]
-            if (t0 > nowMs) {
-                if (t0 - nowMs > 2500L) { ringRead = 0; ringWrite = 0; ringCount = 0 }
+            if (t0 > targetMs) {
+                if (t0 - targetMs > 2500L) { ringRead = 0; ringWrite = 0; ringCount = 0 }
                 return false
             }
             if (ringCount >= 2) {
                 val nextIdx = (ringRead + 1) % RING_CAP
                 val span = (ringTime[nextIdx] - t0).coerceAtLeast(1L)
-                val frac = ((nowMs - t0).toFloat() / span.toFloat()).coerceIn(0f, 1f)
+                val frac = ((targetMs - t0).toFloat() / span.toFloat()).coerceIn(0f, 1f)
                 val f0 = ring[ringRead]; val f1 = ring[nextIdx]
                 for (i in 0 until n) dst[i] = f0[i] + (f1[i] - f0[i]) * frac
                 return true
             }
-            if (nowMs - t0 <= 180L) {
+            if (targetMs - t0 <= 180L) {
                 System.arraycopy(ring[ringRead], 0, dst, 0, n)
                 return true
             }
