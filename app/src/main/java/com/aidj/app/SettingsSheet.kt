@@ -59,7 +59,7 @@ fun SettingsModalSheet(
                 .animateContentSize(spring(dampingRatio = 0.86f, stiffness = Spring.StiffnessMediumLow))
         ) {
             SegmentedChoice(
-                listOf(0 to s.tabMixer, 1 to s.tabTheme, 2 to s.tabAiDj, 3 to s.tabLastFm),
+                listOf(0 to s.tabMixer, 1 to s.tabTheme, 2 to s.tabAiDj, 3 to s.tabLastFm, 4 to "PC"),
                 tab, accent
             ) { tab = it }
             Spacer(Modifier.height(16.dp))
@@ -219,7 +219,8 @@ fun SettingsModalSheet(
                             }
                         }
                         2 -> AiDjSettingsTab(st, accent)
-                        else -> LastFmSettingsTab(accent)
+                        3 -> LastFmSettingsTab(accent)
+                        else -> ConnectSettingsTab(st, accent)
                     }
                 }
             }

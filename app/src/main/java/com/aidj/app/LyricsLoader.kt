@@ -33,6 +33,8 @@ object LyricsLoader {
     private val _revision = MutableStateFlow(0)
     val revision = _revision.asStateFlow()
 
+    fun loadRawText(ctx: Context, track: Track): String? = readCustomLrc(ctx, track.id) ?: readSidecarLrc(track) ?: readEmbeddedLyrics(ctx, track)
+
     fun getCached(trackId: Long): TrackLyrics? =
         cache.get(trackId) ?: if (emptyIds.contains(trackId)) TrackLyrics() else null
 

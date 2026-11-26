@@ -114,6 +114,7 @@ class MainActivity : ComponentActivity() {
         AiDjStore.init(this)
         AiDjController.init(this)
         DjEngine.init(this)
+        PhoneConnectManager.init(this)
         val perms = buildList {
             if (Build.VERSION.SDK_INT >= 33) {
                 add(Manifest.permission.READ_MEDIA_AUDIO); add(Manifest.permission.POST_NOTIFICATIONS)
@@ -314,6 +315,7 @@ private fun DjScreen(
     val st by DjEngine.state.collectAsState()
     val theme by ThemeStore.config.collectAsState()
     val eqCfg by EqStore.config.collectAsState()
+    val conn by PhoneConnectManager.state.collectAsState()
     val s = remember(theme.appLanguage) { stringsFor(theme.appLanguage) }
     val ctx = LocalContext.current
     val view = LocalView.current
@@ -431,7 +433,9 @@ private fun DjScreen(
                         label = "mainScreen"
                     ) { screen ->
                         when (screen) {
-                            ActiveScreen.PLAYER -> {
+                            ActiveScreen.PLAYER -> if (conn.controlPcMode && conn.pcConnected) {
+                                PcRemotePlayerView(conn, theme, accent) { settingsTab = 4 }
+                            } else {
                                 BoxWithConstraints(
                                     Modifier.fillMaxSize().statusBarsPadding().padding(top = 6.dp, bottom = 6.dp)
                                 ) {

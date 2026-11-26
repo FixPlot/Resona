@@ -38,6 +38,13 @@ object ArtworkLoader {
     private val preloadScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     fun getCached(trackId: Long): TrackVisuals? = cache.get(trackId)
+    fun extractRawArtworkBytes(ctx: Context, track: Track): ByteArray? {
+        val mmr = MediaMetadataRetriever()
+        return try {
+            mmr.setDataSource(ctx, track.uri)
+            mmr.embeddedPicture
+        } catch (_: Exception) { null } finally { runCatching { mmr.release() } }
+    }
     fun getCachedThumb(trackId: Long): ImageBitmap? = thumbCache.get(trackId) ?: cache.get(trackId)?.imageBitmap
     fun getCachedBlur(trackId: Long, blurLevel: Int, detailsLevel: Int): ImageBitmap? =
         blurCache.get("$trackId:$blurLevel:$detailsLevel")

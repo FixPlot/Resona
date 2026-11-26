@@ -1084,4 +1084,30 @@ object DjEngine {
         deckA?.release(); deckB?.release(); deckA = null; deckB = null
         _state.update { it.copy(isPlaying = false, isMixing = false) }
     }
+
+    fun receiveHandoff(fileName: String?, matchKey: String?, posMs: Long, shouldPlay: Boolean) {
+        scope.launch {
+            val ctx = appCtx ?: return@launch
+            init(ctx)
+            val match = tracks.firstOrNull { !fileName.isNullOrBlank() && it.fileName.equals(fileName, ignoreCase = true) }
+                ?: tracks.firstOrNull { !matchKey.isNullOrBlank() && "${it.artist.trim().lowercase()}::${it.title.trim().lowercase()}" == matchKey }
+                ?: return@launch
+            val safePos = posMs.coerceIn(0L, (match.durationMs - 1500L).coerceAtLeast(0L))
+            pendingRestoreTrackId = match.id
+            pendingRestorePosMs = safePos
+            if (queue.isEmpty()) {
+                queue.add(match); queueIndex = 0; ensureQueueAhead()
+            } else {
+                val targetIdx = queueIndex + 1
+                while (queue.size > targetIdx) queue.removeAt(queue.lastIndex)
+                queue.add(match); queueIndex = targetIdx; ensureQueueAhead()
+            }
+            preloadAround(ctx)
+            if (shouldPlay) startDirect(match)
+            else {
+                deckA?.stop(); deckB?.stop()
+                syncQueueState(isPlaying = false, isMixing = false, posMs = safePos, status = AppStrings.current().statusPaused)
+            }
+        }
+    }
 }
