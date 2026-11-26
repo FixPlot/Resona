@@ -383,10 +383,10 @@ private fun AiDjSettingsTab(st: DjUiState, accent: Color) {
     Spacer(Modifier.height(6.dp))
     Text(
         text = if (s.isEn) {
-            "On-air cadence: random 4–10 tracks · now ${st.tracksSinceLastDj} / ${st.nextDjTarget}" +
+            "On-air & auto vibe shift: 4–10 tracks · now ${st.tracksSinceLastDj} / ${st.nextDjTarget}" +
                 if (nextSoon) " · next transition!" else ""
         } else {
-            "Выход в эфир: случайно 4–10 треков · сейчас ${st.tracksSinceLastDj} / ${st.nextDjTarget}" +
+            "Эфир и смена вайба: 4–10 треков · сейчас ${st.tracksSinceLastDj} / ${st.nextDjTarget}" +
                 if (nextSoon) " · на следующем переходе!" else ""
         },
         color = if (nextSoon && cfg.enabled) accent else Color.White.copy(alpha = 0.62f),
@@ -406,11 +406,6 @@ private fun AiDjSettingsTab(st: DjUiState, accent: Color) {
         if (s.isEn) "Warm proximity EQ & broadcast compression on Deck C" else "Тёплый близкий микрофон и компрессор на голосе DJ",
         cfg.radioVoiceFx, accent
     ) { v -> AiDjStore.update { it.copy(radioVoiceFx = v) } }
-    ToggleRow(
-        if (s.isEn) "Intro jingle chime" else "Фирменный джингл перед речью",
-        if (s.isEn) "Soft warm chord cue before DJ starts speaking" else "Мягкий тёплый аккорд-отбивка перед выходом в эфир",
-        cfg.playJingle, accent
-    ) { v -> AiDjStore.update { it.copy(playJingle = v) } }
 
     Text(
         if (showAdvanced) s.hideAdvanced else s.showAdvanced,

@@ -94,6 +94,7 @@ object DjEngine {
     private var queueFillJob: Job? = null
     private var requestJob: Job? = null
     @Volatile private var activeMood: DjMoodPlan? = null
+    @Volatile private var isManualMood = false
     private var queueGen = 0L
     var onStateChanged: (() -> Unit)? = null
 
@@ -301,7 +302,7 @@ object DjEngine {
 
     fun clearActiveMood() {
         requestJob?.cancel(); requestJob = null
-        activeMood = null
+        activeMood = null; isManualMood = false
         _state.update { it.copy(activeMoodLabel = "", isRequestBusy = false) }
         regenerateQueue()
     }
@@ -714,6 +715,43 @@ object DjEngine {
         }
     }
 
+    private fun performAutoVibeShift(ctx: Context, autoVibe: PreparedAutoVibe) {
+        activeMood = autoVibe.plan; isManualMood = false
+        val opener = autoVibe.openingTrack
+        while (queue.size > queueIndex + 1) queue.removeAt(queue.lastIndex)
+        queue.add(opener)
+        val targetIdx = queueIndex + 1
+
+        AiDjController.stopSpeaking(startPendingTrack = false)
+        mixJob?.cancel(); mixJob = null; tailJob?.cancel(); tailJob = null
+        val outD = activeDeck(); val inD = spareDeck()
+        val outBase = rawDeckVol(outD); val wasPlayingNow = _state.value.isPlaying
+        pendingRestoreTrackId = -1L; pendingRestorePosMs = 0L
+        queueIndex = targetIdx; ensureQueueAhead(); preloadAround(ctx)
+        activeIsA = !activeIsA; procA.resetTransition(); procB.resetTransition()
+
+        val cue = opener.cueInMs.takeIf { it > 1000L && it < opener.durationMs - 15000L } ?: 0L
+        activeEqProc().inputGain = lufsGain(opener)
+        inD?.stop(); inD?.setPlaybackParameters(PlaybackParameters.DEFAULT); setDeckVol(inD, 0f)
+        inD?.setMediaItem(MediaItem.fromUri(opener.uri), cue); inD?.prepare()
+        inD?.playWhenReady = false
+
+        pendingVibeTrackId = opener.id; tracksSinceLastDj = 0; rollNextDjTarget()
+        _state.update { it.copy(activeMoodLabel = autoVibe.plan.label, nextDjTarget = nextDjTarget) }
+        syncQueueState(isPlaying = false, isMixing = false, posMs = cue, status = autoVibe.plan.label)
+
+        if (wasPlayingNow && outD != null) {
+            mixJob = scope.launch {
+                for (i in 1..24) { delay(35L); setDeckVol(outD, (1f - i / 24f) * outBase) }
+                outD.stop(); outD.setPlaybackParameters(PlaybackParameters.DEFAULT)
+            }
+        } else outD?.stop()
+
+        AiDjController.playReadyVibeShift(autoVibe.file, autoVibe.script, autoVibe.engine) { underVoice ->
+            dropVibeTrack(opener.id, underVoice)
+        }
+    }
+
     private fun onTrackEndedNaturally() {
         if (queue.isEmpty()) return
         ensureQueueAhead()
@@ -726,6 +764,10 @@ object DjEngine {
         if (aiCfg.enabled && aiCfg.effectiveDjKey.isNotBlank()) {
             tracksSinceLastDj++
             if (tracksSinceLastDj >= nextDjTarget) {
+                if (!isManualMood && cur != null) {
+                    val auto = AiDjController.consumePreparedAutoVibe(cur.id)
+                    if (auto != null) { appCtx?.let { performAutoVibeShift(it, auto); return } }
+                }
                 tracksSinceLastDj = 0; rollNextDjTarget()
                 keepDj = true
                 val played = AiDjController.playPreparedForTransition(target.id) {
@@ -752,7 +794,7 @@ object DjEngine {
                 val curSnap = queue.getOrNull(queueIndex); val allSnap = tracks
                 val synth = AiDjController.resolveAndSynthesizeRequest(ctx, prompt, allSnap, curSnap)
                 val firstTrack = DjRequestEngine.pickOpeningTrack(allSnap, synth.plan, curSnap?.id) ?: allSnap.firstOrNull() ?: return@launch
-                activeMood = synth.plan
+                activeMood = synth.plan; isManualMood = true
                 _state.update { it.copy(activeMoodLabel = synth.plan.label, isRequestBusy = false) }
 
                 val hadQueue = queue.isNotEmpty()
@@ -816,7 +858,7 @@ object DjEngine {
         if (st.isMixing && !vibeShift) return
         if (vibeShift) {
             requestJob?.cancel(); requestJob = null
-            if (activeMood != null) { activeMood = null; _state.update { it.copy(activeMoodLabel = "", isRequestBusy = false) } }
+            if (activeMood != null) { activeMood = null; isManualMood = false; _state.update { it.copy(activeMoodLabel = "", isRequestBusy = false) } }
             mixJob?.cancel(); mixJob = null; tailJob?.cancel(); tailJob = null
             val recentIds = queue.takeLast(35).mapTo(HashSet()) { it.id }
             val vibeT = TrackRepository.pickNext(queue.getOrNull(queueIndex), tracks, recentIds, true) ?: return
@@ -883,6 +925,10 @@ object DjEngine {
         if (!vibeShift && aiCfg.enabled && aiCfg.effectiveDjKey.isNotBlank()) {
             tracksSinceLastDj++
             if (tracksSinceLastDj >= nextDjTarget) {
+                if (!isManualMood) {
+                    val auto = AiDjController.consumePreparedAutoVibe(cur.id)
+                    if (auto != null) { performAutoVibeShift(ctx, auto); return }
+                }
                 tracksSinceLastDj = 0; rollNextDjTarget()
                 val played = AiDjController.playPreparedForTransition(target.id) {
                     val curSt = _state.value
@@ -1012,7 +1058,7 @@ object DjEngine {
                     if (aiCfg.enabled && !st.isMixing && st.repeatMode != DjRepeatMode.ONE && dur > 15000L &&
                         tracksSinceLastDj + 1 >= nextDjTarget && pos >= (trigger - 26_000L).coerceAtLeast(3_000L)
                     ) {
-                        AiDjController.prepareForUpcoming(st.current, st.next)
+                        if (!isManualMood && tracks.size >= 8) AiDjController.prepareAutoVibeShift(st.current, tracks, activeMood?.label.orEmpty()) else AiDjController.prepareForUpcoming(st.current, st.next)
                     }
 
                     if (!st.isMixing && st.repeatMode != DjRepeatMode.ONE && dur > 15000L && pos >= trigger) mixNow(false)

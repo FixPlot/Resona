@@ -72,8 +72,7 @@ data class AiDjConfig(
     val everyNTracks: Int = 4,
     val speakOnVibe: Boolean = true,
     val showSubtitles: Boolean = true,
-    val radioVoiceFx: Boolean = true,
-    val playJingle: Boolean = true
+    val radioVoiceFx: Boolean = true
 ) {
     val effectiveTtsKey: String get() = ttsApiKey.trim().ifEmpty { djApiKey.trim() }
     val effectiveDjKey: String get() = djApiKey.trim().ifEmpty { ttsApiKey.trim() }
@@ -108,8 +107,7 @@ object AiDjStore {
             everyNTracks = p.getInt("everyNTracks", 4).coerceIn(2, 10),
             speakOnVibe = p.getBoolean("speakOnVibe", true),
             showSubtitles = p.getBoolean("showSubtitles", true),
-            radioVoiceFx = p.getBoolean("radioVoiceFx", true),
-            playJingle = p.getBoolean("playJingle", true)
+            radioVoiceFx = p.getBoolean("radioVoiceFx", true)
         )
     }
 
@@ -134,7 +132,6 @@ object AiDjStore {
             ?.putBoolean("speakOnVibe", next.speakOnVibe)
             ?.putBoolean("showSubtitles", next.showSubtitles)
             ?.putBoolean("radioVoiceFx", next.radioVoiceFx)
-            ?.putBoolean("playJingle", next.playJingle)
             ?.apply()
     }
 }

@@ -48,6 +48,8 @@ data class AiDjUiState(
     val lastError: String? = null
 )
 
+data class PreparedAutoVibe(val sourceTrackId: Long, val plan: DjMoodPlan, val openingTrack: Track, val script: String, val file: File, val engine: String)
+
 data class DjRequestSynthesis(
     val plan: DjMoodPlan,
     val speechFile: File?,
@@ -67,7 +69,6 @@ object AiDjController {
     private var cueDropJob: Job? = null
     private var pendingDropCallback: ((Boolean) -> Unit)? = null
     private var currentSpeechCued = false
-    private var hasLeadingJingle = false
     private val voiceProc = VoiceRadioProcessor()
     private val httpClient by lazy {
         OkHttpClient.Builder()
@@ -90,6 +91,10 @@ object AiDjController {
     @Volatile private var preparingTrackId: Long = -1L
     @Volatile private var failedPrepTrackId: Long = -1L
     private var prepJob: Job? = null
+    @Volatile private var preparedAutoVibe: PreparedAutoVibe? = null
+    @Volatile private var preparingAutoSourceId: Long = -1L
+    @Volatile private var failedAutoSourceId: Long = -1L
+    private var autoPrepJob: Job? = null
     private var liveJob: Job? = null
     private val recentScripts = ArrayDeque<String>()
 
@@ -121,22 +126,16 @@ object AiDjController {
                     if (dur > 1400L) {
                         currentSpeechCued = true
                         cueDropJob?.cancel()
-                        val dropDelay = (dur - 1750L).coerceIn(650L, (dur - 450L).coerceAtLeast(650L))
+                        val dropDelay = (dur - 1450L).coerceIn(650L, (dur - 450L).coerceAtLeast(650L))
                         cueDropJob = scope.launch {
                             delay(dropDelay)
                             pendingDropCallback?.invoke(true)
                         }
                     }
                 }
-                override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
-                    if (hasLeadingJingle && currentMediaItemIndex == 1) scheduleCueDrop()
-                }
                 override fun onPlaybackStateChanged(state: Int) {
-                    if (state == Player.STATE_READY) {
-                        if (!hasLeadingJingle || currentMediaItemIndex == 1) scheduleCueDrop()
-                    } else if (state == Player.STATE_ENDED) {
-                        finishSpeaking()
-                    }
+                    if (state == Player.STATE_READY) scheduleCueDrop()
+                    else if (state == Player.STATE_ENDED) finishSpeaking()
                 }
                 override fun onPlayerError(error: PlaybackException) {
                     finishSpeaking()
@@ -154,6 +153,7 @@ object AiDjController {
 
         preparingTrackId = next.id
         prepJob?.cancel()
+        autoPrepJob?.cancel()
         _uiState.update { it.copy(isPreparing = true) }
 
         prepJob = scope.launch {
@@ -336,14 +336,7 @@ object AiDjController {
         val p = ensureDeckC(ctx)
         p.stop()
         p.volume = 1.0f
-        if (AiDjStore.config.value.playJingle) {
-            hasLeadingJingle = true
-            val jFile = DjJingle.ensureFile(ctx)
-            p.setMediaItems(listOf(MediaItem.fromUri(Uri.fromFile(jFile)), MediaItem.fromUri(Uri.fromFile(file))))
-        } else {
-            hasLeadingJingle = false
-            p.setMediaItem(MediaItem.fromUri(Uri.fromFile(file)))
-        }
+        p.setMediaItem(MediaItem.fromUri(Uri.fromFile(file)))
         p.prepare()
         DjEngine.setDucked(true)
         p.play()
@@ -422,6 +415,97 @@ object AiDjController {
             } else if (ttsFail.isNotEmpty()) throw IllegalStateException("$ttsSrc: $ttsFail")
         }
         return (outFile ?: throw IllegalStateException(AppStrings.current().errSpeechFailed)) to usedEngine
+    }
+
+    fun consumePreparedAutoVibe(sourceTrackId: Long): PreparedAutoVibe? {
+        val r = preparedAutoVibe
+        if (r != null && r.sourceTrackId == sourceTrackId && r.file.exists()) {
+            preparedAutoVibe = null; failedAutoSourceId = -1L
+            return r
+        }
+        return null
+    }
+
+    fun prepareAutoVibeShift(current: Track?, allTracks: List<Track>, prevMoodLabel: String) {
+        val ctx = appCtx ?: return
+        val cfg = AiDjStore.config.value
+        val cur = current ?: return
+        if (!cfg.enabled || cfg.effectiveDjKey.isBlank() || allTracks.size < 4) return
+        if (preparedAutoVibe?.sourceTrackId == cur.id || preparingAutoSourceId == cur.id || failedAutoSourceId == cur.id) return
+
+        preparingAutoSourceId = cur.id
+        autoPrepJob?.cancel()
+        _uiState.update { it.copy(isPreparing = true) }
+        autoPrepJob = scope.launch {
+            try {
+                val res = withContext(Dispatchers.IO) {
+                    val plan = generateAutoVibePlan(cfg, cur, allTracks, prevMoodLabel) ?: return@withContext null
+                    val opener = DjRequestEngine.pickOpeningTrack(allTracks, plan, cur.id) ?: return@withContext null
+                    val script = plan.speech.trim(); if (script.isBlank()) return@withContext null
+                    synchronized(recentScripts) { recentScripts.addLast(script); while (recentScripts.size > 5) recentScripts.removeFirst() }
+                    runCatching { ctx.cacheDir.listFiles { f -> f.name.startsWith("dj_speech_") }?.sortedByDescending { it.lastModified() }?.drop(2)?.forEach { it.delete() } }
+                    val (file, eng) = synthesizeSpeechFile(ctx, cfg, script, System.currentTimeMillis())
+                    PreparedAutoVibe(cur.id, plan, opener, script, file, eng)
+                }
+                if (res != null && preparingAutoSourceId == cur.id) {
+                    preparedAutoVibe?.file?.let { old -> if (old != res.file) runCatching { old.delete() } }
+                    preparedAutoVibe = res; failedAutoSourceId = -1L
+                    _uiState.update { it.copy(isPreparing = false, lastError = null) }
+                } else {
+                    failedAutoSourceId = cur.id; _uiState.update { it.copy(isPreparing = false) }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                failedAutoSourceId = cur.id
+                _uiState.update { it.copy(isPreparing = false, lastError = e.message?.takeIf { m -> m.isNotBlank() }) }
+            } finally {
+                if (preparingAutoSourceId == cur.id) preparingAutoSourceId = -1L
+            }
+        }
+    }
+
+    private fun generateAutoVibePlan(cfg: AiDjConfig, current: Track, allTracks: List<Track>, prevMoodLabel: String): DjMoodPlan? {
+        val isRu = cfg.language == DjLanguage.RU; val uiRu = !AppStrings.current().isEn
+        val cal = Calendar.getInstance(); val hr = cal.get(Calendar.HOUR_OF_DAY)
+        val angles = arrayOf(
+            "Shift to a fresh tempo/energy mood fitting this time of day ($hr:00).",
+            "Spotlight one of the user's top or recent Last.fm artists from the library with 4-10 matching artists.",
+            "Take a smooth contrast from the current track — pick a distinct artist lane from the catalog.",
+            "Build a tight 4-10 track mini-set around a standout artist or energy pocket in the library."
+        )
+        val angle = angles[kotlin.random.Random.nextInt(angles.size)]
+        val personaLine = when (cfg.persona) {
+            DjPersona.NIGHT_FM -> if (isRu) "Спокойный ведущий ночного FM-радио." else "Warm late-night FM radio host."
+            DjPersona.SPOTIFY_DJ -> if (isRu) "Персональный AI DJ в стиле Spotify DJ X — свойский, уверенный, живой." else "Spotify DJ X — effortless, warm, conversational."
+            DjPersona.BRO -> if (isRu) "Диджей-кореш с лёгким сухим юмором." else "Chill friend running the aux with subtle dry humor."
+            DjPersona.CUSTOM -> cfg.customPrompt.trim().ifEmpty { "Personal AI DJ." }
+        }
+        val sysText = buildString {
+            appendLine("You are an autonomous Spotify DJ X curator and voice host ($personaLine).")
+            appendLine("Return ONLY a valid raw JSON object (no markdown fences):")
+            appendLine("""{"label":"2-3 word vibe badge in ${if (uiRu) "Russian" else "English"}","speech":"10-18 word natural DJ pivot in ${if (isRu) "Russian" else "English"} announcing the vibe shift and naming the lead artist first (no emojis, no quotes, no BPM numbers)","bpmMin":null,"bpmMax":null,"energyMin":null,"energyMax":null,"artists":["4 to 14 exact artist names from catalog, lead artist FIRST"],"excludeArtists":[],"keywords":[],"pickIds":[],"preferLastFmTop":false}""")
+            appendLine("Pick a genuinely fresh mood/artist set — do not repeat the previous vibe or recent lines.")
+        }
+        val catalog = DjRequestEngine.buildLibraryPromptContext(allTracks, "")
+        val lfmCtx = LastFmStore.buildAiContextPrompt(current, null)
+        val userText = buildString {
+            appendLine("Direction: $angle")
+            appendLine("Current track finishing: ${current.artist} — ${current.title} (${fmtTrackMeta(current)}).")
+            if (prevMoodLabel.isNotBlank()) appendLine("Previous wave to move away from: $prevMoodLabel.")
+            if (catalog.isNotEmpty()) appendLine(catalog)
+            if (lfmCtx.isNotEmpty()) appendLine(lfmCtx.take(900))
+            val prev = synchronized(recentScripts) { recentScripts.toList() }
+            if (prev.isNotEmpty()) appendLine("Avoid repeating: ${prev.joinToString(" | ")}")
+        }
+        val payload = JSONObject()
+            .put("systemInstruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", sysText))))
+            .put("contents", JSONArray().put(JSONObject().put("role", "user").put("parts", JSONArray().put(JSONObject().put("text", userText)))))
+            .put("generationConfig", JSONObject().put("temperature", 0.92).put("maxOutputTokens", 420))
+        val resp = postJson("${cfg.effectiveBaseUrl}/v1beta/models/${cfg.textModel.modelId}:generateContent?key=${cfg.effectiveDjKey}", payload, 24_000, "DJ")
+        val raw = resp.optJSONArray("candidates")?.optJSONObject(0)?.optJSONObject("content")?.optJSONArray("parts")
+            ?.let { parts -> buildString { for (i in 0 until parts.length()) parts.optJSONObject(i)?.optString("text")?.let { append(it) } } }?.trim().orEmpty()
+        return if (raw.isNotBlank()) DjRequestEngine.parseGeminiJson(raw, "Auto vibe", allTracks) else null
     }
 
     fun setLiveLoading(loading: Boolean) { _uiState.update { it.copy(isLiveLoading = loading) } }
