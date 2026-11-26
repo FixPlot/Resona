@@ -770,7 +770,7 @@ private fun DjScreen(
             )
         }
         if (showTrackInfo && shownTrack != null) {
-            TrackInfoSheet(shownTrack, visuals.audioSpec, accent, onMix, onVibe, onOpenLyrics = { showTrackInfo = false; activeScreen = ActiveScreen.LYRICS }) { showTrackInfo = false }
+            TrackInfoSheet(shownTrack, visuals.audioSpec, accent, onOpenLyrics = { showTrackInfo = false; activeScreen = ActiveScreen.LYRICS }) { showTrackInfo = false }
         }
     }
 }

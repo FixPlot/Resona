@@ -379,24 +379,20 @@ private fun AiDjSettingsTab(st: DjUiState, accent: Color) {
         }
     }
 
-    SliderRow(
-        s.speakEvery,
-        s.everyNTracksValue(cfg.everyNTracks),
-        cfg.everyNTracks.toFloat(), 2f..10f, accent
-    ) { v -> AiDjStore.update { it.copy(everyNTracks = v.toInt().coerceIn(2, 10)) } }
-    val nextSoon = st.tracksSinceLastDj + 1 >= cfg.everyNTracks
+    val nextSoon = st.tracksSinceLastDj + 1 >= st.nextDjTarget
+    Spacer(Modifier.height(6.dp))
     Text(
         text = if (s.isEn) {
-            "Broadcast counter: ${st.tracksSinceLastDj} / ${cfg.everyNTracks}" +
+            "On-air cadence: random 4–10 tracks · now ${st.tracksSinceLastDj} / ${st.nextDjTarget}" +
                 if (nextSoon) " · next transition!" else ""
         } else {
-            "Счётчик эфира: ${st.tracksSinceLastDj} / ${cfg.everyNTracks}" +
+            "Выход в эфир: случайно 4–10 треков · сейчас ${st.tracksSinceLastDj} / ${st.nextDjTarget}" +
                 if (nextSoon) " · на следующем переходе!" else ""
         },
-        color = if (nextSoon && cfg.enabled) accent else Color.White.copy(alpha = 0.52f),
-        fontSize = 11.sp,
+        color = if (nextSoon && cfg.enabled) accent else Color.White.copy(alpha = 0.62f),
+        fontSize = 11.5.sp,
         fontWeight = if (nextSoon) FontWeight.SemiBold else FontWeight.Normal,
-        modifier = Modifier.padding(bottom = 4.dp)
+        modifier = Modifier.padding(bottom = 6.dp)
     )
 
     ToggleRow(s.speakVibeTitle, s.speakVibeSub, cfg.speakOnVibe, accent) { v ->
@@ -829,7 +825,7 @@ fun QueueModalSheet(st: DjUiState, accent: Color, onJump: (Int) -> Unit, onVibe:
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun TrackInfoSheet(track: Track, spec: String, accent: Color, onMix: () -> Unit, onVibe: () -> Unit, onOpenLyrics: () -> Unit = {}, onDismiss: () -> Unit) {
+fun TrackInfoSheet(track: Track, spec: String, accent: Color, onOpenLyrics: () -> Unit = {}, onDismiss: () -> Unit) {
     val s = LocalStrings.current
     ModalBottomSheet(onDismissRequest = onDismiss, containerColor = Color(0xFF11141D), contentColor = Color.White) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 22.dp).padding(bottom = 28.dp)) {
@@ -839,15 +835,6 @@ fun TrackInfoSheet(track: Track, spec: String, accent: Color, onMix: () -> Unit,
             Text(spec.ifEmpty { track.fileName }, fontSize = 12.sp, color = accent, fontWeight = FontWeight.SemiBold)
             Text("${s.fileLabel}${track.fileName}", fontSize = 11.sp, color = Color.White.copy(alpha = 0.45f), maxLines = 2, overflow = TextOverflow.Ellipsis)
             Spacer(Modifier.height(16.dp))
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Button(onClick = { onMix(); onDismiss() }, modifier = Modifier.weight(1f), colors = ButtonDefaults.buttonColors(containerColor = accent)) {
-                    Text(s.mixNowBtn, color = Color(0xFF0A0B0F), fontWeight = FontWeight.Bold)
-                }
-                OutlinedButton(onClick = { onVibe(); onDismiss() }, modifier = Modifier.weight(1f)) {
-                    Text(s.shiftVibeBtn, color = Color.White)
-                }
-            }
-            Spacer(Modifier.height(8.dp))
             OutlinedButton(
                 onClick = onOpenLyrics,
                 modifier = Modifier.fillMaxWidth()
