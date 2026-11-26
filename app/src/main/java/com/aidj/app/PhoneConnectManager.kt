@@ -367,7 +367,7 @@ object PhoneConnectManager {
                     if (msg == "AIDJ_DISCOVER") {
                         val name = Build.MODEL.ifBlank { "Android Phone" }
                         val cnt = DjEngine.state.value.allTracks.size
-                        val reply = "AIDJ_PHONE|$name|$PHONE_HTTP_PORT\vert{}$cnt".toByteArray(Charsets.UTF_8)
+                        val reply = "AIDJ_PHONE|$name|$PHONE_HTTP_PORT|$cnt".toByteArray(Charsets.UTF_8)
                         ds.send(DatagramPacket(reply, reply.size, pkt.address, DISCOVERY_PORT))
                     }
                 }
