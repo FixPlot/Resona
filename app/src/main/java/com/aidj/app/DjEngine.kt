@@ -446,7 +446,12 @@ object DjEngine {
         }
     }
 
-    private fun lufsGain(t: Track) = if (!_state.value.lufsNorm) 1f else 10f.pow(((_state.value.lufsTarget - t.lufs).coerceIn(-9f, 4f)) / 20f).coerceIn(0.35f, 1.58f)
+    private fun lufsGain(t: Track): Float {
+        if (!_state.value.lufsNorm) return 1f
+        val raw = 10f.pow(((_state.value.lufsTarget - t.lufs).coerceIn(-12f, 4f)) / 20f)
+        val maxSafe = (0.98f / (if (t.peak > 0.05f) t.peak else 1f)).coerceIn(0.5f, 1.58f)
+        return raw.coerceIn(0.35f, maxSafe)
+    }
     fun savePlaybackCheckpoint(overridePosMs: Long? = null) {
         val cur = queue.getOrNull(queueIndex) ?: return
         val pos = (overridePosMs ?: _playbackPosMs.value).coerceIn(0L, cur.durationMs.coerceAtLeast(0L))

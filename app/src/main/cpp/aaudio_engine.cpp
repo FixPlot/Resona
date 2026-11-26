@@ -171,7 +171,6 @@ struct AAudioEngine {
                 }
             }
         } else {
-            buildSincTable(step);
             const int32_t taps = sincTaps;
             const int32_t phases = sincPhases;
             const float* tbl = sincTable.data();
@@ -269,7 +268,8 @@ struct AAudioEngine {
                 int32_t targetBuf = std::min(cap, burst * burstMult);
                 if (targetBuf > 0) AAudioStream_setBufferSizeInFrames(s, targetBuf);
             }
-            buildSincTable(static_cast<double>(inputSampleRate) / static_cast<double>(std::max(8000, actualSampleRate)));
+            buildSincTable((static_cast<double>(inputSampleRate) / static_cast<double>(std::max(8000, actualSampleRate))) * 1.06);
+            curVolume = targetVolume.load(std::memory_order_relaxed);
             return true;
         };
 
@@ -331,12 +331,16 @@ JNIEXPORT void JNICALL Java_com_aidj_app_NativeAAudio_flush(JNIEnv*, jclass, jlo
     e->histPos = 0;
     std::memset(e->hist, 0, sizeof(e->hist));
     std::memset(e->lastOut, 0, sizeof(e->lastOut));
+    e->curVolume = e->targetVolume.load(std::memory_order_relaxed);
     e->flushLock.clear(std::memory_order_release);
 }
 
 JNIEXPORT void JNICALL Java_com_aidj_app_NativeAAudio_setVolume(JNIEnv*, jclass, jlong handle, jfloat vol) {
     auto* e = reinterpret_cast<AAudioEngine*>(handle);
-    if (e) e->targetVolume.store(std::clamp(vol, 0.0f, 1.0f), std::memory_order_relaxed);
+    if (!e) return;
+    float v = std::clamp(vol, 0.0f, 1.0f);
+    e->targetVolume.store(v, std::memory_order_relaxed);
+    if (!e->playing.load(std::memory_order_acquire)) e->curVolume = v;
 }
 
 JNIEXPORT void JNICALL Java_com_aidj_app_NativeAAudio_setSpeed(JNIEnv*, jclass, jlong handle, jfloat sp) {

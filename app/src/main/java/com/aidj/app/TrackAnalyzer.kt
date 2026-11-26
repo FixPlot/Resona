@@ -180,9 +180,19 @@ object TrackAnalyzer {
             val keyEndSample = ((effectiveDurUs * 0.84 / 1_000_000.0) * sampleRate).toLong()
             var totalMonoSamples = 0L
 
-            // Loudness gate accumulator
-            var gatedSqSum = 0.0
-            var gatedFrames = 0
+            val lufsBlocks = ArrayList<Double>(2048)
+            var lufsSqSum = 0.0; var maxPeak = 0f
+            var kB0 = 1.0; var kB1 = 0.0; var kB2 = 0.0; var kA1 = 0.0; var kA2 = 0.0; var kHpR = 0.994
+            val kZ1 = DoubleArray(2); val kZ2 = DoubleArray(2); val kHpX = DoubleArray(2); val kHpY = DoubleArray(2)
+            fun updateKw(fs: Double) {
+                val a = 10.0.pow(4.0 / 40.0); val w0 = 2.0 * PI * 1681.0 / fs
+                val cs = cos(w0); val sn = sin(w0); val al = sn / (2.0 * 0.7071); val t = 2.0 * sqrt(a) * al
+                val a0 = (a + 1.0) - (a - 1.0) * cs + t
+                kB0 = (a * ((a + 1.0) + (a - 1.0) * cs + t)) / a0; kB1 = (-2.0 * a * ((a - 1.0) + (a + 1.0) * cs)) / a0
+                kB2 = (a * ((a + 1.0) + (a - 1.0) * cs - t)) / a0; kA1 = (2.0 * ((a - 1.0) - (a + 1.0) * cs)) / a0
+                kA2 = ((a + 1.0) - (a - 1.0) * cs - t) / a0; kHpR = exp(-2.0 * PI * 38.0 / fs)
+            }
+            updateKw(sampleRate.toDouble())
 
             val bufInfo = MediaCodec.BufferInfo()
             var inputDone = false
@@ -228,13 +238,19 @@ object TrackAnalyzer {
                             val samplesPer100ms = (sampleRate / 10).coerceAtLeast(800)
 
                             for (f in 0 until frameCount) {
-                                var mono = 0f
-                                if (isFloat) {
-                                    for (c in 0 until channels) mono += outBuf.float
-                                } else {
-                                    for (c in 0 until channels) mono += (outBuf.short / 32768f)
+                                var mono = 0f; var kwPow = 0.0
+                                for (c in 0 until channels) {
+                                    val smp = if (isFloat) outBuf.float else (outBuf.short / 32768f)
+                                    val aS = abs(smp); if (aS > maxPeak) maxPeak = aS
+                                    mono += smp
+                                    if (c < 2) {
+                                        val xd = smp.toDouble()
+                                        val y1 = kB0 * xd + kZ1[c]; kZ1[c] = kB1 * xd - kA1 * y1 + kZ2[c]; kZ2[c] = kB2 * xd - kA2 * y1
+                                        val hp = y1 - kHpX[c] + kHpR * kHpY[c]; kHpX[c] = y1; kHpY[c] = hp
+                                        kwPow += hp * hp
+                                    }
                                 }
-                                mono /= channels
+                                mono /= channels; lufsSqSum += kwPow
 
                                 // 1. Waveform bucket
                                 val bIdx = ((totalMonoSamples * WAVE_BARS) / expectedTotalSamples).toInt().coerceIn(0, WAVE_BARS - 1)
@@ -246,14 +262,10 @@ object TrackAnalyzer {
                                 envSqSum += sq
                                 envCount++
                                 if (envCount >= samplesPer100ms) {
-                                    val rms = sqrt(envSqSum / envCount).toFloat()
-                                    env100ms.add(rms)
-                                    if (rms > 0.006f) { // > -44 dBFS loudness gate
-                                        gatedSqSum += (envSqSum / envCount)
-                                        gatedFrames++
-                                    }
-                                    envSqSum = 0.0
-                                    envCount = 0
+                                    env100ms.add(sqrt(envSqSum / envCount).toFloat())
+                                    val blkP = lufsSqSum / envCount
+                                    if (blkP > 1e-7) lufsBlocks.add(blkP)
+                                    envSqSum = 0.0; lufsSqSum = 0.0; envCount = 0
                                 }
 
                                 // 3. 512-sample onset hops (kick-focused lowpass + fullband)
@@ -299,7 +311,7 @@ object TrackAnalyzer {
                         val of = dec.outputFormat
                         if (of.containsKey(MediaFormat.KEY_SAMPLE_RATE)) {
                             sampleRate = of.getInteger(MediaFormat.KEY_SAMPLE_RATE).coerceAtLeast(8000)
-                            lpAlpha = 1.0 - exp(-2.0 * PI * 180.0 / sampleRate)
+                            lpAlpha = 1.0 - exp(-2.0 * PI * 180.0 / sampleRate); updateKw(sampleRate.toDouble())
                         }
                         if (of.containsKey(MediaFormat.KEY_CHANNEL_COUNT)) {
                             channels = of.getInteger(MediaFormat.KEY_CHANNEL_COUNT).coerceAtLeast(1)
@@ -315,8 +327,8 @@ object TrackAnalyzer {
 
             // --- Compute final metrics ---
             val peaksStr = encodePeaks(wavePeaks)
-            val gatedRms = if (gatedFrames > 0) sqrt(gatedSqSum / gatedFrames) else 0.08
-            val lufs = (20.0 * log10(gatedRms.coerceAtLeast(1e-5)) - 0.691).coerceIn(-26.0, -4.0)
+            val lufsMean = if (lufsBlocks.isNotEmpty()) { val m1 = lufsBlocks.average(); val g2 = lufsBlocks.filter { it >= m1 * 0.1 }; if (g2.isNotEmpty()) g2.average() else m1 } else 0.04
+            val lufs = (-0.691 + 10.0 * log10(lufsMean.coerceAtLeast(1e-7))).coerceIn(-26.0, -3.0)
 
             val durSec = (track.durationMs / 1000.0).coerceAtLeast(totalMonoSamples.toDouble() / sampleRate)
             val (cueInSec, cueOutSec) = estimateCues(env100ms, durSec)
@@ -341,6 +353,7 @@ object TrackAnalyzer {
                 put("beat_ms", beatMs)
                 put("intro_bass", (introBass * 100.0).roundToInt() / 100.0)
                 put("outro_bass", (outroBass * 100.0).roundToInt() / 100.0)
+                put("peak", (maxPeak.toDouble().coerceIn(0.05, 1.0) * 1000.0).roundToInt() / 1000.0)
             }
         } finally {
             runCatching { codec?.stop() }

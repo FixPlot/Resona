@@ -136,8 +136,8 @@ class DspEqualizerProcessor(
             val maxF = min(18000.0, fs * 0.45)
             val ratio = maxF / 24.0
             var peak = 0.0
-            for (p in 0 until 64) {
-                val freq = 24.0 * ratio.pow(p / 63.0)
+            for (p in 0 until 96) {
+                val freq = 24.0 * ratio.pow(p / 95.0)
                 val w = 2.0 * PI * freq / fs
                 val c1 = cos(w); val s1 = sin(w); val c2 = cos(2.0 * w); val s2 = sin(2.0 * w)
                 var dbL = 0.0; val lb = bank.left
@@ -157,7 +157,7 @@ class DspEqualizerProcessor(
                 AutoPreampMode.FULL -> 1.0
             }
             if (!eqOrTone || mult <= 0.0) return 0f
-            val over = cfg.preampDb.toDouble() + computePeakBoostDb(buildStereoBank(cfg, sampleRate), sampleRate)
+            val over = cfg.preampDb.toDouble() + computePeakBoostDb(buildStereoBank(cfg, sampleRate), sampleRate) + cfg.outputBoostDb.toDouble().coerceAtLeast(0.0)
             return if (over > 0.0) (over * mult).toFloat() else 0f
         }
 
@@ -203,6 +203,7 @@ class DspEqualizerProcessor(
     private var appliedVersion = -1L
 
     private var hasAnyEffect = false
+    private var wasProcessing = false
     private var limiterEnabled = true
     private var limCeiling = 0.89125
     private var softKnee = 0.935
@@ -313,7 +314,8 @@ class DspEqualizerProcessor(
             AutoPreampMode.FULL -> 1.0
         }
         val peakBoostDb = if (eqOrTone && mult > 0.0) computePeakBoostDb(nextBank, sampleRate) else 0.0
-        val autoCutDb = if (eqOrTone && mult > 0.0 && rawPreDb + peakBoostDb > 0.0) -((rawPreDb + peakBoostDb) * mult) else 0.0
+        val overDb = rawPreDb + peakBoostDb + cfg.outputBoostDb.toDouble().coerceAtLeast(0.0)
+        val autoCutDb = if (eqOrTone && mult > 0.0 && overDb > 0.0) -(overDb * mult) else 0.0
         val effPreDb = (rawPreDb + autoCutDb).coerceIn(-24.0, 12.0)
         if (isPrimaryDeck()) AudioSpectrumBus.autoPreampCutDb = (-autoCutDb).toFloat().coerceAtLeast(0f)
 
@@ -324,7 +326,7 @@ class DspEqualizerProcessor(
 
         limiterEnabled = cfg.limiter
         limCeiling = cfg.limiterCeiling.linear
-        softKnee = if (limiterEnabled) (limCeiling + 0.025).coerceAtMost(0.992) else 0.994
+        softKnee = if (limiterEnabled) (limCeiling + 0.025).coerceAtMost(0.992) else 0.88
         targetPreampGain = if (eqOrTone) 10.0.pow(effPreDb / 20.0) else 1.0
         targetOutBoost = 10.0.pow(cfg.outputBoostDb.toDouble().coerceIn(-6.0, 6.0) / 20.0)
         targetStereoWidth = if (eqOrTone) cfg.stereoWidth.toDouble().coerceIn(0.0, 1.5) else 1.0
@@ -374,12 +376,12 @@ class DspEqualizerProcessor(
         val out = replaceOutputBuffer(rem)
 
         val tgtInGain = inputGain.toDouble().coerceIn(0.1, 2.0)
-        val mightClip = hasAnyEffect || tgtInGain > 1.005 || curInputGain > 1.005 || curPreampGain > 1.005 || curOutBoost > 1.005
-        val needProcess = hasAnyEffect || (limiterEnabled && mightClip) ||
+        val needProcess = hasAnyEffect ||
             abs(tgtInGain - 1.0) > 0.004 || abs(curInputGain - 1.0) > 0.002 ||
             abs(curPreampGain - 1.0) > 0.002 || abs(curOutBoost - 1.0) > 0.002
 
         if (!needProcess) {
+            wasProcessing = false
             if (isPrimaryDeck()) AudioSpectrumBus.compGrDb = 0f
             if (feedSpec && frames > 0) {
                 val savedPos = inputBuffer.position()
@@ -410,7 +412,8 @@ class DspEqualizerProcessor(
         val cAtt = compAtt; val cRel = compRel; val cRmsA = compRmsAlpha
         val cSlope = (1.0 / compRatio) - 1.0
         val cThresh = compThreshDb; val cMakeup = compMakeupDb; val cScA = compScAlpha
-        val doLim = limiterEnabled && mightClip
+        if (!wasProcessing) { wasProcessing = true; resetLimiter() }
+        val doLim = limiterEnabled
         val ceil = limCeiling
         val doDither = is16 && ditherEnabled
         val att = limAttack; val relF = limRelFast; val relS = limRelSlow; val susA = limSustainAlpha; val holdMax = limHoldSamples
@@ -651,7 +654,7 @@ class DspEqualizerProcessor(
         for (c in z1.indices) { z1[c].fill(0.0); z2[c].fill(0.0) }
         dcX.fill(0.0); dcY.fill(0.0)
         resetLimiter()
-        compEnvDb = 0.0; compRmsSq = 0.0; compScL = 0.0; compScR = 0.0
+        wasProcessing = false; compEnvDb = 0.0; compRmsSq = 0.0; compScL = 0.0; compScR = 0.0
     }
 
     override fun onFlush() { clearStates(); AudioSpectrumBus.clearLane(deckLane) }

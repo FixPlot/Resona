@@ -40,6 +40,7 @@ data class Track(
     val beatMs: Long = -1L,
     val introBass: Float = 0.5f,
     val outroBass: Float = 0.5f,
+    val peak: Float = 0f,
 )
 
 object TrackRepository {
@@ -109,6 +110,7 @@ object TrackRepository {
         beatMs = if (meta.has("beat_ms")) meta.optLong("beat_ms", 0L) else t.beatMs,
         introBass = meta.optDouble("intro_bass", t.introBass.toDouble()).toFloat(),
         outroBass = meta.optDouble("outro_bass", t.outroBass.toDouble()).toFloat(),
+        peak = meta.optDouble("peak", t.peak.toDouble()).toFloat(),
     )
 
     private fun writeIndexAtomically(context: Context, root: JSONObject) {
@@ -261,6 +263,7 @@ object TrackRepository {
                         beatMs = if (meta != null && meta.has("beat_ms")) meta.optLong("beat_ms", 0L) else -1L,
                         introBass = meta?.optDouble("intro_bass", 0.5)?.toFloat() ?: 0.5f,
                         outroBass = meta?.optDouble("outro_bass", 0.5)?.toFloat() ?: 0.5f,
+                        peak = meta?.optDouble("peak", 0.0)?.toFloat() ?: 0f,
                     )
                 )
             }
