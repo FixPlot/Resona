@@ -69,6 +69,8 @@ object DjEngine {
     private val eqProcA = DspEqualizerProcessor(deckLane = 0) { activeIsA }
     private val eqProcB = DspEqualizerProcessor(deckLane = 1) { !activeIsA }
     @Volatile private var activeIsA = true
+    private var outputSpecA = ""
+    private var outputSpecB = ""
     private var rawVolA = 1f
     private var rawVolB = 1f
     @Volatile private var duckMultiplier = 1f
@@ -258,7 +260,8 @@ object DjEngine {
                     isPrimaryDeck = { activeIsA == isDeckA },
                     onOutputInfo = { spec, sid ->
                         scope.launch {
-                            _state.update { it.copy(activeOutputSpec = spec) }
+                            if (isDeckA) outputSpecA = spec else outputSpecB = spec
+                            if (activeIsA == isDeckA) _state.update { it.copy(activeOutputSpec = spec) }
                             if (sid > 0) broadcastEq(ctx, sid)
                         }
                     }
@@ -286,6 +289,12 @@ object DjEngine {
         else pool.filter { it.id !in recentIds }.ifEmpty { pool }.randomOrNull()
 
     fun activeMoodPrompt(): String = activeMood?.let { "${it.label} (${it.prompt})" } ?: ""
+
+    fun cancelDjRequest() {
+        requestJob?.cancel(); requestJob = null
+        _state.update { it.copy(isRequestBusy = false) }
+        if (!AiDjController.uiState.value.isSpeaking) AiDjController.setLiveLoading(false)
+    }
 
     fun clearActiveMood() {
         requestJob?.cancel(); requestJob = null
@@ -352,7 +361,7 @@ object DjEngine {
             if (changed) {
                 val cur = queue.getOrNull(queueIndex)
                 val nxt = queue.getOrNull(queueIndex + 1)
-                val idxCnt = tracks.count { it.bpm > 0f }
+                val idxCnt = tracks.count { it.bpm > 0f && it.beatMs >= 0L && it.peak > 0f }
                 _state.update {
                     it.copy(
                         allTracks = tracks,
@@ -377,6 +386,7 @@ object DjEngine {
                 isPlaying = isPlaying, isMixing = isMixing, mixProgress = if (isMixing) it.mixProgress else 0f,
                 positionMs = posMs ?: it.positionMs, durationMs = cur?.durationMs ?: it.durationMs,
                 tracksSinceLastDj = tracksSinceLastDj,
+                activeOutputSpec = (if (activeIsA) outputSpecA else outputSpecB).ifBlank { it.activeOutputSpec },
                 status = status ?: it.status
             )
         }
@@ -393,7 +403,7 @@ object DjEngine {
             _state.update { it.copy(status = AppStrings.current().statusScanning) }
             val list = withContext(Dispatchers.IO) { TrackRepository.scanTracks(ctx) }
             tracks = list
-            val idxCnt = list.count { it.bpm > 0f }
+            val idxCnt = list.count { it.bpm > 0f && it.beatMs >= 0L && it.peak > 0f }
             if (resetQueue) {
                 mixJob?.cancel(); mixJob = null; tailJob?.cancel(); tailJob = null
                 pendingVibeTrackId = -1L
@@ -529,6 +539,7 @@ object DjEngine {
         }
         val d = activeDeck() ?: return
         if (st.isPlaying) {
+            cancelDjRequest()
             pendingVibeTrackId = -1L
             AiDjController.stopSpeaking()
             mixJob?.cancel(); mixJob = null; tailJob?.cancel(); tailJob = null
@@ -624,8 +635,7 @@ object DjEngine {
         val cue = target.cueInMs.takeIf { it > 1000L && it < target.durationMs - 15000L } ?: 0L
 
         inD.stop(); inD.setPlaybackParameters(PlaybackParameters.DEFAULT); setDeckVol(inD, 0f)
-        inD.setMediaItem(MediaItem.fromUri(target.uri)); inD.prepare()
-        if (cue > 0L) inD.seekTo(cue)
+        inD.setMediaItem(MediaItem.fromUri(target.uri), cue); inD.prepare()
         inD.play(); broadcastEq(ctx, inD.audioSessionId)
         syncQueueState(isPlaying = true, isMixing = false, posMs = cue, status = AppStrings.current().statusOnAir)
 
@@ -655,8 +665,7 @@ object DjEngine {
             t.cueInMs.takeIf { it > 1000L && it < t.durationMs - 15000L } ?: 0L
         }
         activeEqProc().inputGain = lufsGain(t); d.setPlaybackParameters(PlaybackParameters.DEFAULT); setDeckVol(d, 1f)
-        d.setMediaItem(MediaItem.fromUri(t.uri)); d.prepare()
-        if (cue > 0L) d.seekTo(cue)
+        d.setMediaItem(MediaItem.fromUri(t.uri), cue); d.prepare()
         d.play(); appCtx?.let { broadcastEq(it, d.audioSessionId) }
         syncQueueState(isPlaying = true, isMixing = false, posMs = cue, status = AppStrings.current().statusOnAir)
     }
@@ -677,9 +686,7 @@ object DjEngine {
         if (d.currentMediaItem == null || d.playbackState == Player.STATE_IDLE) {
             val cue = cur.cueInMs.takeIf { it > 1000L && it < cur.durationMs - 15000L } ?: 0L
             d.setPlaybackParameters(PlaybackParameters.DEFAULT)
-            d.setMediaItem(MediaItem.fromUri(cur.uri))
-            d.prepare()
-            if (cue > 0L) d.seekTo(cue)
+            d.setMediaItem(MediaItem.fromUri(cur.uri), cue); d.prepare()
         }
         setDeckVol(d, if (underVoice) 0f else targetVol)
         d.play()
@@ -763,8 +770,7 @@ object DjEngine {
 
                     val cue = firstTrack.cueInMs.takeIf { it > 1000L && it < firstTrack.durationMs - 15000L } ?: 0L
                     inD?.stop(); inD?.setPlaybackParameters(PlaybackParameters.DEFAULT); setDeckVol(inD, 0f)
-                    inD?.setMediaItem(MediaItem.fromUri(firstTrack.uri)); inD?.prepare()
-                    if (cue > 0L) inD?.seekTo(cue)
+                    inD?.setMediaItem(MediaItem.fromUri(firstTrack.uri), cue); inD?.prepare()
                     inD?.playWhenReady = false
 
                     pendingVibeTrackId = firstTrack.id; tracksSinceLastDj = 0
@@ -838,9 +844,7 @@ object DjEngine {
             inD?.stop()
             inD?.setPlaybackParameters(PlaybackParameters.DEFAULT)
             setDeckVol(inD, 0f)
-            inD?.setMediaItem(MediaItem.fromUri(target.uri))
-            inD?.prepare()
-            if (cue > 0L) inD?.seekTo(cue)
+            inD?.setMediaItem(MediaItem.fromUri(target.uri), cue); inD?.prepare()
             inD?.playWhenReady = false
 
             pendingVibeTrackId = target.id
@@ -956,8 +960,8 @@ object DjEngine {
                 inD.stop(); inP.bassGain = if (useBass) 0f else 1f; setDeckVol(inD, 0f)
                 val matchSp = if (_state.value.tempoMatch && cur.bpm > 0f && target.bpm > 0f && (cur.bpm / target.bpm) in 0.94f..1.06f) (cur.bpm / target.bpm) else 1f
                 inD.setPlaybackParameters(PlaybackParameters(matchSp))
-                inD.setMediaItem(MediaItem.fromUri(target.uri)); inD.prepare()
-                if (target.cueInMs > 1000L && target.cueInMs < target.durationMs - 15000L) inD.seekTo(target.cueInMs)
+                val cfCue = target.cueInMs.takeIf { it > 1000L && it < target.durationMs - 15000L } ?: 0L
+                inD.setMediaItem(MediaItem.fromUri(target.uri), cfCue); inD.prepare()
                 inD.play(); broadcastEq(ctx, inD.audioSessionId)
                 _state.update { it.copy(isMixing = true, mixProgress = 0f, next = target, queue = queue.toList(), status = if (vibeShift) AppStrings.current().statusVibeShift else AppStrings.current().statusMixing) }
 

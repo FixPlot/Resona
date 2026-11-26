@@ -256,7 +256,7 @@ private fun OnAirCoverOverlay(accent: Color, isRequestBusy: Boolean = false, mod
                     .clip(RoundedCornerShape(50))
                     .background(Color.Black.copy(alpha = 0.76f))
                     .border(0.8.dp, accent.copy(alpha = 0.65f), RoundedCornerShape(50))
-                    .clickable { AiDjController.stopSpeaking(startPendingTrack = true) }
+                    .clickable { DjEngine.cancelDjRequest(); AiDjController.stopSpeaking(startPendingTrack = true) }
                     .padding(horizontal = 12.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(7.dp)

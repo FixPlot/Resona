@@ -126,7 +126,7 @@ class AAudioSink(
         useAAudio = false
         val srKhz = fmtKhz(inputFormat.sampleRate.coerceAtLeast(8000))
         val ditherTag = if (EqStore.config.value.ditherEnabled) "16-BIT TPDF" else "16-BIT"
-        if (isPrimaryDeck()) onOutputInfo("AUDIOTRACK · $srKhz · $ditherTag", 0)
+        onOutputInfo("AUDIOTRACK · $srKhz · $ditherTag", 0)
         super.configure(inputFormat, specifiedBufferSize, outputChannels)
     }
 
@@ -134,7 +134,7 @@ class AAudioSink(
         val sr = NativeAAudio.getActualSampleRate(h).takeIf { it > 0 } ?: inSampleRate
         val bits = if (NativeAAudio.isFloatOutput(h)) "32-BIT FLOAT" else "16-BIT"
         val sid = NativeAAudio.getSessionId(h)
-        if (isPrimaryDeck()) onOutputInfo("AAUDIO · ${fmtKhz(sr)} · $bits", sid)
+        onOutputInfo("AAUDIO · ${fmtKhz(sr)} · $bits", sid)
     }
 
     private fun fmtKhz(sr: Int): String =

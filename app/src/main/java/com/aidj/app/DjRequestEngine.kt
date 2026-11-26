@@ -64,7 +64,7 @@ object DjRequestEngine {
         val tokens = prompt.lowercase(Locale.ROOT).split(Regex("""[^\p{L}\p{N}]+""")).filter { it.length >= 3 }.distinct()
         if (tokens.isNotEmpty()) {
             val hits = allTracks.mapNotNull { t ->
-                val hay = "${t.artist}${t.title} ${t.album}${t.folderPath}".lowercase(Locale.ROOT)
+                val hay = "${t.artist} ${t.title} ${t.album} ${t.folderPath}".lowercase(Locale.ROOT)
                 val m = tokens.count { hay.contains(it) }
                 if (m > 0) m to t else null
             }.sortedByDescending { it.first }.take(25).map { it.second }
@@ -72,7 +72,7 @@ object DjRequestEngine {
                 sb.appendLine("Direct matches in library (you can put IDs in 'pickIds'):")
                 hits.forEach { t ->
                     val b = if (t.bpm > 0f) ", ${t.bpm.toInt()}bpm" else ""
-                    sb.appendLine("[id=${t.id}] ${t.artist} —${t.title} (e${(t.energy * 100).toInt()}$b)")
+                    sb.appendLine("[id=${t.id}] ${t.artist} — ${t.title} (e${(t.energy * 100).toInt()}$b)")
                 }
             }
         }
@@ -192,6 +192,11 @@ object DjRequestEngine {
         val ranked = filterAndRankPool(allTracks, plan, currentTrackId)
         if (ranked.isEmpty()) return allTracks.firstOrNull { it.id != currentTrackId } ?: allTracks.first()
         plan.pinnedTrackIds.firstOrNull { id -> id != currentTrackId && ranked.any { it.id == id } }?.let { pid -> return ranked.first { it.id == pid } }
+        val lead = plan.preferredArtists.firstOrNull()?.lowercase(Locale.ROOT)
+        if (!lead.isNullOrEmpty()) {
+            val hits = ranked.filter { t -> val al = t.artist.lowercase(Locale.ROOT); al == lead || al.contains(lead) || lead.contains(al) }
+            if (hits.isNotEmpty()) return hits.take(minOf(5, hits.size)).random()
+        }
         return ranked.take(minOf(4, ranked.size)).random()
     }
 }

@@ -1435,7 +1435,7 @@ private fun CompressorOutputPage(
                     if (q != cfg.resamplerQuality) { Haptics.snap(ctx, view); EqStore.update { it.copy(resamplerQuality = q) }; DjEngine.recreateDecksForAudioConfig() }
                 }
                 Text(if (en) "Output Sample Rate" else "Частота вывода", color = Color.White.copy(alpha = 0.80f), fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
-                SegmentedChoice(listOf(OutputSampleRate.AUTO to (if (en) "Follow track" else "Под трек"), OutputSampleRate.SR_48K to "48 kHz", OutputSampleRate.SR_96K to "96 kHz"), cfg.outputSampleRate, accent) { sr ->
+                SegmentedChoice(listOf(OutputSampleRate.AUTO to (if (en) "Auto (Native)" else "Авто (Натив)"), OutputSampleRate.SR_48K to "48 kHz", OutputSampleRate.SR_96K to "96 kHz"), cfg.outputSampleRate, accent) { sr ->
                     if (sr != cfg.outputSampleRate) { Haptics.snap(ctx, view); EqStore.update { it.copy(outputSampleRate = sr) }; DjEngine.recreateDecksForAudioConfig() }
                 }
                 Text(if (en) "AAudio Buffer Size" else "Буфер AAudio", color = Color.White.copy(alpha = 0.80f), fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
