@@ -1427,11 +1427,11 @@ private fun CompressorOutputPage(
             }
 
             Text(if (en) "Limiter Ceiling" else "Потолок лимитера", color = Color.White.copy(alpha = 0.80f), fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
-            SegmentedChoice(listOf(LimiterCeiling.CLEAN to (if (en) "Clean (-1.0 dB)" else "Чистый (-1.0 дБ)"), LimiterCeiling.LOUD to (if (en) "Loud (-0.3 dB)" else "Громкий (-0.3 дБ)")), cfg.limiterCeiling, accent) { c -> Haptics.tick(ctx, view); EqStore.update { it.copy(limiterCeiling = c) } }
+            SegmentedChoice(listOf(LimiterCeiling.CLEAN to (if (en) "Clean (-0.5 dB)" else "Чистый (-0.5 дБ)"), LimiterCeiling.LOUD to (if (en) "Loud (-0.15 dB)" else "Громкий (-0.15 дБ)")), cfg.limiterCeiling, accent) { c -> Haptics.tick(ctx, view); EqStore.update { it.copy(limiterCeiling = c) } }
 
             if (cfg.driver == AudioDriver.AAUDIO) {
                 Text(if (en) "Resampler (Kaiser-Sinc)" else "Ресемплер (Kaiser-Sinc)", color = Color.White.copy(alpha = 0.80f), fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
-                SegmentedChoice(listOf(ResamplerQuality.STANDARD to "Standard (16t)", ResamplerQuality.SOX_HIGH to "SoX High (32t)"), cfg.resamplerQuality, accent) { q ->
+                SegmentedChoice(listOf(ResamplerQuality.STANDARD to "Standard (24t)", ResamplerQuality.SOX_HIGH to "SoX High (48t)"), cfg.resamplerQuality, accent) { q ->
                     if (q != cfg.resamplerQuality) { Haptics.snap(ctx, view); EqStore.update { it.copy(resamplerQuality = q) }; DjEngine.recreateDecksForAudioConfig() }
                 }
                 Text(if (en) "Output Sample Rate" else "Частота вывода", color = Color.White.copy(alpha = 0.80f), fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)

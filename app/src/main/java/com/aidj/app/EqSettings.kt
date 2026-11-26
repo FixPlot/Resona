@@ -18,7 +18,7 @@ enum class AutoPreampMode { OFF, HALF, FULL }
 enum class ResamplerQuality { STANDARD, SOX_HIGH }
 enum class OutputSampleRate(val hz: Int) { AUTO(0), SR_48K(48000), SR_96K(96000) }
 enum class AAudioBufferPreset(val ms: Int, val burstMult: Int) { FAST_120(120, 5), STANDARD_240(240, 8), SAFE_400(400, 12) }
-enum class LimiterCeiling(val linear: Double, val dbLabel: String) { CLEAN(0.89125, "-1.0 dB"), LOUD(0.96605, "-0.3 dB") }
+enum class LimiterCeiling(val linear: Double, val dbLabel: String) { CLEAN(0.94406, "-0.5 dB"), LOUD(0.98288, "-0.15 dB") }
 
 enum class EqFilterType(val shortLabel: String) {
     PEAKING("PK"),

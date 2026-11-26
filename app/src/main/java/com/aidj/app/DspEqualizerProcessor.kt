@@ -279,11 +279,11 @@ class DspEqualizerProcessor(
         paramSmooth = 1.0 - exp(-1.0 / (0.012 * sampleRate))
         coeffSmooth = 1.0 - exp(-1.0 / (0.0025 * sampleRate))
         compRmsAlpha = 1.0 - exp(-1.0 / (0.010 * sampleRate))
-        limAttack = 1.0 - exp(-1.0 / (0.00055 * sampleRate))
-        limRelFast = 1.0 - exp(-1.0 / (0.035 * sampleRate))
-        limRelSlow = 1.0 - exp(-1.0 / (0.220 * sampleRate))
-        limSustainAlpha = 1.0 - exp(-1.0 / (0.120 * sampleRate))
-        limHoldSamples = (0.002 * sampleRate).roundToInt().coerceAtLeast(16)
+        limAttack = 1.0 - exp(-1.0 / (0.0012 * sampleRate))
+        limRelFast = 1.0 - exp(-1.0 / (0.028 * sampleRate))
+        limRelSlow = 1.0 - exp(-1.0 / (0.095 * sampleRate))
+        limSustainAlpha = 1.0 - exp(-1.0 / (0.080 * sampleRate))
+        limHoldSamples = (0.0015 * sampleRate).roundToInt().coerceAtLeast(12)
         compEnvDb = 0.0; compRmsSq = 0.0; compScL = 0.0; compScR = 0.0
         curInputGain = inputGain.toDouble().coerceIn(0.1, 2.0)
         appliedVersion = -1L
@@ -324,7 +324,7 @@ class DspEqualizerProcessor(
 
         limiterEnabled = cfg.limiter
         limCeiling = cfg.limiterCeiling.linear
-        softKnee = (limCeiling + 0.025).coerceAtMost(0.98)
+        softKnee = if (limiterEnabled) (limCeiling + 0.025).coerceAtMost(0.992) else 0.994
         targetPreampGain = if (eqOrTone) 10.0.pow(effPreDb / 20.0) else 1.0
         targetOutBoost = 10.0.pow(cfg.outputBoostDb.toDouble().coerceIn(-6.0, 6.0) / 20.0)
         targetStereoWidth = if (eqOrTone) cfg.stereoWidth.toDouble().coerceIn(0.0, 1.5) else 1.0
@@ -374,7 +374,8 @@ class DspEqualizerProcessor(
         val out = replaceOutputBuffer(rem)
 
         val tgtInGain = inputGain.toDouble().coerceIn(0.1, 2.0)
-        val needProcess = hasAnyEffect || limiterEnabled ||
+        val mightClip = hasAnyEffect || tgtInGain > 1.005 || curInputGain > 1.005 || curPreampGain > 1.005 || curOutBoost > 1.005
+        val needProcess = hasAnyEffect || (limiterEnabled && mightClip) ||
             abs(tgtInGain - 1.0) > 0.004 || abs(curInputGain - 1.0) > 0.002 ||
             abs(curPreampGain - 1.0) > 0.002 || abs(curOutBoost - 1.0) > 0.002
 
@@ -409,7 +410,7 @@ class DspEqualizerProcessor(
         val cAtt = compAtt; val cRel = compRel; val cRmsA = compRmsAlpha
         val cSlope = (1.0 / compRatio) - 1.0
         val cThresh = compThreshDb; val cMakeup = compMakeupDb; val cScA = compScAlpha
-        val doLim = limiterEnabled
+        val doLim = limiterEnabled && mightClip
         val ceil = limCeiling
         val doDither = is16 && ditherEnabled
         val att = limAttack; val relF = limRelFast; val relS = limRelSlow; val susA = limSustainAlpha; val holdMax = limHoldSamples

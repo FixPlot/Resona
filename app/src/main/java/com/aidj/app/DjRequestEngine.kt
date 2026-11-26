@@ -47,11 +47,10 @@ object DjRequestEngine {
         val lfmTop = lfm?.topArtistsOverall?.take(25)?.mapTo(HashSet()) { it.name.lowercase(Locale.ROOT) } ?: emptySet()
         val byArt = allTracks.groupBy { it.artist.trim() }
             .filterKeys { it.isNotEmpty() && !it.equals("Unknown", true) }
-            .entries.sortedWith(Comparator { a, b ->
-                val aTop = if (a.key.lowercase(Locale.ROOT) in lfmTop) 1 else 0
-                val bTop = if (b.key.lowercase(Locale.ROOT) in lfmTop) 1 else 0
-                if (bTop != aTop) bTop - aTop else b.value.size - a.value.size
-            }).take(140)
+            .entries.sortedWith(
+                compareByDescending>> { it.key.lowercase(Locale.ROOT) in lfmTop }
+                    .thenByDescending { it.value.size }
+            ).take(140)
         if (byArt.isNotEmpty()) {
             sb.append("Library artists (use exact names in 'artists'): ")
             sb.appendLine(byArt.joinToString("; ") { (art, list) ->

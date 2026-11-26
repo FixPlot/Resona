@@ -24,7 +24,7 @@ constexpr int32_t kSessionIdAllocate = 0;
 
 constexpr uint64_t kRingFrames = 65536;
 constexpr uint64_t kRingMask = kRingFrames - 1;
-constexpr int32_t kMaxTaps = 32;
+constexpr int32_t kMaxTaps = 64;
 constexpr int32_t kHistMask = kMaxTaps - 1;
 constexpr int32_t kMaxPhases = 128;
 
@@ -47,7 +47,7 @@ struct AAudioEngine {
     int32_t sessionId = 0;
     int32_t bufferMs = 240;
     int32_t burstMult = 8;
-    int32_t sincTaps = 32;
+    int32_t sincTaps = 48;
     int32_t sincPhases = 128;
     bool isFloat = true;
     bool dvcBypass = false;
@@ -101,13 +101,13 @@ struct AAudioEngine {
     }
 
     void buildSincTable(double step) {
-        if (std::abs(step - sincCachedStep) < 0.015 && sincCachedStep > 0.0) return;
-        sincCachedStep = step;
+        const double fc = (step > 1.0) ? (0.458 / step) : 0.458;
+        if (std::abs(fc - sincCachedStep) < 0.008 && sincCachedStep > 0.0) return;
+        sincCachedStep = fc;
         const int32_t taps = sincTaps;
         const int32_t half = taps / 2;
         const int32_t phases = sincPhases;
-        const double fc = (step > 1.0) ? (0.47 / step) : 0.47;
-        const double beta = 8.5;
+        const double beta = 9.0;
         const double invI0 = 1.0 / besselI0(beta);
 
         for (int32_t p = 0; p <= phases; ++p) {
@@ -229,7 +229,7 @@ struct AAudioEngine {
         inputSampleRate = std::max(8000, reqInRate);
         channels = std::clamp(reqCh, 1, 8);
         dvcBypass = bypassDvc;
-        sincTaps = highSinc ? 32 : 16;
+        sincTaps = highSinc ? 48 : 24;
         sincPhases = highSinc ? 128 : 64;
         bufferMs = std::clamp(bufMs, 80, 600);
         burstMult = std::clamp(bMult, 4, 16);
@@ -269,18 +269,20 @@ struct AAudioEngine {
                 int32_t targetBuf = std::min(cap, burst * burstMult);
                 if (targetBuf > 0) AAudioStream_setBufferSizeInFrames(s, targetBuf);
             }
-            if (actualSampleRate != inputSampleRate) {
-                buildSincTable(static_cast<double>(inputSampleRate) / static_cast<double>(std::max(8000, actualSampleRate)));
-            }
+            buildSincTable(static_cast<double>(inputSampleRate) / static_cast<double>(std::max(8000, actualSampleRate)));
             return true;
         };
 
-        const int32_t prefRate = (reqOutRate > 0) ? reqOutRate : inputSampleRate;
-        if (tryOpen(prefRate, AAUDIO_FORMAT_PCM_FLOAT)) return true;
-        if (reqOutRate > 0 && tryOpen(inputSampleRate, AAUDIO_FORMAT_PCM_FLOAT)) return true;
+        if (reqOutRate > 0) {
+            if (tryOpen(reqOutRate, AAUDIO_FORMAT_PCM_FLOAT)) return true;
+            if (tryOpen(AAUDIO_UNSPECIFIED, AAUDIO_FORMAT_PCM_FLOAT)) return true;
+            if (tryOpen(reqOutRate, AAUDIO_FORMAT_PCM_I16)) return true;
+            return tryOpen(AAUDIO_UNSPECIFIED, AAUDIO_FORMAT_PCM_I16);
+        }
         if (tryOpen(AAUDIO_UNSPECIFIED, AAUDIO_FORMAT_PCM_FLOAT)) return true;
-        if (tryOpen(prefRate, AAUDIO_FORMAT_PCM_I16)) return true;
-        return tryOpen(AAUDIO_UNSPECIFIED, AAUDIO_FORMAT_PCM_I16);
+        if (tryOpen(inputSampleRate, AAUDIO_FORMAT_PCM_FLOAT)) return true;
+        if (tryOpen(AAUDIO_UNSPECIFIED, AAUDIO_FORMAT_PCM_I16)) return true;
+        return tryOpen(inputSampleRate, AAUDIO_FORMAT_PCM_I16);
     }
 
     void closeStream() {

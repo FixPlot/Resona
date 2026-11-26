@@ -895,46 +895,27 @@ object DjEngine {
 
             if (useAutoMix) {
                 val plan = AutoMixPlanner.plan(cur, target, _state.value.tempoMatch)
-                val fadeMs = plan.fadeMs.coerceAtMost((remMs - 250L).coerceAtLeast(1500L))
-                inD.stop()
-                inD.setPlaybackParameters(PlaybackParameters(plan.matchSpeed))
-                inD.setMediaItem(MediaItem.fromUri(target.uri))
-                inD.playWhenReady = false
-                setDeckVol(inD, 0f)
-                inD.prepare()
+                val baseCue = target.cueInMs.takeIf { it > 600L && it < target.durationMs - 15000L } ?: 0L
+                inD.stop(); inD.setPlaybackParameters(PlaybackParameters(plan.matchSpeed))
+                inD.setMediaItem(MediaItem.fromUri(target.uri), baseCue); inD.playWhenReady = false; setDeckVol(inD, 0f); inD.prepare()
                 var waitMs = 0L
-                while (waitMs < 320L && inD.playbackState == Player.STATE_BUFFERING) {
-                    delay(20L); waitMs += 20L
+                while (waitMs < 500L && inD.playbackState != Player.STATE_READY) { delay(20L); waitMs += 20L }
+                if (!plan.isShortBreak) {
+                    val bw = AutoMixPlanner.waitForBeatPhaseMs(cur, target, outD.currentPosition.coerceAtLeast(0L), baseCue)
+                    if (bw > 0L) delay(bw)
                 }
-
-                val seekIn = if (plan.isShortBreak) {
-                    target.cueInMs.takeIf { it > 600L && it < target.durationMs - 15000L } ?: 0L
-                } else {
-                    AutoMixPlanner.alignCueInMs(cur, target, outD.currentPosition.coerceAtLeast(0L))
-                }
-                if (seekIn > 0L) inD.seekTo(seekIn)
-
+                val remNow = ((outD.duration.takeIf { it > 0L } ?: cur.durationMs) - outD.currentPosition.coerceAtLeast(0L)).coerceAtLeast(1800L)
+                val fadeMs = plan.fadeMs.coerceAtMost((remNow - 200L).coerceAtLeast(1600L))
                 val (ov0, iv0) = AutoMixPlanner.applyAt(0f, plan, useBass, outP, inP)
                 setDeckVol(outD, ov0); setDeckVol(inD, iv0)
-                var inStarted = false
-                if (!plan.isShortBreak) {
-                    inD.play(); broadcastEq(ctx, inD.audioSessionId); inStarted = true
-                }
+                inD.play(); broadcastEq(ctx, inD.audioSessionId)
                 _state.update { it.copy(isMixing = true, mixProgress = 0f, next = target, queue = queue.toList(), status = if (vibeShift) AppStrings.current().statusVibeShift else AppStrings.current().statusMixing) }
-
-                val steps = (fadeMs / 40L).coerceAtLeast(18L)
-                val stepDt = (fadeMs / steps).coerceAtLeast(25L)
-                val breakStartP = (plan.echoCutP - 0.14f).coerceAtLeast(0.40f)
+                val steps = (fadeMs / 40L).coerceAtLeast(20L); val stepDt = (fadeMs / steps).coerceAtLeast(25L)
                 for (i in 1..steps) {
                     delay(stepDt); val p = i.toFloat() / steps
-                    if (!inStarted && p >= breakStartP) {
-                        inD.play(); broadcastEq(ctx, inD.audioSessionId); inStarted = true
-                    }
                     val (ov, iv) = AutoMixPlanner.applyAt(p, plan, useBass, outP, inP)
-                    setDeckVol(outD, ov); setDeckVol(inD, iv)
-                    _mixProgress.value = p
+                    setDeckVol(outD, ov); setDeckVol(inD, iv); _mixProgress.value = p
                 }
-                if (!inStarted) { inD.play(); broadcastEq(ctx, inD.audioSessionId) }
                 inP.resetTransition(); setDeckVol(inD, 1f)
                 activeIsA = !activeIsA; queueIndex = targetIdx; ensureQueueAhead(); preloadAround(ctx)
                 syncQueueState(isPlaying = true, isMixing = false, posMs = inD.currentPosition, status = AppStrings.current().statusOnAir)
@@ -957,10 +938,7 @@ object DjEngine {
                 }
 
                 if (abs(plan.matchSpeed - 1f) > 0.004f) {
-                    for (k in 1..20) {
-                        delay(200L)
-                        inD.setPlaybackParameters(PlaybackParameters(plan.matchSpeed + (1f - plan.matchSpeed) * (k / 20f)))
-                    }
+                    for (k in 1..40) { delay(80L); inD.setPlaybackParameters(PlaybackParameters(plan.matchSpeed + (1f - plan.matchSpeed) * (k / 40f))) }
                 }
             } else {
                 val outBase = 1f; val inBase = 1f

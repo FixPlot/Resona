@@ -25,14 +25,14 @@ class BassSwapAudioProcessor : BaseAudioProcessor() {
     private var channels = 2
     private var encoding = C.ENCODING_PCM_16BIT
 
-    private var alphaLow = 0.025
-    private var alphaHigh = 0.34
+    private var loA1 = 0.0; private var loA2 = 0.0; private var loA3 = 0.0
+    private var hiA1 = 0.0; private var hiA2 = 0.0; private var hiA3 = 0.0
     private var paramSmooth = 0.0014
     private var echoLpAlpha = 0.36
     private var echoHpAlpha = 0.03
 
-    private var lpL1 = DoubleArray(0); private var lpL2 = DoubleArray(0)
-    private var lpH1 = DoubleArray(0); private var lpH2 = DoubleArray(0)
+    private var loIc1 = DoubleArray(0); private var loIc2 = DoubleArray(0)
+    private var hiIc1 = DoubleArray(0); private var hiIc2 = DoubleArray(0)
     private var hpfIc1 = DoubleArray(0); private var hpfIc2 = DoubleArray(0)
     private var lpfIc1 = DoubleArray(0); private var lpfIc2 = DoubleArray(0)
 
@@ -92,14 +92,14 @@ class BassSwapAudioProcessor : BaseAudioProcessor() {
         channels = input.channelCount.coerceIn(1, 8)
         encoding = input.encoding
         val fs = sampleRate.toDouble()
-        alphaLow = 1.0 - exp(-2.0 * PI * 210.0 / fs)
-        alphaHigh = 1.0 - exp(-2.0 * PI * 3200.0 / fs)
+        val gL = tan(PI * 165.0 / fs); loA1 = 1.0 / (1.0 + gL * (gL + 2.0)); loA2 = gL * loA1; loA3 = gL * loA2
+        val gH = tan(PI * 3000.0 / fs); hiA1 = 1.0 / (1.0 + gH * (gH + 2.0)); hiA2 = gH * hiA1; hiA3 = gH * hiA2
         paramSmooth = 1.0 - exp(-1.0 / (0.015 * fs))
         echoLpAlpha = 1.0 - exp(-2.0 * PI * 3600.0 / fs)
         echoHpAlpha = 1.0 - exp(-2.0 * PI * 240.0 / fs)
 
-        lpL1 = DoubleArray(channels); lpL2 = DoubleArray(channels)
-        lpH1 = DoubleArray(channels); lpH2 = DoubleArray(channels)
+        loIc1 = DoubleArray(channels); loIc2 = DoubleArray(channels)
+        hiIc1 = DoubleArray(channels); hiIc2 = DoubleArray(channels)
         hpfIc1 = DoubleArray(channels); hpfIc2 = DoubleArray(channels)
         lpfIc1 = DoubleArray(channels); lpfIc2 = DoubleArray(channels)
         smpBuf = DoubleArray(channels)
@@ -149,21 +149,7 @@ class BassSwapAudioProcessor : BaseAudioProcessor() {
         val frameBytes = (if (is16) 2 else 4) * ch
         val frames = rem / frameBytes
 
-        if (!wasActive) {
-            clearStates()
-            snapParamsToTargets()
-            val startPos = inputBuffer.position()
-            for (c in 0 until ch) {
-                val s = if (is16) {
-                    if (inputBuffer.remaining() >= 2) inputBuffer.short / 32768.0 else 0.0
-                } else {
-                    if (inputBuffer.remaining() >= 4) inputBuffer.float.toDouble() else 0.0
-                }
-                lpL1[c] = s; lpL2[c] = s; lpH1[c] = s; lpH2[c] = s
-            }
-            inputBuffer.position(startPos)
-            wasActive = true
-        }
+        if (!wasActive) { clearStates(); snapParamsToTargets(); wasActive = true }
 
         val fs = sampleRate.toDouble()
         val maxHpf = min(6500.0, fs * 0.35)
@@ -189,9 +175,8 @@ class BassSwapAudioProcessor : BaseAudioProcessor() {
         val delayR = (delayL * 0.965).roundToInt().coerceIn(64, echoCap - 2)
 
         val pSm = paramSmooth
-        val aL = alphaLow; val aH = alphaHigh
         val eLpA = echoLpAlpha; val eHpA = echoHpAlpha
-        val svfK = 1.15 // Clean musical Q ~ 0.87
+        val svfK = 1.414
 
         var cLow = curLow; var cMid = curMid; var cHigh = curHigh
         var cHpfL = curHpfLog; var cLpfL = curLpfLog
@@ -230,19 +215,16 @@ class BassSwapAudioProcessor : BaseAudioProcessor() {
                 }
             }
 
-            val doEq = abs(cLow - 1.0) > 0.002 || abs(cMid - 1.0) > 0.002 || abs(cHigh - 1.0) > 0.002
+            val eqBlend = (maxOf(abs(cLow - 1.0), abs(cMid - 1.0), abs(cHigh - 1.0)) * 25.0).coerceIn(0.0, 1.0)
 
             for (c in 0 until ch) {
                 var x = if (is16) inputBuffer.short / 32768.0 else inputBuffer.float.toDouble()
-
-                // 1. Exact-reconstruction 3-band EQ isolator
-                val l1 = lpL1[c] + aL * (x - lpL1[c]); lpL1[c] = l1
-                val l2 = lpL2[c] + aL * (l1 - lpL2[c]); lpL2[c] = l2
-                val h1 = lpH1[c] + aH * (x - lpH1[c]); lpH1[c] = h1
-                val h2 = lpH2[c] + aH * (h1 - lpH2[c]); lpH2[c] = h2
-                if (doEq) {
-                    x = l2 * cLow + (h2 - l2) * cMid + (x - h2) * cHigh
-                }
+                val v3L = x - loIc2[c]; val v1L = loA1 * loIc1[c] + loA2 * v3L; val lpL = loIc2[c] + loA2 * loIc1[c] + loA3 * v3L
+                loIc1[c] = 2.0 * v1L - loIc1[c]; loIc2[c] = 2.0 * lpL - loIc2[c]
+                val rest = -(x - 2.0 * v1L - lpL)
+                val v3H = rest - hiIc2[c]; val v1H = hiA1 * hiIc1[c] + hiA2 * v3H; val midB = hiIc2[c] + hiA2 * hiIc1[c] + hiA3 * v3H
+                hiIc1[c] = 2.0 * v1H - hiIc1[c]; hiIc2[c] = 2.0 * midB - hiIc2[c]
+                if (eqBlend > 0.001) { x += eqBlend * ((lpL * cLow + midB * cMid - (rest - 2.0 * v1H - midB) * cHigh) - x) }
 
                 // 2. Cytomic TPT SVF HPF sweep
                 if (hBlend > 0.001) {
@@ -316,21 +298,21 @@ class BassSwapAudioProcessor : BaseAudioProcessor() {
 
     private fun softLimit(x: Double): Double {
         val ax = abs(x)
-        if (ax <= 0.92) return x
-        return sign(x) * (0.92 + 0.08 * tanh((ax - 0.92) / 0.08))
+        if (ax <= 0.96) return x
+        return sign(x) * (0.96 + 0.04 * tanh((ax - 0.96) / 0.04))
     }
 
     private fun sanitizeDenormals() {
         for (c in 0 until channels) {
-            if (abs(lpL1[c]) < 1e-24) lpL1[c] = 0.0; if (abs(lpL2[c]) < 1e-24) lpL2[c] = 0.0
-            if (abs(lpH1[c]) < 1e-24) lpH1[c] = 0.0; if (abs(lpH2[c]) < 1e-24) lpH2[c] = 0.0
+            if (abs(loIc1[c]) < 1e-24) loIc1[c] = 0.0; if (abs(loIc2[c]) < 1e-24) loIc2[c] = 0.0
+            if (abs(hiIc1[c]) < 1e-24) hiIc1[c] = 0.0; if (abs(hiIc2[c]) < 1e-24) hiIc2[c] = 0.0
             if (abs(hpfIc1[c]) < 1e-24) hpfIc1[c] = 0.0; if (abs(hpfIc2[c]) < 1e-24) hpfIc2[c] = 0.0
             if (abs(lpfIc1[c]) < 1e-24) lpfIc1[c] = 0.0; if (abs(lpfIc2[c]) < 1e-24) lpfIc2[c] = 0.0
         }
     }
 
     private fun clearStates() {
-        lpL1.fill(0.0); lpL2.fill(0.0); lpH1.fill(0.0); lpH2.fill(0.0)
+        loIc1.fill(0.0); loIc2.fill(0.0); hiIc1.fill(0.0); hiIc2.fill(0.0)
         hpfIc1.fill(0.0); hpfIc2.fill(0.0); lpfIc1.fill(0.0); lpfIc2.fill(0.0)
         if (echoBufL.isNotEmpty()) { echoBufL.fill(0f); echoBufR.fill(0f) }
         echoWrite = 0; echoLpL = 0.0; echoLpR = 0.0; echoHpL = 0.0; echoHpR = 0.0
@@ -344,7 +326,7 @@ class BassSwapAudioProcessor : BaseAudioProcessor() {
     }
 
     override fun onReset() {
-        lpL1 = DoubleArray(0); lpL2 = DoubleArray(0); lpH1 = DoubleArray(0); lpH2 = DoubleArray(0)
+        loIc1 = DoubleArray(0); loIc2 = DoubleArray(0); hiIc1 = DoubleArray(0); hiIc2 = DoubleArray(0)
         hpfIc1 = DoubleArray(0); hpfIc2 = DoubleArray(0); lpfIc1 = DoubleArray(0); lpfIc2 = DoubleArray(0)
         echoBufL = FloatArray(0); echoBufR = FloatArray(0)
         resetTransition()
