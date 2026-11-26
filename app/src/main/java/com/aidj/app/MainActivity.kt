@@ -237,7 +237,7 @@ private fun PlayerBackground(
 }
 
 @Composable
-private fun OnAirCoverOverlay(accent: Color, modifier: Modifier = Modifier) {
+private fun OnAirCoverOverlay(accent: Color, isRequestBusy: Boolean = false, modifier: Modifier = Modifier) {
     val s = LocalStrings.current
     val aiUi by AiDjController.uiState.collectAsState()
     val aiCfg by AiDjStore.config.collectAsState()
@@ -247,7 +247,7 @@ private fun OnAirCoverOverlay(accent: Color, modifier: Modifier = Modifier) {
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         AnimatedVisibility(
-            visible = aiUi.isSpeaking || aiUi.isLiveLoading,
+            visible = aiUi.isSpeaking || aiUi.isLiveLoading || isRequestBusy,
             enter = fadeIn(tween(220)) + scaleIn(tween(220), initialScale = 0.88f),
             exit = fadeOut(tween(180)) + scaleOut(tween(180), targetScale = 0.88f)
         ) {
@@ -263,7 +263,7 @@ private fun OnAirCoverOverlay(accent: Color, modifier: Modifier = Modifier) {
             ) {
                 Box(Modifier.size(8.dp).clip(CircleShape).background(if (aiUi.isSpeaking) Color(0xFFEF4444) else accent))
                 Text(
-                    if (aiUi.isSpeaking) s.onAirTapMute else s.aiDjPrepping,
+                    if (aiUi.isSpeaking) s.onAirTapMute else if (isRequestBusy) (if (s.isEn) "AI DJ is curating wave..." else "AI DJ собирает волну...") else s.aiDjPrepping,
                     color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold
                 )
             }
@@ -323,6 +323,7 @@ private fun DjScreen(
     var settingsTab by remember { mutableStateOf<Int?>(null) }
     var showTrackInfo by remember { mutableStateOf(false) }
     var showFolders by remember { mutableStateOf(false) }
+    var showDjRequest by remember { mutableStateOf(false) }
 
     BackHandler(enabled = activeScreen != ActiveScreen.PLAYER) {
         activeScreen = ActiveScreen.PLAYER
@@ -486,7 +487,7 @@ private fun DjScreen(
                                                     }
 
                                                     if (page == st.queueIndex) {
-                                                        OnAirCoverOverlay(accent, Modifier.align(Alignment.TopStart))
+                                                        OnAirCoverOverlay(accent, st.isRequestBusy, Modifier.align(Alignment.TopStart))
                                                     }
                                                     if (st.isMixing && page == st.queueIndex) {
                                                         MixBadge(accent, Modifier.align(Alignment.BottomStart).padding(12.dp))
@@ -535,18 +536,14 @@ private fun DjScreen(
                                             verticalAlignment = Alignment.CenterVertically,
                                             horizontalArrangement = Arrangement.SpaceBetween
                                         ) {
+                                            val moodActive = st.activeMoodLabel.isNotEmpty()
                                             Box(
-                                                modifier = Modifier.size(44.dp).clip(CircleShape).combinedClickable(
-                                                    onClick = onVibe,
-                                                    onLongClick = {
-                                                        if (AiDjStore.config.value.enabled) {
-                                                            DjEngine.summonDjNow()
-                                                            Toast.makeText(ctx, s.summoningDj, Toast.LENGTH_SHORT).show()
-                                                        } else {
-                                                            settingsTab = 2
-                                                        }
-                                                    }
-                                                ),
+                                                modifier = Modifier.size(44.dp).clip(CircleShape)
+                                                    .then(if (moodActive) Modifier.background(accent.copy(alpha = 0.18f)).border(0.8.dp, accent.copy(alpha = 0.52f), CircleShape) else Modifier)
+                                                    .combinedClickable(
+                                                        onClick = onVibe,
+                                                        onLongClick = { Haptics.snap(ctx, view); showDjRequest = true }
+                                                    ),
                                                 contentAlignment = Alignment.Center
                                             ) { IconSparkle(accent, 22.dp) }
                                             Box(
@@ -761,6 +758,16 @@ private fun DjScreen(
         }
         if (showFolders) {
             FoldersModalSheet(accent = accent, onApplied = { DjEngine.loadLibrary(ctx, resetQueue = true) }) { showFolders = false }
+        }
+        if (showDjRequest) {
+            DjRequestModalSheet(
+                st = st, accent = accent,
+                onSubmit = { req -> showDjRequest = false; DjEngine.applyDjRequest(ctx, req) },
+                onClearMood = { DjEngine.clearActiveMood() },
+                onSummonDj = { showDjRequest = false; DjEngine.summonDjNow(); Toast.makeText(ctx, s.summoningDj, Toast.LENGTH_SHORT).show() },
+                onOpenAiSettings = { showDjRequest = false; settingsTab = 2 },
+                onDismiss = { showDjRequest = false }
+            )
         }
         if (showTrackInfo && shownTrack != null) {
             TrackInfoSheet(shownTrack, visuals.audioSpec, accent, onMix, onVibe, onOpenLyrics = { showTrackInfo = false; activeScreen = ActiveScreen.LYRICS }) { showTrackInfo = false }

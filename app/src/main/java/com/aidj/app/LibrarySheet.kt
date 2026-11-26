@@ -114,6 +114,22 @@ fun LibraryScreenContent(
                             TextButton(onClick = { onVibe(); onOpenPlayer() }) { Text(s.vibeChip, color = accent, fontSize = 12.sp, fontWeight = FontWeight.Bold) }
                         }
                     }
+                    if (st.activeMoodLabel.isNotEmpty()) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp).clip(RoundedCornerShape(10.dp))
+                                .background(accent.copy(alpha = 0.14f)).border(0.6.dp, accent.copy(alpha = 0.40f), RoundedCornerShape(10.dp))
+                                .padding(horizontal = 12.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                                IconSparkle(accent, 14.dp)
+                                Text(st.activeMoodLabel, color = accent, fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                            Box(Modifier.size(26.dp).clip(CircleShape).clickable { DjEngine.clearActiveMood() }, contentAlignment = Alignment.Center) {
+                                IconClose(Color.White.copy(alpha = 0.8f), 13.dp)
+                            }
+                        }
+                    }
                     val start = (st.queueIndex - 2).coerceAtLeast(0)
                     val slice = if (st.queue.isNotEmpty()) st.queue.subList(start, st.queue.size) else emptyList()
                     LazyColumn(

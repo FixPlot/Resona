@@ -48,6 +48,13 @@ data class AiDjUiState(
     val lastError: String? = null
 )
 
+data class DjRequestSynthesis(
+    val plan: DjMoodPlan,
+    val speechFile: File?,
+    val script: String,
+    val engine: String
+)
+
 @OptIn(UnstableApi::class)
 object AiDjController {
     private val _uiState = MutableStateFlow(AiDjUiState())
@@ -389,38 +396,92 @@ object AiDjController {
         }
 
         val targetId = next?.id ?: current?.id ?: 0L
-        val stamp = System.currentTimeMillis()
-        var outFile: File? = null
-        var usedEngine = ""
+        val (outFile, usedEngine) = synthesizeSpeechFile(ctx, cfg, script, System.currentTimeMillis())
+        return PreparedSpeech(targetId, script, outFile, usedEngine)
+    }
 
-        var ttsFailReason = ""
-        var ttsSrc = "Gemini TTS"
+    private suspend fun synthesizeSpeechFile(ctx: Context, cfg: AiDjConfig, script: String, stamp: Long): Pair<File, String> {
+        var outFile: File? = null; var usedEngine = ""; var ttsFail = ""; var ttsSrc = "Gemini TTS"
         if (!cfg.economyMode && cfg.effectiveTtsKey.isNotBlank()) {
             val r = runCatching { synthesizeGeminiTts(ctx, cfg, script, stamp) }
             r.getOrNull()?.takeIf { it.exists() && it.length() > 200 }?.let { outFile = it; usedEngine = "${cfg.ttsModel.label} · ${cfg.voice.apiName}" }
-                ?: run { ttsFailReason = r.exceptionOrNull()?.message?.take(130).orEmpty() }
+                ?: run { ttsFail = r.exceptionOrNull()?.message?.take(130).orEmpty() }
         }
         if (outFile == null && (!cfg.economyMode || cfg.economyTts == EconomyTtsEngine.EDGE)) {
             val r = runCatching { EdgeTtsClient.synthesize(ctx, cfg, script, stamp) }
             r.getOrNull()?.takeIf { it.exists() && it.length() > 200 }?.let {
                 outFile = it
-                usedEngine = if (ttsFailReason.isNotEmpty()) "Edge TTS (авто-резерв) · ${cfg.effectiveEdgeVoice.displayName}"
-                else "Edge TTS · ${cfg.effectiveEdgeVoice.displayName}"
-            } ?: run {
-                if (ttsFailReason.isEmpty()) { ttsSrc = "Edge TTS"; ttsFailReason = r.exceptionOrNull()?.message?.take(130).orEmpty() }
-            }
+                usedEngine = if (ttsFail.isNotEmpty()) "Edge TTS (авто-резерв) · ${cfg.effectiveEdgeVoice.displayName}" else "Edge TTS · ${cfg.effectiveEdgeVoice.displayName}"
+            } ?: run { if (ttsFail.isEmpty()) { ttsSrc = "Edge TTS"; ttsFail = r.exceptionOrNull()?.message?.take(130).orEmpty() } }
         }
         if (outFile == null) {
             val wav = synthesizeAndroidTts(ctx, cfg.language, script, stamp)
             if (wav != null && wav.exists() && wav.length() > 200) {
                 outFile = wav
-                usedEngine = if (ttsFailReason.isNotEmpty()) "Android TTS ($ttsSrc: $ttsFailReason)"
-                else if (cfg.economyMode) AppStrings.current().engineEconomy else AppStrings.current().engineFallback
-            } else if (ttsFailReason.isNotEmpty()) throw IllegalStateException("$ttsSrc: $ttsFailReason")
+                usedEngine = if (ttsFail.isNotEmpty()) "Android TTS ($ttsSrc: $ttsFail)" else if (cfg.economyMode) AppStrings.current().engineEconomy else AppStrings.current().engineFallback
+            } else if (ttsFail.isNotEmpty()) throw IllegalStateException("$ttsSrc: $ttsFail")
         }
+        return (outFile ?: throw IllegalStateException(AppStrings.current().errSpeechFailed)) to usedEngine
+    }
 
-        return outFile?.let { PreparedSpeech(targetId, script, it, usedEngine) }
-            ?: throw IllegalStateException(AppStrings.current().errSpeechFailed)
+    fun setLiveLoading(loading: Boolean) { _uiState.update { it.copy(isLiveLoading = loading) } }
+
+    fun playReadyVibeShift(file: File, script: String, engine: String, onDropTrack: (underVoice: Boolean) -> Unit) {
+        stopSpeaking(keepLoading = true, startPendingTrack = false)
+        pendingDropCallback = onDropTrack; currentSpeechCued = false
+        startPlaybackOnDeckC(file, script, engine)
+    }
+
+    suspend fun resolveAndSynthesizeRequest(ctx: Context, prompt: String, allTracks: List<Track>, current: Track?): DjRequestSynthesis = withContext(Dispatchers.IO) {
+        val cfg = AiDjStore.config.value
+        var plan: DjMoodPlan? = null
+        if (cfg.effectiveDjKey.isNotBlank()) {
+            val r = runCatching { generateDjRequestPlan(cfg, prompt, allTracks, current) }
+            plan = r.getOrNull()
+            if (plan == null) r.exceptionOrNull()?.message?.take(160)?.takeIf { it.isNotBlank() }?.let { m -> _uiState.update { it.copy(lastError = m) } }
+            else _uiState.update { it.copy(lastError = null) }
+        }
+        val finalPlan = plan ?: DjRequestEngine.parseLocalFallback(prompt, allTracks)
+        var speechFile: File? = null; var usedEngine = ""; val script = finalPlan.speech.trim()
+        if (cfg.enabled && script.isNotBlank()) {
+            synchronized(recentScripts) { recentScripts.addLast(script); while (recentScripts.size > 5) recentScripts.removeFirst() }
+            val tr = runCatching { synthesizeSpeechFile(ctx, cfg, script, System.currentTimeMillis()) }
+            tr.getOrNull()?.let { (f, e) -> speechFile = f; usedEngine = e }
+                ?: tr.exceptionOrNull()?.message?.take(160)?.takeIf { it.isNotBlank() }?.let { m -> _uiState.update { it.copy(lastError = m) } }
+        }
+        DjRequestSynthesis(finalPlan, speechFile, script, usedEngine)
+    }
+
+    private fun generateDjRequestPlan(cfg: AiDjConfig, prompt: String, allTracks: List<Track>, current: Track?): DjMoodPlan? {
+        val isRu = cfg.language == DjLanguage.RU; val uiRu = !AppStrings.current().isEn
+        val personaLine = when (cfg.persona) {
+            DjPersona.NIGHT_FM -> if (isRu) "Спокойный ведущий ночного FM-радио." else "Warm late-night FM radio host."
+            DjPersona.SPOTIFY_DJ -> if (isRu) "Персональный AI DJ в стиле Spotify DJ X — свойский, уверенный, живой." else "Spotify DJ X — effortless, warm, conversational."
+            DjPersona.BRO -> if (isRu) "Диджей-кореш с лёгким сухим юмором." else "Chill friend running the aux with subtle dry humor."
+            DjPersona.CUSTOM -> cfg.customPrompt.trim().ifEmpty { "Personal AI DJ." }
+        }
+        val sysText = buildString {
+            appendLine("You are a music curator for the user's local library AND their voice DJ ($personaLine).")
+            appendLine("Return ONLY a valid raw JSON object (no markdown fences) with keys:")
+            appendLine("""{"label":"2-3 word badge in ${if (uiRu) "Russian" else "English"}","speech":"10-18 word spoken DJ intro in ${if (isRu) "natural Russian" else "natural English"} acknowledging the request and naming the lead artist or vibe (no emojis, no quotes, no BPM numbers)","bpmMin":null,"bpmMax":null,"energyMin":null,"energyMax":null,"artists":["exact artist names from catalog, best FIRST"],"excludeArtists":[],"keywords":[],"pickIds":[],"preferLastFmTop":false}""")
+            appendLine("Pick 3 to 20 matching artists from Library artists whenever possible, best opening artist FIRST.")
+        }
+        val catalog = DjRequestEngine.buildLibraryPromptContext(allTracks, prompt)
+        val lfmCtx = LastFmStore.buildAiContextPrompt(current, null)
+        val userText = buildString {
+            appendLine("User request: $prompt")
+            current?.let { appendLine("Currently playing: ${it.artist} — ${it.title}") }
+            if (catalog.isNotEmpty()) appendLine(catalog)
+            if (lfmCtx.isNotEmpty()) appendLine(lfmCtx.take(900))
+        }
+        val payload = JSONObject()
+            .put("systemInstruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", sysText))))
+            .put("contents", JSONArray().put(JSONObject().put("role", "user").put("parts", JSONArray().put(JSONObject().put("text", userText)))))
+            .put("generationConfig", JSONObject().put("temperature", 0.72).put("maxOutputTokens", 480))
+        val resp = postJson("${cfg.effectiveBaseUrl}/v1beta/models/${cfg.textModel.modelId}:generateContent?key=${cfg.effectiveDjKey}", payload, 26_000, "DJ")
+        val raw = resp.optJSONArray("candidates")?.optJSONObject(0)?.optJSONObject("content")?.optJSONArray("parts")
+            ?.let { parts -> buildString { for (i in 0 until parts.length()) parts.optJSONObject(i)?.optString("text")?.let { append(it) } } }?.trim().orEmpty()
+        return if (raw.isNotBlank()) DjRequestEngine.parseGeminiJson(raw, prompt, allTracks) else null
     }
 
     private fun generateDjScript(
@@ -495,7 +556,9 @@ object AiDjController {
         }
 
         val lastFmCtx = LastFmStore.buildAiContextPrompt(current, next)
+        val activeMood = DjEngine.activeMoodPrompt()
         val userText = buildString {
+            if (activeMood.isNotEmpty()) appendLine(if (isRu) "Текущая волна слушателя: $activeMood." else "Active listener vibe wave: $activeMood.")
             appendLine(if (isRu) "Сейчас: $timeHint." else "Now: $timeHint.")
             if (isStandalone) {
                 appendLine(if (isRu) "Ситуация: короткий выход в эфир поверх текущего трека." else "Context: brief drop-in over the current track.")

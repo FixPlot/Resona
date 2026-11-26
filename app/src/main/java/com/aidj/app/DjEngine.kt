@@ -45,6 +45,8 @@ data class DjUiState(
     val prevRewinds: Boolean = true,
     val eqSessionCount: Int = 0,
     val tracksSinceLastDj: Int = 0,
+    val activeMoodLabel: String = "",
+    val isRequestBusy: Boolean = false,
     val activeOutputSpec: String = "",
     val status: String = "Tap Play — DJ is ready",
 )
@@ -85,6 +87,8 @@ object DjEngine {
     private var mixJob: Job? = null
     private var tailJob: Job? = null
     private var queueFillJob: Job? = null
+    private var requestJob: Job? = null
+    @Volatile private var activeMood: DjMoodPlan? = null
     private var queueGen = 0L
     var onStateChanged: (() -> Unit)? = null
 
@@ -281,18 +285,29 @@ object DjEngine {
         if (smart) TrackRepository.pickNext(last, pool, recentIds, false)
         else pool.filter { it.id !in recentIds }.ifEmpty { pool }.randomOrNull()
 
+    fun activeMoodPrompt(): String = activeMood?.let { "${it.label} (${it.prompt})" } ?: ""
+
+    fun clearActiveMood() {
+        requestJob?.cancel(); requestJob = null
+        activeMood = null
+        _state.update { it.copy(activeMoodLabel = "", isRequestBusy = false) }
+        regenerateQueue()
+    }
+
     private fun ensureQueueAhead() {
         if (tracks.isEmpty()) return
         val smart = _state.value.smartDj
+        val mood = activeMood
+        val activePool = if (mood != null) DjRequestEngine.filterAndRankPool(tracks, mood).ifEmpty { tracks } else tracks
         val recentIds = queue.takeLast(45).mapTo(HashSet()) { it.id }
         while (queue.size - queueIndex < 4) {
-            val nxt = pickPoolTrack(queue.lastOrNull(), tracks, recentIds, smart) ?: break
+            val nxt = pickPoolTrack(queue.lastOrNull(), activePool, recentIds, smart) ?: break
             queue.add(nxt); recentIds.add(nxt.id)
         }
         val need = 22 - (queue.size - queueIndex)
         if (need <= 0) return
         val gen = ++queueGen
-        val poolSnap = tracks
+        val poolSnap = activePool
         val seedLast = queue.lastOrNull()
         val recentSnap = HashSet(recentIds)
         queueFillJob?.cancel()
@@ -526,6 +541,8 @@ object DjEngine {
     }
 
     fun pause() {
+        requestJob?.cancel(); requestJob = null
+        _state.update { it.copy(isRequestBusy = false) }
         pendingVibeTrackId = -1L
         AiDjController.stopSpeaking()
         mixJob?.cancel(); mixJob = null; tailJob?.cancel(); tailJob = null
@@ -648,6 +665,7 @@ object DjEngine {
         val d = activeDeck() ?: return
         activeEqProc().inputGain = lufsGain(cur)
         val targetVol = 1f
+        mixJob?.cancel(); mixJob = null
         cancelTail()
 
         if (underVoice) setDucked(true) else setDucked(false)
@@ -705,6 +723,72 @@ object DjEngine {
         skipToIndex(targetIdx, autoPlayIfPaused = true, keepDj = keepDj)
     }
 
+
+    fun applyDjRequest(ctx: Context, rawPrompt: String) {
+        val prompt = rawPrompt.trim(); if (prompt.isEmpty()) return
+        init(ctx); ensureDecksReady(); if (tracks.isEmpty()) return
+        DjRequestEngine.saveHistory(ctx, prompt)
+        requestJob?.cancel()
+        _state.update { it.copy(isRequestBusy = true) }
+        AiDjController.setLiveLoading(true)
+
+        requestJob = scope.launch {
+            try {
+                val curSnap = queue.getOrNull(queueIndex); val allSnap = tracks
+                val synth = AiDjController.resolveAndSynthesizeRequest(ctx, prompt, allSnap, curSnap)
+                val firstTrack = DjRequestEngine.pickOpeningTrack(allSnap, synth.plan, curSnap?.id) ?: allSnap.firstOrNull() ?: return@launch
+                activeMood = synth.plan
+                _state.update { it.copy(activeMoodLabel = synth.plan.label, isRequestBusy = false) }
+
+                val hadQueue = queue.isNotEmpty()
+                val targetIdx = if (!hadQueue) { queue.add(firstTrack); queueIndex = 0; 0 } else {
+                    while (queue.size > queueIndex + 1) queue.removeAt(queue.lastIndex)
+                    queue.add(firstTrack); queueIndex + 1
+                }
+                ensureQueueAhead(); preloadAround(ctx)
+
+                val speechFile = synth.speechFile
+                if (speechFile != null && speechFile.exists()) {
+                    mixJob?.cancel(); mixJob = null; tailJob?.cancel(); tailJob = null
+                    val outD = activeDeck(); val inD = spareDeck()
+                    val outBase = rawDeckVol(outD); val wasPlayingNow = _state.value.isPlaying
+                    pendingRestoreTrackId = -1L; pendingRestorePosMs = 0L
+                    queueIndex = targetIdx; ensureQueueAhead(); preloadAround(ctx)
+                    activeIsA = !activeIsA; procA.resetTransition(); procB.resetTransition()
+
+                    val cue = firstTrack.cueInMs.takeIf { it > 1000L && it < firstTrack.durationMs - 15000L } ?: 0L
+                    inD?.stop(); inD?.setPlaybackParameters(PlaybackParameters.DEFAULT); setDeckVol(inD, 0f)
+                    inD?.setMediaItem(MediaItem.fromUri(firstTrack.uri)); inD?.prepare()
+                    if (cue > 0L) inD?.seekTo(cue)
+                    inD?.playWhenReady = false
+
+                    pendingVibeTrackId = firstTrack.id; tracksSinceLastDj = 0
+                    syncQueueState(isPlaying = false, isMixing = false, posMs = cue, status = synth.plan.label)
+                    if (wasPlayingNow && outD != null) {
+                        mixJob = scope.launch {
+                            for (i in 1..18) { delay(25L); setDeckVol(outD, (1f - i / 18f) * outBase) }
+                            outD.stop(); outD.setPlaybackParameters(PlaybackParameters.DEFAULT)
+                        }
+                    } else outD?.stop()
+
+                    AiDjController.playReadyVibeShift(speechFile, synth.script, synth.engine) { underVoice ->
+                        dropVibeTrack(firstTrack.id, underVoice)
+                    }
+                } else {
+                    AiDjController.setLiveLoading(false)
+                    val stNow = _state.value
+                    if (hadQueue && stNow.isPlaying && !stNow.isMixing && queue.getOrNull(queueIndex) != null) mixNow(false)
+                    else skipToIndex(targetIdx, autoPlayIfPaused = true)
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } finally {
+                _state.update { it.copy(isRequestBusy = false) }
+                if (!AiDjController.uiState.value.isSpeaking) AiDjController.setLiveLoading(false)
+            }
+        }
+    }
+
     fun summonDjNow() {
         val st = _state.value
         AiDjController.speakLive(st.current, null, isVibeShift = false, isTest = false)
@@ -717,6 +801,8 @@ object DjEngine {
         val st = _state.value
         if (st.isMixing && !vibeShift) return
         if (vibeShift) {
+            requestJob?.cancel(); requestJob = null
+            if (activeMood != null) { activeMood = null; _state.update { it.copy(activeMoodLabel = "", isRequestBusy = false) } }
             mixJob?.cancel(); mixJob = null; tailJob?.cancel(); tailJob = null
             val recentIds = queue.takeLast(35).mapTo(HashSet()) { it.id }
             val vibeT = TrackRepository.pickNext(queue.getOrNull(queueIndex), tracks, recentIds, true) ?: return
@@ -946,7 +1032,7 @@ object DjEngine {
         AudioSpectrumBus.clear()
         TrackAnalyzer.stopBatch()
         AiDjController.release()
-        duckJob?.cancel(); mixJob?.cancel(); tailJob?.cancel(); tickerJob?.cancel(); tickerJob = null
+        requestJob?.cancel(); duckJob?.cancel(); mixJob?.cancel(); tailJob?.cancel(); tickerJob?.cancel(); tickerJob = null
         appCtx?.let { ctx ->
             openSessions.forEach { sid ->
                 ctx.sendBroadcast(Intent(AudioEffect.ACTION_CLOSE_AUDIO_EFFECT_CONTROL_SESSION).apply {
