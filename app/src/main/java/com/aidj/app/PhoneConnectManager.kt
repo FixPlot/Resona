@@ -1,8 +1,9 @@
 package com.aidj.app
 
 import android.content.Context
+import android.content.Intent
 import android.graphics.BitmapFactory
-import android.net.Uri
+import android.net.wifi.WifiManager
 import android.os.Build
 import android.widget.Toast
 import androidx.compose.runtime.Immutable
@@ -18,8 +19,8 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
-import java.io.BufferedReader
-import java.io.InputStreamReader
+import java.io.BufferedInputStream
+import java.io.ByteArrayOutputStream
 import java.io.OutputStream
 import java.net.*
 import java.util.Locale
@@ -94,21 +95,27 @@ object PhoneConnectManager {
     private var appCtx: Context? = null
     private var serverSocket: ServerSocket? = null
     private var udpSocket: DatagramSocket? = null
+    private var multicastLock: WifiManager.MulticastLock? = null
+    private var wifiLock: WifiManager.WifiLock? = null
     private var pollJob: Job? = null
     private val pool = Executors.newCachedThreadPool()
 
     private val lanClient: OkHttpClient by lazy {
         OkHttpClient.Builder()
             .proxy(Proxy.NO_PROXY)
-            .connectTimeout(3, TimeUnit.SECONDS)
-            .readTimeout(10, TimeUnit.SECONDS)
-            .writeTimeout(6, TimeUnit.SECONDS)
+            .connectTimeout(4, TimeUnit.SECONDS)
+            .readTimeout(12, TimeUnit.SECONDS)
+            .writeTimeout(8, TimeUnit.SECONDS)
             .build()
     }
 
     fun init(ctx: Context) {
         val c = ctx.applicationContext
-        if (appCtx != null) return
+        if (appCtx != null) {
+            _state.update { it.copy(localIp = detectLanIp()) }
+            if (_state.value.serverEnabled && !serverRunning.get()) startLibraryServer()
+            return
+        }
         appCtx = c
         val p = c.getSharedPreferences("ai_dj_connect", Context.MODE_PRIVATE)
         val srvOn = p.getBoolean("srv_on", true)
@@ -153,16 +160,20 @@ object PhoneConnectManager {
         if (_state.value.isScanningPc) return
         _state.update { it.copy(isScanningPc = true, discoveredPcs = emptyList(), lastError = null) }
         scope.launch {
+            val ctx = appCtx
+            val tempLock = ctx?.let { acquireTempMulticast(it) }
             try {
+                val targets = collectLanBroadcasts()
                 DatagramSocket().use { ds ->
                     ds.broadcast = true
                     ds.soTimeout = 700
                     val msg = "AIDJ_FIND_PC".toByteArray(Charsets.UTF_8)
-                    val bcast = InetAddress.getByName("255.255.255.255")
                     val found = LinkedHashMap<String, DiscoveredPc>()
                     val buf = ByteArray(512)
                     repeat(3) {
-                        runCatching { ds.send(DatagramPacket(msg, msg.size, bcast, DISCOVERY_PORT)) }
+                        for (addr in targets) {
+                            runCatching { ds.send(DatagramPacket(msg, msg.size, addr, DISCOVERY_PORT)) }
+                        }
                         val end = System.currentTimeMillis() + 750L
                         while (System.currentTimeMillis() < end) {
                             try {
@@ -183,6 +194,7 @@ object PhoneConnectManager {
                     }
                 }
             } finally {
+                runCatching { if (tempLock?.isHeld == true) tempLock.release() }
                 _state.update { it.copy(isScanningPc = false) }
             }
         }
@@ -195,8 +207,12 @@ object PhoneConnectManager {
             var failCount = 0
             while (isActive) {
                 try {
-                    val req = Request.Builder().url("http://$addr/api/state").get().build()
-                    val body = lanClient.newCall(req).execute().use { r ->
+                    val rb = Request.Builder().url("http://$addr/api/state").get()
+                    if (serverRunning.get()) {
+                        rb.header("X-AIDJ-Phone-Port", PHONE_HTTP_PORT.toString())
+                        rb.header("X-AIDJ-Phone-Name", Build.MODEL.ifBlank { "Android Phone" })
+                    }
+                    val body = lanClient.newCall(rb.build()).execute().use { r ->
                         if (!r.isSuccessful) error("HTTP ${r.code}")
                         r.body?.string().orEmpty()
                     }
@@ -296,15 +312,35 @@ object PhoneConnectManager {
         scope.launch {
             val ok = runCatching {
                 val j = JSONObject()
+                    .put("remoteId", cur.id.toString())
                     .put("fileName", cur.fileName)
                     .put("matchKey", matchKey)
+                    .put("title", cur.title)
+                    .put("artist", cur.artist)
+                    .put("album", cur.album)
+                    .put("durationMs", cur.durationMs)
+                    .put("bpm", cur.bpm.toDouble())
+                    .put("key", cur.key)
+                    .put("energy", cur.energy.toDouble())
+                    .put("lufs", cur.lufs.toDouble())
+                    .put("cueInMs", cur.cueInMs)
+                    .put("cueOutMs", cur.cueOutMs)
+                    .put("waveform", cur.waveform)
+                    .put("beatMs", cur.beatMs)
+                    .put("introBass", cur.introBass.toDouble())
+                    .put("outroBass", cur.outroBass.toDouble())
+                    .put("peak", cur.peak.toDouble())
                     .put("positionMs", pos)
                     .put("isPlaying", wasPlaying)
+                    .put("phonePort", if (serverRunning.get()) PHONE_HTTP_PORT else 0)
                 val req = Request.Builder()
                     .url("http://$addr/api/handoff")
                     .post(j.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
                     .build()
-                lanClient.newCall(req).execute().use { it.isSuccessful }
+                lanClient.newCall(req).execute().use { r ->
+                    if (!r.isSuccessful) false
+                    else runCatching { JSONObject(r.body?.string().orEmpty()).optBoolean("ok", true) }.getOrDefault(true)
+                }
             }.getOrDefault(false)
             withContext(Dispatchers.Main) {
                 val en = AppStrings.current().isEn
@@ -312,7 +348,7 @@ object PhoneConnectManager {
                     _state.update { it.copy(controlPcMode = true) }
                     appCtx?.let { Toast.makeText(it, if (en) "Playing on PC" else "Передано на ПК", Toast.LENGTH_SHORT).show() }
                 } else {
-                    appCtx?.let { Toast.makeText(it, if (en) "PC handoff failed" else "ПК не принял перехват", Toast.LENGTH_SHORT).show() }
+                    appCtx?.let { Toast.makeText(it, if (en) "Track not found on PC" else "Трек не найден на ПК", Toast.LENGTH_SHORT).show() }
                 }
             }
         }
@@ -330,16 +366,19 @@ object PhoneConnectManager {
         }
     }
 
-    // --- Phone Library HTTP Server (:17480) & UDP Discovery (:17475) ---
-
     private fun startLibraryServer() {
         if (serverRunning.getAndSet(true)) return
         val ctx = appCtx ?: run { serverRunning.set(false); return }
+        acquireWifiLocks(ctx)
         _state.update { it.copy(serverRunning = true, localIp = detectLanIp()) }
+        DjService.send(ctx, DjService.ACT_CONNECT_KEEPALIVE)
 
         pool.execute {
             runCatching {
-                val ss = ServerSocket(PHONE_HTTP_PORT)
+                val ss = ServerSocket().apply {
+                    reuseAddress = true
+                    bind(InetSocketAddress(PHONE_HTTP_PORT))
+                }
                 serverSocket = ss
                 while (serverRunning.get() && !ss.isClosed) {
                     val sock = ss.accept()
@@ -347,6 +386,7 @@ object PhoneConnectManager {
                 }
             }.onFailure {
                 serverRunning.set(false)
+                releaseWifiLocks()
                 _state.update { st -> st.copy(serverRunning = false) }
             }
         }
@@ -367,35 +407,103 @@ object PhoneConnectManager {
                     if (msg == "AIDJ_DISCOVER") {
                         val name = Build.MODEL.ifBlank { "Android Phone" }
                         val cnt = DjEngine.state.value.allTracks.size
-                        val reply = "AIDJ_PHONE|$name|$PHONE_HTTP_PORT|$cnt".toByteArray(Charsets.UTF_8)
-                        ds.send(DatagramPacket(reply, reply.size, pkt.address, DISCOVERY_PORT))
+                        val reply = "AIDJ_PHONE|$name|$PHONE_HTTP_PORT\vert{}$cnt".toByteArray(Charsets.UTF_8)
+                        runCatching { ds.send(DatagramPacket(reply, reply.size, pkt.address, DISCOVERY_PORT)) }
+                        if (pkt.port != DISCOVERY_PORT) {
+                            runCatching { ds.send(DatagramPacket(reply, reply.size, pkt.address, pkt.port)) }
+                        }
                     }
                 }
             }
         }
     }
 
-    fun stopLibraryServer() {
+    fun stopLibraryServer(fromServiceStop: Boolean = false) {
         if (!serverRunning.getAndSet(false)) return
         runCatching { serverSocket?.close() }; serverSocket = null
         runCatching { udpSocket?.close() }; udpSocket = null
+        releaseWifiLocks()
         _state.update { it.copy(serverRunning = false) }
+        if (!fromServiceStop) {
+            appCtx?.let { ctx ->
+                if (DjEngine.state.value.isPlaying) DjService.send(ctx, DjService.ACT_SYNC)
+                else runCatching { ctx.stopService(Intent(ctx, DjService::class.java)) }
+            }
+        }
+    }
+
+    private fun acquireWifiLocks(ctx: Context) {
+        runCatching {
+            val wm = ctx.applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager ?: return
+            if (multicastLock == null) {
+                multicastLock = wm.createMulticastLock("aidj_mcast").apply { setReferenceCounted(false) }
+            }
+            if (multicastLock?.isHeld == false) multicastLock?.acquire()
+            if (wifiLock == null) {
+                val mode = if (Build.VERSION.SDK_INT >= 29) WifiManager.WIFI_MODE_FULL_LOW_LATENCY
+                else @Suppress("DEPRECATION") WifiManager.WIFI_MODE_FULL_HIGH_PERF
+                wifiLock = wm.createWifiLock(mode, "aidj_http_srv").apply { setReferenceCounted(false) }
+            }
+            if (wifiLock?.isHeld == false) wifiLock?.acquire()
+        }
+    }
+
+    private fun releaseWifiLocks() {
+        runCatching { if (multicastLock?.isHeld == true) multicastLock?.release() }
+        runCatching { if (wifiLock?.isHeld == true) wifiLock?.release() }
+    }
+
+    private fun acquireTempMulticast(ctx: Context): WifiManager.MulticastLock? = runCatching {
+        val wm = ctx.applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager ?: return null
+        wm.createMulticastLock("aidj_scan_mcast").apply { setReferenceCounted(false); acquire() }
+    }.getOrNull()
+
+    private fun readHttpHeaders(ins: BufferedInputStream): String? {
+        val buf = ByteArrayOutputStream(512)
+        var p3 = -1; var p2 = -1; var p1 = -1
+        while (buf.size() < 16384) {
+            val b = ins.read()
+            if (b == -1) break
+            buf.write(b)
+            if (p3 == '\r'.code && p2 == '\n'.code && p1 == '\r'.code && b == '\n'.code) {
+                return buf.toString("ISO-8859-1")
+            }
+            if (p1 == '\n'.code && b == '\n'.code) {
+                return buf.toString("ISO-8859-1")
+            }
+            p3 = p2; p2 = p1; p1 = b
+        }
+        return if (buf.size() > 0) buf.toString("ISO-8859-1") else null
+    }
+
+    private fun readExactBytes(ins: BufferedInputStream, len: Int): ByteArray {
+        if (len <= 0) return ByteArray(0)
+        val data = ByteArray(len)
+        var off = 0
+        while (off < len) {
+            val n = ins.read(data, off, len - off)
+            if (n <= 0) break
+            off += n
+        }
+        return if (off == len) data else data.copyOf(off)
     }
 
     private fun handleHttpClient(ctx: Context, sock: Socket) {
         sock.use { s ->
             s.soTimeout = 15_000
-            val reader = BufferedReader(InputStreamReader(s.getInputStream(), Charsets.UTF_8))
+            val ins = BufferedInputStream(s.getInputStream(), 8192)
             val out = s.getOutputStream()
-            val reqLine = reader.readLine() ?: return
+            val headerBlock = readHttpHeaders(ins) ?: return
+            val lines = headerBlock.split("\r\n", "\n")
+            val reqLine = lines.firstOrNull()?.trim() ?: return
             val parts = reqLine.split(' ')
             if (parts.size < 2) return
             val method = parts[0]
             val path = parts[1].substringBefore('?')
 
             var contentLength = 0
-            while (true) {
-                val h = reader.readLine() ?: break
+            for (i in 1 until lines.size) {
+                val h = lines[i]
                 if (h.isEmpty()) break
                 if (h.startsWith("Content-Length:", ignoreCase = true)) {
                     contentLength = h.substringAfter(':').trim().toIntOrNull() ?: 0
@@ -405,7 +513,10 @@ object PhoneConnectManager {
             val allTracks = DjEngine.state.value.allTracks
             when {
                 method == "GET" && path == "/ping" -> {
-                    val j = JSONObject().put("name", Build.MODEL.ifBlank { "Android Phone" }).put("tracks", allTracks.size)
+                    val j = JSONObject()
+                        .put("name", Build.MODEL.ifBlank { "Android Phone" })
+                        .put("tracks", allTracks.size)
+                        .put("port", PHONE_HTTP_PORT)
                     writeJson(out, 200, j.toString())
                 }
                 method == "GET" && path == "/library" -> {
@@ -439,14 +550,14 @@ object PhoneConnectManager {
                     val tr = allTracks.firstOrNull { it.id == id }
                     if (tr == null) { writeStatus(out, 404); return }
                     val len = runCatching { ctx.contentResolver.openAssetFileDescriptor(tr.uri, "r")?.use { it.length } ?: -1L }.getOrDefault(-1L)
-                    ctx.contentResolver.openInputStream(tr.uri)?.use { ins ->
+                    ctx.contentResolver.openInputStream(tr.uri)?.use { stream ->
                         val hdr = buildString {
                             append("HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nConnection: close\r\n")
                             if (len > 0L) append("Content-Length: $len\r\n")
                             append("\r\n")
                         }
                         out.write(hdr.toByteArray(Charsets.US_ASCII))
-                        ins.copyTo(out, 65536)
+                        stream.copyTo(out, 65536)
                         out.flush()
                     } ?: writeStatus(out, 404)
                 }
@@ -470,22 +581,16 @@ object PhoneConnectManager {
                     out.write(bytes); out.flush()
                 }
                 method == "POST" && path == "/handoff" -> {
-                    val bodyChars = CharArray(contentLength.coerceIn(0, 16384))
-                    var read = 0
-                    while (read < bodyChars.size) {
-                        val n = reader.read(bodyChars, read, bodyChars.size - read)
-                        if (n <= 0) break; read += n
-                    }
-                    val o = runCatching { JSONObject(String(bodyChars, 0, read)) }.getOrNull()
-                    if (o != null) {
-                        _state.update { it.copy(controlPcMode = false) }
-                        DjEngine.receiveHandoff(
-                            o.optString("fileName", ""),
-                            o.optString("matchKey", ""),
-                            o.optLong("positionMs", 0L),
-                            o.optBoolean("isPlaying", true)
-                        )
-                    }
+                    val bodyBytes = readExactBytes(ins, contentLength.coerceIn(0, 65536))
+                    val o = runCatching { JSONObject(String(bodyBytes, Charsets.UTF_8)) }.getOrNull()
+                    if (o == null) { writeJson(out, 400, """{"ok":false}"""); return }
+                    val fn = o.optString("fileName", "")
+                    val mk = o.optString("matchKey", "")
+                    val match = allTracks.firstOrNull { fn.isNotBlank() && it.fileName.equals(fn, ignoreCase = true) }
+                        ?: allTracks.firstOrNull { mk.isNotBlank() && "${it.artist.trim().lowercase(Locale.ROOT)}::${it.title.trim().lowercase(Locale.ROOT)}" == mk }
+                    if (match == null) { writeJson(out, 404, """{"ok":false,"error":"Track not found"}"""); return }
+                    _state.update { it.copy(controlPcMode = false) }
+                    DjEngine.receiveHandoff(fn, mk, o.optLong("positionMs", 0L), o.optBoolean("isPlaying", true))
                     writeJson(out, 200, """{"ok":true}""")
                 }
                 else -> writeStatus(out, 404)
@@ -494,8 +599,9 @@ object PhoneConnectManager {
     }
 
     private fun writeJson(out: OutputStream, code: Int, body: String) {
+        val statusText = when (code) { 200 -> "OK"; 400 -> "Bad Request"; 404 -> "Not Found"; else -> "Error" }
         val bytes = body.toByteArray(Charsets.UTF_8)
-        val hdr = "HTTP/1.1 $code OK\r\nContent-Type: application/json; charset=utf-8\r\nContent-Length: ${bytes.size}\r\nConnection: close\r\n\r\n"
+        val hdr = "HTTP/1.1 $code $statusText\r\nContent-Type: application/json; charset=utf-8\r\nContent-Length:${bytes.size}\r\nConnection: close\r\n\r\n"
         out.write(hdr.toByteArray(Charsets.US_ASCII))
         out.write(bytes); out.flush()
     }
@@ -505,15 +611,42 @@ object PhoneConnectManager {
         out.flush()
     }
 
+    private fun isLanInterface(ni: NetworkInterface): Boolean {
+        if (!ni.isUp || ni.isLoopback || ni.isVirtual) return false
+        val n = ni.name.lowercase(Locale.ROOT)
+        val bad = listOf("tun", "tap", "wg", "ppp", "rmnet", "ccmni", "pdp", "dummy", "v4-", "clat", "utun", "tailscale", "zt")
+        return bad.none { n.startsWith(it) }
+    }
+
+    private fun collectLanBroadcasts(): Set<InetAddress> {
+        val targets = LinkedHashSet<InetAddress>()
+        runCatching {
+            val ifaces = NetworkInterface.getNetworkInterfaces()?.toList() ?: emptyList()
+            for (ni in ifaces) {
+                if (!isLanInterface(ni)) continue
+                for (ia in ni.interfaceAddresses) {
+                    if (ia.address is Inet4Address) ia.broadcast?.let { targets.add(it) }
+                }
+            }
+        }
+        runCatching { targets.add(InetAddress.getByName("255.255.255.255")) }
+        return targets
+    }
+
     private fun detectLanIp(): String = runCatching {
-        val addrs = (NetworkInterface.getNetworkInterfaces()?.let { java.util.Collections.list(it) } ?: emptyList())
-            .filter { it.isUp && !it.isLoopback && !it.isVirtual }
-            .flatMap { java.util.Collections.list(it.inetAddresses) }
+        val ifaces = (NetworkInterface.getNetworkInterfaces()?.toList() ?: emptyList())
+            .filter { isLanInterface(it) }
+            .sortedBy { ni ->
+                val n = ni.name.lowercase(Locale.ROOT)
+                when { n.startsWith("wlan") || n.startsWith("wifi") -> 0; n.startsWith("eth") -> 1; else -> 2 }
+            }
+        val addrs = ifaces.flatMap { it.inetAddresses.toList() }
             .filterIsInstance<Inet4Address>()
-            .map { it.hostAddress ?: "" }
-            .filter { it.isNotBlank() }
+            .mapNotNull { it.hostAddress }
+            .filter { it.isNotBlank() && !it.startsWith("127.") }
         addrs.firstOrNull { it.startsWith("192.168.") }
             ?: addrs.firstOrNull { it.startsWith("10.") }
+            ?: addrs.firstOrNull { it.startsWith("172.") }
             ?: addrs.firstOrNull()
             ?: "127.0.0.1"
     }.getOrDefault("127.0.0.1")

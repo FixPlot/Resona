@@ -24,11 +24,14 @@ class DjService : Service() {
         const val ACT_PREV = "com.aidj.PREV"
         const val ACT_VIBE = "com.aidj.VIBE"
         const val ACT_SYNC = "com.aidj.SYNC"
+        const val ACT_CONNECT_KEEPALIVE = "com.aidj.CONNECT_KEEPALIVE"
         const val ACT_STOP = "com.aidj.STOP"
 
         fun send(ctx: Context, action: String) {
             val i = Intent(ctx, DjService::class.java).setAction(action)
-            if (Build.VERSION.SDK_INT >= 26) ctx.startForegroundService(i) else ctx.startService(i)
+            runCatching {
+                if (Build.VERSION.SDK_INT >= 26) ctx.startForegroundService(i) else ctx.startService(i)
+            }
         }
     }
 
@@ -85,8 +88,14 @@ class DjService : Service() {
             ACT_PREV -> DjEngine.previousQuick(false)
             ACT_NEXT -> DjEngine.nextQuick()
             ACT_VIBE -> DjEngine.mixNow(true)
-            ACT_SYNC -> {}
-            ACT_STOP -> { DjEngine.pause(); stopForeground(STOP_FOREGROUND_REMOVE); stopSelf(); return START_NOT_STICKY }
+            ACT_SYNC, ACT_CONNECT_KEEPALIVE -> {}
+            ACT_STOP -> {
+                DjEngine.pause()
+                PhoneConnectManager.stopLibraryServer(fromServiceStop = true)
+                stopForeground(STOP_FOREGROUND_REMOVE)
+                stopSelf()
+                return START_NOT_STICKY
+            }
         }
         updateNotification()
         return START_STICKY
@@ -153,12 +162,18 @@ class DjService : Service() {
     private fun buildNotif(st: DjUiState, art: Bitmap?): Notification {
         val openPi = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
         val playIcon = if (st.isPlaying) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play
+        val conn = PhoneConnectManager.state.value
+        val subtitle = when {
+            st.isPlaying -> st.current?.artist ?: st.status
+            conn.serverRunning -> "PC Wi-Fi · ${conn.localIp}:${PhoneConnectManager.PHONE_HTTP_PORT}"
+            else -> st.current?.artist ?: st.status
+        }
         val b = Notification.Builder(this, CH_ID)
             .setSmallIcon(R.drawable.ic_notif_dj)
             .setContentTitle(st.current?.title ?: "AI DJ")
-            .setContentText(st.current?.artist ?: st.status)
+            .setContentText(subtitle)
             .setContentIntent(openPi)
-            .setOngoing(st.isPlaying)
+            .setOngoing(st.isPlaying || conn.serverRunning)
             .addAction(Notification.Action.Builder(android.R.drawable.ic_media_previous, "Prev", pi(ACT_PREV, 4)).build())
             .addAction(Notification.Action.Builder(playIcon, "Play/Pause", pi(ACT_TOGGLE, 1)).build())
             .addAction(Notification.Action.Builder(android.R.drawable.ic_media_next, "Next", pi(ACT_NEXT, 2)).build())
