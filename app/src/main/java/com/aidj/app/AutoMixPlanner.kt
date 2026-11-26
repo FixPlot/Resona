@@ -35,15 +35,17 @@ object AutoMixPlanner {
         return bestSp to bestD
     }
 
-    fun estimateTriggerLeadMs(cur: Track, next: Track): Long = plan(cur, next, true).fadeMs
+    fun estimateTriggerLeadMs(cur: Track, next: Track): Long = plan(cur, next, true).fadeMs + 500L
 
     fun waitForBeatPhaseMs(cur: Track, next: Track, curPosMs: Long, nextStartMs: Long): Long {
         if (cur.bpm <= 0f || next.bpm <= 0f || cur.beatMs < 0L || next.beatMs < 0L) return 0L
-        val cp = 60_000.0 / cur.bpm.toDouble(); val np = 60_000.0 / next.bpm.toDouble()
+        val cp = 60_000.0 / cur.bpm.toDouble()
+        val rawNp = 60_000.0 / next.bpm.toDouble()
+        val np = when { next.bpm < cur.bpm * 0.72f -> rawNp * 0.5; next.bpm > cur.bpm * 1.38f -> rawNp * 2.0; else -> rawNp }
         val cPh = (((curPosMs - cur.beatMs) % cp) + cp) % cp / cp
         val nPh = (((nextStartMs - next.beatMs) % np) + np) % np / np
         val w = (((nPh - cPh + 1.0) % 1.0) * cp).roundToLong()
-        return if (w in 12L..620L) w else 0L
+        return if (w in 12L..650L) w else 0L
     }
 
     fun plan(cur: Track, next: Track, tempoMatchEnabled: Boolean): TransitionPlan {
@@ -58,12 +60,12 @@ object AutoMixPlanner {
 
         if (incompat) {
             return TransitionPlan(
-                isShortBreak = true, fadeMs = (beatMs * 6.0).roundToLong().coerceIn(3000L, 4200L),
-                tailMs = (echoMs * 2.0f).roundToLong().coerceIn(550L, 950L), matchSpeed = 1f,
-                bassSwapStart = 0.14f, bassSwapEnd = 0.56f, midDipOut = 0.16f,
-                outHpfMaxHz = 560f + rng.nextFloat() * 340f, outHpfStartP = 0.22f, inLpfStartHz = 20000f,
-                useEchoOut = true, echoStartP = 0.34f, echoCutP = 0.84f,
-                echoDelayMs = echoMs, echoFeedback = 0.36f + rng.nextFloat() * 0.06f, echoMaxWet = 0.20f + rng.nextFloat() * 0.08f
+                isShortBreak = true, fadeMs = (beatMs * 4.5).roundToLong().coerceIn(2200L, 3100L),
+                tailMs = (echoMs * 2.2f).roundToLong().coerceIn(600L, 1050L), matchSpeed = 1f,
+                bassSwapStart = 0.08f, bassSwapEnd = 0.44f, midDipOut = 0.16f,
+                outHpfMaxHz = 520f + rng.nextFloat() * 320f, outHpfStartP = 0.14f, inLpfStartHz = 20000f,
+                useEchoOut = true, echoStartP = 0.18f, echoCutP = 0.62f,
+                echoDelayMs = echoMs, echoFeedback = 0.38f + rng.nextFloat() * 0.06f, echoMaxWet = 0.26f + rng.nextFloat() * 0.08f
             )
         }
         val matchSp = if (tempoMatchEnabled) bestSp.coerceIn(0.94f, 1.06f) else 1f
@@ -99,6 +101,22 @@ object AutoMixPlanner {
     fun applyAt(p: Float, plan: TransitionPlan, useBassSwap: Boolean, outP: BassSwapAudioProcessor, inP: BassSwapAudioProcessor): Pair<Float, Float> {
         val x = p.coerceIn(0f, 1f)
         outP.echoDelayMs = plan.echoDelayMs; outP.echoFeedback = plan.echoFeedback
+        if (plan.isShortBreak) {
+            val cut = plan.echoCutP
+            outP.bassGain = if (useBassSwap) (1f - ss(0.06f, cut - 0.10f, x)) else 1f
+            outP.midGain = 1f - 0.16f * ss(0.14f, cut, x); outP.highGain = 1f
+            outP.hpfFreqHz = if (plan.outHpfMaxHz > 30f) (20.0 * (plan.outHpfMaxHz / 20.0).pow(ss(plan.outHpfStartP, cut, x).toDouble())).toFloat() else 20f
+            outP.lpfFreqHz = 20000f
+            outP.dryGain = 1f - ss(cut - 0.20f, cut, x)
+            outP.echoSend = 0.56f * ss(plan.echoStartP, cut - 0.12f, x) * (1f - ss(cut - 0.08f, cut, x))
+            outP.echoWet = plan.echoMaxWet * ss(plan.echoStartP, cut, x)
+            inP.bassGain = if (useBassSwap) (0.45f + 0.55f * ss(0.42f, 0.72f, x)) else 1f
+            inP.midGain = 1f; inP.highGain = 1f; inP.hpfFreqHz = 20f; inP.lpfFreqHz = 20000f
+            inP.dryGain = 1f; inP.echoSend = 0f; inP.echoWet = 0f
+            val outVol = 1f - 0.42f * ss(0.32f, 1f, x)
+            val inVol = sin(ss(0.40f, 0.78f, x) * PI / 2.0).toFloat()
+            return outVol to inVol
+        }
         if (useBassSwap) {
             outP.bassGain = 1f - ss(plan.bassSwapStart, plan.bassSwapEnd, x)
             inP.bassGain = ss((plan.bassSwapStart + 0.03f).coerceAtMost(0.90f), (plan.bassSwapEnd + 0.05f).coerceAtMost(0.96f), x)

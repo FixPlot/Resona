@@ -886,10 +886,13 @@ object DjEngine {
             _state.update { it.copy(tracksSinceLastDj = tracksSinceLastDj) }
         }
 
+        val outD = activeDeck() ?: return; val inD = spareDeck() ?: return
+        mixJob?.cancel(); mixJob = null; tailJob?.cancel(); tailJob = null
+        _mixProgress.value = 0f
+        _state.update { it.copy(isMixing = true, mixProgress = 0f, next = target, queue = queue.toList(), status = if (vibeShift) AppStrings.current().statusVibeShift else AppStrings.current().statusMixing) }
+
         mixJob = scope.launch {
-            val outD = activeDeck() ?: return@launch; val inD = spareDeck() ?: return@launch
             val outP = activeProc(); val inP = spareProc()
-            tailJob?.cancel(); tailJob = null
             outP.resetTransition(); inP.resetTransition()
             activeEqProc().inputGain = lufsGain(cur); spareEqProc().inputGain = lufsGain(target)
             val useBass = _state.value.bassSwap
@@ -906,21 +909,23 @@ object DjEngine {
                 var waitMs = 0L
                 while (waitMs < 500L && inD.playbackState != Player.STATE_READY) { delay(20L); waitMs += 20L }
                 if (!plan.isShortBreak) {
-                    val bw = AutoMixPlanner.waitForBeatPhaseMs(cur, target, outD.currentPosition.coerceAtLeast(0L), baseCue)
+                    val bw = AutoMixPlanner.waitForBeatPhaseMs(cur, target, outD.currentPosition.coerceAtLeast(0L) + 45L, baseCue)
                     if (bw > 0L) delay(bw)
                 }
                 val remNow = ((outD.duration.takeIf { it > 0L } ?: cur.durationMs) - outD.currentPosition.coerceAtLeast(0L)).coerceAtLeast(1800L)
-                val fadeMs = plan.fadeMs.coerceAtMost((remNow - 200L).coerceAtLeast(1600L))
+                val fadeMs = plan.fadeMs.coerceAtMost((remNow - 200L).coerceAtLeast(1500L))
                 val (ov0, iv0) = AutoMixPlanner.applyAt(0f, plan, useBass, outP, inP)
                 setDeckVol(outD, ov0); setDeckVol(inD, iv0)
-                inD.play(); broadcastEq(ctx, inD.audioSessionId)
-                _state.update { it.copy(isMixing = true, mixProgress = 0f, next = target, queue = queue.toList(), status = if (vibeShift) AppStrings.current().statusVibeShift else AppStrings.current().statusMixing) }
+                var inStarted = false
+                if (!plan.isShortBreak) { inD.play(); broadcastEq(ctx, inD.audioSessionId); inStarted = true }
                 val steps = (fadeMs / 40L).coerceAtLeast(20L); val stepDt = (fadeMs / steps).coerceAtLeast(25L)
                 for (i in 1..steps) {
                     delay(stepDt); val p = i.toFloat() / steps
+                    if (!inStarted && p >= 0.40f) { inD.play(); broadcastEq(ctx, inD.audioSessionId); inStarted = true }
                     val (ov, iv) = AutoMixPlanner.applyAt(p, plan, useBass, outP, inP)
                     setDeckVol(outD, ov); setDeckVol(inD, iv); _mixProgress.value = p
                 }
+                if (!inStarted) { inD.play(); broadcastEq(ctx, inD.audioSessionId) }
                 inP.resetTransition(); setDeckVol(inD, 1f)
                 activeIsA = !activeIsA; queueIndex = targetIdx; ensureQueueAhead(); preloadAround(ctx)
                 syncQueueState(isPlaying = true, isMixing = false, posMs = inD.currentPosition, status = AppStrings.current().statusOnAir)
