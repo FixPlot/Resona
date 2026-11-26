@@ -495,7 +495,7 @@ object PhoneConnectManager {
 
     private fun writeJson(out: OutputStream, code: Int, body: String) {
         val bytes = body.toByteArray(Charsets.UTF_8)
-        val hdr = "HTTP/1.1 $code OK\r\nContent-Type: application/json; charset=utf-8\r\nContent-Length:${bytes.size}\r\nConnection: close\r\n\r\n"
+        val hdr = "HTTP/1.1 $code OK\r\nContent-Type: application/json; charset=utf-8\r\nContent-Length: ${bytes.size}\r\nConnection: close\r\n\r\n"
         out.write(hdr.toByteArray(Charsets.US_ASCII))
         out.write(bytes); out.flush()
     }
@@ -506,9 +506,9 @@ object PhoneConnectManager {
     }
 
     private fun detectLanIp(): String = runCatching {
-        val addrs = NetworkInterface.getNetworkInterfaces().toList()
+        val addrs = (NetworkInterface.getNetworkInterfaces()?.let { java.util.Collections.list(it) } ?: emptyList())
             .filter { it.isUp && !it.isLoopback && !it.isVirtual }
-            .flatMap { it.inetAddresses.toList() }
+            .flatMap { java.util.Collections.list(it.inetAddresses) }
             .filterIsInstance<Inet4Address>()
             .map { it.hostAddress ?: "" }
             .filter { it.isNotBlank() }
