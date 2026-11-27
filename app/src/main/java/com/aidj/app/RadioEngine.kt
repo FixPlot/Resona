@@ -460,6 +460,7 @@ object RadioEngine {
     }
 
     private data class ResolvedAudio(val url: String, val mime: String, val ua: String)
+    private data class YtClientSpec(val name: String, val version: String, val idHeader: String, val ua: String, val extra: Map<String, Any>)
 
     private fun searchYouTubeVideoIds(cand: RadioCandidate): List<String> {
         val ids = LinkedHashSet<String>()
@@ -496,7 +497,6 @@ object RadioEngine {
     }
 
     private fun resolveYouTubeStream(videoId: String, cand: RadioCandidate): ResolvedAudio? {
-        data class YtClientSpec(val name: String, val version: String, val idHeader: String, val ua: String, val extra: Map<String, Any>)
         val clients = listOf(
             YtClientSpec("ANDROID_VR", "1.60.19", "28", "com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip", mapOf("androidSdkVersion" to 32, "osName" to "Android", "osVersion" to "12L", "deviceMake" to "Oculus", "deviceModel" to "Quest 3")),
             YtClientSpec("IOS", "20.10.4", "5", "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)", mapOf("deviceMake" to "Apple", "deviceModel" to "iPhone16,2", "osName" to "iPhone", "osVersion" to "18.3.2.22D82")),
