@@ -344,6 +344,15 @@ object LastFmStore {
         }
     }
 
+    fun loveTrack(track: Track) {
+        val cur = _state.value
+        if (!cur.isScrobbleAuthorized || track.title.isBlank() || track.artist.isBlank()) return
+        scope.launch {
+            val p = LinkedHashMap<String, String>().apply { put("api_key", cur.apiKey.trim()); put("artist", track.artist.trim()); put("method", "track.love"); put("sk", cur.sessionKey.trim()); put("track", track.title.trim()) }
+            runCatching { postSigned(p, cur.apiSecret.trim()) }
+        }
+    }
+
     fun flushPendingScrobbles() {
         scope.launch { flushPendingScrobblesInternal() }
     }

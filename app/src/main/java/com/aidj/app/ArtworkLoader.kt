@@ -39,6 +39,7 @@ object ArtworkLoader {
 
     fun getCached(trackId: Long): TrackVisuals? = cache.get(trackId)
     fun extractRawArtworkBytes(ctx: Context, track: Track): ByteArray? {
+        if (track.isRadio) { val f = RadioEngine.artFileFor(ctx, track.id); if (f.exists() && f.length() > 64L) return runCatching { f.readBytes() }.getOrNull() }
         val mmr = MediaMetadataRetriever()
         return try {
             mmr.setDataSource(ctx, track.uri)
@@ -69,7 +70,8 @@ object ArtworkLoader {
         return withContext(Dispatchers.IO) {
             getCachedThumb(track.id)?.let { return@withContext it }
             var bmp: Bitmap? = null
-            if (Build.VERSION.SDK_INT >= 29) {
+            if (track.isRadio) { val f = RadioEngine.artFileFor(ctx, track.id); if (f.exists() && f.length() > 64L) bmp = runCatching { decodeSampled(f.readBytes(), 144) }.getOrNull() }
+            if (bmp == null && Build.VERSION.SDK_INT >= 29 && !track.isRadio) {
                 bmp = runCatching { ctx.contentResolver.loadThumbnail(track.uri, Size(144, 144), null) }.getOrNull()
             }
             if (bmp == null) {
@@ -113,6 +115,7 @@ object ArtworkLoader {
 
     private fun decodeVisuals(ctx: Context, track: Track): TrackVisuals {
         var bmp: Bitmap? = null; var sr: Int? = null; var br: Int? = null
+        if (track.isRadio) { val f = RadioEngine.artFileFor(ctx, track.id); if (f.exists() && f.length() > 64L) bmp = runCatching { decodeSampled(f.readBytes(), 720) }.getOrNull() }
         val mmr = MediaMetadataRetriever()
         try {
             mmr.setDataSource(ctx, track.uri)
@@ -128,6 +131,7 @@ object ArtworkLoader {
             bmp = runCatching { ctx.contentResolver.loadThumbnail(track.uri, Size(640, 640), null) }.getOrNull()
         }
         val parts = ArrayList<String>()
+        if (track.isRadio) parts.add("RADIO")
         if (sr != null && sr > 0) parts.add(if (sr % 1000 == 0) "${sr / 1000} KHZ" else String.format(Locale.US, "%.1f KHZ", sr / 1000f))
         if (br != null && br > 0) parts.add("${br / 1000} KBPS")
         val ext = track.fileName.substringAfterLast('.', "").uppercase(Locale.US)

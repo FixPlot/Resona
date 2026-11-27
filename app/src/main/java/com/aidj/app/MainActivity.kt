@@ -113,6 +113,8 @@ class MainActivity : ComponentActivity() {
         LastFmStore.init(this)
         AiDjStore.init(this)
         AiDjController.init(this)
+        RadioStore.init(this)
+        RadioEngine.init(this)
         DjEngine.init(this)
         PhoneConnectManager.init(this)
         val perms = buildList {
@@ -316,6 +318,8 @@ private fun DjScreen(
     val theme by ThemeStore.config.collectAsState()
     val eqCfg by EqStore.config.collectAsState()
     val conn by PhoneConnectManager.state.collectAsState()
+    val radioCfg by RadioStore.config.collectAsState()
+    val radioUi by RadioEngine.uiState.collectAsState()
     val s = remember(theme.appLanguage) { stringsFor(theme.appLanguage) }
     val ctx = LocalContext.current
     val view = LocalView.current
@@ -493,6 +497,11 @@ private fun DjScreen(
                                                     if (page == st.queueIndex) {
                                                         OnAirCoverOverlay(accent, st.isRequestBusy, Modifier.align(Alignment.TopStart))
                                                     }
+                                                    if (pageTrack?.isRadio == true) {
+                                                        Row(Modifier.align(Alignment.TopEnd).padding(12.dp).clip(RoundedCornerShape(50)).background(Color.Black.copy(alpha = 0.68f)).border(0.7.dp, accent.copy(alpha = 0.65f), RoundedCornerShape(50)).padding(horizontal = 10.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                                                            IconRadio(accent, 12.dp); Text("RADIO", color = accent, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.8.sp)
+                                                        }
+                                                    }
                                                     if (st.isMixing && page == st.queueIndex) {
                                                         MixBadge(accent, Modifier.align(Alignment.BottomStart).padding(12.dp))
                                                     }
@@ -527,10 +536,19 @@ private fun DjScreen(
 
                                         Spacer(Modifier.height(14.dp))
 
-                                        Column(Modifier.fillMaxWidth().padding(horizontal = 22.dp)) {
-                                            Text(shownTrack?.title ?: s.readyToPlay, color = Color.White, fontSize = 21.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                            Spacer(Modifier.height(2.dp))
-                                            Text(shownTrack?.artist ?: st.status, color = Color.White.copy(alpha = 0.78f), fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        Row(Modifier.fillMaxWidth().padding(horizontal = 22.dp), verticalAlignment = Alignment.CenterVertically) {
+                                            Column(Modifier.weight(1f)) {
+                                                Text(shownTrack?.title ?: s.readyToPlay, color = Color.White, fontSize = 21.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                Spacer(Modifier.height(2.dp))
+                                                Text(shownTrack?.artist ?: st.status, color = Color.White.copy(alpha = 0.78f), fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            }
+                                            if (shownTrack?.isRadio == true) {
+                                                val isLiked = RadioStore.normKey(shownTrack.artist, shownTrack.title) in radioUi.likedKeys
+                                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(start = 8.dp)) {
+                                                    Box(Modifier.size(38.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.09f)).border(0.6.dp, Color.White.copy(alpha = 0.14f), CircleShape).clickable { Haptics.snap(ctx, view); RadioEngine.dislikeTrack(ctx, shownTrack); Toast.makeText(ctx, if (s.isEn) "Skipped & hidden" else "Пропущено и скрыто", Toast.LENGTH_SHORT).show() }, contentAlignment = Alignment.Center) { IconThumbDown(Color.White.copy(alpha = 0.84f), 17.dp) }
+                                                    Box(Modifier.size(38.dp).clip(CircleShape).background(if (isLiked) Color(0xFFF43F5E).copy(alpha = 0.22f) else Color.White.copy(alpha = 0.09f)).border(0.7.dp, if (isLiked) Color(0xFFF43F5E).copy(alpha = 0.65f) else Color.White.copy(alpha = 0.14f), CircleShape).clickable { Haptics.snap(ctx, view); RadioEngine.likeTrack(ctx, shownTrack) }, contentAlignment = Alignment.Center) { IconHeart(if (isLiked) Color(0xFFF43F5E) else Color.White.copy(alpha = 0.90f), filled = isLiked, size = 18.dp) }
+                                                }
+                                            }
                                         }
 
                                         Spacer(Modifier.height(10.dp))
@@ -540,7 +558,7 @@ private fun DjScreen(
                                             verticalAlignment = Alignment.CenterVertically,
                                             horizontalArrangement = Arrangement.SpaceBetween
                                         ) {
-                                            val moodActive = st.activeMoodLabel.isNotEmpty()
+                                            val moodActive = st.activeMoodLabel.isNotEmpty() || radioCfg.mode != RadioMode.OFF
                                             Box(
                                                 modifier = Modifier.size(44.dp).clip(CircleShape)
                                                     .then(if (moodActive) Modifier.background(accent.copy(alpha = 0.18f)).border(0.8.dp, accent.copy(alpha = 0.52f), CircleShape) else Modifier)

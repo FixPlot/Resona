@@ -33,7 +33,7 @@ object LyricsLoader {
     private val _revision = MutableStateFlow(0)
     val revision = _revision.asStateFlow()
 
-    fun loadRawText(ctx: Context, track: Track): String? = readCustomLrc(ctx, track.id) ?: readSidecarLrc(track) ?: readEmbeddedLyrics(ctx, track)
+    fun loadRawText(ctx: Context, track: Track): String? = (if (track.isRadio) RadioEngine.readRadioLrc(ctx, track.id) else null) ?: readCustomLrc(ctx, track.id) ?: readSidecarLrc(track) ?: readEmbeddedLyrics(ctx, track)
 
     fun getCached(trackId: Long): TrackLyrics? =
         cache.get(trackId) ?: if (emptyIds.contains(trackId)) TrackLyrics() else null
@@ -42,7 +42,7 @@ object LyricsLoader {
         getCached(track.id)?.let { return it }
         return withContext(Dispatchers.IO) {
             getCached(track.id)?.let { return@withContext it }
-            val raw = readCustomLrc(ctx, track.id) ?: readSidecarLrc(track) ?: readEmbeddedLyrics(ctx, track)
+            val raw = (if (track.isRadio) RadioEngine.readRadioLrc(ctx, track.id) else null) ?: readCustomLrc(ctx, track.id) ?: readSidecarLrc(track) ?: readEmbeddedLyrics(ctx, track)
             val parsed = if (!raw.isNullOrBlank()) parseLyrics(raw) else TrackLyrics()
             if (parsed.hasLyrics) {
                 emptyIds.remove(track.id)

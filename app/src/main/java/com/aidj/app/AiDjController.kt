@@ -656,6 +656,10 @@ object AiDjController {
                 current?.let { appendLine("Finishing: ${it.artist} — ${it.title}.") }
                 next?.let { appendLine("Up next: ${it.artist} — ${it.title} (${fmtTrackMeta(it)}).") }
             }
+            val radioTarget = if (isStandalone) current else next
+            if (radioTarget?.isRadio == true) {
+                appendLine(if (isRu) "ВАЖНО: Этот трек — свежая находка из Радио (его ещё нет в библиотеке слушателя). Представь его естественно как новинку." else "NOTE: This track is a fresh Radio discovery not in the library yet. Introduce it casually as a new find.")
+            }
             if (lastFmCtx.isNotEmpty()) {
                 appendLine()
                 appendLine(lastFmCtx)

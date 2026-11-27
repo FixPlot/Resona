@@ -447,6 +447,9 @@ private fun AiDjSettingsTab(st: DjUiState, accent: Color) {
         Text("${s.lastBroadcast}: ${aiUi.lastEngine}", color = Color.White.copy(alpha = 0.52f), fontSize = 11.sp, lineHeight = 15.sp)
     }
 
+    Spacer(Modifier.height(12.dp))
+    RadioSettingsCard(st, accent)
+
     Spacer(Modifier.height(10.dp))
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         Button(
@@ -791,7 +794,7 @@ fun QueueModalSheet(st: DjUiState, accent: Color, onJump: (Int) -> Unit, onVibe:
         Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = 24.dp)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
                 Text("${s.mixQueueTitle} (${st.queue.size})", fontSize = 18.sp, fontWeight = FontWeight.Bold)
-                TextButton(onClick = { onVibe(); onDismiss() }) { Text(s.newVibeBtn, color = accent, fontWeight = FontWeight.Bold) }
+                TextButton(onClick = { onVibe(); onDismiss() }) { IconSparkle(accent, 15.dp); Spacer(Modifier.width(5.dp)); Text(s.newVibeBtn, color = accent, fontWeight = FontWeight.Bold) }
             }
             Spacer(Modifier.height(8.dp))
             val start = (st.queueIndex - 2).coerceAtLeast(0)
@@ -863,15 +866,17 @@ private fun AudioAnalyzerCard(st: DjUiState, accent: Color) {
                     if (en) "Built-in Audio Analyzer" else "Встроенный анализ треков",
                     color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold
                 )
-                Text(
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                    if (missing == 0 && st.tracksCount > 0 && !ana.isRunning) IconCheck(accent, 12.dp)
+                    Text(
                     when {
                         ana.isRunning && ana.isBatch ->
                             (if (en) "Analyzing ${ana.done} / ${ana.total}: " else "Анализ ${ana.done} / ${ana.total}: ") + ana.currentTitle
                         ana.isRunning ->
                             (if (en) "Background: " else "В фоне: ") + ana.currentTitle
                         missing == 0 && st.tracksCount > 0 ->
-                            if (en) "✓ All ${st.tracksCount} tracks analyzed (BPM, key, LUFS, peaks)"
-                            else "✓ Все ${st.tracksCount} треков готовы (BPM, ключ, LUFS, волна)"
+                            if (en) "All ${st.tracksCount} tracks analyzed (BPM, key, LUFS, peaks)"
+                            else "Все ${st.tracksCount} треков готовы (BPM, ключ, LUFS, волна)"
                         else ->
                             if (en) "Analyzed ${st.indexedCount} / ${st.tracksCount} · auto-scans upcoming"
                             else "Готово ${st.indexedCount} / ${st.tracksCount} · ближайшие считаются сами"
@@ -879,6 +884,7 @@ private fun AudioAnalyzerCard(st: DjUiState, accent: Color) {
                     color = if (missing == 0 && st.tracksCount > 0 && !ana.isRunning) accent else Color.White.copy(alpha = 0.62f),
                     fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis
                 )
+                }
             }
             if (ana.isRunning && ana.isBatch) {
                 TextButton(

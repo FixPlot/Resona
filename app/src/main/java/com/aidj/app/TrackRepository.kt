@@ -41,6 +41,8 @@ data class Track(
     val introBass: Float = 0.5f,
     val outroBass: Float = 0.5f,
     val peak: Float = 0f,
+    val isRadio: Boolean = false,
+    val artworkUrl: String = "",
 )
 
 object TrackRepository {

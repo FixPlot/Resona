@@ -527,7 +527,7 @@ private fun EqualizerMainPage(
                         )
                         .padding(horizontal = 13.dp, vertical = 7.dp)
                 ) {
-                    Text("★ ${cp.name}", color = tc, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) { IconStar(tc, filled = true, size = 12.dp); Text(cp.name, color = tc, fontSize = 11.5.sp, fontWeight = FontWeight.Bold) }
                 }
             }
             items(EqPreset.entries) { preset ->
@@ -1395,10 +1395,7 @@ private fun CompressorOutputPage(
                 }
             }
             if (djSt.activeOutputSpec.isNotBlank()) {
-                Text(
-                    "● ${djSt.activeOutputSpec}" + if (cfg.dvcEnabled) " · DVC" else "",
-                    color = accent, fontSize = 10.5.sp, fontWeight = FontWeight.Bold
-                )
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) { Box(Modifier.size(6.dp).clip(CircleShape).background(accent)); Text(djSt.activeOutputSpec + if (cfg.dvcEnabled) " · DVC" else "", color = accent, fontSize = 10.5.sp, fontWeight = FontWeight.Bold) }
             }
 
             DspSwitchRow(

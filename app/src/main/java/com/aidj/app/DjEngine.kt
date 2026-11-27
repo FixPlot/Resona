@@ -83,6 +83,8 @@ object DjEngine {
     private var pendingRestorePosMs: Long = 0L
     private var pendingVibeTrackId: Long = -1L
     private var lastCheckpointAtMs: Long = 0L
+    private var localsSinceRadio: Int = 0
+    private var lastRadioCountedId: Long = -1L
 
     private var tracks: List<Track> = emptyList()
     private val queue = ArrayList<Track>()
@@ -175,6 +177,8 @@ object DjEngine {
         LastFmStore.init(c)
         AiDjStore.init(c)
         AiDjController.init(c)
+        RadioStore.init(c)
+        RadioEngine.init(c)
         if (deckA == null) {
             val pr = c.getSharedPreferences("ai_dj_mixer", Context.MODE_PRIVATE)
             _state.update {
@@ -396,6 +400,7 @@ object DjEngine {
         }
         LastFmStore.onTrackStateChanged(cur, isPlaying)
         savePlaybackCheckpoint(posMs)
+        maybeScheduleRadioPrefetch()
         val cb = onStateChanged
         if (cb != null) cb.invoke()
         else if (isPlaying) appCtx?.let { DjService.send(it, DjService.ACT_SYNC) }
@@ -468,6 +473,7 @@ object DjEngine {
     }
     fun savePlaybackCheckpoint(overridePosMs: Long? = null) {
         val cur = queue.getOrNull(queueIndex) ?: return
+        if (cur.isRadio) return
         val pos = (overridePosMs ?: _playbackPosMs.value).coerceIn(0L, cur.durationMs.coerceAtLeast(0L))
         appCtx?.getSharedPreferences("ai_dj_mixer", Context.MODE_PRIVATE)?.edit()
             ?.putLong("last_track_id", cur.id)
@@ -783,7 +789,13 @@ object DjEngine {
 
     fun applyDjRequest(ctx: Context, rawPrompt: String) {
         val prompt = rawPrompt.trim(); if (prompt.isEmpty()) return
-        init(ctx); ensureDecksReady(); if (tracks.isEmpty()) return
+        init(ctx); ensureDecksReady()
+        if (RadioStore.config.value.mode == RadioMode.ONLY) {
+            DjRequestEngine.saveHistory(ctx, prompt); RadioEngine.clearCandidates()
+            RadioEngine.ensurePrefetch(ctx, queue.getOrNull(queueIndex), tracks, prompt, playNow = true)
+            _state.update { it.copy(activeMoodLabel = "Radio · " + prompt.take(20)) }; return
+        }
+        if (tracks.isEmpty()) return
         DjRequestEngine.saveHistory(ctx, prompt)
         requestJob?.cancel()
         _state.update { it.copy(isRequestBusy = true) }
@@ -1108,6 +1120,79 @@ object DjEngine {
                 deckA?.stop(); deckB?.stop()
                 syncQueueState(isPlaying = false, isMixing = false, posMs = safePos, status = AppStrings.current().statusPaused)
             }
+        }
+    }
+
+    private fun maybeScheduleRadioPrefetch() {
+        val ctx = appCtx ?: return
+        val rCfg = RadioStore.config.value
+        if (rCfg.mode == RadioMode.OFF) return
+        val cur = queue.getOrNull(queueIndex)
+        if (cur != null && cur.id != lastRadioCountedId) {
+            lastRadioCountedId = cur.id
+            if (cur.isRadio) localsSinceRadio = 0 else localsSinceRadio++
+        }
+        val ahead = if (queueIndex + 1 < queue.size) queue.subList(queueIndex + 1, queue.size) else emptyList()
+        val readyAhead = ahead.count { it.isRadio }
+        val need = if (rCfg.mode == RadioMode.ONLY) readyAhead < 2 else readyAhead < 1
+        if (need) RadioEngine.ensurePrefetch(ctx, cur ?: tracks.randomOrNull(), tracks, activeMoodPrompt(), playNow = false)
+    }
+
+    fun onRadioModeChanged(mode: RadioMode) {
+        scope.launch {
+            when (mode) {
+                RadioMode.OFF -> {
+                    var i = queue.lastIndex
+                    while (i > queueIndex) { if (queue[i].isRadio) queue.removeAt(i); i-- }
+                    ensureQueueAhead()
+                    _state.update { it.copy(queue = queue.toList(), next = queue.getOrNull(queueIndex + 1)) }
+                }
+                RadioMode.MIX -> { localsSinceRadio = RadioStore.config.value.mixEveryN; maybeScheduleRadioPrefetch() }
+                RadioMode.ONLY -> { localsSinceRadio = 99; RadioEngine.clearCandidates(); maybeScheduleRadioPrefetch() }
+            }
+        }
+    }
+
+    fun injectRadioTrack(track: Track, playNow: Boolean = false) {
+        scope.launch {
+            val ctx = appCtx ?: return@launch
+            val rCfg = RadioStore.config.value
+            if ((rCfg.mode == RadioMode.OFF && !playNow) || queue.any { it.id == track.id }) return@launch
+            if (queue.isEmpty()) {
+                queue.add(track); queueIndex = 0; preloadAround(ctx)
+                if (playNow) startDirect(track) else syncQueueState(_state.value.isPlaying, _state.value.isMixing)
+                return@launch
+            }
+            val insertIdx = when {
+                playNow -> (queueIndex + 1).coerceAtMost(queue.size)
+                rCfg.mode == RadioMode.ONLY -> { var idx = queueIndex + 1; while (idx < queue.size && queue[idx].isRadio) idx++; idx.coerceAtMost(queue.size) }
+                else -> (queueIndex + 1 + (rCfg.mixEveryN - localsSinceRadio).coerceAtLeast(0)).coerceAtMost(queue.size)
+            }
+            queue.add(insertIdx, track)
+            if (rCfg.mode == RadioMode.ONLY) {
+                var i = queue.lastIndex; var kept = 0
+                while (i > queueIndex) { if (!queue[i].isRadio) { if (kept < 2) kept++ else queue.removeAt(i) }; i-- }
+            }
+            preloadAround(ctx)
+            _state.update { it.copy(queue = queue.toList(), next = queue.getOrNull(queueIndex + 1)) }
+            if (playNow) {
+                if (_state.value.isPlaying && !_state.value.isMixing) mixNow(false) else skipToIndex(insertIdx, autoPlayIfPaused = true)
+            } else if (rCfg.mode == RadioMode.ONLY) maybeScheduleRadioPrefetch()
+        }
+    }
+
+    fun onRadioTrackDisliked(trackId: Long) {
+        scope.launch {
+            if (queue.getOrNull(queueIndex)?.id == trackId) {
+                val remIdx = queueIndex
+                if (queueIndex + 1 in queue.indices) {
+                    skipToIndex(queueIndex + 1, autoPlayIfPaused = _state.value.isPlaying)
+                    if (remIdx in queue.indices && queue[remIdx].id == trackId) { queue.removeAt(remIdx); if (queueIndex > remIdx) queueIndex-- }
+                } else pause()
+            } else queue.removeAll { it.id == trackId }
+            ensureQueueAhead()
+            _state.update { it.copy(queue = queue.toList(), queueIndex = queueIndex, current = queue.getOrNull(queueIndex), next = queue.getOrNull(queueIndex + 1)) }
+            maybeScheduleRadioPrefetch()
         }
     }
 }

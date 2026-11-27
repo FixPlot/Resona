@@ -78,11 +78,10 @@ fun LastFmScrobbleSection(accent: Color) {
 
                     if (lfm.lastScrobbled.isNotBlank()) {
                         Spacer(Modifier.height(8.dp))
-                        Text(
-                            (if (en) "✓ Scrobbled: " else "✓ Записано: ") + lfm.lastScrobbled,
-                            color = accent, fontSize = 11.sp, fontWeight = FontWeight.Medium,
-                            maxLines = 1, overflow = TextOverflow.Ellipsis
-                        )
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                            IconCheck(accent, 13.dp)
+                            Text((if (en) "Scrobbled: " else "Записано: ") + lfm.lastScrobbled, color = accent, fontSize = 11.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
                     }
 
                     if (lfm.pendingScrobblesCount > 0) {

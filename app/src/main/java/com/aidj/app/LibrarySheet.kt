@@ -111,7 +111,7 @@ fun LibraryScreenContent(
                         Text(s.currentMixWave, color = Color.White.copy(alpha = 0.65f), fontSize = 12.sp)
                         Row {
                             TextButton(onClick = onRegenQueue) { Text(s.rebuildBtn, color = Color.White.copy(alpha = 0.8f), fontSize = 12.sp) }
-                            TextButton(onClick = { onVibe(); onOpenPlayer() }) { Text(s.vibeChip, color = accent, fontSize = 12.sp, fontWeight = FontWeight.Bold) }
+                            TextButton(onClick = { onVibe(); onOpenPlayer() }) { IconSparkle(accent, 14.dp); Spacer(Modifier.width(5.dp)); Text(s.vibeChip, color = accent, fontSize = 12.sp, fontWeight = FontWeight.Bold) }
                         }
                     }
                     if (st.activeMoodLabel.isNotEmpty()) {
@@ -151,7 +151,7 @@ fun LibraryScreenContent(
                                 Spacer(Modifier.width(10.dp))
                                 Column(Modifier.weight(1f)) {
                                     Text(tr.title, color = if (isCur) accent else Color.White, fontSize = 14.sp, fontWeight = if (isCur) FontWeight.Bold else FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    Text(if (isCur) "${s.playingBadge} · ${trackSubLine(tr)}" else trackSubLine(tr), color = Color.White.copy(alpha = 0.58f), fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text((if (tr.isRadio) "RADIO · " else "") + (if (isCur) "${s.playingBadge} · ${trackSubLine(tr)}" else trackSubLine(tr)), color = Color.White.copy(alpha = 0.58f), fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 }
                                 if (realIdx > st.queueIndex) {
                                     Box(Modifier.size(32.dp).clip(CircleShape).clickable { onRemoveQueue(realIdx) }, contentAlignment = Alignment.Center) {
