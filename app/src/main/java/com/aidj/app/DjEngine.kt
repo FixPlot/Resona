@@ -41,7 +41,7 @@ data class DjUiState(
     val smartDj: Boolean = true,
     val tempoMatch: Boolean = true,
     val lufsNorm: Boolean = true,
-    val lufsTarget: Float = -14f,
+    val lufsTarget: Float = -11f,
     val prevRewinds: Boolean = true,
     val eqSessionCount: Int = 0,
     val tracksSinceLastDj: Int = 0,
@@ -190,7 +190,7 @@ object DjEngine {
                     smartDj = pr.getBoolean("sdj", true),
                     tempoMatch = pr.getBoolean("tm", true),
                     lufsNorm = pr.getBoolean("ln", true),
-                    lufsTarget = pr.getFloat("lufs_t", -14f).coerceIn(-16f, -8f),
+                    lufsTarget = pr.getFloat("lufs_t", -11f).coerceIn(-16f, -8f),
                     prevRewinds = pr.getBoolean("pr", true),
                     status = AppStrings.current().statusReadyPrompt
                 )
@@ -258,8 +258,9 @@ object DjEngine {
 
     private fun buildDeck(ctx: Context, proc: BassSwapAudioProcessor, eqProc: DspEqualizerProcessor, isDeckA: Boolean): ExoPlayer {
         val rf = object : DefaultRenderersFactory(ctx) {
+            init { setExtensionRendererMode(EXTENSION_RENDERER_MODE_PREFER) }
             override fun buildAudioSink(c: Context, f: Boolean, p: Boolean): AudioSink {
-                val fallback = DefaultAudioSink.Builder(c).setAudioProcessors(arrayOf(proc, eqProc)).build()
+                val fallback = DefaultAudioSink.Builder(c).setEnableFloatOutput(true).setAudioProcessors(arrayOf(proc, eqProc)).build()
                 return AAudioSink(
                     delegate = fallback,
                     bassProc = proc,
@@ -468,7 +469,7 @@ object DjEngine {
     private fun lufsGain(t: Track): Float {
         if (!_state.value.lufsNorm) return 1f
         val raw = 10f.pow(((_state.value.lufsTarget - t.lufs).coerceIn(-12f, 4f)) / 20f)
-        val maxSafe = (0.98f / (if (t.peak > 0.05f) t.peak else 1f)).coerceIn(0.5f, 1.58f)
+        val maxSafe = (0.98f / (if (t.peak > 0.05f) t.peak else 1f)).coerceIn(0.45f, 1.58f)
         return raw.coerceIn(0.35f, maxSafe)
     }
     fun savePlaybackCheckpoint(overridePosMs: Long? = null) {

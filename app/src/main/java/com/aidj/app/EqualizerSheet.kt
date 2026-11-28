@@ -455,22 +455,26 @@ private fun EqualizerMainPage(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            Column {
+            Column(Modifier.weight(1f).padding(end = 6.dp)) {
                 Text(
                     if (en) "Equalizer" else "Эквалайзер",
                     fontSize = 20.sp, fontWeight = FontWeight.Bold, color = Color.White
                 )
-                Text(
-                    buildString {
-                        append(if (cfg.mode == EqMode.PARAMETRIC) {
-                            if (en) "Parametric (${cfg.parametricBands.size})" else "Параметрик (${cfg.parametricBands.size})"
-                        } else {
-                            if (en) "10-band + Tone" else "10 полос + Тембр"
-                        })
-                        if (profilesOn) append(" · " + routeLabel(activeRoute, activeDev, en))
-                    },
-                    fontSize = 11.sp, color = Color.White.copy(alpha = 0.55f)
-                )
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                    Text(
+                        buildString {
+                            append(if (cfg.mode == EqMode.PARAMETRIC) {
+                                if (en) "Parametric (${cfg.parametricBands.size})" else "Параметрик (${cfg.parametricBands.size})"
+                            } else {
+                                if (en) "10-band + Tone" else "10 полос + Тембр"
+                            })
+                            if (profilesOn) append(" · " + routeLabel(activeRoute, activeDev, en))
+                        },
+                        fontSize = 11.sp, color = Color.White.copy(alpha = 0.55f),
+                        maxLines = 1, modifier = Modifier.weight(1f, fill = false)
+                    )
+                    LimiterStatusBadge(cfg.limiter && cfg.anyDspActive, isPlaying, accent)
+                }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(7.dp), verticalAlignment = Alignment.CenterVertically) {
                 EqTogglePill(
@@ -1427,8 +1431,19 @@ private fun CompressorOutputPage(
             SegmentedChoice(listOf(LimiterCeiling.CLEAN to (if (en) "Clean (-0.5 dB)" else "Чистый (-0.5 дБ)"), LimiterCeiling.LOUD to (if (en) "Loud (-0.15 dB)" else "Громкий (-0.15 дБ)")), cfg.limiterCeiling, accent) { c -> Haptics.tick(ctx, view); EqStore.update { it.copy(limiterCeiling = c) } }
 
             if (cfg.driver == AudioDriver.AAUDIO) {
+                DspSwitchRow(
+                    title = if (en) "AAudio Exclusive (Direct)" else "AAudio Exclusive (Прямой)",
+                    sub = if (en) "Bypasses Android mixer on wired/DAC (auto-fallback to Shared on BT)"
+                    else "Обходит системный микшер Android (авто-откат на Shared для BT)",
+                    checked = cfg.aaudioExclusive,
+                    accent = accent
+                ) { on ->
+                    Haptics.snap(ctx, view)
+                    EqStore.update { it.copy(aaudioExclusive = on) }
+                    DjEngine.recreateDecksForAudioConfig()
+                }
                 Text(if (en) "Resampler (Kaiser-Sinc)" else "Ресемплер (Kaiser-Sinc)", color = Color.White.copy(alpha = 0.80f), fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
-                SegmentedChoice(listOf(ResamplerQuality.STANDARD to "Standard (24t)", ResamplerQuality.SOX_HIGH to "SoX High (48t)"), cfg.resamplerQuality, accent) { q ->
+                SegmentedChoice(listOf(ResamplerQuality.STANDARD to "Standard (32t)", ResamplerQuality.SOX_HIGH to "SoX High (64t)"), cfg.resamplerQuality, accent) { q ->
                     if (q != cfg.resamplerQuality) { Haptics.snap(ctx, view); EqStore.update { it.copy(resamplerQuality = q) }; DjEngine.recreateDecksForAudioConfig() }
                 }
                 Text(if (en) "Output Sample Rate" else "Частота вывода", color = Color.White.copy(alpha = 0.80f), fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
@@ -2179,6 +2194,28 @@ private fun CompactToneSlider(
             modifier = Modifier.fillMaxWidth().height(28.dp)
         )
     }
+}
+
+@Composable
+private fun LimiterStatusBadge(active: Boolean, isPlaying: Boolean, accent: Color) {
+    if (!active) return
+    var gr by remember { mutableFloatStateOf(0f) }
+    LaunchedEffect(isPlaying) {
+        while (isActive) {
+            val t = if (isPlaying) AudioSpectrumBus.limGrDb else 0f
+            gr = if (t > gr) gr + (t - gr) * 0.65f else gr * 0.80f
+            if (gr < 0.05f) gr = 0f
+            delay(60L)
+        }
+    }
+    val hot = gr >= 0.15f
+    Text(
+        text = if (hot) String.format(Locale.US, "· LIM -%.1f", gr) else "· LIM 0.0",
+        color = if (hot) Color(0xFFF59E0B) else accent.copy(alpha = 0.78f),
+        fontSize = 10.sp,
+        fontWeight = FontWeight.Bold,
+        maxLines = 1
+    )
 }
 
 private fun fmtDb(db: Float): String =

@@ -83,9 +83,9 @@ fun SettingsModalSheet(
                             ToggleRow(s.tempoMatchTitle, s.tempoMatchSub, st.tempoMatch, accent) { DjEngine.setTempoMatch(it) }
                             ToggleRow(s.lufsNormTitle, s.lufsNormSub, st.lufsNorm, accent) { DjEngine.setLufsNorm(it) }
                             AnimatedVisibility(visible = st.lufsNorm, enter = expandVertically(tween(220, easing = FastOutSlowInEasing)) + fadeIn(tween(180)), exit = shrinkVertically(tween(180, easing = FastOutSlowInEasing)) + fadeOut(tween(120))) {
-                                val tgtKey = when { st.lufsTarget >= -10f -> -9; st.lufsTarget >= -12.5f -> -11; else -> -14 }
+                                val tgtKey = when { st.lufsTarget >= -10f -> -9; st.lufsTarget >= -11.5f -> -11; st.lufsTarget >= -13f -> -12; else -> -14 }
                                 Column(Modifier.fillMaxWidth().padding(bottom = 6.dp)) {
-                                    SegmentedChoice(listOf(-14 to "-14 LUFS", -11 to "-11 LUFS", -9 to "-9 LUFS"), tgtKey, accent) { DjEngine.setLufsTarget(it.toFloat()) }
+                                    SegmentedChoice(listOf(-14 to "-14", -12 to "-12", -11 to "-11", -9 to "-9 LUFS"), tgtKey, accent) { DjEngine.setLufsTarget(it.toFloat()) }
                                 }
                             }
                             ToggleRow(s.prevRewindTitle, s.prevRewindSub, st.prevRewinds, accent) { DjEngine.setPrevRewinds(it) }

@@ -150,6 +150,7 @@ data class EqConfig(
     val outputSampleRate: OutputSampleRate = OutputSampleRate.AUTO,
     val aaudioBuffer: AAudioBufferPreset = AAudioBufferPreset.STANDARD_240,
     val spectrumDelayMs: Int = 0,
+    val aaudioExclusive: Boolean = true,
     val driver: AudioDriver = AudioDriver.AAUDIO
 ) {
     val enabled: Boolean get() = eqEnabled || toneEnabled || compEnabled
@@ -253,6 +254,7 @@ object EqStore {
             outputSampleRate = runCatching { OutputSampleRate.valueOf(p.getString("outputSampleRate", "AUTO")!!) }.getOrDefault(OutputSampleRate.AUTO),
             aaudioBuffer = runCatching { AAudioBufferPreset.valueOf(p.getString("aaudioBuffer", "STANDARD_240")!!) }.getOrDefault(AAudioBufferPreset.STANDARD_240),
             spectrumDelayMs = p.getInt("spectrumDelayMs", 0).coerceIn(-300, 500),
+            aaudioExclusive = p.getBoolean("aaudioExclusive", true),
             driver = runCatching { AudioDriver.valueOf(p.getString("driver", "AAUDIO")!!) }.getOrDefault(AudioDriver.AAUDIO)
         )
         _customPresets.value = loadCustomPresets(app)
@@ -304,6 +306,7 @@ object EqStore {
             ?.putString("outputSampleRate", next.outputSampleRate.name)
             ?.putString("aaudioBuffer", next.aaudioBuffer.name)
             ?.putInt("spectrumDelayMs", next.spectrumDelayMs)
+            ?.putBoolean("aaudioExclusive", next.aaudioExclusive)
             ?.putString("driver", next.driver.name)
             ?.apply()
     }
@@ -721,7 +724,7 @@ object EqStore {
         if (raw == null) saveRouteProfile(route, next)
         val needReopen = old.driver != next.driver || old.dvcEnabled != next.dvcEnabled ||
             old.allowExternalEq != next.allowExternalEq || old.resamplerQuality != next.resamplerQuality ||
-            old.outputSampleRate != next.outputSampleRate || old.aaudioBuffer != next.aaudioBuffer
+            old.outputSampleRate != next.outputSampleRate || old.aaudioBuffer != next.aaudioBuffer || old.aaudioExclusive != next.aaudioExclusive
         _config.value = next
         AudioSpectrumBus.userDelayOffsetMs = next.spectrumDelayMs.toLong()
         version++
@@ -750,7 +753,7 @@ object EqStore {
             .put("bal", c.balance.toDouble()).put("dvc", c.dvcEnabled).put("ext", c.allowExternalEq)
             .put("dith", c.ditherEnabled).put("ob", c.outputBoostDb.toDouble())
             .put("rq", c.resamplerQuality.name).put("sr", c.outputSampleRate.name)
-            .put("buf", c.aaudioBuffer.name).put("sd", c.spectrumDelayMs).put("drv", c.driver.name)
+            .put("buf", c.aaudioBuffer.name).put("sd", c.spectrumDelayMs).put("excl", c.aaudioExclusive).put("drv", c.driver.name)
         prefs?.edit()?.putString("profile_${route.name}", j.toString())?.apply()
     }
 
@@ -792,6 +795,7 @@ object EqStore {
             outputSampleRate = runCatching { OutputSampleRate.valueOf(o.optString("sr", base.outputSampleRate.name)) }.getOrDefault(base.outputSampleRate),
             aaudioBuffer = runCatching { AAudioBufferPreset.valueOf(o.optString("buf", base.aaudioBuffer.name)) }.getOrDefault(base.aaudioBuffer),
             spectrumDelayMs = o.optInt("sd", base.spectrumDelayMs).coerceIn(-300, 500),
+            aaudioExclusive = o.optBoolean("excl", base.aaudioExclusive),
             driver = runCatching { AudioDriver.valueOf(o.optString("drv", base.driver.name)) }.getOrDefault(base.driver)
         )
     }.getOrNull()

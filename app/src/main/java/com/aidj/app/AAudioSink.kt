@@ -24,7 +24,10 @@ object NativeAAudio {
         }.getOrDefault(false)
     }
 
-    external fun create(inRate: Int, outRate: Int, channels: Int, dvcBypass: Boolean, highSinc: Boolean, bufMs: Int, burstMult: Int): Long
+    external fun create(
+        lane: Int, inRate: Int, outRate: Int, channels: Int,
+        dvcBypass: Boolean, exclusive: Boolean, highSinc: Boolean, bufMs: Int, burstMult: Int
+    ): Long
     external fun start(handle: Long): Boolean
     external fun pause(handle: Long)
     external fun flush(handle: Long)
@@ -32,12 +35,15 @@ object NativeAAudio {
     external fun setSpeed(handle: Long, speed: Float)
     external fun getFreeInputFrames(handle: Long): Int
     external fun writeFloats(handle: Long, data: FloatArray, offsetFloats: Int, frames: Int): Int
+    external fun writeFloatBuffer(handle: Long, directBuf: ByteBuffer, byteOffset: Int, frames: Int): Int
     external fun getBufferedInputFrames(handle: Long): Long
     external fun getOutputLatencyMs(handle: Long): Long
     external fun getActualSampleRate(handle: Long): Int
     external fun getSessionId(handle: Long): Int
     external fun isFloatOutput(handle: Long): Boolean
-    external fun isDisconnected(handle: Long): Boolean
+    external fun isExclusive(handle: Long): Boolean
+    external fun isResampling(handle: Long): Boolean
+    external fun reopenIfDisconnected(handle: Long): Boolean
     external fun destroy(handle: Long)
 }
 
@@ -108,7 +114,11 @@ class AAudioSink(
             inChannels = inputFormat.channelCount.coerceIn(1, 8)
             inEncoding = inputFormat.pcmEncoding
             val cfg = EqStore.config.value
-            val h = NativeAAudio.create(inSampleRate, cfg.outputSampleRate.hz, inChannels, cfg.dvcEnabled, cfg.resamplerQuality == ResamplerQuality.SOX_HIGH, cfg.aaudioBuffer.ms, cfg.aaudioBuffer.burstMult)
+            val h = NativeAAudio.create(
+                deckLane, inSampleRate, cfg.outputSampleRate.hz, inChannels,
+                cfg.dvcEnabled, cfg.aaudioExclusive, cfg.resamplerQuality == ResamplerQuality.SOX_HIGH,
+                cfg.aaudioBuffer.ms, cfg.aaudioBuffer.burstMult
+            )
             if (h != 0L) {
                 nativeHandle = h
                 useAAudio = true
@@ -125,16 +135,21 @@ class AAudioSink(
 
         useAAudio = false
         val srKhz = fmtKhz(inputFormat.sampleRate.coerceAtLeast(8000))
-        val ditherTag = if (EqStore.config.value.ditherEnabled) "16-BIT TPDF" else "16-BIT"
-        onOutputInfo("AUDIOTRACK · $srKhz · $ditherTag", 0)
+        val bitsTag = if (inputFormat.pcmEncoding == C.ENCODING_PCM_FLOAT) "32-BIT FLOAT"
+        else if (EqStore.config.value.ditherEnabled) "16-BIT TPDF" else "16-BIT"
+        onOutputInfo("AUDIOTRACK · $srKhz · $bitsTag", 0)
         super.configure(inputFormat, specifiedBufferSize, outputChannels)
     }
 
     private fun publishSpec(h: Long) {
         val sr = NativeAAudio.getActualSampleRate(h).takeIf { it > 0 } ?: inSampleRate
         val bits = if (NativeAAudio.isFloatOutput(h)) "32-BIT FLOAT" else "16-BIT"
+        val excl = if (NativeAAudio.isExclusive(h)) " EXCL" else ""
+        val rs = if (NativeAAudio.isResampling(h)) {
+            if (EqStore.config.value.resamplerQuality == ResamplerQuality.SOX_HIGH) " · SINC64" else " · SINC32"
+        } else ""
         val sid = NativeAAudio.getSessionId(h)
-        onOutputInfo("AAUDIO · ${fmtKhz(sr)} · $bits", sid)
+        onOutputInfo("AAUDIO$excl · ${fmtKhz(sr)} · $bits$rs", sid)
     }
 
     private fun fmtKhz(sr: Int): String =
@@ -142,18 +157,8 @@ class AAudioSink(
 
     private fun reopenIfDisconnected() {
         val h = nativeHandle
-        if (h == 0L || !NativeAAudio.isDisconnected(h)) return
-        NativeAAudio.destroy(h)
-        nativeHandle = 0L
-        val cfg = EqStore.config.value
-        val next = NativeAAudio.create(inSampleRate, cfg.outputSampleRate.hz, inChannels, cfg.dvcEnabled, cfg.resamplerQuality == ResamplerQuality.SOX_HIGH, cfg.aaudioBuffer.ms, cfg.aaudioBuffer.burstMult)
-        if (next != 0L) {
-            nativeHandle = next
-            NativeAAudio.setVolume(next, currentVolume)
-            NativeAAudio.setSpeed(next, playbackParams.speed)
-            streamStarted = false
-            if (isPlaying) { NativeAAudio.start(next); streamStarted = true }
-            publishSpec(next)
+        if (h != 0L && NativeAAudio.reopenIfDisconnected(h)) {
+            publishSpec(h)
         }
     }
 
@@ -208,7 +213,6 @@ class AAudioSink(
             return true
         }
 
-        // Lossless backpressure before consuming ExoPlayer's ByteBuffer
         if (NativeAAudio.getFreeInputFrames(h) < inFrames) return false
 
         if (startPtsUs == C.TIME_UNSET) {
@@ -217,72 +221,89 @@ class AAudioSink(
             lastReportedPosUs = presentationTimeUs
         }
 
-        // 1. Convert input PCM -> 32-bit native Float ByteBuffer
-        val floatBytes = inFrames * inChannels * 4
-        if (floatBuf.capacity() < floatBytes) {
-            floatBuf = ByteBuffer.allocateDirect(floatBytes).order(ByteOrder.nativeOrder())
-        }
-        floatBuf.clear()
-        val sampleCount = inFrames * inChannels
-        val prevOrder = buffer.order()
-        buffer.order(ByteOrder.LITTLE_ENDIAN)
-        when (inEncoding) {
-            C.ENCODING_PCM_16BIT -> {
-                for (i in 0 until sampleCount) floatBuf.putFloat(buffer.short / 32768.0f)
+        // 1. Direct Float passthrough (FFmpeg 32-bit float!) or PCM -> 32-bit native Float
+        val floatInput: ByteBuffer
+        val savedLim: Int
+        if (inEncoding == C.ENCODING_PCM_FLOAT && buffer.order() == ByteOrder.nativeOrder()) {
+            savedLim = buffer.limit()
+            buffer.limit(buffer.position() + inFrames * inChannels * 4)
+            floatInput = buffer
+        } else {
+            savedLim = -1
+            val floatBytes = inFrames * inChannels * 4
+            if (floatBuf.capacity() < floatBytes) {
+                floatBuf = ByteBuffer.allocateDirect(floatBytes).order(ByteOrder.nativeOrder())
             }
-            C.ENCODING_PCM_24BIT -> {
-                for (i in 0 until sampleCount) {
-                    val b0 = buffer.get().toInt() and 0xFF
-                    val b1 = buffer.get().toInt() and 0xFF
-                    val b2 = buffer.get().toInt()
-                    val v = (b2 shl 16) or (b1 shl 8) or b0
-                    floatBuf.putFloat(v / 8388608.0f)
+            floatBuf.clear()
+            val sampleCount = inFrames * inChannels
+            val prevOrder = buffer.order()
+            buffer.order(ByteOrder.LITTLE_ENDIAN)
+            when (inEncoding) {
+                C.ENCODING_PCM_16BIT -> {
+                    for (i in 0 until sampleCount) floatBuf.putFloat(buffer.short / 32768.0f)
+                }
+                C.ENCODING_PCM_24BIT -> {
+                    for (i in 0 until sampleCount) {
+                        val b0 = buffer.get().toInt() and 0xFF
+                        val b1 = buffer.get().toInt() and 0xFF
+                        val b2 = buffer.get().toInt()
+                        val v = (b2 shl 16) or (b1 shl 8) or b0
+                        floatBuf.putFloat(v / 8388608.0f)
+                    }
+                }
+                C.ENCODING_PCM_24BIT_BIG_ENDIAN -> {
+                    for (i in 0 until sampleCount) {
+                        val b2 = buffer.get().toInt()
+                        val b1 = buffer.get().toInt() and 0xFF
+                        val b0 = buffer.get().toInt() and 0xFF
+                        val v = (b2 shl 16) or (b1 shl 8) or b0
+                        floatBuf.putFloat(v / 8388608.0f)
+                    }
+                }
+                C.ENCODING_PCM_32BIT -> {
+                    for (i in 0 until sampleCount) floatBuf.putFloat((buffer.int / 2147483648.0).toFloat())
+                }
+                C.ENCODING_PCM_32BIT_BIG_ENDIAN -> {
+                    buffer.order(ByteOrder.BIG_ENDIAN)
+                    for (i in 0 until sampleCount) floatBuf.putFloat((buffer.int / 2147483648.0).toFloat())
+                }
+                C.ENCODING_PCM_FLOAT -> {
+                    val lim = buffer.limit()
+                    buffer.limit(buffer.position() + floatBytes)
+                    floatBuf.put(buffer)
+                    buffer.limit(lim)
                 }
             }
-            C.ENCODING_PCM_24BIT_BIG_ENDIAN -> {
-                for (i in 0 until sampleCount) {
-                    val b2 = buffer.get().toInt()
-                    val b1 = buffer.get().toInt() and 0xFF
-                    val b0 = buffer.get().toInt() and 0xFF
-                    val v = (b2 shl 16) or (b1 shl 8) or b0
-                    floatBuf.putFloat(v / 8388608.0f)
-                }
-            }
-            C.ENCODING_PCM_32BIT -> {
-                for (i in 0 until sampleCount) floatBuf.putFloat((buffer.int / 2147483648.0).toFloat())
-            }
-            C.ENCODING_PCM_32BIT_BIG_ENDIAN -> {
-                buffer.order(ByteOrder.BIG_ENDIAN)
-                for (i in 0 until sampleCount) floatBuf.putFloat((buffer.int / 2147483648.0).toFloat())
-            }
-            C.ENCODING_PCM_FLOAT -> {
-                val lim = buffer.limit()
-                buffer.limit(buffer.position() + floatBytes)
-                floatBuf.put(buffer)
-                buffer.limit(lim)
-            }
+            buffer.order(prevOrder)
+            floatBuf.flip()
+            floatInput = floatBuf
         }
-        buffer.order(prevOrder)
-        floatBuf.flip()
 
-        // 2. Run BassSwap -> 64-bit DSP (EQ + Compressor + 5ms Lookahead Limiter + Stereo + Balance)
+        // 2. Run BassSwap -> 64-bit DSP
         if (AudioSpectrumBus.isActive()) {
-            val limMs = if (EqStore.config.value.limiter) 5L else 0L
+            val cfg = EqStore.config.value
+            val limMs = if (cfg.limiter && cfg.anyDspActive) 5L else 0L
             AudioSpectrumBus.setPipelineLeadMs(deckLane, NativeAAudio.getOutputLatencyMs(h) + limMs)
         }
-        bassProc.queueInput(floatBuf)
+        bassProc.queueInput(floatInput)
+        if (savedLim >= 0) buffer.limit(savedLim)
         val afterBass = bassProc.output
         eqProc.queueInput(afterBass)
         val finalOut = eqProc.output
 
-        // 3. Push 32-bit Float directly to C++ AAudio lock-free ring buffer
+        // 3. Zero-copy DirectByteBuffer push into C++ Master Mixer lane
         val outFloats = finalOut.remaining() / 4
         val outFrames = outFloats / inChannels
         if (outFrames > 0) {
-            if (floatScratch.size < outFloats) floatScratch = FloatArray(outFloats)
-            finalOut.asFloatBuffer().get(floatScratch, 0, outFloats)
-            finalOut.position(finalOut.position() + outFloats * 4)
-            NativeAAudio.writeFloats(h, floatScratch, 0, outFrames)
+            if (finalOut.isDirect && finalOut.order() == ByteOrder.nativeOrder()) {
+                NativeAAudio.writeFloatBuffer(h, finalOut, finalOut.position(), outFrames)
+                finalOut.position(finalOut.position() + outFrames * inChannels * 4)
+            } else {
+                if (floatScratch.size < outFloats) floatScratch = FloatArray(outFloats)
+                finalOut.asFloatBuffer().get(floatScratch, 0, outFloats)
+                finalOut.position(finalOut.position() + outFloats * 4)
+                NativeAAudio.writeFloats(h, floatScratch, 0, outFrames)
+            }
         }
 
         submittedInputFrames += inFrames

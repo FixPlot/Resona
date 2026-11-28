@@ -97,6 +97,7 @@ object AudioSpectrumBus {
     private val observers = AtomicInteger(0)
     @Volatile var sampleRate: Int = 48000
     @Volatile var compGrDb: Float = 0f
+    @Volatile var limGrDb: Float = 0f
     @Volatile var autoPreampCutDb: Float = 0f
     @Volatile var pipelineLeadMs: Long = 220L
     @Volatile var userDelayOffsetMs: Long = 0L
@@ -144,6 +145,7 @@ object AudioSpectrumBus {
         lanes[0].clear()
         lanes[1].clear()
         compGrDb = 0f
+        limGrDb = 0f
     }
 
     fun clearLane(lane: Int) {

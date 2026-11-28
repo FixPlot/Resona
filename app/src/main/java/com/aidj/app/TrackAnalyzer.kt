@@ -186,6 +186,7 @@ object TrackAnalyzer {
 
             val lufsBlocks = ArrayList<Double>(2048)
             var lufsSqSum = 0.0; var maxPeak = 0f
+            val tp1 = FloatArray(2); val tp2 = FloatArray(2); val tp3 = FloatArray(2)
             var kB0 = 1.0; var kB1 = 0.0; var kB2 = 0.0; var kA1 = 0.0; var kA2 = 0.0; var kHpR = 0.994
             val kZ1 = DoubleArray(2); val kZ2 = DoubleArray(2); val kHpX = DoubleArray(2); val kHpY = DoubleArray(2)
             fun updateKw(fs: Double) {
@@ -248,6 +249,9 @@ object TrackAnalyzer {
                                     val aS = abs(smp); if (aS > maxPeak) maxPeak = aS
                                     mono += smp
                                     if (c < 2) {
+                                        val midTp = abs(0.5625f * (tp1[c] + tp2[c]) - 0.0625f * (smp + tp3[c]))
+                                        if (midTp > maxPeak) maxPeak = midTp
+                                        tp3[c] = tp2[c]; tp2[c] = tp1[c]; tp1[c] = smp
                                         val xd = smp.toDouble()
                                         val y1 = kB0 * xd + kZ1[c]; kZ1[c] = kB1 * xd - kA1 * y1 + kZ2[c]; kZ2[c] = kB2 * xd - kA2 * y1
                                         val hp = y1 - kHpX[c] + kHpR * kHpY[c]; kHpX[c] = y1; kHpY[c] = hp
@@ -357,7 +361,7 @@ object TrackAnalyzer {
                 put("beat_ms", beatMs)
                 put("intro_bass", (introBass * 100.0).roundToInt() / 100.0)
                 put("outro_bass", (outroBass * 100.0).roundToInt() / 100.0)
-                put("peak", (maxPeak.toDouble().coerceIn(0.05, 1.0) * 1000.0).roundToInt() / 1000.0)
+                put("peak", (maxPeak.toDouble().coerceIn(0.05, 1.5) * 1000.0).roundToInt() / 1000.0)
             }
         } finally {
             runCatching { codec?.stop() }
