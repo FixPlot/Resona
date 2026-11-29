@@ -40,6 +40,7 @@ data class ThemeConfig(
     // Spicy Lyrics settings
     val lyricsOnlineRich: Boolean = true,
     val lyricsBlurInactive: Boolean = true,
+    val lyricsCascadeScroll: Boolean = true,
     val lyricsFluidBg: Boolean = true,
     val lyricsFontSize: LyricsFontSize = LyricsFontSize.STANDARD,
     val lyricsWordBreakdown: Boolean = true,
@@ -75,6 +76,7 @@ object ThemeStore {
             bgSaturation = p.getFloat("bgSaturation", 1.50f).coerceIn(0f, 2.0f),
             lyricsOnlineRich = p.getBoolean("lyricsOnlineRich", true),
             lyricsBlurInactive = p.getBoolean("lyricsBlurInactive", true),
+            lyricsCascadeScroll = p.getBoolean("lyricsCascadeScroll", true),
             lyricsFluidBg = p.getBoolean("lyricsFluidBg", true),
             lyricsFontSize = runCatching { LyricsFontSize.valueOf(p.getString("lyricsFontSize", "STANDARD")!!) }.getOrDefault(LyricsFontSize.STANDARD),
             lyricsWordBreakdown = p.getBoolean("lyricsWordBreakdown", true),
@@ -105,6 +107,7 @@ object ThemeStore {
             ?.putFloat("bgSaturation", next.bgSaturation)
             ?.putBoolean("lyricsOnlineRich", next.lyricsOnlineRich)
             ?.putBoolean("lyricsBlurInactive", next.lyricsBlurInactive)
+            ?.putBoolean("lyricsCascadeScroll", next.lyricsCascadeScroll)
             ?.putBoolean("lyricsFluidBg", next.lyricsFluidBg)
             ?.putString("lyricsFontSize", next.lyricsFontSize.name)
             ?.putBoolean("lyricsWordBreakdown", next.lyricsWordBreakdown)

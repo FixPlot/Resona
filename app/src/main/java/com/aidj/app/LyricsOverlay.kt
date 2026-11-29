@@ -74,6 +74,95 @@ private data class LyricsStageKey(
     val kind: LyricsStageKind
 )
 
+private class CascadePulse(
+    val startNs: Long,
+    val originIndex: Int,
+    val direction: Int,
+    var scrolledSoFarPx: Float = 0f,
+    var scrollDone: Boolean = false,
+    var abortStartNs: Long = 0L
+)
+
+private class CascadeWaveState {
+    val pulses = ArrayList<CascadePulse>(4)
+    val frameNs = mutableLongStateOf(0L)
+    val activeSignal = mutableIntStateOf(0)
+
+    fun startPulse(originIndex: Int, deltaPx: Float): CascadePulse {
+        val now = System.nanoTime()
+        val p = CascadePulse(
+            startNs = now,
+            originIndex = originIndex,
+            direction = if (deltaPx >= 0f) 1 else -1
+        )
+        pulses.add(p)
+        if (pulses.size > 5) pulses.removeAt(0)
+        frameNs.longValue = now
+        activeSignal.intValue += 1
+        return p
+    }
+
+    fun abortAll() {
+        val now = System.nanoTime()
+        for (p in pulses) {
+            if (p.abortStartNs == 0L) p.abortStartNs = now
+            p.scrollDone = true
+        }
+    }
+
+    fun clear() {
+        pulses.clear()
+    }
+
+    fun stepFrame(nowNs: Long): Boolean {
+        frameNs.longValue = nowNs
+        val it = pulses.iterator()
+        while (it.hasNext()) {
+            val p = it.next()
+            val ageMs = (nowNs - p.startNs) / 1_000_000f
+            val abortedDone = p.abortStartNs > 0L && (nowNs - p.abortStartNs) > 160_000_000L
+            if (abortedDone || (p.scrollDone && ageMs > 1050f)) {
+                it.remove()
+            }
+        }
+        return pulses.isNotEmpty()
+    }
+
+    fun offsetForRow(rowIndex: Int, maxWavePx: Float): Float {
+        val nowNs = frameNs.longValue
+        if (pulses.isEmpty()) return 0f
+        var total = 0f
+        for (i in 0 until pulses.size) {
+            val p = pulses[i]
+            val scrolled = p.scrolledSoFarPx
+            if (abs(scrolled) < 0.5f) continue
+            val step = if (p.direction >= 0) {
+                (rowIndex - p.originIndex).coerceIn(0, 9)
+            } else {
+                (p.originIndex - rowIndex).coerceIn(0, 9)
+            }
+            if (step <= 0) continue
+
+            val ageMs = ((nowNs - p.startNs) / 1_000_000f).coerceAtLeast(0f)
+            val delayMs = step * 52f
+            val durMs = 380f + step * 20f
+            val u = ((ageMs - delayMs) / durMs).coerceIn(0f, 1f)
+            val inv = 1f - u
+            val eased = 1f - inv * inv * inv
+            var rem = 1f - eased
+
+            if (p.abortStartNs > 0L) {
+                val ab = ((nowNs - p.abortStartNs) / 150_000_000f).coerceIn(0f, 1f)
+                rem *= (1f - ab) * (1f - ab)
+            }
+            if (rem > 0.001f) {
+                total += scrolled.coerceIn(-maxWavePx, maxWavePx) * rem
+            }
+        }
+        return total
+    }
+}
+
 private val blurEffectPool: Array<RenderEffect?> by lazy {
     if (Build.VERSION.SDK_INT >= 31) {
         Array(17) { px ->
@@ -562,13 +651,28 @@ private fun SpicyLyricsLinesView(
 ) {
     val ctx = LocalContext.current
     val view = LocalView.current
+    val density = LocalDensity.current
     val listState = rememberLazyListState()
     val textMeasurer = rememberTextMeasurer(cacheSize = 256)
     val smoothPos = rememberLyricsSmoothPosMs(trackId, isPlaying, lyrics.isSynced)
+    val waveState = remember(trackId) { CascadeWaveState() }
+    val maxCascadePx = remember(density) { with(density) { 185.dp.toPx() } }
+    val scrollEasing = remember { CubicBezierEasing(0.20f, 0.92f, 0.30f, 1.0f) }
     var isUserDragging by remember { mutableStateOf(false) }
     var resumeAutoScrollAt by remember { mutableLongStateOf(0L) }
     var userBrowsing by remember { mutableStateOf(false) }
     var didInitialScroll by remember(trackId) { mutableStateOf(false) }
+
+    LaunchedEffect(waveState.activeSignal.intValue) {
+        if (waveState.pulses.isEmpty()) return@LaunchedEffect
+        while (isActive) {
+            var keepGoing = false
+            withFrameNanos { now ->
+                keepGoing = waveState.stepFrame(now)
+            }
+            if (!keepGoing) break
+        }
+    }
 
     LaunchedEffect(listState.interactionSource) {
         listState.interactionSource.interactions.collect { inter ->
@@ -576,6 +680,7 @@ private fun SpicyLyricsLinesView(
                 is DragInteraction.Start -> {
                     isUserDragging = true
                     userBrowsing = true
+                    waveState.abortAll()
                 }
                 is DragInteraction.Stop, is DragInteraction.Cancel -> {
                     isUserDragging = false
@@ -633,12 +738,34 @@ private fun SpicyLyricsLinesView(
         if (itemInfo != null) {
             val delta = (itemInfo.offset - targetY).toFloat()
             if (abs(delta) > 6f) {
-                listState.animateScrollBy(
-                    value = delta,
-                    animationSpec = spring(dampingRatio = 0.88f, stiffness = 230f)
-                )
+                if (theme.lyricsCascadeScroll) {
+                    val pulse = waveState.startPulse(activeIndex, delta)
+                    try {
+                        listState.scroll {
+                            var prev = 0f
+                            animate(
+                                initialValue = 0f,
+                                targetValue = delta,
+                                animationSpec = tween(durationMillis = 320, easing = scrollEasing)
+                            ) { value, _ ->
+                                val consumed = scrollBy(value - prev)
+                                prev += consumed
+                                pulse.scrolledSoFarPx = prev
+                                waveState.frameNs.longValue = System.nanoTime()
+                            }
+                        }
+                    } finally {
+                        pulse.scrollDone = true
+                    }
+                } else {
+                    listState.animateScrollBy(
+                        value = delta,
+                        animationSpec = spring(dampingRatio = 0.88f, stiffness = 230f)
+                    )
+                }
             }
         } else {
+            waveState.clear()
             listState.animateScrollToItem(activeIndex, -targetY)
         }
     }
@@ -681,6 +808,9 @@ private fun SpicyLyricsLinesView(
                 }
             } else {
                 SpicyLyricRow(
+                    rowIndex = idx,
+                    cascadeWave = waveState,
+                    maxCascadePx = maxCascadePx,
                     line = line,
                     translated = translation?.lines?.get(idx),
                     showTranslationShimmer = isTranslating && isActive,
@@ -711,7 +841,12 @@ private fun SpicyLyricsLinesView(
         // Source & Credits footer
         item(key = "lyrics_footer") {
             Column(
-                modifier = Modifier.fillMaxWidth().padding(top = 26.dp, bottom = 12.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .graphicsLayer {
+                        translationY = waveState.offsetForRow(lyrics.lines.size, maxCascadePx)
+                    }
+                    .padding(top = 26.dp, bottom = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 if (lyrics.credits.isNotBlank()) {
@@ -749,6 +884,9 @@ private fun SpicyLyricsLinesView(
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun SpicyLyricRow(
+    rowIndex: Int,
+    cascadeWave: CascadeWaveState,
+    maxCascadePx: Float,
     line: LyricLine,
     translated: TranslatedLine?,
     showTranslationShimmer: Boolean,
@@ -803,6 +941,7 @@ private fun SpicyLyricRow(
                 alpha = animAlpha
                 scaleX = animScale
                 scaleY = animScale
+                translationY = cascadeWave.offsetForRow(rowIndex, maxCascadePx)
                 transformOrigin = TransformOrigin(if (isRight) 1f else 0f, 0.5f)
                 if (Build.VERSION.SDK_INT >= 31) {
                     val px = (animBlurDp * density).roundToInt().coerceIn(0, 16)

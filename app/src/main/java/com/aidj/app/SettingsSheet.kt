@@ -240,6 +240,11 @@ fun SettingsModalSheet(
                                     theme.lyricsBlurInactive, accent
                                 ) { v -> ThemeStore.update { it.copy(lyricsBlurInactive = v) } }
                                 ToggleRow(
+                                    if (s.isEn) "Cascade scroll wave" else "Каскадная прокрутка (лесенкой)",
+                                    if (s.isEn) "Poweramp-style elastic wave on line transitions" else "Плавное подтягивание строк волной как в Poweramp",
+                                    theme.lyricsCascadeScroll, accent
+                                ) { v -> ThemeStore.update { it.copy(lyricsCascadeScroll = v) } }
+                                ToggleRow(
                                     if (s.isEn) "Dynamic fluid background" else "Динамический фон текста",
                                     if (s.isEn) "Slowly rotating blurred artwork behind lyrics" else "Живой переливающийся фон из обложки за текстом",
                                     theme.lyricsFluidBg, accent
