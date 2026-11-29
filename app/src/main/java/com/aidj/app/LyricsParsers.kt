@@ -786,8 +786,7 @@ object LyricsParsers {
                 TrackLyrics.hasValidSyncTimings(out) -> LyricSyncType.LINE
                 else -> LyricSyncType.UNSYNCED
             }
-            finalizeLyrics(out, sync, resolvedSrc, creditParts.joinToString("
-"))
+            finalizeLyrics(out, sync, resolvedSrc, creditParts.joinToString("\n"))
         }.getOrDefault(TrackLyrics())
     }
 
