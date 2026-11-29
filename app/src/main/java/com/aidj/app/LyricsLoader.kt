@@ -28,7 +28,7 @@ object LyricsLoader {
 
     private fun richDir(ctx: Context): File = File(ctx.filesDir, "lyrics_rich").apply { mkdirs() }
     private fun richFile(ctx: Context, trackId: Long): File = File(richDir(ctx), "$trackId.json")
-    private fun missFile(ctx: Context, trackId: Long): File = File(richDir(ctx), "$trackId.miss_v2")
+    private fun missFile(ctx: Context, trackId: Long): File = File(richDir(ctx), "$trackId.miss_v3")
 
     private fun qualityRank(l: TrackLyrics?): Int = when {
         l == null || !l.hasLyrics -> 0
