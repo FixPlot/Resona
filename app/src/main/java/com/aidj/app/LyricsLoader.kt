@@ -28,7 +28,7 @@ object LyricsLoader {
 
     private fun richDir(ctx: Context): File = File(ctx.filesDir, "lyrics_rich").apply { mkdirs() }
     private fun richFile(ctx: Context, trackId: Long): File = File(richDir(ctx), "$trackId.json")
-    private fun missFile(ctx: Context, trackId: Long): File = File(richDir(ctx), "$trackId.miss_v3")
+    private fun missFile(ctx: Context, trackId: Long): File = File(richDir(ctx), "$trackId.miss_v4")
 
     private fun qualityRank(l: TrackLyrics?): Int = when {
         l == null || !l.hasLyrics -> 0
@@ -98,7 +98,8 @@ object LyricsLoader {
             // Explicit user Refresh: never downgrade an existing higher-quality sync (e.g. SYLLABLE -> LINE)
             if (force) {
                 val prev = prevBeforeRefresh.remove(track.id)
-                val online = RichLyricsFetcher.fetchBestOnline(track)
+                val spHint = readEmbeddedSpotifyId(app, track)
+                val online = RichLyricsFetcher.fetchBestOnline(track, spHint)
                 val local = loadLocalParsed(app, track)
                 val prevRank = qualityRank(prev)
                 val onlineRank = qualityRank(online)
@@ -145,7 +146,8 @@ object LyricsLoader {
 
             // No local lyrics: fetch online if allowed and not recently missed
             if (allowOnline && !isFreshMiss(app, track.id)) {
-                val online = RichLyricsFetcher.fetchBestOnline(track)
+                val spHint = readEmbeddedSpotifyId(app, track)
+                val online = RichLyricsFetcher.fetchBestOnline(track, spHint)
                 if (online != null && online.hasLyrics) {
                     saveRichCache(app, track.id, online)
                     emptyIds.remove(track.id)
@@ -165,7 +167,8 @@ object LyricsLoader {
         if (isFreshMiss(app, track.id) || !upgradingIds.add(track.id)) return
         bgScope.launch {
             try {
-                val rich = runCatching { RichLyricsFetcher.fetchRichOnly(track) }.getOrNull()
+                val spHint = readEmbeddedSpotifyId(app, track)
+                val rich = runCatching { RichLyricsFetcher.fetchRichOnly(track, spHint) }.getOrNull()
                 if (rich != null && rich.hasLyrics && rich.isRichSynced) {
                     saveRichCache(app, track.id, rich)
                     emptyIds.remove(track.id)
@@ -283,6 +286,55 @@ object LyricsLoader {
             }
         }
         return null
+    }
+
+    private val spotifyUrlRx = Regex("""(?:open\.spotify\.com/track/|spotify:track:)([A-Za-z0-9]{20,24})""", RegexOption.IGNORE_CASE)
+    private val spotifyIdOnlyRx = Regex("""^[A-Za-z0-9]{22}$""")
+
+    private fun readEmbeddedSpotifyId(ctx: Context, track: Track): String? {
+        if (track.isRadio) return null
+        return runCatching {
+            ctx.contentResolver.openInputStream(track.uri)?.use { ins ->
+                val head = ByteArray(4)
+                if (!readFully(ins, head)) return@use null
+                if (head[0] != 0x66.toByte() || head[1] != 0x4C.toByte() || head[2] != 0x61.toByte() || head[3] != 0x43.toByte()) return@use null
+                val hdr = ByteArray(4)
+                while (readFully(ins, hdr)) {
+                    val isLast = (hdr[0].toInt() and 0x80) != 0
+                    val type = hdr[0].toInt() and 0x7F
+                    val len = ((hdr[1].toInt() and 0xFF) shl 16) or ((hdr[2].toInt() and 0xFF) shl 8) or (hdr[3].toInt() and 0xFF)
+                    if (type == 4 && len in 8..2_000_000) {
+                        val buf = ByteArray(len)
+                        if (!readFully(ins, buf)) return@use null
+                        var pos = 0
+                        fun readLE(): Int {
+                            if (pos + 4 > buf.size) return -1
+                            val v = (buf[pos].toInt() and 0xFF) or ((buf[pos + 1].toInt() and 0xFF) shl 8) or
+                                ((buf[pos + 2].toInt() and 0xFF) shl 16) or ((buf[pos + 3].toInt() and 0xFF) shl 24)
+                            pos += 4; return v
+                        }
+                        val vLen = readLE(); if (vLen < 0 || pos + vLen > buf.size) return@use null
+                        pos += vLen
+                        val count = readLE(); if (count <= 0) return@use null
+                        for (i in 0 until count.coerceAtMost(256)) {
+                            val sLen = readLE(); if (sLen < 0 || pos + sLen > buf.size) break
+                            val entry = String(buf, pos, sLen, Charsets.UTF_8)
+                            pos += sLen
+                            val eq = entry.indexOf('='); if (eq <= 0) continue
+                            val k = entry.substring(0, eq).uppercase()
+                            val v = entry.substring(eq + 1).trim()
+                            spotifyUrlRx.find(v)?.groupValues?.get(1)?.let { return@use it }
+                            if ((k.contains("SPOTIFY") && k.contains("ID")) && spotifyIdOnlyRx.matches(v)) return@use v
+                        }
+                        return@use null
+                    } else {
+                        if (!skipFully(ins, len.toLong())) return@use null
+                    }
+                    if (isLast) break
+                }
+                null
+            }
+        }.getOrNull()
     }
 
     private fun readEmbeddedLyrics(ctx: Context, track: Track): String? {

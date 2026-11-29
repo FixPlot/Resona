@@ -1,7 +1,9 @@
 package com.aidj.app
 
+import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
 import java.net.URLEncoder
@@ -15,10 +17,10 @@ object RichLyricsFetcher {
     private const val UA = "Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/133.0.0.0 Mobile Safari/537.36"
 
     private val KPOE_HOSTS = listOf(
-        "lyricsplus.prjktla.workers.dev",
-        "lyricsplus-seven.vercel.app",
         "lyricsplus.atomix.one",
-        "lyricsplus.binimum.org"
+        "lyricsplus.binimum.org",
+        "lyricsplus.prjktla.workers.dev",
+        "lyricsplus-seven.vercel.app"
     )
     private const val ITUNES_HOST = "itunes.apple.com"
     private const val PAX_HOST = "lyrics.paxsenix.org"
@@ -73,13 +75,22 @@ object RichLyricsFetcher {
         return listOf(pref) + KPOE_HOSTS.filter { it != pref }
     }
 
+    private fun anyKpoeAlive(): Boolean = KPOE_HOSTS.any { isHostAlive(it) }
+
     private fun isHostAlive(host: String): Boolean {
         val until = deadHostUntil[host] ?: return true
         return System.currentTimeMillis() >= until
     }
 
-    private fun markHostDead(host: String) {
-        deadHostUntil[host] = System.currentTimeMillis() + 2L * 60L * 1000L
+    private fun markHostDead(host: String, ttlMs: Long = 2L * 60L * 1000L) {
+        deadHostUntil[host] = System.currentTimeMillis() + ttlMs
+    }
+
+    private fun handleErrorCode(host: String, code: Int) {
+        when {
+            code == 402 -> markHostDead(host, 15L * 60L * 1000L)
+            code == 401 || code == 403 || code == 429 || code >= 500 -> markHostDead(host)
+        }
     }
 
     private fun httpGet(host: String, pathAndQuery: String, extraHeaders: Map<String, String> = emptyMap()): HttpRes {
@@ -93,7 +104,28 @@ object RichLyricsFetcher {
             client.newCall(rb.build()).execute().use { r ->
                 val code = r.code
                 val body = if (r.isSuccessful) r.body?.string() else null
-                if (code >= 500 || code == 403 || code == 429) markHostDead(host)
+                handleErrorCode(host, code)
+                HttpRes(code, body)
+            }
+        } catch (_: Exception) {
+            markHostDead(host)
+            HttpRes(-1, null)
+        }
+    }
+
+    private fun httpPost(host: String, pathAndQuery: String, jsonBody: String, extraHeaders: Map<String, String> = emptyMap()): HttpRes {
+        if (!isHostAlive(host)) return HttpRes(-2, null)
+        return try {
+            val rb = Request.Builder()
+                .url(HTTPS + host + pathAndQuery)
+                .header("User-Agent", UA)
+                .header("Accept", "application/json, text/plain, */*")
+                .post(jsonBody.toRequestBody("application/json; charset=utf-8".toMediaType()))
+            extraHeaders.forEach { (k, v) -> rb.header(k, v) }
+            client.newCall(rb.build()).execute().use { r ->
+                val code = r.code
+                val body = if (r.isSuccessful) r.body?.string() else null
+                handleErrorCode(host, code)
                 HttpRes(code, body)
             }
         } catch (_: Exception) {
@@ -130,6 +162,9 @@ object RichLyricsFetcher {
         }
     }
 
+    private fun hasCyrillic(track: Track): Boolean =
+        track.title.any { it in '\u0400'..'\u04FF' } || track.artist.any { it in '\u0400'..'\u04FF' }
+
     private fun resolveAppleMeta(track: Track): AppleMeta? {
         appleMetaCache[track.id]?.let { return it }
         if (appleMetaMiss.contains(track.id)) return null
@@ -141,8 +176,7 @@ object RichLyricsFetcher {
         val firstArtist = artists.firstOrNull().orEmpty()
         if (firstArtist.isBlank() || clTitle.isBlank() || firstArtist.equals("Unknown", true)) return null
 
-        val hasCyr = rawTitle.any { it in '\u0400'..'\u04FF' } || rawArtist.any { it in '\u0400'..'\u04FF' }
-        val countries = if (hasCyr) listOf("RU", "US") else listOf("US")
+        val countries = if (hasCyrillic(track)) listOf("RU", "US") else listOf("US")
         val terms = LinkedHashSet<String>().apply {
             add("$rawArtist $rawTitle")
             add("$firstArtist $clTitle")
@@ -208,33 +242,41 @@ object RichLyricsFetcher {
         }
     }
 
-    private fun resolveSpotifyId(meta: AppleMeta): String? {
+    private fun resolveSpotifyId(meta: AppleMeta, isCyr: Boolean, log: MutableList<String>): String? {
         if (meta.trackUrl.isBlank()) return null
         spotifyIdCache[meta.trackId]?.let { return it }
         if (spotifyIdMiss.contains(meta.trackId)) return null
 
-        val res = httpGet(SONGLINK_HOST, "/v1-alpha.1/links?url=" + enc(meta.trackUrl))
-        val body = res.body ?: return null
-        val spId = runCatching {
-            val entities = JSONObject(body).optJSONObject("entitiesByUniqueId") ?: return@runCatching null
-            val keys = entities.keys()
-            while (keys.hasNext()) {
-                val k = keys.next()
-                if (k.startsWith("SPOTIFY_SONG::")) {
-                    val id = entities.optJSONObject(k)?.optString("id")?.trim().orEmpty()
-                    if (id.length >= 16) return@runCatching id
+        val cleanUrl = meta.trackUrl.substringBefore("&uo=")
+        val countries = if (isCyr) listOf("RU", "US") else listOf("US")
+        var lastCode = 0
+        for (cc in countries) {
+            val res = httpGet(SONGLINK_HOST, "/v1-alpha.1/links?url=" + enc(cleanUrl) + "&userCountry=$cc")
+            lastCode = res.code
+            val body = res.body ?: continue
+            val spId = runCatching {
+                val root = JSONObject(body)
+                val byPlat = root.optJSONObject("linksByPlatform")?.optJSONObject("spotify")?.optString("url").orEmpty()
+                Regex("""/track/([A-Za-z0-9]{20,24})""").find(byPlat)?.groupValues?.get(1)?.let { return@runCatching it }
+                val entities = root.optJSONObject("entitiesByUniqueId") ?: return@runCatching null
+                val keys = entities.keys()
+                while (keys.hasNext()) {
+                    val k = keys.next()
+                    if (k.startsWith("SPOTIFY_SONG::")) {
+                        val id = entities.optJSONObject(k)?.optString("id")?.trim().orEmpty()
+                        if (id.length >= 16) return@runCatching id
+                    }
                 }
+                null
+            }.getOrNull()
+            if (!spId.isNullOrBlank()) {
+                spotifyIdCache[meta.trackId] = spId
+                return spId
             }
-            null
-        }.getOrNull()
-
-        return if (!spId.isNullOrBlank()) {
-            spotifyIdCache[meta.trackId] = spId
-            spId
-        } else {
-            spotifyIdMiss.add(meta.trackId)
-            null
         }
+        spotifyIdMiss.add(meta.trackId)
+        log.add("SpId:$lastCode")
+        return null
     }
 
     private fun buildKpoeQueries(
@@ -287,47 +329,55 @@ object RichLyricsFetcher {
         return out.take(maxQueries)
     }
 
-    fun fetchRichOnly(track: Track): TrackLyrics? {
+    fun fetchRichOnly(track: Track, spotifyIdHint: String? = null): TrackLyrics? {
         val log = ArrayList<String>(8)
 
-        // 1. Fast path (1-2 requests): hits immediately for mainstream tracks (e.g. How You Remind Me)
-        queryKpoe(track, null, "apple,lyricsplus,musixmatch-word", richOnly = true, maxQueries = 2, log = log, tag = "KPoe")?.let {
-            lastDiagnostic = "${it.syncType.name} · ${it.source}"
-            return it
-        }
-
-        // 2. Canonical Apple/iTunes metadata (resolves RU Cyrillic ё, album, multi-artist & exact trackId)
-        val appleMeta = resolveAppleMeta(track)
-
-        // 3. Canonical Apple via KPoe + SEPARATE LyricsPlus & Musixmatch-word (prevents Apple line-sync masking!)
-        if (appleMeta != null) {
-            queryKpoe(track, appleMeta, "apple", richOnly = true, maxQueries = 2, log = log, tag = "KPoeAp")?.let {
+        // 1. Fast path on alive KPoe mirrors
+        if (anyKpoeAlive()) {
+            queryKpoe(track, null, "apple,lyricsplus,musixmatch-word", richOnly = true, maxQueries = 2, log = log, tag = "KPoe")?.let {
                 lastDiagnostic = "${it.syncType.name} · ${it.source}"
                 return it
             }
         }
-        queryKpoe(track, appleMeta, "lyricsplus", richOnly = true, maxQueries = 4, log = log, tag = "LPlus")?.let {
-            lastDiagnostic = "${it.syncType.name} · ${it.source}"
-            return it
-        }
-        queryKpoe(track, appleMeta, "musixmatch-word", richOnly = true, maxQueries = 4, log = log, tag = "MXW")?.let {
-            lastDiagnostic = "${it.syncType.name} · ${it.source}"
-            return it
+
+        // 2. Canonical Apple/iTunes metadata (RU Cyrillic ё, album, exact Apple trackId)
+        val appleMeta = resolveAppleMeta(track)
+
+        // 3. Separate KPoe providers (only while at least 1 mirror is alive)
+        if (anyKpoeAlive()) {
+            if (appleMeta != null) {
+                queryKpoe(track, appleMeta, "apple", richOnly = true, maxQueries = 2, log = log, tag = "KPoeAp")?.let {
+                    lastDiagnostic = "${it.syncType.name} · ${it.source}"
+                    return it
+                }
+            }
+            if (anyKpoeAlive()) {
+                queryKpoe(track, appleMeta, "lyricsplus", richOnly = true, maxQueries = 4, log = log, tag = "LPlus")?.let {
+                    lastDiagnostic = "${it.syncType.name} · ${it.source}"
+                    return it
+                }
+            }
+            if (anyKpoeAlive()) {
+                queryKpoe(track, appleMeta, "musixmatch-word", richOnly = true, maxQueries = 4, log = log, tag = "MXW")?.let {
+                    lastDiagnostic = "${it.syncType.name} · ${it.source}"
+                    return it
+                }
+            }
         }
 
-        // 4. Paxsenix Apple Music (direct by canonical iTunes trackId first)
+        // 4. Paxsenix Apple Music (direct trackId first)
         queryPaxsenixApple(track, appleMeta, richOnly = true, log = log)?.let {
             lastDiagnostic = "${it.syncType.name} · ${it.source}"
             return it
         }
 
-        // 5. Spicy Lyrics backend via Odesli Spotify Track ID
-        if (appleMeta != null) {
-            resolveSpotifyId(appleMeta)?.let { spId ->
-                querySpicyLyrics(spId, richOnly = true, log = log)?.let {
-                    lastDiagnostic = "${it.syncType.name} · ${it.source}"
-                    return it
-                }
+        // 5. Spicy Lyrics backend via FLAC Spotify ID or song.link
+        val spId = spotifyIdHint?.takeIf { it.length >= 16 }
+            ?: appleMeta?.let { resolveSpotifyId(it, hasCyrillic(track), log) }
+        if (!spId.isNullOrBlank()) {
+            querySpicyLyrics(spId, richOnly = true, log = log)?.let {
+                lastDiagnostic = "${it.syncType.name} · ${it.source}"
+                return it
             }
         }
 
@@ -335,7 +385,7 @@ object RichLyricsFetcher {
         return null
     }
 
-    fun fetchBestOnline(track: Track): TrackLyrics? {
+    fun fetchBestOnline(track: Track, spotifyIdHint: String? = null): TrackLyrics? {
         val log = ArrayList<String>(8)
         var bestLine: TrackLyrics? = null
         var bestPlain: TrackLyrics? = null
@@ -352,30 +402,38 @@ object RichLyricsFetcher {
         }
 
         // 1. Fast path KPoe
-        consider(queryKpoe(track, null, "apple,lyricsplus,musixmatch-word", richOnly = false, maxQueries = 2, log = log, tag = "KPoe"))?.let { return it }
+        if (anyKpoeAlive()) {
+            consider(queryKpoe(track, null, "apple,lyricsplus,musixmatch-word", richOnly = false, maxQueries = 2, log = log, tag = "KPoe"))?.let { return it }
+        }
 
         // 2. Canonical Apple/iTunes metadata
         val appleMeta = resolveAppleMeta(track)
 
         // 3. Canonical Apple + unmasked LyricsPlus + Musixmatch-word
-        if (appleMeta != null) {
-            consider(queryKpoe(track, appleMeta, "apple", richOnly = false, maxQueries = 2, log = log, tag = "KPoeAp"))?.let { return it }
+        if (anyKpoeAlive()) {
+            if (appleMeta != null) {
+                consider(queryKpoe(track, appleMeta, "apple", richOnly = false, maxQueries = 2, log = log, tag = "KPoeAp"))?.let { return it }
+            }
+            if (anyKpoeAlive()) {
+                consider(queryKpoe(track, appleMeta, "lyricsplus", richOnly = false, maxQueries = 4, log = log, tag = "LPlus"))?.let { return it }
+            }
+            if (anyKpoeAlive()) {
+                consider(queryKpoe(track, appleMeta, "musixmatch-word", richOnly = false, maxQueries = 4, log = log, tag = "MXW"))?.let { return it }
+            }
         }
-        consider(queryKpoe(track, appleMeta, "lyricsplus", richOnly = false, maxQueries = 4, log = log, tag = "LPlus"))?.let { return it }
-        consider(queryKpoe(track, appleMeta, "musixmatch-word", richOnly = false, maxQueries = 4, log = log, tag = "MXW"))?.let { return it }
 
         // 4. Paxsenix Apple Music (direct trackId first)
         consider(queryPaxsenixApple(track, appleMeta, richOnly = false, log = log))?.let { return it }
 
-        // 5. Spicy Lyrics backend via Odesli Spotify Track ID
-        if (appleMeta != null) {
-            resolveSpotifyId(appleMeta)?.let { spId ->
-                consider(querySpicyLyrics(spId, richOnly = false, log = log))?.let { return it }
-            }
+        // 5. Spicy Lyrics backend via FLAC Spotify ID or song.link
+        val spId = spotifyIdHint?.takeIf { it.length >= 16 }
+            ?: appleMeta?.let { resolveSpotifyId(it, hasCyrillic(track), log) }
+        if (!spId.isNullOrBlank()) {
+            consider(querySpicyLyrics(spId, richOnly = false, log = log))?.let { return it }
         }
 
         // 6. KPoe line-sync providers if still no synced lyrics
-        if (bestLine == null) {
+        if (bestLine == null && anyKpoeAlive()) {
             consider(queryKpoe(track, appleMeta, "musixmatch,spotify", richOnly = false, maxQueries = 3, log = log, tag = "MXLine"))?.let { return it }
         }
 
@@ -384,7 +442,7 @@ object RichLyricsFetcher {
             return bestLine
         }
 
-        // 7. LRCLIB fallback (try canonical title first, then local)
+        // 7. LRCLIB fallback
         val durSec = (track.durationMs / 1000L).toInt().takeIf { it > 10 }
         val lrcRaw = (if (appleMeta != null) fetchLrclib(cleanArtist(appleMeta.artist), cleanTitle(appleMeta.title), appleMeta.album, appleMeta.durationSec.takeIf { it > 10 } ?: durSec) else null)
             ?: fetchLrclib(cleanArtist(track.artist), cleanTitle(track.title), track.album.trim(), durSec)
@@ -423,21 +481,23 @@ object RichLyricsFetcher {
         val hosts = orderedKpoeHosts()
 
         for (qs in queries) {
-            var triedMirrors = 0
+            if (!anyKpoeAlive()) break
+            var validMirrors = 0
             for (host in hosts) {
                 val res = httpGet(host, qs)
                 if (res.code == -2) continue
                 lastCode = res.code
-                triedMirrors++
                 if (res.code == 404) {
-                    if (triedMirrors >= 2) break
+                    validMirrors++
+                    if (validMirrors >= 2) break
                     continue
                 }
                 val body = res.body
                 if (body == null) {
-                    if (triedMirrors >= 2) break
+                    // Server error (402/403/5xx/timeout) -> skip immediately and try remaining alive mirrors!
                     continue
                 }
+                validMirrors++
                 any200 = true
                 val parsed = LyricsParsers.parseAuto(body, "LyricsPlus")
                 if (parsed.hasLyrics) {
@@ -450,11 +510,16 @@ object RichLyricsFetcher {
                         else if (!parsed.isSynced && bestPlain == null) bestPlain = parsed
                     }
                 }
-                // Try a 2nd mirror in case mirror #1 returned non-rich due to a missing provider token
-                if (triedMirrors >= 2) break
+                if (validMirrors >= 2) break
             }
         }
-        log.add(if (bestLine != null) "$tag:line" else if (any200) "$tag:plain" else "$tag:$lastCode")
+        val statusTag = when {
+            bestLine != null -> "$tag:line"
+            any200 -> "$tag:plain"
+            lastCode == 0 -> "$tag:dead"
+            else -> "$tag:$lastCode"
+        }
+        log.add(statusTag)
         return if (richOnly) null else (bestLine ?: bestPlain)
     }
 
@@ -466,7 +531,6 @@ object RichLyricsFetcher {
     ): TrackLyrics? {
         var bestLine: TrackLyrics? = null
 
-        // 1. Direct fetch by canonical iTunes Apple Music ID (fast & accurate for Cyrillic/RU tracks)
         if (appleMeta != null && appleMeta.trackId.isNotBlank()) {
             val lyrRes = httpGet(PAX_HOST, "/apple-music/lyrics?id=" + enc(appleMeta.trackId))
             val body = lyrRes.body?.trim()
@@ -485,7 +549,6 @@ object RichLyricsFetcher {
             }
         }
 
-        // 2. Fallback to Paxsenix Apple search
         val rawArtist = track.artist.trim()
         val artists = splitArtists(rawArtist)
         val artist = artists.firstOrNull().orEmpty()
@@ -578,12 +641,13 @@ object RichLyricsFetcher {
     }
 
     private fun querySpicyLyrics(spotifyId: String, richOnly: Boolean, log: MutableList<String>): TrackLyrics? {
-        val qJson = """[{"operation":"lyrics","variables":{"id":"$spotifyId"}}]"""
-        val res = httpGet(
-            SPICY_HOST,
-            "/query?queries=" + enc(qJson),
-            extraHeaders = mapOf("SpicyLyrics-Version" to "5.16.0")
-        )
+        val qArr = """[{"operation":"lyrics","variables":{"id":"$spotifyId"}}]"""
+        val headers = mapOf("SpicyLyrics-Version" to "5.16.0")
+        var res = httpGet(SPICY_HOST, "/query?queries=" + enc(qArr), extraHeaders = headers)
+        if (res.body.isNullOrBlank() && (res.code == 400 || res.code == 404 || res.code == 405)) {
+            val postBody = """{"queries":$qArr,"client":{"version":"5.16.0"}}"""
+            res = httpPost(SPICY_HOST, "/query", postBody, extraHeaders = headers)
+        }
         val body = res.body?.trim()
         if (body.isNullOrEmpty()) {
             log.add("Spicy:${res.code}")
