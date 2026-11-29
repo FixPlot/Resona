@@ -611,7 +611,7 @@ private fun SpicyLyricsLinesView(
     }
 
     val activeIsInterlude = activeIndex in lyrics.lines.indices && lyrics.lines[activeIndex].isInterlude
-    val clearAllBlur = userBrowsing || listState.isScrollInProgress
+    val clearAllBlur = userBrowsing
 
     LaunchedEffect(activeIndex, lyrics.isSynced, userBrowsing) {
         if (!lyrics.isSynced || activeIndex < 0) return@LaunchedEffect
