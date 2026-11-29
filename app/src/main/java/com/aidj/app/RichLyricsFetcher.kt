@@ -65,7 +65,7 @@ object RichLyricsFetcher {
         return try {
             val req = Request.Builder()
                 .url(HTTPS + host + pathAndQuery)
-                .header("User-Agent", "AIDJPlayer/4.4 (Android)")
+                .header("User-Agent", "Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/133.0.0.0 Mobile Safari/537.36")
                 .header("Accept", "application/json, text/plain, */*")
                 .build()
             client.newCall(req).execute().use { r ->

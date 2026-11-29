@@ -171,13 +171,13 @@ private fun MiniProgressLine(
     isPlaying: Boolean,
     accent: Color
 ) {
-    val smooth = remember { mutableLongStateOf(DjEngine.playbackPosMs.value) }
-    val anchor = remember { longArrayOf(DjEngine.playbackPosMs.value, System.nanoTime()) }
+    val smooth = remember { mutableLongStateOf(DjEngine.currentPositionMs()) }
+    val anchor = remember { longArrayOf(DjEngine.currentPositionMs(), System.nanoTime()) }
     val playingState = rememberUpdatedState(isPlaying)
     val curDur by rememberUpdatedState(durationMs)
 
     LaunchedEffect(trackId) {
-        val cur = DjEngine.playbackPosMs.value
+        val cur = DjEngine.currentPositionMs()
         smooth.longValue = cur
         anchor[0] = cur
         anchor[1] = System.nanoTime()

@@ -94,7 +94,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private val permLauncher = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
-        DjEngine.loadLibrary(this)
+        if (DjEngine.state.value.allTracks.isEmpty()) DjEngine.loadLibrary(this)
     }
 
     override fun onStop() {
@@ -122,7 +122,14 @@ class MainActivity : ComponentActivity() {
                 add(Manifest.permission.READ_MEDIA_AUDIO); add(Manifest.permission.POST_NOTIFICATIONS)
             } else add(Manifest.permission.READ_EXTERNAL_STORAGE)
         }
-        permLauncher.launch(perms.toTypedArray())
+        val missing = perms.filter {
+            androidx.core.content.ContextCompat.checkSelfPermission(this, it) != android.content.pm.PackageManager.PERMISSION_GRANTED
+        }
+        if (missing.isNotEmpty()) {
+            permLauncher.launch(missing.toTypedArray())
+        } else if (DjEngine.state.value.allTracks.isEmpty()) {
+            DjEngine.loadLibrary(this)
+        }
 
         setContent {
             MaterialTheme(colorScheme = darkColorScheme(background = Color(0xFF0A0B0F), surface = Color(0xFF141720))) {

@@ -355,6 +355,7 @@ class DspEqualizerProcessor(
     private var mqIdx = LongArray(512); private var mqVal = DoubleArray(512)
     private var mqHead = 0; private var mqTail = 0
     private val specChunk = FloatArray(256)
+    private var multiChTmp = DoubleArray(2)
 
     override fun onConfigure(input: AudioProcessor.AudioFormat): AudioProcessor.AudioFormat {
         if (input.encoding != C.ENCODING_PCM_16BIT && input.encoding != C.ENCODING_PCM_FLOAT) {
@@ -367,6 +368,7 @@ class DspEqualizerProcessor(
         z1 = Array(channels) { DoubleArray(MAX_FILTERS) }
         z2 = Array(channels) { DoubleArray(MAX_FILTERS) }
         dcX = DoubleArray(channels); dcY = DoubleArray(channels)
+        multiChTmp = DoubleArray(channels)
         dcR = exp(-2.0 * PI * 5.0 / sampleRate)
 
         limDelayLen = (0.005 * sampleRate).roundToInt().coerceIn(40, 1024)
@@ -700,7 +702,7 @@ class DspEqualizerProcessor(
         } else {
             val ch = channels; val lCnt = curLCount
             var lg = limGain; var grS = limGrSlow; var hCnt = limHoldCnt; var cEnv = compEnvDb; var cRms = compRmsSq
-            val tmp = DoubleArray(ch); var scIdx = 0
+            val tmp = if (multiChTmp.size >= ch) multiChTmp else DoubleArray(ch).also { multiChTmp = it }; var scIdx = 0
             for (f in 0 until frames) {
                 if (ramp > 0) {
                     for (k in 0 until lCnt) {

@@ -448,6 +448,10 @@ struct MasterAAudio {
         lanes[idx].playing.store(true, std::memory_order_release);
         aaudio_stream_state_t st = AAudioStream_getState(stream);
         if (st == AAUDIO_STREAM_STATE_STARTED || st == AAUDIO_STREAM_STATE_STARTING) return true;
+        if (st == AAUDIO_STREAM_STATE_PAUSING) {
+            aaudio_stream_state_t nextSt = st;
+            AAudioStream_waitForStateChange(stream, st, &nextSt, 40000000LL);
+        }
         return AAudioStream_requestStart(stream) == AAUDIO_OK;
     }
 
@@ -606,6 +610,7 @@ JNIEXPORT jlong JNICALL Java_com_aidj_app_NativeAAudio_getBufferedInputFrames(JN
     int32_t idx = laneFromHandle(handle);
     if (idx < 0) return 0L;
     MasterAAudio& m = master();
+    std::lock_guard<std::mutex> g(m.mtx);
     LaneState& ln = m.lanes[idx];
     const uint64_t w = ln.writeFrame.load(std::memory_order_relaxed);
     const uint64_t r = ln.readFrame.load(std::memory_order_acquire);
@@ -626,6 +631,7 @@ JNIEXPORT jlong JNICALL Java_com_aidj_app_NativeAAudio_getOutputLatencyMs(JNIEnv
     int32_t idx = laneFromHandle(handle);
     if (idx < 0) return 0L;
     MasterAAudio& m = master();
+    std::lock_guard<std::mutex> g(m.mtx);
     LaneState& ln = m.lanes[idx];
     const uint64_t w = ln.writeFrame.load(std::memory_order_relaxed);
     const uint64_t r = ln.readFrame.load(std::memory_order_acquire);

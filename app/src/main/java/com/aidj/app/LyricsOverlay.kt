@@ -32,6 +32,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.*
@@ -63,6 +64,7 @@ import java.net.URLEncoder
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
+import kotlin.math.hypot
 import kotlin.math.roundToInt
 import kotlin.math.sin
 
@@ -112,6 +114,7 @@ private class CascadeWaveState {
 
     fun clear() {
         pulses.clear()
+        frameNs.longValue = System.nanoTime()
     }
 
     fun stepFrame(nowNs: Long): Boolean {
@@ -391,8 +394,8 @@ private fun FluidLyricsBackground(
         value = cached ?: withContext(Dispatchers.Default) { ArtworkLoader.getFluidLyricsBg(trackId, src) }
     }
 
-    var rotDeg by remember(trackId) { mutableFloatStateOf(0f) }
-    var phase by remember(trackId) { mutableFloatStateOf(0f) }
+    val rotDeg = remember(trackId) { mutableFloatStateOf(0f) }
+    val phase = remember(trackId) { mutableFloatStateOf(0f) }
     LaunchedEffect(isPlaying, trackId) {
         if (!isPlaying) return@LaunchedEffect
         var lastNs = 0L
@@ -400,15 +403,15 @@ private fun FluidLyricsBackground(
             withFrameNanos { now ->
                 if (lastNs != 0L) {
                     val dt = ((now - lastNs) / 1_000_000_000f).coerceIn(0f, 0.05f)
-                    rotDeg = (rotDeg + dt * 6.5f) % 360f
-                    phase = (phase + dt * 0.22f) % (2f * PI.toFloat())
+                    rotDeg.floatValue = (rotDeg.floatValue + dt * 5.8f) % 360f
+                    phase.floatValue = (phase.floatValue + dt * 0.20f) % (2f * PI.toFloat())
                 }
                 lastNs = now
             }
         }
     }
 
-    Box(Modifier.fillMaxSize().background(bgMid)) {
+    Box(Modifier.fillMaxSize().clipToBounds().background(bgMid)) {
         val img = fluidImg
         if (img != null) {
             Image(
@@ -417,11 +420,32 @@ private fun FluidLyricsBackground(
                 contentScale = ContentScale.Crop,
                 filterQuality = FilterQuality.Low,
                 modifier = Modifier.fillMaxSize().graphicsLayer {
-                    scaleX = 1.85f; scaleY = 1.85f
-                    rotationZ = rotDeg
-                    translationX = sin(phase) * 36f
-                    translationY = cos(phase) * 28f
-                    alpha = 0.88f
+                    val minSide = minOf(size.width, size.height).coerceAtLeast(1f)
+                    val drift = 30f
+                    val safeScale = ((hypot(size.width, size.height) + drift * 2f) / minSide) * 1.08f
+                    scaleX = safeScale
+                    scaleY = safeScale
+                    rotationZ = rotDeg.floatValue
+                    translationX = sin(phase.floatValue) * drift
+                    translationY = cos(phase.floatValue) * drift
+                    alpha = 0.92f
+                }
+            )
+            Image(
+                bitmap = img,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                filterQuality = FilterQuality.Low,
+                modifier = Modifier.fillMaxSize().graphicsLayer {
+                    val minSide = minOf(size.width, size.height).coerceAtLeast(1f)
+                    val drift = 24f
+                    val safeScale = ((hypot(size.width, size.height) + drift * 2f) / minSide) * 1.12f
+                    scaleX = safeScale
+                    scaleY = safeScale
+                    rotationZ = (-rotDeg.floatValue * 0.65f + 145f) % 360f
+                    translationX = cos(phase.floatValue * 0.8f) * drift
+                    translationY = -sin(phase.floatValue * 0.8f) * drift
+                    alpha = 0.44f
                 }
             )
         } else {
@@ -597,45 +621,64 @@ private fun SpicyLyricsHeader(
     }
 }
 
+private class LyricsClockState(initialMs: Long) {
+    val posMs = mutableLongStateOf(initialMs)
+    var anchorPosMs: Long = initialMs
+    var anchorNs: Long = System.nanoTime()
+
+    fun snap(ms: Long) {
+        val safe = ms.coerceAtLeast(0L)
+        posMs.longValue = safe
+        anchorPosMs = safe
+        anchorNs = System.nanoTime()
+    }
+}
+
 @Composable
-private fun rememberLyricsSmoothPosMs(trackId: Long, isPlaying: Boolean, isSynced: Boolean): MutableLongState {
-    val smooth = remember(trackId) { mutableLongStateOf(DjEngine.playbackPosMs.value) }
-    val anchor = remember(trackId) { longArrayOf(DjEngine.playbackPosMs.value, System.nanoTime()) }
+private fun rememberLyricsClock(
+    trackId: Long,
+    isPlaying: Boolean,
+    isSynced: Boolean,
+    offsetMs: Long
+): LyricsClockState {
+    val curOffset by rememberUpdatedState(offsetMs)
+    val clock = remember(trackId) {
+        LyricsClockState((DjEngine.currentPositionMs() - curOffset).coerceAtLeast(0L))
+    }
     val playingState by rememberUpdatedState(isPlaying)
+
+    LaunchedEffect(trackId, offsetMs) {
+        clock.snap((DjEngine.currentPositionMs() - offsetMs).coerceAtLeast(0L))
+    }
 
     LaunchedEffect(trackId, isSynced) {
         if (!isSynced) return@LaunchedEffect
-        val cur = DjEngine.playbackPosMs.value
-        smooth.longValue = cur
-        anchor[0] = cur
-        anchor[1] = System.nanoTime()
+        clock.snap((DjEngine.currentPositionMs() - curOffset).coerceAtLeast(0L))
 
         DjEngine.playbackPosMs.collect { enginePos ->
-            val diff = enginePos - smooth.longValue
+            val targetPos = (enginePos - curOffset).coerceAtLeast(0L)
+            val diff = targetPos - clock.posMs.longValue
             if (!playingState || abs(diff) > 220L) {
-                smooth.longValue = enginePos
-                anchor[0] = enginePos
-                anchor[1] = System.nanoTime()
-            } else if (abs(diff) > 18L) {
-                anchor[0] = smooth.longValue + (diff * 0.38f).toLong()
-                anchor[1] = System.nanoTime()
+                clock.snap(targetPos)
+            } else if (abs(diff) > 16L) {
+                clock.anchorPosMs = clock.posMs.longValue + (diff * 0.42f).toLong()
+                clock.anchorNs = System.nanoTime()
             }
         }
     }
 
     LaunchedEffect(trackId, isPlaying, isSynced) {
         if (!isPlaying || !isSynced) return@LaunchedEffect
-        anchor[0] = smooth.longValue
-        anchor[1] = System.nanoTime()
+        clock.anchorPosMs = clock.posMs.longValue
+        clock.anchorNs = System.nanoTime()
         while (isActive) {
             withFrameNanos { now ->
-                val elapsed = ((now - anchor[1]) / 1_000_000L).coerceAtLeast(0L)
-                val btOffset = AudioSpectrumBus.userDelayOffsetMs.coerceIn(-400L, 600L)
-                smooth.longValue = (anchor[0] + elapsed - btOffset).coerceAtLeast(0L)
+                val elapsed = ((now - clock.anchorNs) / 1_000_000L).coerceAtLeast(0L)
+                clock.posMs.longValue = (clock.anchorPosMs + elapsed).coerceAtLeast(0L)
             }
         }
     }
-    return smooth
+    return clock
 }
 
 @Composable
@@ -654,7 +697,10 @@ private fun SpicyLyricsLinesView(
     val density = LocalDensity.current
     val listState = rememberLazyListState()
     val textMeasurer = rememberTextMeasurer(cacheSize = 256)
-    val smoothPos = rememberLyricsSmoothPosMs(trackId, isPlaying, lyrics.isSynced)
+    val eqCfg by EqStore.config.collectAsState()
+    val totalOffsetMs = eqCfg.spectrumDelayMs.toLong().coerceIn(-400L, 600L) + theme.lyricsOffsetMs.toLong()
+    val clock = rememberLyricsClock(trackId, isPlaying, lyrics.isSynced, totalOffsetMs)
+    val smoothPos = clock.posMs
     val waveState = remember(trackId) { CascadeWaveState() }
     val maxCascadePx = remember(density) { with(density) { 185.dp.toPx() } }
     val scrollEasing = remember { CubicBezierEasing(0.20f, 0.92f, 0.30f, 1.0f) }
@@ -703,14 +749,23 @@ private fun SpicyLyricsLinesView(
 
     val activeIndex by remember(trackId, lyrics) {
         derivedStateOf {
-            if (!lyrics.isSynced) -1
+            if (!lyrics.isSynced || lyrics.lines.isEmpty()) -1
             else {
-                val p = smoothPos.longValue + 110L
-                var idx = -1
-                for (i in lyrics.lines.indices) {
-                    if (lyrics.lines[i].startMs <= p) idx = i else break
+                val p = smoothPos.longValue
+                val lines = lyrics.lines
+                var lo = 0
+                var hi = lines.lastIndex
+                var ans = -1
+                while (lo <= hi) {
+                    val mid = (lo + hi) ushr 1
+                    if (lines[mid].startMs <= p) {
+                        ans = mid
+                        lo = mid + 1
+                    } else {
+                        hi = mid - 1
+                    }
                 }
-                idx
+                ans
             }
         }
     }
@@ -773,7 +828,6 @@ private fun SpicyLyricsLinesView(
     LazyColumn(
         state = listState,
         contentPadding = PaddingValues(start = 22.dp, end = 22.dp, top = 46.dp, bottom = 190.dp),
-        verticalArrangement = Arrangement.spacedBy(22.dp),
         modifier = Modifier
             .fillMaxSize()
             .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
@@ -830,7 +884,7 @@ private fun SpicyLyricsLinesView(
                             Haptics.tick(ctx, view)
                             userBrowsing = false
                             resumeAutoScrollAt = 0L
-                            smoothPos.longValue = line.startMs
+                            clock.snap(line.startMs)
                             onSeek(line.startMs)
                         }
                     }
@@ -954,7 +1008,7 @@ private fun SpicyLyricRow(
                 enabled = isSynced && line.startMs >= 0L,
                 onClick = onClick
             )
-            .padding(vertical = 3.dp)
+            .padding(vertical = 12.dp)
     ) {
         if (line.syllables.isNotEmpty()) {
             SyllableCanvasLine(

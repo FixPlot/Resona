@@ -85,13 +85,13 @@ private fun rememberSmoothPosMs(
     isPlaying: Boolean,
     isScrubbing: Boolean
 ): MutableLongState {
-    val smooth = remember { mutableLongStateOf(DjEngine.playbackPosMs.value) }
-    val anchor = remember { longArrayOf(DjEngine.playbackPosMs.value, System.nanoTime()) }
+    val smooth = remember { mutableLongStateOf(DjEngine.currentPositionMs()) }
+    val anchor = remember { longArrayOf(DjEngine.currentPositionMs(), System.nanoTime()) }
     val playingState = rememberUpdatedState(isPlaying)
     val scrubbingState = rememberUpdatedState(isScrubbing)
 
     LaunchedEffect(trackId) {
-        val cur = DjEngine.playbackPosMs.value
+        val cur = DjEngine.currentPositionMs()
         smooth.longValue = cur
         anchor[0] = cur
         anchor[1] = System.nanoTime()
@@ -157,7 +157,7 @@ fun PowerampTapeWaveform(
     onToggle: () -> Unit, onPrev: () -> Unit, onNext: () -> Unit, onSeek: (Long) -> Unit
 ) {
     val bars = remember(trackId, peaks) { decodeBars(trackId, peaks, 130) }
-    val dragState = remember { mutableStateOf<Long?>(null) }
+    val dragState = remember(trackId) { mutableStateOf<Long?>(null) }
     val isScrubbing = dragState.value != null
     val smoothPosState = rememberSmoothPosMs(trackId, durationMs, isPlaying, isScrubbing)
 
@@ -298,7 +298,7 @@ fun StaticWaveformControls(
 ) {
     val bars = remember(trackId, peaks) { decodeBars(trackId, peaks, 54) }
     var widthPx by remember { mutableFloatStateOf(1f) }
-    val dragMsState = remember { mutableStateOf<Long?>(null) }
+    val dragMsState = remember(trackId) { mutableStateOf<Long?>(null) }
     val smoothPosState = rememberSmoothPosMs(trackId, durationMs, isPlaying, dragMsState.value != null)
     val curDur by rememberUpdatedState(durationMs); val curSeek by rememberUpdatedState(onSeek)
 

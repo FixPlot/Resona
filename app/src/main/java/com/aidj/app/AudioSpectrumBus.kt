@@ -102,7 +102,8 @@ object AudioSpectrumBus {
     @Volatile var pipelineLeadMs: Long = 220L
     @Volatile var userDelayOffsetMs: Long = 0L
 
-    private val workerScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private val workerScope = CoroutineScope(SupervisorJob() + Dispatchers.Default.limitedParallelism(1))
     private var workerJob: Job? = null
 
     private val re = DoubleArray(FFT_SIZE)
@@ -122,6 +123,41 @@ object AudioSpectrumBus {
     private val smoothBars = FloatArray(BARS)
     private val tmpA = FloatArray(BARS)
     private val tmpB = FloatArray(BARS)
+    private var cachedFs = -1.0
+    private val barK0 = IntArray(BARS)
+    private val barK1 = IntArray(BARS)
+    private val barFrac = DoubleArray(BARS)
+    private val barIsInterp = BooleanArray(BARS)
+    private val barTilt = DoubleArray(BARS) { b -> (b.toDouble() / (BARS - 1)) * 9.0 }
+
+    private fun ensureBarBins(fs: Double) {
+        if (fs == cachedFs) return
+        cachedFs = fs
+        val maxBin = FFT_SIZE / 2 - 1
+        val minF = 28.0
+        val maxF = min(18000.0, fs * 0.45)
+        val ratio = maxF / minF
+        for (b in 0 until BARS) {
+            val f0 = minF * ratio.pow(b.toDouble() / BARS)
+            val f1 = minF * ratio.pow((b + 1).toDouble() / BARS)
+            val fc = minF * ratio.pow((b + 0.5) / BARS)
+            val bin0 = f0 * FFT_SIZE / fs
+            val bin1 = f1 * FFT_SIZE / fs
+            if (bin1 - bin0 < 1.35) {
+                val bf = (fc * FFT_SIZE / fs).coerceIn(1.0, (maxBin - 1).toDouble())
+                val k0 = floor(bf).toInt()
+                barIsInterp[b] = true
+                barK0[b] = k0
+                barFrac[b] = bf - k0
+            } else {
+                val ks = ceil(bin0).toInt().coerceIn(1, maxBin)
+                val ke = floor(bin1).toInt().coerceIn(ks, maxBin)
+                barIsInterp[b] = false
+                barK0[b] = ks
+                barK1[b] = ke
+            }
+        }
+    }
 
     fun isActive(): Boolean = observers.get() > 0
 
@@ -285,30 +321,20 @@ object AudioSpectrumBus {
         for (k in 0 until halfN) mag[k] = sqrt(re[k] * re[k] + im[k] * im[k]) * invNorm
 
         val fs = ln.sampleRate.coerceAtLeast(8000).toDouble()
-        val maxBin = halfN - 1
-        val minF = 28.0
-        val maxF = min(18000.0, fs * 0.45)
-        val ratio = maxF / minF
+        ensureBarBins(fs)
 
         for (b in 0 until BARS) {
-            val f0 = minF * ratio.pow(b.toDouble() / BARS)
-            val f1 = minF * ratio.pow((b + 1).toDouble() / BARS)
-            val fc = minF * ratio.pow((b + 0.5) / BARS)
-            val bin0 = f0 * FFT_SIZE / fs; val bin1 = f1 * FFT_SIZE / fs
-            val level = if (bin1 - bin0 < 1.35) {
-                val bf = (fc * FFT_SIZE / fs).coerceIn(1.0, (maxBin - 1).toDouble())
-                val k0 = floor(bf).toInt(); val fr = bf - k0
+            val level = if (barIsInterp[b]) {
+                val k0 = barK0[b]; val fr = barFrac[b]
                 mag[k0] * (1.0 - fr) + mag[k0 + 1] * fr
             } else {
-                val ks = ceil(bin0).toInt().coerceIn(1, maxBin)
-                val ke = floor(bin1).toInt().coerceIn(ks, maxBin)
+                val ks = barK0[b]; val ke = barK1[b]
                 var sq = 0.0; var pk = 0.0
                 for (k in ks..ke) { val m = mag[k]; sq += m * m; if (m > pk) pk = m }
                 sqrt(sq / (ke - ks + 1)) * 0.65 + pk * 0.35
             }
             val db = 20.0 * log10(level.coerceAtLeast(1e-5))
-            val tilt = (b.toDouble() / (BARS - 1)) * 9.0
-            val lin = ((db + tilt + 64.0) / 62.0).coerceIn(0.0, 1.0)
+            val lin = ((db + barTilt[b] + 64.0) / 62.0).coerceIn(0.0, 1.0)
             rawBars[b] = (lin.pow(1.32) * 0.94).toFloat()
         }
         for (b in 0 until BARS) {

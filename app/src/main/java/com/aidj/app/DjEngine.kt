@@ -108,6 +108,11 @@ object DjEngine {
     private fun spareEqProc() = if (activeIsA) eqProcB else eqProcA
     fun activeAudioSessionId(): Int = activeDeck()?.audioSessionId ?: 0
 
+    fun currentPositionMs(): Long {
+        val d = activeDeck()
+        return if (_state.value.isPlaying && d != null) d.currentPosition.coerceAtLeast(0L) else _playbackPosMs.value
+    }
+
     private fun cancelTail() {
         tailJob?.cancel(); tailJob = null
         val sd = spareDeck()
@@ -1054,7 +1059,7 @@ object DjEngine {
     private fun startTicker() {
         tickerJob = scope.launch {
             while (isActive) {
-                delay(350L); val st = _state.value
+                delay(200L); val st = _state.value
                 if (st.isPlaying) {
                     val d = activeDeck() ?: continue
                     val pos = d.currentPosition.coerceAtLeast(0L)

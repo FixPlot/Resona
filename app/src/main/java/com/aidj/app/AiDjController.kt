@@ -317,6 +317,7 @@ object AiDjController {
 
     fun release() {
         prepJob?.cancel()
+        autoPrepJob?.cancel()
         liveJob?.cancel()
         safetyJob?.cancel()
         cueDropJob?.cancel()

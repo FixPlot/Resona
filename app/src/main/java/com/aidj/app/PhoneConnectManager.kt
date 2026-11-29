@@ -255,7 +255,12 @@ object PhoneConnectManager {
                         queue = qList
                     )
                     failCount = 0
-                    _state.update { it.copy(pcConnected = true, pcState = nextPc, lastError = null) }
+                    val prevSt = _state.value
+                    val changed = !prevSt.pcConnected || prevSt.lastError != null || nextPc.isPlaying ||
+                        nextPc.copy(syncedAtMs = prevSt.pcState.syncedAtMs) != prevSt.pcState
+                    if (changed) {
+                        _state.update { it.copy(pcConnected = true, pcState = nextPc, lastError = null) }
+                    }
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
@@ -386,6 +391,7 @@ object PhoneConnectManager {
                 }
             }.onFailure {
                 serverRunning.set(false)
+                runCatching { udpSocket?.close() }; udpSocket = null
                 releaseWifiLocks()
                 _state.update { st -> st.copy(serverRunning = false) }
             }

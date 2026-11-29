@@ -42,6 +42,7 @@ data class ThemeConfig(
     val lyricsBlurInactive: Boolean = true,
     val lyricsCascadeScroll: Boolean = true,
     val lyricsFluidBg: Boolean = true,
+    val lyricsOffsetMs: Int = 0,
     val lyricsFontSize: LyricsFontSize = LyricsFontSize.STANDARD,
     val lyricsWordBreakdown: Boolean = true,
     val lyricsTranslateLang: LyricsTranslateLang = LyricsTranslateLang.AUTO,
@@ -78,6 +79,7 @@ object ThemeStore {
             lyricsBlurInactive = p.getBoolean("lyricsBlurInactive", true),
             lyricsCascadeScroll = p.getBoolean("lyricsCascadeScroll", true),
             lyricsFluidBg = p.getBoolean("lyricsFluidBg", true),
+            lyricsOffsetMs = p.getInt("lyricsOffsetMs", 0).coerceIn(-400, 400),
             lyricsFontSize = runCatching { LyricsFontSize.valueOf(p.getString("lyricsFontSize", "STANDARD")!!) }.getOrDefault(LyricsFontSize.STANDARD),
             lyricsWordBreakdown = p.getBoolean("lyricsWordBreakdown", true),
             lyricsTranslateLang = runCatching { LyricsTranslateLang.valueOf(p.getString("lyricsTranslateLang", "AUTO")!!) }.getOrDefault(LyricsTranslateLang.AUTO),
@@ -109,6 +111,7 @@ object ThemeStore {
             ?.putBoolean("lyricsBlurInactive", next.lyricsBlurInactive)
             ?.putBoolean("lyricsCascadeScroll", next.lyricsCascadeScroll)
             ?.putBoolean("lyricsFluidBg", next.lyricsFluidBg)
+            ?.putInt("lyricsOffsetMs", next.lyricsOffsetMs.coerceIn(-400, 400))
             ?.putString("lyricsFontSize", next.lyricsFontSize.name)
             ?.putBoolean("lyricsWordBreakdown", next.lyricsWordBreakdown)
             ?.putString("lyricsTranslateLang", next.lyricsTranslateLang.name)

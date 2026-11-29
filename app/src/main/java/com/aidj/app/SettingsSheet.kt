@@ -249,6 +249,14 @@ fun SettingsModalSheet(
                                     if (s.isEn) "Slowly rotating blurred artwork behind lyrics" else "Живой переливающийся фон из обложки за текстом",
                                     theme.lyricsFluidBg, accent
                                 ) { v -> ThemeStore.update { it.copy(lyricsFluidBg = v) } }
+                                SliderRow(
+                                    if (s.isEn) "Lyrics sync offset" else "Сдвиг синхронизации текста",
+                                    if (theme.lyricsOffsetMs == 0) "0 ms" else String.format(Locale.US, "%+d ms", theme.lyricsOffsetMs),
+                                    theme.lyricsOffsetMs.toFloat(), -400f..400f, accent
+                                ) { v ->
+                                    val snapped = if (kotlin.math.abs(v) < 16f) 0 else (v / 10f).roundToInt() * 10
+                                    ThemeStore.update { it.copy(lyricsOffsetMs = snapped.coerceIn(-400, 400)) }
+                                }
                                 Spacer(Modifier.height(4.dp))
                                 SectionLabel(if (s.isEn) "Lyrics font size" else "Размер шрифта текста")
                                 SegmentedChoice(

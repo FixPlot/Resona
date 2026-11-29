@@ -165,7 +165,7 @@ object LyricsLoader {
         if (isFreshMiss(app, track.id) || !upgradingIds.add(track.id)) return
         bgScope.launch {
             try {
-                val rich = RichLyricsFetcher.fetchRichOnly(track)
+                val rich = runCatching { RichLyricsFetcher.fetchRichOnly(track) }.getOrNull()
                 if (rich != null && rich.hasLyrics && rich.isRichSynced) {
                     saveRichCache(app, track.id, rich)
                     emptyIds.remove(track.id)

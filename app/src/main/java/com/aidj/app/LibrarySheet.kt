@@ -137,7 +137,7 @@ fun LibraryScreenContent(
                         contentPadding = PaddingValues(bottom = 10.dp),
                         verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
-                        itemsIndexed(slice) { offset, tr ->
+                        itemsIndexed(slice, key = { offset, tr -> "${start + offset}_${tr.id}" }) { offset, tr ->
                             val realIdx = start + offset
                             val isCur = realIdx == st.queueIndex
                             Row(
@@ -244,11 +244,11 @@ fun SearchScreenContent(
     LaunchedEffect(Unit) { delay(140); runCatching { focusReq.requestFocus() } }
 
     val results = remember(query, allTracks) {
-        val q = query.trim().lowercase()
+        val q = query.trim()
         if (q.isEmpty()) allTracks.take(80)
         else allTracks.filter { t ->
-            t.title.lowercase().contains(q) || t.artist.lowercase().contains(q) ||
-                t.fileName.lowercase().contains(q) || (t.key.isNotEmpty() && t.key.lowercase().contains(q)) ||
+            t.title.contains(q, ignoreCase = true) || t.artist.contains(q, ignoreCase = true) ||
+                t.fileName.contains(q, ignoreCase = true) || (t.key.isNotEmpty() && t.key.contains(q, ignoreCase = true)) ||
                 (t.bpm > 0f && t.bpm.toInt().toString().contains(q))
         }
     }

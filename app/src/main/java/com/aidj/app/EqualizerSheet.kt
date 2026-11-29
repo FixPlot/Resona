@@ -410,9 +410,10 @@ private fun EqualizerMainPage(
     val specFrame = remember { mutableIntStateOf(0) }
     val playingState by rememberUpdatedState(isPlaying)
 
-    LaunchedEffect(Unit) {
+    LaunchedEffect(isPlaying) {
         var lastNanos = 0L
         while (isActive) {
+            var keepRunning = false
             withFrameNanos { now ->
                 val dt = if (lastNanos == 0L) 0.016f else ((now - lastNanos) / 1_000_000_000f).coerceIn(0.001f, 0.05f)
                 lastNanos = now
@@ -439,8 +440,10 @@ private fun EqualizerMainPage(
                 }
                 if (playingState || anyVisible) {
                     specFrame.intValue = specFrame.intValue + 1
+                    keepRunning = true
                 }
             }
+            if (!keepRunning) break
         }
     }
 
@@ -1000,7 +1003,7 @@ private fun CompressorOutputPage(
             val targetGr = if (isPlaying && cfg.compEnabled) AudioSpectrumBus.compGrDb else 0f
             grDb = if (targetGr > grDb) grDb + (targetGr - grDb) * 0.55f else grDb * 0.82f
             if (grDb < 0.05f) grDb = 0f
-            delay(50L)
+            delay(if (isPlaying && cfg.compEnabled) 50L else 250L)
         }
     }
 
