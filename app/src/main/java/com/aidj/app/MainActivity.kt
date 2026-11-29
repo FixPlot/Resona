@@ -379,10 +379,10 @@ private fun DjScreen(
     var visuals by remember(shownTrack?.id) { mutableStateOf(shownTrack?.let { ArtworkLoader.getCached(it.id) } ?: TrackVisuals()) }
     var lyrics by remember(shownTrack?.id, lyricsRev) { mutableStateOf(shownTrack?.let { LyricsLoader.getCached(it.id) }) }
 
-    LaunchedEffect(shownTrack?.id, lyricsRev) {
+    LaunchedEffect(shownTrack?.id, lyricsRev, theme.lyricsOnlineRich) {
         if (shownTrack != null) {
             val visDef = async { ArtworkLoader.load(ctx, shownTrack) }
-            val lyrDef = async { LyricsLoader.load(ctx, shownTrack, allowOnline = true) }
+            val lyrDef = async { LyricsLoader.load(ctx, shownTrack, allowOnline = theme.lyricsOnlineRich) }
             visuals = visDef.await()
             lyrics = lyrDef.await()
         } else {
@@ -689,6 +689,7 @@ private fun DjScreen(
                                         track = tr,
                                         visuals = visuals,
                                         lyrics = lyrics,
+                                        theme = theme,
                                         isPlaying = st.isPlaying,
                                         bgTop = bgTop,
                                         bgMid = bgMid,

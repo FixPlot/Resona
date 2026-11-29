@@ -3,13 +3,16 @@ package com.aidj.app
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
+import android.widget.Toast
 import androidx.compose.animation.*
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.interaction.DragInteraction
@@ -22,6 +25,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
@@ -47,6 +51,7 @@ import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -70,6 +75,7 @@ fun LyricsOverlay(
     track: Track,
     visuals: TrackVisuals,
     lyrics: TrackLyrics?,
+    theme: ThemeConfig,
     isPlaying: Boolean,
     bgTop: Color,
     bgMid: Color,
@@ -82,28 +88,91 @@ fun LyricsOverlay(
     val curClose by rememberUpdatedState(onClose)
     val ctx = LocalContext.current
     val view = LocalView.current
+    val scope = rememberCoroutineScope()
     val stage = remember(track.id, track.title, track.artist, lyrics) {
         LyricsStage(track.id, track.title, track.artist, lyrics)
     }
 
+    val targetLang = remember(lyrics, theme.lyricsTranslateLang) {
+        if (lyrics != null && lyrics.hasLyrics) LyricsTranslator.resolveTargetLang(lyrics, theme.lyricsTranslateLang)
+        else "ru"
+    }
+    var translateOn by remember(track.id) { mutableStateOf(false) }
+    var isTranslating by remember(track.id) { mutableStateOf(false) }
+    var translation by remember(track.id, targetLang) {
+        mutableStateOf(LyricsTranslator.getCached(ctx, track.id, targetLang))
+    }
+    var hasCachedTr by remember(track.id, targetLang, translation) {
+        mutableStateOf(translation != null || LyricsTranslator.hasDiskCache(ctx, track.id, targetLang))
+    }
+    var trJob by remember { mutableStateOf<Job?>(null) }
+
+    LaunchedEffect(track.id) {
+        trJob?.cancel()
+        trJob = null
+        isTranslating = false
+    }
+
+    fun triggerTranslate(forceRefresh: Boolean) {
+        val lyr = lyrics ?: return
+        if (!lyr.hasLyrics) return
+        if (!forceRefresh && translateOn && !isTranslating) {
+            translateOn = false
+            return
+        }
+        translateOn = true
+        if (!forceRefresh && translation != null) return
+
+        trJob?.cancel()
+        isTranslating = true
+        trJob = scope.launch {
+            val res = LyricsTranslator.translate(ctx, track, lyr, targetLang, forceRefresh = forceRefresh)
+            isTranslating = false
+            res.onSuccess { data ->
+                translation = data
+                hasCachedTr = true
+            }.onFailure { err ->
+                translateOn = false
+                val msg = err.message?.takeIf { it.isNotBlank() } ?: AppStrings.current().errGeminiGeneric
+                Toast.makeText(ctx, msg, Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
     Box(modifier = Modifier.fillMaxSize()) {
-        // 1. Live Fluid Mesh-Blur Background (Spicy Lyrics style)
-        FluidLyricsBackground(
-            trackId = track.id,
-            visuals = visuals,
-            bgTop = bgTop,
-            bgMid = bgMid,
-            accent = accent
-        )
+        // 1. Live Fluid Mesh-Blur Background (or clean dark scrim when disabled)
+        if (theme.lyricsFluidBg) {
+            FluidLyricsBackground(
+                trackId = track.id,
+                visuals = visuals,
+                bgTop = bgTop,
+                bgMid = bgMid,
+                accent = accent
+            )
+        } else {
+            Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.42f)))
+        }
 
         Column(modifier = Modifier.fillMaxSize().statusBarsPadding()) {
-            // 2. Top drag handle + Compact Spicy Header
+            // 2. Top drag handle + Compact Spicy Header with AI Translate button
             SpicyLyricsHeader(
                 track = track,
                 visuals = visuals,
                 lyrics = lyrics,
                 accent = accent,
-                onRefresh = { Haptics.tick(ctx, view); onRefresh() },
+                translateOn = translateOn,
+                isTranslating = isTranslating,
+                hasCachedTranslation = hasCachedTr,
+                onToggleTranslate = { Haptics.tick(ctx, view); triggerTranslate(forceRefresh = false) },
+                onForceRetranslate = { Haptics.snap(ctx, view); triggerTranslate(forceRefresh = true) },
+                onRefresh = {
+                    Haptics.tick(ctx, view)
+                    translateOn = false
+                    LyricsTranslator.invalidate(ctx, track.id, targetLang)
+                    translation = null
+                    hasCachedTr = false
+                    onRefresh()
+                },
                 onClose = { Haptics.tick(ctx, view); curClose() }
             )
 
@@ -136,6 +205,9 @@ fun LyricsOverlay(
                         SpicyLyricsLinesView(
                             trackId = st.trackId,
                             lyrics = st.lyrics,
+                            theme = theme,
+                            translation = if (translateOn) translation else null,
+                            isTranslating = translateOn && isTranslating,
                             isPlaying = isPlaying,
                             accent = accent,
                             onSeek = onSeek
@@ -222,7 +294,6 @@ private fun FluidLyricsBackground(
             )
         }
 
-        // Readability scrim & soft edge vignette
         Box(
             Modifier.fillMaxSize().background(
                 Brush.verticalGradient(
@@ -236,12 +307,18 @@ private fun FluidLyricsBackground(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun SpicyLyricsHeader(
     track: Track,
     visuals: TrackVisuals,
     lyrics: TrackLyrics?,
     accent: Color,
+    translateOn: Boolean,
+    isTranslating: Boolean,
+    hasCachedTranslation: Boolean,
+    onToggleTranslate: () -> Unit,
+    onForceRetranslate: () -> Unit,
     onRefresh: () -> Unit,
     onClose: () -> Unit
 ) {
@@ -270,7 +347,7 @@ private fun SpicyLyricsHeader(
         Row(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(11.dp)
+            horizontalArrangement = Arrangement.spacedBy(9.dp)
         ) {
             val img = visuals.imageBitmap
             Box(
@@ -319,6 +396,42 @@ private fun SpicyLyricsHeader(
                                 fontSize = 8.5.sp,
                                 fontWeight = FontWeight.ExtraBold,
                                 letterSpacing = 0.6.sp
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (lyrics != null && lyrics.hasLyrics) {
+                val trBg by animateColorAsState(
+                    if (translateOn) accent else Color.White.copy(alpha = 0.10f),
+                    tween(200), label = "trBg"
+                )
+                val trTint by animateColorAsState(
+                    if (translateOn) Color(0xFF0A0B0F) else Color.White.copy(alpha = 0.90f),
+                    tween(200), label = "trTint"
+                )
+                Box(
+                    modifier = Modifier.size(34.dp).clip(CircleShape)
+                        .background(trBg)
+                        .combinedClickable(
+                            onClick = onToggleTranslate,
+                            onLongClick = onForceRetranslate
+                        ),
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (isTranslating) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(15.dp),
+                            strokeWidth = 2.dp,
+                            color = trTint
+                        )
+                    } else {
+                        IconTranslate(trTint, 17.dp)
+                        if (hasCachedTranslation && !translateOn) {
+                            Box(
+                                Modifier.align(Alignment.TopEnd).padding(6.dp).size(5.dp)
+                                    .clip(CircleShape).background(accent)
                             )
                         }
                     }
@@ -387,6 +500,9 @@ private fun rememberLyricsSmoothPosMs(trackId: Long, isPlaying: Boolean, isSynce
 private fun SpicyLyricsLinesView(
     trackId: Long,
     lyrics: TrackLyrics,
+    theme: ThemeConfig,
+    translation: TrackLyricsTranslation?,
+    isTranslating: Boolean,
     isPlaying: Boolean,
     accent: Color,
     onSeek: (Long) -> Unit
@@ -446,7 +562,7 @@ private fun SpicyLyricsLinesView(
         }
         if (viewportH <= 0) return@LaunchedEffect
 
-        val targetY = (viewportH * 0.28f).toInt()
+        val targetY = (viewportH * 0.27f).toInt()
         val itemInfo = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == activeIndex }
         if (itemInfo != null) {
             val delta = (itemInfo.offset - targetY).toFloat()
@@ -496,6 +612,10 @@ private fun SpicyLyricsLinesView(
             } else {
                 SpicyLyricRow(
                     line = line,
+                    translated = translation?.lines?.get(idx),
+                    showTranslationShimmer = isTranslating && isActive,
+                    theme = theme,
+                    accent = accent,
                     isSynced = lyrics.isSynced,
                     isActive = isActive,
                     isPast = lyrics.isSynced && activeIndex >= 0 && idx < activeIndex,
@@ -539,6 +659,7 @@ private fun SpicyLyricsLinesView(
                         }
                     )
                     if (lyrics.source.isNotBlank()) append(" · ${lyrics.source}")
+                    if (translation != null) append(" · AI ${translation.targetLang.uppercase()}")
                 }
                 Text(
                     text = srcLine,
@@ -552,9 +673,14 @@ private fun SpicyLyricsLinesView(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun SpicyLyricRow(
     line: LyricLine,
+    translated: TranslatedLine?,
+    showTranslationShimmer: Boolean,
+    theme: ThemeConfig,
+    accent: Color,
     isSynced: Boolean,
     isActive: Boolean,
     isPast: Boolean,
@@ -564,6 +690,7 @@ private fun SpicyLyricRow(
     onClick: () -> Unit
 ) {
     val isRight = line.alignment == LyricAlign.RIGHT
+    val fontSpec = theme.lyricsFontSize
     val targetAlpha = when {
         !isSynced -> 0.94f
         isActive -> 1.0f
@@ -578,7 +705,7 @@ private fun SpicyLyricRow(
         else -> 0.94f
     }
     val targetBlur = when {
-        !isSynced || isActive || userBrowsing -> 0.dp
+        !theme.lyricsBlurInactive || !isSynced || isActive || userBrowsing -> 0.dp
         distance == 1 -> 1.1.dp
         distance == 2 -> 2.1.dp
         else -> 3.0.dp
@@ -617,16 +744,16 @@ private fun SpicyLyricRow(
                 syllables = line.syllables,
                 isActiveLine = isActive,
                 isRight = isRight,
-                fontSize = 26.sp,
-                lineHeight = 34.sp,
+                fontSize = fontSpec.mainSp.sp,
+                lineHeight = fontSpec.lineSp.sp,
                 wordGap = 7.dp,
                 posState = posState
             )
         } else {
-            val activeStyle = remember(isActive) {
+            val activeStyle = remember(isActive, fontSpec) {
                 TextStyle(
-                    fontSize = 26.sp,
-                    lineHeight = 34.sp,
+                    fontSize = fontSpec.mainSp.sp,
+                    lineHeight = fontSpec.lineSp.sp,
                     fontWeight = FontWeight.ExtraBold,
                     color = Color.White,
                     shadow = if (isActive) Shadow(Color.White.copy(alpha = 0.42f), Offset.Zero, 18f) else null
@@ -649,8 +776,8 @@ private fun SpicyLyricRow(
                         syllables = bg.syllables,
                         isActiveLine = isActive,
                         isRight = isRight,
-                        fontSize = 16.sp,
-                        lineHeight = 22.sp,
+                        fontSize = fontSpec.bgSp.sp,
+                        lineHeight = (fontSpec.bgSp + 6f).sp,
                         wordGap = 5.dp,
                         baseDimAlpha = 0.34f,
                         brightAlpha = 0.86f,
@@ -660,8 +787,8 @@ private fun SpicyLyricRow(
                     Text(
                         text = bg.text,
                         color = Color.White.copy(alpha = if (isActive) 0.72f else 0.42f),
-                        fontSize = 16.sp,
-                        lineHeight = 22.sp,
+                        fontSize = fontSpec.bgSp.sp,
+                        lineHeight = (fontSpec.bgSp + 6f).sp,
                         fontWeight = FontWeight.Bold,
                         textAlign = if (isRight) TextAlign.End else TextAlign.Start,
                         modifier = Modifier.fillMaxWidth()
@@ -669,6 +796,100 @@ private fun SpicyLyricRow(
                 }
             }
         }
+
+        // Loading shimmer bar under active line while AI translates
+        AnimatedVisibility(
+            visible = showTranslationShimmer,
+            enter = expandVertically(tween(200)) + fadeIn(tween(180)),
+            exit = shrinkVertically(tween(180)) + fadeOut(tween(140))
+        ) {
+            TranslationLineShimmer(isRight = isRight)
+        }
+
+        // Translated line + Spicy word-by-word gloss chips on active line
+        AnimatedVisibility(
+            visible = translated != null && translated.translation.isNotBlank(),
+            enter = expandVertically(tween(260, easing = FastOutSlowInEasing)) + fadeIn(tween(220)),
+            exit = shrinkVertically(tween(200, easing = FastOutSlowInEasing)) + fadeOut(tween(140))
+        ) {
+            val tr = translated ?: return@AnimatedVisibility
+            Column(
+                horizontalAlignment = if (isRight) Alignment.End else Alignment.Start,
+                modifier = Modifier.fillMaxWidth().padding(top = 6.dp)
+            ) {
+                Text(
+                    text = tr.translation,
+                    color = Color.White.copy(alpha = if (isActive) 0.80f else 0.62f),
+                    fontSize = fontSpec.trSp.sp,
+                    lineHeight = (fontSpec.trSp + 5.5f).sp,
+                    fontWeight = FontWeight.Medium,
+                    textAlign = if (isRight) TextAlign.End else TextAlign.Start,
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                val showWords = theme.lyricsWordBreakdown && (isActive || !isSynced) && tr.words.isNotEmpty()
+                AnimatedVisibility(
+                    visible = showWords,
+                    enter = expandVertically(tween(280, easing = FastOutSlowInEasing)) + fadeIn(tween(240)),
+                    exit = shrinkVertically(tween(200, easing = FastOutSlowInEasing)) + fadeOut(tween(140))
+                ) {
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp, if (isRight) Alignment.End else Alignment.Start),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        tr.words.forEach { wg ->
+                            Column(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(Color.White.copy(alpha = 0.10f))
+                                    .border(0.6.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(10.dp))
+                                    .padding(horizontal = 9.dp, vertical = 5.dp),
+                                horizontalAlignment = Alignment.Start
+                            ) {
+                                Text(
+                                    text = wg.orig,
+                                    color = Color.White.copy(alpha = 0.94f),
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    lineHeight = 14.sp
+                                )
+                                Text(
+                                    text = wg.tr,
+                                    color = accent.copy(alpha = 0.92f),
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    lineHeight = 14.sp
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TranslationLineShimmer(isRight: Boolean) {
+    val inf = rememberInfiniteTransition(label = "trShim")
+    val shift by inf.animateFloat(
+        initialValue = -0.3f, targetValue = 1.3f,
+        animationSpec = infiniteRepeatable(tween(1100, easing = FastOutSlowInEasing), RepeatMode.Restart),
+        label = "ts"
+    )
+    val brush = Brush.horizontalGradient(
+        colorStops = arrayOf(
+            (shift - 0.35f).coerceIn(0f, 1f) to Color.White.copy(alpha = 0.08f),
+            shift.coerceIn(0f, 1f) to Color.White.copy(alpha = 0.24f),
+            (shift + 0.35f).coerceIn(0f, 1f) to Color.White.copy(alpha = 0.08f)
+        )
+    )
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+        horizontalArrangement = if (isRight) Arrangement.End else Arrangement.Start
+    ) {
+        Box(Modifier.fillMaxWidth(0.62f).height(14.dp).clip(RoundedCornerShape(6.dp)).background(brush))
     }
 }
 
@@ -685,7 +906,6 @@ private fun SyllableFlowLine(
     brightAlpha: Float = 1.0f,
     posState: LongState
 ) {
-    // Group syllables into indivisible words so FlowRow never splits a word across lines
     val wordGroups = remember(syllables) {
         val groups = ArrayList<List<LyricSyllable>>()
         var cur = ArrayList<LyricSyllable>()
@@ -986,7 +1206,7 @@ private fun LyricsEmptyState(
                 color = accent.copy(alpha = 0.85f), fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
                 modifier = Modifier.clickable {
                     val q = URLEncoder.encode("$artist $title lyrics", "UTF-8")
-                    runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://www.google.com/search?q=$q"))) }
+                    runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("[https://www.google.com/search?q=$q](https://www.google.com/search?q=$q)"))) }
                 }.padding(vertical = 6.dp)
             )
         }

@@ -10,6 +10,14 @@ enum class ThemeColorMode { COVER, MATERIAL_YOU, AMOLED }
 enum class BgStyle { BLUR_COVER, GRADIENT, SOLID }
 enum class WaveformStyle { TAPE, STATIC }
 
+enum class LyricsFontSize(val mainSp: Float, val lineSp: Float, val bgSp: Float, val trSp: Float) {
+    COMPACT(21f, 28f, 14f, 13.5f),
+    STANDARD(26f, 34f, 16f, 15f),
+    LARGE(30f, 39f, 18f, 16.5f)
+}
+
+enum class LyricsTranslateLang { AUTO, RU, EN }
+
 @Immutable
 data class ThemeConfig(
     val appLanguage: AppLanguage = AppLanguage.RU,
@@ -29,6 +37,13 @@ data class ThemeConfig(
     val bgDetails: Int = 7,
     val bgIntensity: Float = 1.0f,
     val bgSaturation: Float = 1.50f,
+    // Spicy Lyrics settings
+    val lyricsOnlineRich: Boolean = true,
+    val lyricsBlurInactive: Boolean = true,
+    val lyricsFluidBg: Boolean = true,
+    val lyricsFontSize: LyricsFontSize = LyricsFontSize.STANDARD,
+    val lyricsWordBreakdown: Boolean = true,
+    val lyricsTranslateLang: LyricsTranslateLang = LyricsTranslateLang.AUTO,
 )
 
 object ThemeStore {
@@ -58,6 +73,12 @@ object ThemeStore {
             bgDetails = p.getInt("bgDetails", 7).coerceIn(1, 10),
             bgIntensity = p.getFloat("bgIntensity", 1.0f).coerceIn(0.25f, 1.25f),
             bgSaturation = p.getFloat("bgSaturation", 1.50f).coerceIn(0f, 2.0f),
+            lyricsOnlineRich = p.getBoolean("lyricsOnlineRich", true),
+            lyricsBlurInactive = p.getBoolean("lyricsBlurInactive", true),
+            lyricsFluidBg = p.getBoolean("lyricsFluidBg", true),
+            lyricsFontSize = runCatching { LyricsFontSize.valueOf(p.getString("lyricsFontSize", "STANDARD")!!) }.getOrDefault(LyricsFontSize.STANDARD),
+            lyricsWordBreakdown = p.getBoolean("lyricsWordBreakdown", true),
+            lyricsTranslateLang = runCatching { LyricsTranslateLang.valueOf(p.getString("lyricsTranslateLang", "AUTO")!!) }.getOrDefault(LyricsTranslateLang.AUTO),
         )
     }
 
@@ -82,6 +103,12 @@ object ThemeStore {
             ?.putInt("bgDetails", next.bgDetails)
             ?.putFloat("bgIntensity", next.bgIntensity)
             ?.putFloat("bgSaturation", next.bgSaturation)
+            ?.putBoolean("lyricsOnlineRich", next.lyricsOnlineRich)
+            ?.putBoolean("lyricsBlurInactive", next.lyricsBlurInactive)
+            ?.putBoolean("lyricsFluidBg", next.lyricsFluidBg)
+            ?.putString("lyricsFontSize", next.lyricsFontSize.name)
+            ?.putBoolean("lyricsWordBreakdown", next.lyricsWordBreakdown)
+            ?.putString("lyricsTranslateLang", next.lyricsTranslateLang.name)
             ?.apply()
     }
 

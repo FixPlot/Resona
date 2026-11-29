@@ -279,3 +279,33 @@ fun IconRefresh(tint: Color, size: Dp = 17.dp) {
         drawPath(arrow, tint, style = st)
     }
 }
+
+@Composable
+fun IconTranslate(tint: Color, size: Dp = 17.dp) {
+    Canvas(Modifier.size(size)) {
+        val w = this.size.width; val h = this.size.height
+        val sw = w * 0.10f
+        val st = Stroke(sw, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        // Left glyph (文-inspired)
+        drawLine(tint, Offset(w * 0.12f, h * 0.28f), Offset(w * 0.54f, h * 0.28f), sw, StrokeCap.Round)
+        drawLine(tint, Offset(w * 0.33f, h * 0.15f), Offset(w * 0.33f, h * 0.28f), sw, StrokeCap.Round)
+        val g1 = Path().apply {
+            moveTo(w * 0.44f, h * 0.28f)
+            quadraticTo(w * 0.38f, h * 0.56f, w * 0.16f, h * 0.72f)
+        }
+        val g2 = Path().apply {
+            moveTo(w * 0.22f, h * 0.40f)
+            quadraticTo(w * 0.34f, h * 0.55f, w * 0.50f, h * 0.66f)
+        }
+        drawPath(g1, tint, style = st)
+        drawPath(g2, tint, style = st)
+        // Right glyph (A)
+        val aPath = Path().apply {
+            moveTo(w * 0.52f, h * 0.85f)
+            lineTo(w * 0.70f, h * 0.38f)
+            lineTo(w * 0.88f, h * 0.85f)
+        }
+        drawPath(aPath, tint, style = st)
+        drawLine(tint, Offset(w * 0.58f, h * 0.70f), Offset(w * 0.82f, h * 0.70f), sw, StrokeCap.Round)
+    }
+}

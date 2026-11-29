@@ -225,6 +225,11 @@ object LyricsParsers {
     fun parseLyricsPlusJson(raw: String, fallbackSource: String = "LyricsPlus"): TrackLyrics {
         return runCatching {
             val root = JSONObject(raw)
+            val embeddedTtml = root.optString("ttml", "").trim()
+            if (embeddedTtml.startsWith("<")) {
+                val tRes = parseTtml(embeddedTtml, root.optJSONObject("metadata")?.optString("source")?.ifBlank { fallbackSource } ?: fallbackSource)
+                if (tRes.hasLyrics) return tRes
+            }
             val arr = root.optJSONArray("lyrics") ?: root.optJSONArray("lines") ?: return TrackLyrics()
             if (arr.length() == 0) return TrackLyrics()
 

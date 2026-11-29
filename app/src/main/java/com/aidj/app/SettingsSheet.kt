@@ -214,6 +214,63 @@ fun SettingsModalSheet(
                             SegmentedChoice(listOf(WaveformStyle.TAPE to s.waveTape, WaveformStyle.STATIC to s.waveStatic), theme.waveformStyle, accent) { w -> ThemeStore.update { it.copy(waveformStyle = w) } }
                             Spacer(Modifier.height(8.dp))
                             ToggleRow(s.showRemTitle, s.showRemSub, theme.showRemaining, accent) { v -> ThemeStore.update { it.copy(showRemaining = v) } }
+                            Spacer(Modifier.height(10.dp))
+                            Column(
+                                modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
+                                    .background(Color.White.copy(alpha = 0.045f))
+                                    .border(0.6.dp, Color.White.copy(alpha = 0.10f), RoundedCornerShape(14.dp))
+                                    .padding(horizontal = 14.dp, vertical = 12.dp)
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    IconLyrics(accent, 16.dp)
+                                    Text(
+                                        if (s.isEn) "Lyrics (Spicy Lyrics)" else "Текст песен (Spicy Lyrics)",
+                                        color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold
+                                    )
+                                }
+                                Spacer(Modifier.height(6.dp))
+                                ToggleRow(
+                                    if (s.isEn) "Online syllable sync" else "Авто-поиск послоговых текстов",
+                                    if (s.isEn) "Auto-fetch Apple / LyricsPlus timings & cache offline" else "Подтягивает послоговый синк онлайн и кэширует офлайн",
+                                    theme.lyricsOnlineRich, accent
+                                ) { v -> ThemeStore.update { it.copy(lyricsOnlineRich = v) } }
+                                ToggleRow(
+                                    if (s.isEn) "Blur inactive lines" else "Размытие неактивных строк",
+                                    if (s.isEn) "Depth-of-field blur (clears when scrolling)" else "Эффект глубины резкости (снимается при скролле)",
+                                    theme.lyricsBlurInactive, accent
+                                ) { v -> ThemeStore.update { it.copy(lyricsBlurInactive = v) } }
+                                ToggleRow(
+                                    if (s.isEn) "Dynamic fluid background" else "Динамический фон текста",
+                                    if (s.isEn) "Slowly rotating blurred artwork behind lyrics" else "Живой переливающийся фон из обложки за текстом",
+                                    theme.lyricsFluidBg, accent
+                                ) { v -> ThemeStore.update { it.copy(lyricsFluidBg = v) } }
+                                Spacer(Modifier.height(4.dp))
+                                SectionLabel(if (s.isEn) "Lyrics font size" else "Размер шрифта текста")
+                                SegmentedChoice(
+                                    listOf(
+                                        LyricsFontSize.COMPACT to (if (s.isEn) "Compact" else "Компакт"),
+                                        LyricsFontSize.STANDARD to (if (s.isEn) "Standard" else "Стандарт"),
+                                        LyricsFontSize.LARGE to (if (s.isEn) "Large" else "Крупный")
+                                    ),
+                                    theme.lyricsFontSize, accent
+                                ) { sz -> ThemeStore.update { it.copy(lyricsFontSize = sz) } }
+                                Spacer(Modifier.height(8.dp))
+                                ToggleRow(
+                                    if (s.isEn) "Word-by-word breakdown" else "Пословный разбор при переводе",
+                                    if (s.isEn) "Show phrase gloss cards under the active line" else "Карточки оригинал/перевод под активной строкой",
+                                    theme.lyricsWordBreakdown, accent
+                                ) { v -> ThemeStore.update { it.copy(lyricsWordBreakdown = v) } }
+                                Spacer(Modifier.height(4.dp))
+                                SectionLabel(if (s.isEn) "AI translation language" else "Язык AI-перевода")
+                                SegmentedChoice(
+                                    listOf(
+                                        LyricsTranslateLang.AUTO to (if (s.isEn) "Auto" else "Авто"),
+                                        LyricsTranslateLang.RU to "Русский",
+                                        LyricsTranslateLang.EN to "English"
+                                    ),
+                                    theme.lyricsTranslateLang, accent
+                                ) { lg -> ThemeStore.update { it.copy(lyricsTranslateLang = lg) } }
+                            }
                             Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
                                 TextButton(onClick = { ThemeStore.reset() }) { Text(s.resetTheme, color = Color.White.copy(alpha = 0.65f)) }
                             }
