@@ -28,8 +28,8 @@ object RichLyricsFetcher {
 
     private val client by lazy {
         OkHttpClient.Builder()
-            .connectTimeout(5, TimeUnit.SECONDS)
-            .readTimeout(9, TimeUnit.SECONDS)
+            .connectTimeout(4, TimeUnit.SECONDS)
+            .readTimeout(6, TimeUnit.SECONDS)
             .followRedirects(true)
             .build()
     }
@@ -50,7 +50,7 @@ object RichLyricsFetcher {
         return try {
             val req = Request.Builder()
                 .url(HTTPS + host + pathAndQuery)
-                .header("User-Agent", "AIDJPlayer/4.2 (Android)")
+                .header("User-Agent", "AIDJPlayer/4.3 (Android)")
                 .header("Accept", "application/json, text/plain, */*")
                 .build()
             client.newCall(req).execute().use { r ->
@@ -92,12 +92,10 @@ object RichLyricsFetcher {
 
     fun fetchRichOnly(track: Track): TrackLyrics? {
         val log = ArrayList<String>(4)
-        // 1. KPoe / LyricsPlus v2 (rich-only providers first)
         queryKpoe(track, "apple,lyricsplus,musixmatch-word", richOnly = true, log = log)?.let {
             lastDiagnostic = "${it.syncType.name} · ${it.source}"
             return it
         }
-        // 2. Paxsenix Apple Music Search + Lyrics (handles Cyrillic е/ё & duets)
         queryPaxsenixApple(track, richOnly = true, log = log)?.let {
             lastDiagnostic = "${it.syncType.name} · ${it.source}"
             return it
@@ -107,19 +105,19 @@ object RichLyricsFetcher {
     }
 
     fun fetchBestOnline(track: Track): TrackLyrics? {
-        val log = ArrayList<String>(6)
+        val log = ArrayList<String>(4)
         var bestLine: TrackLyrics? = null
 
-        // 1. KPoe rich-only pass
-        queryKpoe(track, "apple,lyricsplus,musixmatch-word", richOnly = false, log = log)?.let { res ->
+        // 1. Single KPoe pass (rich providers ordered first, line providers as backup)
+        queryKpoe(track, "apple,lyricsplus,musixmatch-word,musixmatch,spotify", richOnly = false, log = log)?.let { res ->
             if (res.isRichSynced) {
                 lastDiagnostic = "${res.syncType.name} · ${res.source}"
                 return res
             }
-            if (res.isSynced && bestLine == null) bestLine = res
+            if (res.isSynced) bestLine = res
         }
 
-        // 2. Paxsenix Apple Music Search + Lyrics
+        // 2. Paxsenix Apple Music Search + Lyrics (only if still not rich-synced)
         queryPaxsenixApple(track, richOnly = false, log = log)?.let { res ->
             if (res.isRichSynced) {
                 lastDiagnostic = "${res.syncType.name} · ${res.source}"
@@ -128,23 +126,12 @@ object RichLyricsFetcher {
             if (res.isSynced && bestLine == null) bestLine = res
         }
 
-        // 3. KPoe full providers (including musixmatch line / spotify) if still no synced
-        if (bestLine == null) {
-            queryKpoe(track, "apple,lyricsplus,musixmatch-word,musixmatch,spotify", richOnly = false, log = log)?.let { res ->
-                if (res.isRichSynced) {
-                    lastDiagnostic = "${res.syncType.name} · ${res.source}"
-                    return res
-                }
-                if (res.isSynced) bestLine = res
-            }
-        }
-
         if (bestLine != null) {
             lastDiagnostic = "${bestLine!!.syncType.name} · ${bestLine!!.source}"
             return bestLine
         }
 
-        // 4. LRCLIB fallback
+        // 3. LRCLIB fallback
         val artist = cleanArtist(track.artist)
         val title = cleanTitle(track.title)
         val durSec = (track.durationMs / 1000L).toInt().takeIf { it > 10 }
@@ -172,6 +159,10 @@ object RichLyricsFetcher {
             for (host in KPOE_HOSTS) {
                 val res = httpGet(host, qs)
                 lastCode = res.code
+                if (res.code == 404) {
+                    // Alive mirror confirmed miss for this query — move to next query variant immediately
+                    break
+                }
                 val body = res.body ?: continue
                 any200 = true
                 val parsed = LyricsParsers.parseAuto(body, "LyricsPlus")
@@ -179,7 +170,6 @@ object RichLyricsFetcher {
                     if (parsed.isRichSynced) return parsed
                     if (!richOnly && parsed.isSynced && bestLine == null) bestLine = parsed
                 }
-                // Got valid 200 JSON without rich sync — no need to hammer other mirrors with identical query
                 break
             }
         }
@@ -316,7 +306,9 @@ object RichLyricsFetcher {
         raw.substringBefore(',').substringBefore(" feat").substringBefore(" ft.").trim()
 
     private fun cleanTitle(raw: String): String =
-        raw.replace(Regex("""\s*[\(\[](?:feat\.?|ft\.?|official|audio|lyrics|video|remaster(?:ed)?).*?[\)\]]""", RegexOption.IGNORE_CASE), "")
+        raw.replace(Regex("""\s*[\(\[](?:feat\.?|ft\.?|with\s|official|audio|lyrics|video|remaster(?:ed)?).*?[\)\]]""", RegexOption.IGNORE_CASE), "")
+            .replace(Regex("""\s*[-–—]\s*(?:feat\.?|ft\.?|with\s).*$""", RegexOption.IGNORE_CASE), "")
+            .replace(Regex("""\s+(?:feat\.?|ft\.?)\s+.*$""", RegexOption.IGNORE_CASE), "")
             .trim()
             .ifEmpty { raw.trim() }
 

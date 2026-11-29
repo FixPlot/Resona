@@ -4,6 +4,9 @@ import android.content.Context
 import android.util.LruCache
 import androidx.compose.runtime.Immutable
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -124,10 +127,12 @@ object LyricsTranslator {
         val merged = LinkedHashMap<Int, TranslatedLine>(indexedLines.size)
 
         try {
-            val chunks = indexedLines.chunked(42)
-            for (chunk in chunks) {
-                val part = translateChunk(cfg, track, chunk, targetName)
-                merged.putAll(part)
+            val chunks = indexedLines.chunked(20)
+            for (pair in chunks.chunked(2)) {
+                val parts = coroutineScope {
+                    pair.map { ch -> async { translateChunk(cfg, track, ch, targetName) } }.awaitAll()
+                }
+                parts.forEach { merged.putAll(it) }
             }
             if (merged.isEmpty()) {
                 return@withContext Result.failure(
@@ -152,22 +157,22 @@ object LyricsTranslator {
         val sysText = buildString {
             appendLine("You are an expert song lyrics translator.")
             appendLine("Translate each numbered song lyric line naturally and idiomatically into $targetName, preserving tone and meaning.")
-            appendLine("For EVERY line, also provide a compact word/phrase-by-phrase alignment array `w` mapping short original chunks (1-3 words) in order to their contextual $targetName meaning (like interlinear song study cards).")
+            appendLine("For EVERY line, also provide a compact word/phrase-by-phrase alignment array `w` mapping short original chunks (1-3 words) in order to their contextual $targetName meaning.")
             appendLine("Return ONLY valid raw JSON (no markdown fences) matching this exact schema:")
             appendLine("""{"items":[{"i":0,"t":"Full natural translation of line 0","w":[["orig chunk 1","meaning 1"],["orig chunk 2","meaning 2"]]}]}""")
-            appendLine("Rules: keep exact index `i` from input; cover all words in `w` concisely (max 7 pairs per line); if a line is pure vocalization (e.g. 'Oh-oh', 'Na-na'), keep `t` minimal and `w` empty [].")
+            appendLine("Rules: keep exact index `i` from input; max 5 pairs in `w` per line; if a line is pure vocalization (e.g. 'Oh-oh', 'Dun, da-da'), keep `t` minimal and `w` empty [].")
         }
 
         val userText = buildString {
-            appendLine("Song: ${track.artist} —${track.title}")
+            appendLine("Song: ${track.artist} — ${track.title}")
             appendLine("Lines:")
-            chunk.forEach { (idx, txt) -> appendLine("$idx:$txt") }
+            chunk.forEach { (idx, txt) -> appendLine("$idx: $txt") }
         }
 
         fun buildBody(withJsonMime: Boolean): JSONObject {
             val gen = JSONObject()
-                .put("temperature", 0.25)
-                .put("maxOutputTokens", 4096)
+                .put("temperature", 0.22)
+                .put("maxOutputTokens", 8192)
             if (withJsonMime) gen.put("responseMimeType", "application/json")
             return JSONObject()
                 .put("systemInstruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", sysText))))
@@ -204,46 +209,80 @@ object LyricsTranslator {
             if (code == 400) return@use null
             if (code !in 200..299) {
                 val msg = json?.optJSONObject("error")?.optString("message")?.take(120) ?: "HTTP $code"
-                throw IllegalStateException("Translate ($code):$msg")
+                throw IllegalStateException("Translate ($code): $msg")
             }
             json ?: throw IllegalStateException(AppStrings.current().errBadResponse)
         }
+    }
+
+    private fun extractLineObj(o: JSONObject, out: MutableMap<Int, TranslatedLine>) {
+        val idx = o.optInt("i", -1)
+        val tr = o.optString("t", "").trim()
+        if (idx < 0 || tr.isEmpty()) return
+        val wArr = o.optJSONArray("w")
+        val words = ArrayList<WordGloss>()
+        if (wArr != null) {
+            for (j in 0 until wArr.length()) {
+                val pair = wArr.optJSONArray(j)
+                if (pair != null && pair.length() >= 2) {
+                    val a = pair.optString(0).trim()
+                    val b = pair.optString(1).trim()
+                    if (a.isNotEmpty() && b.isNotEmpty()) words.add(WordGloss(a, b))
+                } else {
+                    val wo = wArr.optJSONObject(j)
+                    if (wo != null) {
+                        val a = wo.optString("o", wo.optString("orig", "")).trim()
+                        val b = wo.optString("t", wo.optString("tr", "")).trim()
+                        if (a.isNotEmpty() && b.isNotEmpty()) words.add(WordGloss(a, b))
+                    }
+                }
+            }
+        }
+        out[idx] = TranslatedLine(tr, words)
     }
 
     private fun parseChunkJson(raw: String): Map<Int, TranslatedLine> {
         val cleaned = raw.trim().removePrefix("```json").removePrefix("```").removeSuffix("```").trim()
         val sIdx = cleaned.indexOf('{')
         val eIdx = cleaned.lastIndexOf('}')
-        if (sIdx < 0 || eIdx <= sIdx) return emptyMap()
-        val root = runCatching { JSONObject(cleaned.substring(sIdx, eIdx + 1)) }.getOrNull() ?: return emptyMap()
-        val arr = root.optJSONArray("items") ?: return emptyMap()
+        val out = LinkedHashMap<Int, TranslatedLine>()
 
-        val out = LinkedHashMap<Int, TranslatedLine>(arr.length())
-        for (k in 0 until arr.length()) {
-            val o = arr.optJSONObject(k) ?: continue
-            val idx = o.optInt("i", -1)
-            val tr = o.optString("t", "").trim()
-            if (idx < 0 || tr.isEmpty()) continue
-            val wArr = o.optJSONArray("w")
-            val words = ArrayList<WordGloss>()
-            if (wArr != null) {
-                for (j in 0 until wArr.length()) {
-                    val pair = wArr.optJSONArray(j)
-                    if (pair != null && pair.length() >= 2) {
-                        val a = pair.optString(0).trim()
-                        val b = pair.optString(1).trim()
-                        if (a.isNotEmpty() && b.isNotEmpty()) words.add(WordGloss(a, b))
-                    } else {
-                        val wo = wArr.optJSONObject(j)
-                        if (wo != null) {
-                            val a = wo.optString("o", wo.optString("orig", "")).trim()
-                            val b = wo.optString("t", wo.optString("tr", "")).trim()
-                            if (a.isNotEmpty() && b.isNotEmpty()) words.add(WordGloss(a, b))
-                        }
+        if (sIdx >= 0 && eIdx > sIdx) {
+            val root = runCatching { JSONObject(cleaned.substring(sIdx, eIdx + 1)) }.getOrNull()
+            val arr = root?.optJSONArray("items")
+            if (arr != null) {
+                for (k in 0 until arr.length()) {
+                    arr.optJSONObject(k)?.let { extractLineObj(it, out) }
+                }
+                if (out.isNotEmpty()) return out
+            }
+        }
+
+        // Resilient recovery if output was truncated mid-JSON: scan balanced top-level item objects inside "items"
+        val itemsPos = cleaned.indexOf("\"items\"")
+        val arrStart = if (itemsPos >= 0) cleaned.indexOf('[', itemsPos) else cleaned.indexOf('[')
+        if (arrStart < 0) return out
+        var inStr = false; var esc = false; var depth = 0; var objStart = -1
+        for (p in (arrStart + 1) until cleaned.length) {
+            val ch = cleaned[p]
+            if (inStr) {
+                if (esc) esc = false
+                else if (ch == '\\') esc = true
+                else if (ch == '"') inStr = false
+                continue
+            }
+            when (ch) {
+                '"' -> inStr = true
+                '{' -> { if (depth == 0) objStart = p; depth++ }
+                '}' -> {
+                    depth--
+                    if (depth == 0 && objStart >= 0) {
+                        runCatching { JSONObject(cleaned.substring(objStart, p + 1)) }.getOrNull()
+                            ?.let { extractLineObj(it, out) }
+                        objStart = -1
                     }
                 }
             }
-            out[idx] = TranslatedLine(tr, words)
         }
         return out
     }

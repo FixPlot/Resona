@@ -64,6 +64,35 @@ object ArtworkLoader {
         return blurred
     }
 
+    fun getCachedFluidBg(trackId: Long): ImageBitmap? = blurCache.get("$trackId:fluid")
+
+    fun getFluidLyricsBg(trackId: Long, src: Bitmap): ImageBitmap {
+        val key = "$trackId:fluid"
+        blurCache.get(key)?.let { return it }
+        val sz = 64
+        val work = if (src.width != sz || src.height != sz) Bitmap.createScaledBitmap(src, sz, sz, true) else src
+        val blurred = fastBlur(work, 7)
+        if (work !== src) work.recycle()
+        val pix = IntArray(sz * sz)
+        blurred.getPixels(pix, 0, sz, 0, 0, sz, sz)
+        val sat = 1.42f
+        for (i in pix.indices) {
+            val c = pix[i]
+            val r = ((c ushr 16) and 0xFF).toFloat()
+            val g = ((c ushr 8) and 0xFF).toFloat()
+            val b = (c and 0xFF).toFloat()
+            val luma = 0.299f * r + 0.587f * g + 0.114f * b
+            val nr = (luma + (r - luma) * sat).toInt().coerceIn(0, 255)
+            val ng = (luma + (g - luma) * sat).toInt().coerceIn(0, 255)
+            val nb = (luma + (b - luma) * sat).toInt().coerceIn(0, 255)
+            pix[i] = (0xFF shl 24) or (nr shl 16) or (ng shl 8) or nb
+        }
+        blurred.setPixels(pix, 0, sz, 0, 0, sz, sz)
+        val img = blurred.asImageBitmap()
+        blurCache.put(key, img)
+        return img
+    }
+
     suspend fun loadThumb(ctx: Context, track: Track): ImageBitmap? {
         getCachedThumb(track.id)?.let { return it }
         if (noThumb.contains(track.id)) return null

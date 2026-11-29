@@ -415,8 +415,10 @@ private fun DjScreen(
     )
 
     CompositionLocalProvider(LocalStrings provides s) {
-        Box(Modifier.fillMaxSize()) {
-            PlayerBackground(shownTrack?.id ?: 0L, visuals.bgBitmap, visuals.defaultBlurBg, theme, bgTop, bgMid, accent, activeScreen == ActiveScreen.PLAYER)
+        Box(Modifier.fillMaxSize().background(bgMid)) {
+            if (!(activeScreen == ActiveScreen.LYRICS && theme.lyricsFluidBg)) {
+                PlayerBackground(shownTrack?.id ?: 0L, visuals.bgBitmap, visuals.defaultBlurBg, theme, bgTop, bgMid, accent, activeScreen == ActiveScreen.PLAYER)
+            }
 
             Column(Modifier.fillMaxSize()) {
                 // Main screen area above Mini-Player + Bottom Bar
