@@ -382,7 +382,7 @@ private fun DjScreen(
     LaunchedEffect(shownTrack?.id, lyricsRev) {
         if (shownTrack != null) {
             val visDef = async { ArtworkLoader.load(ctx, shownTrack) }
-            val lyrDef = async { LyricsLoader.load(ctx, shownTrack) }
+            val lyrDef = async { LyricsLoader.load(ctx, shownTrack, allowOnline = true) }
             visuals = visDef.await()
             lyrics = lyrDef.await()
         } else {
@@ -687,11 +687,15 @@ private fun DjScreen(
                                 if (tr != null) {
                                     LyricsOverlay(
                                         track = tr,
+                                        visuals = visuals,
                                         lyrics = lyrics,
                                         isPlaying = st.isPlaying,
+                                        bgTop = bgTop,
+                                        bgMid = bgMid,
                                         accent = accent,
                                         onSeek = onSeek,
                                         onImportLrc = { onImportLrc(tr) },
+                                        onRefresh = { LyricsLoader.invalidateForRefresh(ctx, tr.id) },
                                         onClose = { activeScreen = ActiveScreen.PLAYER }
                                     )
                                 }

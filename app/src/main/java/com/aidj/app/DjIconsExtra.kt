@@ -255,3 +255,27 @@ fun IconCheck(tint: Color, size: Dp = 14.dp) {
         drawPath(p, tint, style = Stroke(w * 0.12f, cap = StrokeCap.Round, join = StrokeJoin.Round))
     }
 }
+
+@Composable
+fun IconRefresh(tint: Color, size: Dp = 17.dp) {
+    Canvas(Modifier.size(size)) {
+        val w = this.size.width; val h = this.size.height
+        val sw = w * 0.11f
+        val st = Stroke(sw, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        drawArc(
+            color = tint,
+            startAngle = -55f,
+            sweepAngle = 295f,
+            useCenter = false,
+            topLeft = Offset(w * 0.16f, h * 0.16f),
+            size = Size(w * 0.68f, h * 0.68f),
+            style = st
+        )
+        val arrow = Path().apply {
+            moveTo(w * 0.66f, h * 0.11f)
+            lineTo(w * 0.83f, h * 0.27f)
+            lineTo(w * 0.63f, h * 0.34f)
+        }
+        drawPath(arrow, tint, style = st)
+    }
+}

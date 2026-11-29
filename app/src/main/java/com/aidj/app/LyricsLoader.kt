@@ -4,70 +4,177 @@ import android.content.Context
 import android.net.Uri
 import android.os.Environment
 import android.util.LruCache
-import androidx.compose.runtime.Immutable
-import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.InputStream
 import java.nio.charset.Charset
 import java.util.concurrent.ConcurrentHashMap
 
-@Immutable
-data class LyricLine(val timeMs: Long, val text: String)
-
-@Immutable
-data class TrackLyrics(
-    val lines: List<LyricLine> = emptyList(),
-    val isSynced: Boolean = false
-) {
-    val hasLyrics: Boolean get() = lines.isNotEmpty()
-}
-
 object LyricsLoader {
-    private val cache = LruCache<Long, TrackLyrics>(32)
+    private val cache = LruCache<Long, TrackLyrics>(36)
     private val emptyIds = ConcurrentHashMap.newKeySet<Long>()
+    private val upgradingIds = ConcurrentHashMap.newKeySet<Long>()
+    private val forceRefreshIds = ConcurrentHashMap.newKeySet<Long>()
     private val tsRegex = Regex("""\[(\d{1,2}):(\d{2})(?:[.:](\d{1,3}))?]""")
+    private val bgScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    private const val MISS_TTL_MS = 24L * 60L * 60L * 1000L
 
     private val _revision = MutableStateFlow(0)
     val revision = _revision.asStateFlow()
 
-    fun loadRawText(ctx: Context, track: Track): String? = (if (track.isRadio) RadioEngine.readRadioLrc(ctx, track.id) else null) ?: readCustomLrc(ctx, track.id) ?: readSidecarLrc(track) ?: readEmbeddedLyrics(ctx, track)
+    private fun richDir(ctx: Context): File = File(ctx.filesDir, "lyrics_rich").apply { mkdirs() }
+    private fun richFile(ctx: Context, trackId: Long): File = File(richDir(ctx), "$trackId.json")
+    private fun missFile(ctx: Context, trackId: Long): File = File(richDir(ctx), "$trackId.miss")
 
-    fun getCached(trackId: Long): TrackLyrics? =
-        cache.get(trackId) ?: if (emptyIds.contains(trackId)) TrackLyrics() else null
+    fun loadRawText(ctx: Context, track: Track): String? =
+        (if (track.isRadio) RadioEngine.readRadioLrc(ctx, track.id) else null)
+            ?: readCustomLyrics(ctx, track.id)?.first
+            ?: readSidecarLyrics(track)?.first
+            ?: readEmbeddedLyrics(ctx, track)
 
-    suspend fun load(ctx: Context, track: Track): TrackLyrics {
-        getCached(track.id)?.let { return it }
-        return withContext(Dispatchers.IO) {
-            getCached(track.id)?.let { return@withContext it }
-            val raw = (if (track.isRadio) RadioEngine.readRadioLrc(ctx, track.id) else null) ?: readCustomLrc(ctx, track.id) ?: readSidecarLrc(track) ?: readEmbeddedLyrics(ctx, track)
-            val parsed = if (!raw.isNullOrBlank()) parseLyrics(raw) else TrackLyrics()
-            if (parsed.hasLyrics) {
-                emptyIds.remove(track.id)
-                cache.put(track.id, parsed)
-            } else {
-                emptyIds.add(track.id)
+    fun getCached(trackId: Long): TrackLyrics? {
+        if (forceRefreshIds.contains(trackId)) return null
+        return cache.get(trackId) ?: if (emptyIds.contains(trackId)) TrackLyrics() else null
+    }
+
+    fun invalidateForRefresh(ctx: Context, trackId: Long) {
+        forceRefreshIds.add(trackId)
+        cache.remove(trackId)
+        emptyIds.remove(trackId)
+        upgradingIds.remove(trackId)
+        runCatching { richFile(ctx.applicationContext, trackId).delete() }
+        runCatching { missFile(ctx.applicationContext, trackId).delete() }
+        _revision.value += 1
+    }
+
+    suspend fun load(ctx: Context, track: Track, allowOnline: Boolean = false): TrackLyrics {
+        val app = ctx.applicationContext
+        val force = forceRefreshIds.remove(track.id)
+        if (!force) {
+            getCached(track.id)?.let { existing ->
+                if (allowOnline && !existing.isRichSynced) {
+                    scheduleBackgroundRichUpgrade(app, track)
+                }
+                return existing
             }
-            parsed
         }
+
+        return withContext(Dispatchers.IO) {
+            if (!force) {
+                cache.get(track.id)?.let { return@withContext it }
+                readRichCache(app, track.id)?.let { cached ->
+                    emptyIds.remove(track.id)
+                    cache.put(track.id, cached)
+                    if (allowOnline && !cached.isRichSynced) {
+                        scheduleBackgroundRichUpgrade(app, track)
+                    }
+                    return@withContext cached
+                }
+            }
+
+            // On explicit user Refresh, try online rich lyrics first before local fallback
+            if (force) {
+                val online = RichLyricsFetcher.fetchBestOnline(track)
+                if (online != null && online.hasLyrics) {
+                    saveRichCache(app, track.id, online)
+                    emptyIds.remove(track.id)
+                    cache.put(track.id, online)
+                    return@withContext online
+                }
+            }
+
+            // Local sources (custom imported, sidecar .ttml / .lrc, radio .lrc, embedded FLAC/ID3)
+            val local = loadLocalParsed(app, track)
+            if (local.hasLyrics) {
+                emptyIds.remove(track.id)
+                cache.put(track.id, local)
+                if (allowOnline && !local.isRichSynced) {
+                    scheduleBackgroundRichUpgrade(app, track)
+                }
+                return@withContext local
+            }
+
+            // No local lyrics: fetch online if allowed and not recently missed
+            if (allowOnline && (force || !isFreshMiss(app, track.id))) {
+                val online = RichLyricsFetcher.fetchBestOnline(track)
+                if (online != null && online.hasLyrics) {
+                    saveRichCache(app, track.id, online)
+                    emptyIds.remove(track.id)
+                    cache.put(track.id, online)
+                    return@withContext online
+                } else {
+                    markMiss(app, track.id)
+                }
+            }
+
+            emptyIds.add(track.id)
+            TrackLyrics()
+        }
+    }
+
+    private fun scheduleBackgroundRichUpgrade(app: Context, track: Track) {
+        if (isFreshMiss(app, track.id) || !upgradingIds.add(track.id)) return
+        bgScope.launch {
+            try {
+                val rich = RichLyricsFetcher.fetchRichOnly(track)
+                if (rich != null && rich.hasLyrics && rich.isRichSynced) {
+                    saveRichCache(app, track.id, rich)
+                    emptyIds.remove(track.id)
+                    cache.put(track.id, rich)
+                    _revision.value += 1
+                } else {
+                    markMiss(app, track.id)
+                }
+            } finally {
+                upgradingIds.remove(track.id)
+            }
+        }
+    }
+
+    private fun loadLocalParsed(ctx: Context, track: Track): TrackLyrics {
+        if (track.isRadio) {
+            RadioEngine.readRadioLrc(ctx, track.id)?.let { raw ->
+                val p = LyricsParsers.parseAuto(raw, "Radio LRC")
+                if (p.hasLyrics) return p
+            }
+        }
+        readCustomLyrics(ctx, track.id)?.let { (raw, src) ->
+            val p = LyricsParsers.parseAuto(raw, src)
+            if (p.hasLyrics) return p
+        }
+        readSidecarLyrics(track)?.let { (raw, src) ->
+            val p = LyricsParsers.parseAuto(raw, src)
+            if (p.hasLyrics) return p
+        }
+        readEmbeddedLyrics(ctx, track)?.let { raw ->
+            val p = LyricsParsers.parseAuto(raw, "Embedded")
+            if (p.hasLyrics) return p
+        }
+        return TrackLyrics()
     }
 
     suspend fun importLrcForTrack(ctx: Context, trackId: Long, uri: Uri): Boolean = withContext(Dispatchers.IO) {
         val raw = runCatching {
             ctx.contentResolver.openInputStream(uri)?.use { ins ->
                 val bytes = ins.readBytes()
-                if (bytes.size in 3..500_000) String(bytes, Charsets.UTF_8) else null
+                if (bytes.size in 3..1_500_000) String(bytes, Charsets.UTF_8) else null
             }
         }.getOrNull() ?: return@withContext false
 
-        val parsed = parseLyrics(raw)
+        val isTtml = raw.trimStart().startsWith("<")
+        val parsed = LyricsParsers.parseAuto(raw, if (isTtml) "Imported TTML" else "Imported .lrc")
         if (!parsed.hasLyrics) return@withContext false
 
         runCatching {
             val dir = File(ctx.filesDir, "lyrics").apply { mkdirs() }
-            File(dir, "$trackId.lrc").writeText(raw, Charsets.UTF_8)
+            File(dir, "$trackId.lrc").delete()
+            File(dir, "$trackId.ttml").delete()
+            File(dir, if (isTtml) "$trackId.ttml" else "$trackId.lrc").writeText(raw, Charsets.UTF_8)
+            richFile(ctx.applicationContext, trackId).delete()
+            missFile(ctx.applicationContext, trackId).delete()
         }
         emptyIds.remove(trackId)
         cache.put(trackId, parsed)
@@ -75,23 +182,58 @@ object LyricsLoader {
         true
     }
 
-    private fun readCustomLrc(ctx: Context, trackId: Long): String? {
-        val f = File(File(ctx.filesDir, "lyrics"), "$trackId.lrc")
-        return runCatching { if (f.exists() && f.canRead() && f.length() in 3..500_000) f.readText() else null }.getOrNull()
+    private fun readRichCache(ctx: Context, trackId: Long): TrackLyrics? {
+        val f = richFile(ctx, trackId)
+        if (!f.exists() || f.length() < 16L) return null
+        return runCatching { TrackLyrics.fromJson(f.readText(Charsets.UTF_8)) }.getOrNull()?.takeIf { it.hasLyrics }
+    }
+
+    private fun saveRichCache(ctx: Context, trackId: Long, lyrics: TrackLyrics) {
+        runCatching {
+            val f = richFile(ctx, trackId)
+            val tmp = File(f.parentFile, f.name + ".tmp")
+            tmp.writeText(lyrics.toJson().toString(), Charsets.UTF_8)
+            if (!tmp.renameTo(f)) { tmp.copyTo(f, overwrite = true); tmp.delete() }
+            missFile(ctx, trackId).delete()
+        }
+    }
+
+    private fun isFreshMiss(ctx: Context, trackId: Long): Boolean {
+        val f = missFile(ctx, trackId)
+        return f.exists() && (System.currentTimeMillis() - f.lastModified()) < MISS_TTL_MS
+    }
+
+    private fun markMiss(ctx: Context, trackId: Long) {
+        runCatching { missFile(ctx, trackId).writeText(System.currentTimeMillis().toString()) }
+    }
+
+    private fun readCustomLyrics(ctx: Context, trackId: Long): Pair<String, String>? {
+        val dir = File(ctx.filesDir, "lyrics")
+        val ttml = File(dir, "$trackId.ttml")
+        if (ttml.exists() && ttml.canRead() && ttml.length() in 10..1_500_000) {
+            runCatching { ttml.readText() }.getOrNull()?.takeIf { it.isNotBlank() }?.let { return it to "Imported TTML" }
+        }
+        val lrc = File(dir, "$trackId.lrc")
+        if (lrc.exists() && lrc.canRead() && lrc.length() in 3..500_000) {
+            runCatching { lrc.readText() }.getOrNull()?.takeIf { it.isNotBlank() }?.let { return it to "Imported .lrc" }
+        }
+        return null
     }
 
     @Suppress("DEPRECATION")
-    private fun readSidecarLrc(track: Track): String? {
+    private fun readSidecarLyrics(track: Track): Pair<String, String>? {
         val base = track.fileName.substringBeforeLast('.')
         if (base.isBlank()) return null
-        val candidates = ArrayList<File>(2)
-        if (track.folderPath.isNotBlank()) {
-            candidates.add(File(Environment.getExternalStorageDirectory(), "${track.folderPath}/$base.lrc"))
-        }
-        candidates.add(File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MUSIC), "SpotifyFLAC/$base.lrc"))
-        for (f in candidates) {
-            val txt = runCatching { if (f.exists() && f.canRead() && f.length() in 5..500_000) f.readText() else null }.getOrNull()
-            if (!txt.isNullOrBlank()) return txt
+        val dirs = ArrayList<File>(2)
+        if (track.folderPath.isNotBlank()) dirs.add(File(Environment.getExternalStorageDirectory(), track.folderPath))
+        dirs.add(File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MUSIC), "SpotifyFLAC"))
+
+        for (d in dirs) {
+            for ((ext, label) in listOf("ttml" to "Local TTML", "lrc" to "Local .lrc")) {
+                val f = File(d, "$base.$ext")
+                val txt = runCatching { if (f.exists() && f.canRead() && f.length() in 5..1_500_000) f.readText() else null }.getOrNull()
+                if (!txt.isNullOrBlank()) return txt to label
+            }
         }
         return null
     }
@@ -153,7 +295,7 @@ object LyricsLoader {
             if (key == "LYRICS" || key == "UNSYNCEDLYRICS" || key == "SYNCEDLYRICS" || key == "LRC") {
                 val value = entry.substring(eq + 1).trim()
                 if (value.isNotEmpty()) {
-                    if (tsRegex.containsMatchIn(value)) return value
+                    if (tsRegex.containsMatchIn(value) || value.trimStart().startsWith("<")) return value
                     if (bestPlain == null) bestPlain = value
                 }
             }
@@ -209,39 +351,6 @@ object LyricsLoader {
         return null
     }
 
-    private fun parseLyrics(raw: String): TrackLyrics {
-        val synced = ArrayList<LyricLine>()
-        val plain = ArrayList<LyricLine>()
-        raw.replace("\r\n", "\n").replace('\r', '\n').split('\n').forEach { line ->
-            val trimmed = line.trim()
-            val matches = tsRegex.findAll(trimmed).toList()
-            if (matches.isNotEmpty()) {
-                val text = trimmed.substring(matches.last().range.last + 1).trim()
-                if (text.isNotEmpty()) {
-                    matches.forEach { m ->
-                        val min = m.groupValues[1].toLongOrNull() ?: 0L
-                        val sec = m.groupValues[2].toLongOrNull() ?: 0L
-                        val fracStr = m.groupValues[3]
-                        val fracMs = when (fracStr.length) {
-                            1 -> (fracStr.toLongOrNull() ?: 0L) * 100L
-                            2 -> (fracStr.toLongOrNull() ?: 0L) * 10L
-                            3 -> fracStr.toLongOrNull() ?: 0L
-                            else -> 0L
-                        }
-                        synced.add(LyricLine(min * 60_000L + sec * 1_000L + fracMs, text))
-                    }
-                }
-            } else if (trimmed.isNotEmpty() && !(trimmed.startsWith("[") && trimmed.endsWith("]") && trimmed.contains(":"))) {
-                plain.add(LyricLine(-1L, trimmed))
-            }
-        }
-        return if (synced.size >= 2) {
-            TrackLyrics(synced.sortedBy { it.timeMs }, isSynced = true)
-        } else {
-            TrackLyrics(plain, isSynced = false)
-        }
-    }
-
     private fun readFully(ins: InputStream, buf: ByteArray): Boolean {
         var off = 0
         while (off < buf.size) {
@@ -257,9 +366,8 @@ object LyricsLoader {
         val trash = ByteArray(4096)
         while (rem > 0) {
             val skipped = ins.skip(rem)
-            if (skipped > 0) {
-                rem -= skipped
-            } else {
+            if (skipped > 0) rem -= skipped
+            else {
                 val n = ins.read(trash, 0, minOf(rem, trash.size.toLong()).toInt())
                 if (n <= 0) return false
                 rem -= n

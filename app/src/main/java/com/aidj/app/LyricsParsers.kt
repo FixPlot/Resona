@@ -1,0 +1,505 @@
+package com.aidj.app
+
+import android.util.Xml
+import org.json.JSONArray
+import org.json.JSONObject
+import org.xmlpull.v1.XmlPullParser
+import java.io.StringReader
+
+object LyricsParsers {
+    private val lineTsRx = Regex("""\[(\d{1,2}):(\d{2})(?:[.:](\d{1,3}))?]""")
+    private val wordTsRx = Regex("""<(\d{1,2}):(\d{2})(?:[.:](\d{1,3}))?>""")
+    private val bgTagRx = Regex("""^\[bg:(.*)]$""", RegexOption.IGNORE_CASE)
+    private val speakerRx = Regex("""^(v\d+|m|f|male|female)\s*:\s*""", RegexOption.IGNORE_CASE)
+
+    fun parseAuto(raw: String, source: String = "Local"): TrackLyrics {
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty()) return TrackLyrics()
+        if (trimmed.startsWith("<") && (trimmed.contains("<tt", true) || trimmed.contains("<body", true))) {
+            val ttml = parseTtml(trimmed, source)
+            if (ttml.hasLyrics) return ttml
+        }
+        if (trimmed.startsWith("{")) {
+            val json = parseLyricsPlusJson(trimmed, source)
+            if (json.hasLyrics) return json
+        }
+        return parseLrc(trimmed, source)
+    }
+
+    private fun parseClockMs(raw: String?): Long {
+        val s = raw?.trim().orEmpty()
+        if (s.isEmpty()) return -1L
+        if (s.endsWith("ms", true)) return s.dropLast(2).toDoubleOrNull()?.toLong() ?: -1L
+        if (s.endsWith("s", true) && !s.contains(":")) {
+            return s.dropLast(1).toDoubleOrNull()?.let { (it * 1000.0).toLong() } ?: -1L
+        }
+        val parts = s.split(':')
+        return when (parts.size) {
+            1 -> parts[0].toDoubleOrNull()?.let { (it * 1000.0).toLong() } ?: -1L
+            2 -> {
+                val m = parts[0].toLongOrNull() ?: return -1L
+                val sec = parts[1].toDoubleOrNull() ?: return -1L
+                m * 60_000L + (sec * 1000.0).toLong()
+            }
+            3 -> {
+                val h = parts[0].toLongOrNull() ?: return -1L
+                val m = parts[1].toLongOrNull() ?: return -1L
+                val sec = parts[2].toDoubleOrNull() ?: return -1L
+                h * 3_600_000L + m * 60_000L + (sec * 1000.0).toLong()
+            }
+            else -> -1L
+        }
+    }
+
+    private fun tsMatchToMs(m: MatchResult): Long {
+        val min = m.groupValues[1].toLongOrNull() ?: 0L
+        val sec = m.groupValues[2].toLongOrNull() ?: 0L
+        val fracStr = m.groupValues[3]
+        val fracMs = when (fracStr.length) {
+            1 -> (fracStr.toLongOrNull() ?: 0L) * 100L
+            2 -> (fracStr.toLongOrNull() ?: 0L) * 10L
+            3 -> fracStr.toLongOrNull() ?: 0L
+            else -> 0L
+        }
+        return min * 60_000L + sec * 1_000L + fracMs
+    }
+
+    private fun alignForAgent(agent: String?, primaryRef: Array<String?>): LyricAlign {
+        val a = agent?.trim()?.lowercase().orEmpty()
+        if (a.isEmpty()) return LyricAlign.LEFT
+        if (a == "v2" || a == "v2000" || a == "f" || a == "female") return LyricAlign.RIGHT
+        if (a == "v1" || a == "v1000" || a == "m" || a == "male") {
+            if (primaryRef[0] == null) primaryRef[0] = a
+            return LyricAlign.LEFT
+        }
+        val first = primaryRef[0]
+        if (first == null) { primaryRef[0] = a; return LyricAlign.LEFT }
+        return if (a == first) LyricAlign.LEFT else LyricAlign.RIGHT
+    }
+
+    fun parseTtml(xml: String, source: String = "TTML"): TrackLyrics {
+        val lines = ArrayList<LyricLine>()
+        val writers = LinkedHashSet<String>()
+        val primaryAgent = arrayOf<String?>(null)
+        var anySyl = false
+        var hasSubWordSyl = false
+
+        runCatching {
+            val parser = Xml.newPullParser()
+            parser.setFeature(XmlPullParser.FEATURE_PROCESS_NAMESPACES, false)
+            parser.setInput(StringReader(xml))
+
+            var inP = false
+            var pStart = -1L; var pEnd = -1L; var pAlign = LyricAlign.LEFT
+            val pPlain = StringBuilder()
+            val pSyls = ArrayList<LyricSyllable>()
+            val pBgs = ArrayList<LyricLine>()
+
+            var inBg = false
+            var bgStart = -1L; var bgEnd = -1L
+            val bgPlain = StringBuilder()
+            val bgSyls = ArrayList<LyricSyllable>()
+
+            var inWordSpan = false
+            var spStart = -1L; var spEnd = -1L
+            val spText = StringBuilder()
+            var inWriter = false
+
+            fun attr(name: String): String? {
+                for (i in 0 until parser.attributeCount) {
+                    val an = parser.getAttributeName(i)
+                    if (an.equals(name, true) || an.endsWith(":$name", true)) return parser.getAttributeValue(i)
+                }
+                return null
+            }
+
+            var ev = parser.eventType
+            while (ev != XmlPullParser.END_DOCUMENT) {
+                when (ev) {
+                    XmlPullParser.START_TAG -> {
+                        val tag = parser.name.substringAfter(':').lowercase()
+                        when (tag) {
+                            "songwriter" -> inWriter = true
+                            "p" -> {
+                                inP = true
+                                pStart = parseClockMs(attr("begin"))
+                                pEnd = parseClockMs(attr("end"))
+                                pAlign = alignForAgent(attr("agent"), primaryAgent)
+                                pPlain.setLength(0); pSyls.clear(); pBgs.clear()
+                                inBg = false; inWordSpan = false
+                            }
+                            "span" -> if (inP) {
+                                val role = attr("role")?.lowercase().orEmpty()
+                                val b = parseClockMs(attr("begin"))
+                                val e = parseClockMs(attr("end"))
+                                if (role == "x-bg") {
+                                    inBg = true
+                                    bgStart = b; bgEnd = e
+                                    bgPlain.setLength(0); bgSyls.clear()
+                                } else if (role != "x-translation" && role != "x-roman" && b >= 0L) {
+                                    inWordSpan = true
+                                    spStart = b; spEnd = e
+                                    spText.setLength(0)
+                                }
+                            }
+                        }
+                    }
+                    XmlPullParser.TEXT -> {
+                        val txt = parser.text.orEmpty()
+                        if (inWriter) {
+                            val w = txt.trim()
+                            if (w.isNotEmpty()) writers.add(w)
+                        } else if (inWordSpan) {
+                            spText.append(txt)
+                        } else if (inBg) {
+                            if (txt.any { it.isWhitespace() } && bgSyls.isNotEmpty()) {
+                                val last = bgSyls.removeAt(bgSyls.lastIndex)
+                                bgSyls.add(last.copy(spaceAfter = true))
+                            }
+                            bgPlain.append(txt)
+                        } else if (inP) {
+                            if (txt.any { it.isWhitespace() } && pSyls.isNotEmpty()) {
+                                val last = pSyls.removeAt(pSyls.lastIndex)
+                                pSyls.add(last.copy(spaceAfter = true))
+                            }
+                            pPlain.append(txt)
+                        }
+                    }
+                    XmlPullParser.END_TAG -> {
+                        val tag = parser.name.substringAfter(':').lowercase()
+                        when (tag) {
+                            "songwriter" -> inWriter = false
+                            "span" -> if (inP) {
+                                if (inWordSpan) {
+                                    val rawS = spText.toString()
+                                    val spAfter = rawS.lastOrNull()?.isWhitespace() == true
+                                    val clean = rawS.trim()
+                                    if (clean.isNotEmpty()) {
+                                        val sItem = LyricSyllable(clean, spStart, spEnd, spAfter)
+                                        if (inBg) {
+                                            bgSyls.add(sItem)
+                                            if (bgPlain.isNotEmpty() && !bgPlain.endsWith(" ")) bgPlain.append(if (bgSyls.size > 1 && bgSyls[bgSyls.lastIndex - 1].spaceAfter) " " else "")
+                                            bgPlain.append(clean)
+                                        } else {
+                                            pSyls.add(sItem)
+                                            anySyl = true
+                                        }
+                                    }
+                                    inWordSpan = false
+                                } else if (inBg) {
+                                    val builtText = if (bgSyls.isNotEmpty()) joinSyllables(bgSyls) else bgPlain.toString().trim()
+                                    val cleanText = builtText.trim().removePrefix("(").removeSuffix(")").trim()
+                                    if (cleanText.isNotEmpty()) {
+                                        val cleanSyls = stripOuterParens(bgSyls)
+                                        val st = bgStart.takeIf { it >= 0L } ?: cleanSyls.firstOrNull()?.startMs ?: pStart
+                                        val en = bgEnd.takeIf { it >= 0L } ?: cleanSyls.lastOrNull()?.endMs ?: pEnd
+                                        pBgs.add(LyricLine(st, en, cleanText, cleanSyls, emptyList(), pAlign, false))
+                                    }
+                                    inBg = false
+                                }
+                            }
+                            "p" -> if (inP) {
+                                val builtText = if (pSyls.isNotEmpty()) joinSyllables(pSyls) else pPlain.toString().replace(Regex("""\s+"""), " ").trim()
+                                if (builtText.isNotEmpty() && pStart >= 0L) {
+                                    if (pSyls.any { !it.spaceAfter }) hasSubWordSyl = true
+                                    lines.add(LyricLine(pStart, pEnd, builtText, pSyls.toList(), pBgs.toList(), pAlign, false))
+                                }
+                                inP = false; inBg = false; inWordSpan = false
+                            }
+                        }
+                    }
+                }
+                ev = parser.next()
+            }
+        }
+
+        if (lines.isEmpty()) return TrackLyrics()
+        val sync = when {
+            anySyl && hasSubWordSyl -> LyricSyncType.SYLLABLE
+            anySyl -> LyricSyncType.WORD
+            else -> LyricSyncType.LINE
+        }
+        return finalizeLyrics(lines, sync, source, writers.joinToString(", "))
+    }
+
+    fun parseLyricsPlusJson(raw: String, fallbackSource: String = "LyricsPlus"): TrackLyrics {
+        return runCatching {
+            val root = JSONObject(raw)
+            val arr = root.optJSONArray("lyrics") ?: root.optJSONArray("lines") ?: return TrackLyrics()
+            if (arr.length() == 0) return TrackLyrics()
+
+            val meta = root.optJSONObject("metadata")
+            val src = meta?.optString("source")?.trim().orEmpty().ifEmpty { fallbackSource }
+            val writersArr = meta?.optJSONArray("songWriters") ?: meta?.optJSONArray("writers")
+            val credits = if (writersArr != null && writersArr.length() > 0) {
+                List(writersArr.length()) { writersArr.optString(it).trim() }.filter { it.isNotEmpty() }.joinToString(", ")
+            } else ""
+
+            val primaryAgent = arrayOf<String?>(null)
+            val out = ArrayList<LyricLine>(arr.length())
+            var anySyl = false
+            var hasSubWord = false
+
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                val start = o.optLong("time", o.optLong("startTimeMs", -1L))
+                val dur = o.optLong("duration", -1L)
+                val endRaw = o.optLong("endTimeMs", if (start >= 0L && dur > 0L) start + dur else -1L)
+                val elem = o.optJSONObject("element")
+                val singer = elem?.optString("singer").orEmpty().ifEmpty { o.optString("singer", "") }
+                val align = alignForAgent(singer, primaryAgent)
+
+                val sylArr: JSONArray? = o.optJSONArray("syllabus") ?: o.optJSONArray("syllables") ?: o.optJSONArray("words")
+                val mainSyls = ArrayList<LyricSyllable>()
+                val bgSyls = ArrayList<LyricSyllable>()
+                if (sylArr != null && sylArr.length() > 0) {
+                    for (j in 0 until sylArr.length()) {
+                        val so = sylArr.optJSONObject(j) ?: continue
+                        val rawT = so.optString("text", so.optString("word", ""))
+                        if (rawT.isBlank()) continue
+                        val st = so.optLong("time", so.optLong("startTimeMs", start))
+                        val sd = so.optLong("duration", -1L)
+                        val en = so.optLong("endTimeMs", if (st >= 0L && sd > 0L) st + sd else -1L)
+                        val isPart = so.optBoolean("isPart", false)
+                        val spAfter = if (so.has("isPart")) !isPart else (rawT.lastOrNull()?.isWhitespace() == true)
+                        val cleanT = rawT.trim()
+                        if (cleanT.isEmpty()) continue
+                        val item = LyricSyllable(cleanT, st, en, spAfter)
+                        if (so.optBoolean("isBackground", false)) bgSyls.add(item) else mainSyls.add(item)
+                    }
+                }
+
+                if (mainSyls.isNotEmpty()) {
+                    anySyl = true
+                    if (mainSyls.dropLast(1).any { !it.spaceAfter }) hasSubWord = true
+                    val last = mainSyls.removeAt(mainSyls.lastIndex)
+                    mainSyls.add(last.copy(spaceAfter = true))
+                }
+
+                val bgs = ArrayList<LyricLine>()
+                if (bgSyls.isNotEmpty()) {
+                    val cleanBgSyls = stripOuterParens(bgSyls)
+                    val bgText = joinSyllables(cleanBgSyls).trim().removePrefix("(").removeSuffix(")").trim()
+                    if (bgText.isNotEmpty()) {
+                        bgs.add(
+                            LyricLine(
+                                startMs = cleanBgSyls.first().startMs,
+                                endMs = cleanBgSyls.last().endMs.takeIf { it > 0L } ?: endRaw,
+                                text = bgText,
+                                syllables = cleanBgSyls,
+                                alignment = align
+                            )
+                        )
+                    }
+                }
+
+                val lineText = if (mainSyls.isNotEmpty()) joinSyllables(mainSyls)
+                else o.optString("text", o.optString("words", "")).trim()
+                if (lineText.isEmpty() && bgs.isEmpty()) continue
+
+                if (lineText.isEmpty() && bgs.isNotEmpty() && out.isNotEmpty()) {
+                    val prev = out.removeAt(out.lastIndex)
+                    out.add(prev.copy(bgVocals = prev.bgVocals + bgs))
+                } else {
+                    out.add(LyricLine(start, endRaw, lineText, mainSyls, bgs, align, false))
+                }
+            }
+
+            if (out.isEmpty()) return TrackLyrics()
+            val typeStr = root.optString("type", "").lowercase()
+            val sync = when {
+                anySyl && (hasSubWord || typeStr == "syllable") -> LyricSyncType.SYLLABLE
+                anySyl -> LyricSyncType.WORD
+                out.count { it.startMs >= 0L } >= 2 -> LyricSyncType.LINE
+                else -> LyricSyncType.UNSYNCED
+            }
+            finalizeLyrics(out, sync, src, credits)
+        }.getOrDefault(TrackLyrics())
+    }
+
+    fun parseLrc(raw: String, source: String = "Local .lrc"): TrackLyrics {
+        val synced = ArrayList<LyricLine>()
+        val plain = ArrayList<LyricLine>()
+        val primaryAgent = arrayOf<String?>(null)
+        var anyWordSync = false
+        var hasSubWord = false
+
+        raw.replace("\r\n", "\n").replace('\r', '\n').split('\n').forEach { line ->
+            val trimmed = line.trim()
+            if (trimmed.isEmpty()) return@forEach
+
+            bgTagRx.find(trimmed)?.let { bgM ->
+                val inner = bgM.groupValues[1].trim()
+                if (inner.isNotEmpty() && synced.isNotEmpty()) {
+                    val bgParsed = parseSingleLrcContent(inner, synced.last().startMs)
+                    if (bgParsed.text.isNotEmpty()) {
+                        val prev = synced.removeAt(synced.lastIndex)
+                        val bgLine = LyricLine(
+                            startMs = bgParsed.syllables.firstOrNull()?.startMs ?: prev.startMs,
+                            endMs = bgParsed.syllables.lastOrNull()?.endMs ?: prev.endMs,
+                            text = bgParsed.text,
+                            syllables = bgParsed.syllables,
+                            alignment = prev.alignment
+                        )
+                        synced.add(prev.copy(bgVocals = prev.bgVocals + bgLine))
+                    }
+                }
+                return@forEach
+            }
+
+            val matches = lineTsRx.findAll(trimmed).toList()
+            if (matches.isNotEmpty()) {
+                var content = trimmed.substring(matches.last().range.last + 1).trim()
+                var align = LyricAlign.LEFT
+                speakerRx.find(content)?.let { spM ->
+                    align = alignForAgent(spM.groupValues[1], primaryAgent)
+                    content = content.substring(spM.range.last + 1).trim()
+                }
+                if (content.isNotEmpty()) {
+                    matches.forEach { m ->
+                        val startMs = tsMatchToMs(m)
+                        val parsed = parseSingleLrcContent(content, startMs)
+                        if (parsed.syllables.isNotEmpty()) {
+                            anyWordSync = true
+                            if (parsed.syllables.dropLast(1).any { !it.spaceAfter }) hasSubWord = true
+                        }
+                        if (parsed.text.isNotEmpty()) {
+                            synced.add(LyricLine(startMs, -1L, parsed.text, parsed.syllables, emptyList(), align, false))
+                        }
+                    }
+                }
+            } else if (!(trimmed.startsWith("[") && trimmed.endsWith("]") && trimmed.contains(":"))) {
+                plain.add(LyricLine(-1L, -1L, trimmed))
+            }
+        }
+
+        return if (synced.size >= 2) {
+            val sync = when {
+                anyWordSync && hasSubWord -> LyricSyncType.SYLLABLE
+                anyWordSync -> LyricSyncType.WORD
+                else -> LyricSyncType.LINE
+            }
+            finalizeLyrics(synced.sortedBy { it.startMs }, sync, source, "")
+        } else if (plain.isNotEmpty()) {
+            TrackLyrics(plain, LyricSyncType.UNSYNCED, source, "")
+        } else TrackLyrics()
+    }
+
+    private data class ParsedContent(val text: String, val syllables: List<LyricSyllable>)
+
+    private fun parseSingleLrcContent(content: String, lineStartMs: Long): ParsedContent {
+        val wMatches = wordTsRx.findAll(content).toList()
+        if (wMatches.isEmpty()) return ParsedContent(content.trim(), emptyList())
+
+        val syls = ArrayList<LyricSyllable>()
+        val prefix = content.substring(0, wMatches.first().range.first)
+        if (prefix.isNotBlank()) {
+            syls.add(LyricSyllable(prefix.trim(), lineStartMs, tsMatchToMs(wMatches.first()), prefix.last().isWhitespace()))
+        }
+        for (i in wMatches.indices) {
+            val curM = wMatches[i]
+            val st = tsMatchToMs(curM)
+            val nextStart = if (i + 1 < wMatches.size) wMatches[i + 1].range.first else content.length
+            val seg = content.substring(curM.range.last + 1, nextStart)
+            if (seg.isBlank()) continue
+            val en = if (i + 1 < wMatches.size) tsMatchToMs(wMatches[i + 1]) else -1L
+            val spAfter = seg.last().isWhitespace() || i == wMatches.lastIndex
+            syls.add(LyricSyllable(seg.trim(), st, en, spAfter))
+        }
+        return ParsedContent(joinSyllables(syls), syls)
+    }
+
+    private fun joinSyllables(list: List<LyricSyllable>): String = buildString {
+        list.forEachIndexed { idx, s ->
+            append(s.text)
+            if (s.spaceAfter && idx < list.lastIndex) append(' ')
+        }
+    }.trim()
+
+    private fun stripOuterParens(list: List<LyricSyllable>): List<LyricSyllable> {
+        if (list.isEmpty()) return list
+        val m = list.toMutableList()
+        m[0] = m[0].copy(text = m[0].text.removePrefix("("))
+        val lastIdx = m.lastIndex
+        m[lastIdx] = m[lastIdx].copy(text = m[lastIdx].text.removeSuffix(")"))
+        return m.filter { it.text.isNotEmpty() }
+    }
+
+    fun finalizeLyrics(
+        rawLines: List<LyricLine>,
+        syncType: LyricSyncType,
+        source: String,
+        credits: String
+    ): TrackLyrics {
+        if (rawLines.isEmpty()) return TrackLyrics()
+        if (syncType == LyricSyncType.UNSYNCED) {
+            return TrackLyrics(rawLines, LyricSyncType.UNSYNCED, source, credits)
+        }
+
+        val sorted = rawLines.sortedBy { it.startMs }
+        val normalized = ArrayList<LyricLine>(sorted.size)
+        for (i in sorted.indices) {
+            val cur = sorted[i]
+            val nextStart = sorted.getOrNull(i + 1)?.startMs ?: -1L
+            val fixedEnd = when {
+                cur.endMs > cur.startMs -> cur.endMs
+                cur.syllables.isNotEmpty() && cur.syllables.last().endMs > cur.startMs -> cur.syllables.last().endMs
+                nextStart > cur.startMs -> minOf(nextStart, cur.startMs + 6500L)
+                else -> cur.startMs + 4200L
+            }
+            val fixedSyls = fixSyllableBounds(cur.syllables, cur.startMs, fixedEnd)
+            val fixedBgs = cur.bgVocals.map { bg ->
+                val bgS = bg.startMs.takeIf { it >= 0L } ?: cur.startMs
+                val bgE = bg.endMs.takeIf { it > bgS } ?: fixedEnd
+                bg.copy(startMs = bgS, endMs = bgE, syllables = fixSyllableBounds(bg.syllables, bgS, bgE))
+            }
+            normalized.add(cur.copy(endMs = fixedEnd, syllables = fixedSyls, bgVocals = fixedBgs))
+        }
+
+        val withInterludes = ArrayList<LyricLine>(normalized.size + 8)
+        val first = normalized.first()
+        if (first.startMs >= 4500L) {
+            withInterludes.add(
+                LyricLine(
+                    startMs = 0L,
+                    endMs = (first.startMs - 180L).coerceAtLeast(1000L),
+                    text = "...",
+                    alignment = first.alignment,
+                    isInterlude = true
+                )
+            )
+        }
+        for (i in normalized.indices) {
+            val cur = normalized[i]
+            withInterludes.add(cur)
+            val next = normalized.getOrNull(i + 1)
+            if (next != null) {
+                val gapStart = cur.endMs
+                val gap = next.startMs - gapStart
+                if (gap >= 5000L) {
+                    withInterludes.add(
+                        LyricLine(
+                            startMs = gapStart + 250L,
+                            endMs = (next.startMs - 180L).coerceAtLeast(gapStart + 1000L),
+                            text = "...",
+                            alignment = next.alignment,
+                            isInterlude = true
+                        )
+                    )
+                }
+            }
+        }
+        return TrackLyrics(withInterludes, syncType, source, credits)
+    }
+
+    private fun fixSyllableBounds(list: List<LyricSyllable>, lineStart: Long, lineEnd: Long): List<LyricSyllable> {
+        if (list.isEmpty()) return emptyList()
+        return List(list.size) { idx ->
+            val s = list[idx]
+            val st = if (s.startMs >= 0L) s.startMs else lineStart
+            val nextSt = list.getOrNull(idx + 1)?.startMs?.takeIf { it > st } ?: lineEnd
+            val en = if (s.endMs > st) s.endMs else maxOf(st + 120L, nextSt)
+            s.copy(startMs = st, endMs = en)
+        }
+    }
+}
