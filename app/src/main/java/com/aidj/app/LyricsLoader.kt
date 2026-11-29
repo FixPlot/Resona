@@ -28,7 +28,7 @@ object LyricsLoader {
 
     private fun richDir(ctx: Context): File = File(ctx.filesDir, "lyrics_rich").apply { mkdirs() }
     private fun richFile(ctx: Context, trackId: Long): File = File(richDir(ctx), "$trackId.json")
-    private fun missFile(ctx: Context, trackId: Long): File = File(richDir(ctx), "$trackId.miss_v4")
+    private fun missFile(ctx: Context, trackId: Long): File = File(richDir(ctx), "$trackId.miss_v5")
 
     private fun qualityRank(l: TrackLyrics?): Int = when {
         l == null || !l.hasLyrics -> 0
@@ -48,6 +48,17 @@ object LyricsLoader {
     fun getCached(trackId: Long): TrackLyrics? {
         if (forceRefreshIds.contains(trackId)) return null
         return cache.get(trackId) ?: if (emptyIds.contains(trackId)) TrackLyrics() else null
+    }
+
+    fun clearAllMisses(ctx: Context) {
+        val app = ctx.applicationContext
+        emptyIds.clear()
+        upgradingIds.clear()
+        runCatching {
+            richDir(app).listFiles { f -> f.name.contains(".miss_") }?.forEach { it.delete() }
+        }
+        RichLyricsFetcher.resetDeadHosts()
+        _revision.value += 1
     }
 
     fun invalidateForRefresh(ctx: Context, trackId: Long, hardClear: Boolean = false) {

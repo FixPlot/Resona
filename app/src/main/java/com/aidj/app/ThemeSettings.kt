@@ -46,6 +46,7 @@ data class ThemeConfig(
     val lyricsFontSize: LyricsFontSize = LyricsFontSize.STANDARD,
     val lyricsWordBreakdown: Boolean = true,
     val lyricsTranslateLang: LyricsTranslateLang = LyricsTranslateLang.AUTO,
+    val spicyLyricsKey: String = "",
 )
 
 object ThemeStore {
@@ -83,6 +84,7 @@ object ThemeStore {
             lyricsFontSize = runCatching { LyricsFontSize.valueOf(p.getString("lyricsFontSize", "STANDARD")!!) }.getOrDefault(LyricsFontSize.STANDARD),
             lyricsWordBreakdown = p.getBoolean("lyricsWordBreakdown", true),
             lyricsTranslateLang = runCatching { LyricsTranslateLang.valueOf(p.getString("lyricsTranslateLang", "AUTO")!!) }.getOrDefault(LyricsTranslateLang.AUTO),
+            spicyLyricsKey = p.getString("spicyLyricsKey", "") ?: "",
         )
     }
 
@@ -115,8 +117,9 @@ object ThemeStore {
             ?.putString("lyricsFontSize", next.lyricsFontSize.name)
             ?.putBoolean("lyricsWordBreakdown", next.lyricsWordBreakdown)
             ?.putString("lyricsTranslateLang", next.lyricsTranslateLang.name)
+            ?.putString("spicyLyricsKey", next.spicyLyricsKey.trim())
             ?.apply()
     }
 
-    fun reset() = update { ThemeConfig(appLanguage = it.appLanguage) }
+    fun reset() = update { ThemeConfig(appLanguage = it.appLanguage, spicyLyricsKey = it.spicyLyricsKey) }
 }

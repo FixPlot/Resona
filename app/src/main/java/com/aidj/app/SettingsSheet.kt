@@ -283,6 +283,49 @@ fun SettingsModalSheet(
                                     ),
                                     theme.lyricsTranslateLang, accent
                                 ) { lg -> ThemeStore.update { it.copy(lyricsTranslateLang = lg) } }
+                                Spacer(Modifier.height(10.dp))
+                                val lyrCtx = LocalContext.current
+                                var showSpicyKey by remember { mutableStateOf(false) }
+                                val lyrFieldColors = OutlinedTextFieldDefaults.colors(
+                                    focusedBorderColor = accent, unfocusedBorderColor = Color.White.copy(alpha = 0.18f),
+                                    focusedTextColor = Color.White, unfocusedTextColor = Color.White, cursorColor = accent,
+                                    focusedContainerColor = Color.White.copy(alpha = 0.05f), unfocusedContainerColor = Color.White.copy(alpha = 0.03f)
+                                )
+                                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                                    Text(
+                                        if (s.isEn) "Spicy Lyrics Key (Community)" else "Ключ Spicy Lyrics (Community)",
+                                        color = Color.White.copy(alpha = 0.72f), fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold
+                                    )
+                                    Text(
+                                        if (s.isEn) "Get free key →" else "Получить ключ →",
+                                        color = accent, fontSize = 11.sp, fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.clickable {
+                                            runCatching { lyrCtx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://developers.spicylyrics.org/"))) }
+                                        }
+                                    )
+                                }
+                                Spacer(Modifier.height(5.dp))
+                                OutlinedTextField(
+                                    value = theme.spicyLyricsKey,
+                                    onValueChange = { v ->
+                                        val clean = v.trim()
+                                        ThemeStore.update { it.copy(spicyLyricsKey = clean) }
+                                        if (clean.length >= 12) LyricsLoader.clearAllMisses(lyrCtx)
+                                    },
+                                    placeholder = { Text("sl_sk_... / sl_pk_...", color = Color.White.copy(alpha = 0.35f), fontSize = 12.sp) },
+                                    singleLine = true,
+                                    visualTransformation = if (showSpicyKey) VisualTransformation.None else PasswordVisualTransformation(),
+                                    trailingIcon = {
+                                        Text(
+                                            if (showSpicyKey) s.hide else s.show,
+                                            color = accent, fontSize = 11.sp, fontWeight = FontWeight.Bold,
+                                            modifier = Modifier.clickable { showSpicyKey = !showSpicyKey }.padding(horizontal = 8.dp)
+                                        )
+                                    },
+                                    shape = RoundedCornerShape(12.dp),
+                                    colors = lyrFieldColors,
+                                    modifier = Modifier.fillMaxWidth()
+                                )
                             }
                             Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
                                 TextButton(onClick = { ThemeStore.reset() }) { Text(s.resetTheme, color = Color.White.copy(alpha = 0.65f)) }

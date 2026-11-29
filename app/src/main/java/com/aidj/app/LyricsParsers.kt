@@ -241,11 +241,19 @@ object LyricsParsers {
             val meta = root.optJSONObject("metadata")
             val src = meta?.optString("source")?.trim().orEmpty().ifEmpty { fallbackSource }
 
-            // 1. Embedded TTML XML string (KPoe / Paxsenix)
+            // 1. Embedded TTML XML string (Better Lyrics / Unison / KPoe / Paxsenix)
             val embeddedTtml = root.optString("ttmlContent", root.optString("ttml", "")).trim()
+                .ifEmpty { root.optString("lyrics", "").trim().takeIf { it.startsWith("<") }.orEmpty() }
             if (embeddedTtml.startsWith("<")) {
                 val tRes = parseTtml(embeddedTtml, src)
                 if (tRes.hasLyrics) return tRes
+            }
+            val embeddedLrc = root.optString("syncedLyrics", "").trim()
+                .ifEmpty { root.optString("lrc", "").trim() }
+                .ifEmpty { root.optString("lyrics", "").trim().takeIf { it.contains("[") && !it.startsWith("[{") }.orEmpty() }
+            if (embeddedLrc.contains("[")) {
+                val lRes = parseLrc(embeddedLrc, src)
+                if (lRes.hasLyrics) return lRes
             }
 
             // 2. Paxsenix Apple Music structured `content` array
@@ -585,6 +593,14 @@ object LyricsParsers {
     }
 
     private fun extractSpicyDataObject(root: JSONObject): JSONObject? {
+        val bodyField = root.opt("Body") ?: root.opt("body")
+        val bodyObj = when (bodyField) {
+            is JSONObject -> bodyField
+            is String -> runCatching { JSONObject(bodyField) }.getOrNull()
+            else -> null
+        }
+        if (bodyObj != null && (bodyObj.has("Content") || bodyObj.has("content"))) return bodyObj
+
         root.optJSONArray("queries")?.let { qArr ->
             for (i in 0 until qArr.length()) {
                 val qo = qArr.optJSONObject(i) ?: continue
@@ -743,13 +759,35 @@ object LyricsParsers {
             }
 
             if (out.isEmpty()) return TrackLyrics()
+            val rawSrc = dataObj.optString("source", "").lowercase()
+            val resolvedSrc = when (rawSrc) {
+                "spicy_lyrics" -> "Spicy Lyrics · Community"
+                "apple_music" -> "Spicy · Apple Music"
+                "spotify" -> "Spicy · Spotify"
+                else -> source
+            }
+            val creditParts = ArrayList<String>(2)
+            dataObj.optJSONObject("UploadAttribution")?.let { attr ->
+                val maker = attr.optJSONObject("Maker")?.optString("username")?.trim().orEmpty()
+                val uploader = attr.optJSONObject("Uploader")?.optString("username")?.trim().orEmpty()
+                val who = buildList {
+                    if (maker.isNotEmpty()) add("Made by @$maker")
+                    if (uploader.isNotEmpty() && !uploader.equals(maker, true)) add("Uploaded by @$uploader")
+                }.joinToString(" · ")
+                if (who.isNotEmpty()) creditParts.add("Community · $who")
+            }
+            dataObj.optJSONArray("SongWriters")?.let { sw ->
+                val w = List(sw.length()) { sw.optString(it).trim() }.filter { it.isNotEmpty() }.joinToString(", ")
+                if (w.isNotEmpty()) creditParts.add("Written by $w")
+            }
             val sync = when {
                 anySyl && (hasSubWord || typeStr == "syllable") -> LyricSyncType.SYLLABLE
                 anySyl -> LyricSyncType.WORD
                 TrackLyrics.hasValidSyncTimings(out) -> LyricSyncType.LINE
                 else -> LyricSyncType.UNSYNCED
             }
-            finalizeLyrics(out, sync, source, "")
+            finalizeLyrics(out, sync, resolvedSrc, creditParts.joinToString("
+"))
         }.getOrDefault(TrackLyrics())
     }
 
