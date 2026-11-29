@@ -106,11 +106,28 @@ fun LyricsOverlay(
         mutableStateOf(translation != null || LyricsTranslator.hasDiskCache(ctx, track.id, targetLang))
     }
     var trJob by remember { mutableStateOf<Job?>(null) }
+    var pendingRefreshToast by remember(track.id) { mutableStateOf(false) }
 
     LaunchedEffect(track.id) {
         trJob?.cancel()
         trJob = null
         isTranslating = false
+    }
+
+    LaunchedEffect(lyrics, pendingRefreshToast) {
+        if (pendingRefreshToast && lyrics != null) {
+            pendingRefreshToast = false
+            val msg = if (lyrics.hasLyrics) {
+                val base = "${lyrics.syncType.name} · ${lyrics.source.ifBlank { "Local" }}"
+                if (!lyrics.isRichSynced && RichLyricsFetcher.lastDiagnostic.isNotBlank()) {
+                    "$base (${RichLyricsFetcher.lastDiagnostic})"
+                } else base
+            } else {
+                val diag = RichLyricsFetcher.lastDiagnostic
+                if (diag.isNotBlank()) "No lyrics ($diag)" else "No lyrics"
+            }
+            Toast.makeText(ctx, msg, Toast.LENGTH_SHORT).show()
+        }
     }
 
     fun triggerTranslate(forceRefresh: Boolean) {
@@ -167,6 +184,7 @@ fun LyricsOverlay(
                 onForceRetranslate = { Haptics.snap(ctx, view); triggerTranslate(forceRefresh = true) },
                 onRefresh = {
                     Haptics.tick(ctx, view)
+                    pendingRefreshToast = true
                     translateOn = false
                     LyricsTranslator.invalidate(ctx, track.id, targetLang)
                     translation = null
@@ -1206,7 +1224,7 @@ private fun LyricsEmptyState(
                 color = accent.copy(alpha = 0.85f), fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
                 modifier = Modifier.clickable {
                     val q = URLEncoder.encode("$artist $title lyrics", "UTF-8")
-                    runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("[https://www.google.com/search?q=$q](https://www.google.com/search?q=$q)"))) }
+                    runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https" + "://www.google.com/search?q=$q"))) }
                 }.padding(vertical = 6.dp)
             )
         }

@@ -5,25 +5,67 @@ import okhttp3.Request
 import org.json.JSONArray
 import org.json.JSONObject
 import java.net.URLEncoder
+import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import kotlin.math.abs
 
 object RichLyricsFetcher {
-    private val ENDPOINTS = listOf(
-        "[https://lyricsplus.prjktla.workers.dev/v2/lyrics/get](https://lyricsplus.prjktla.workers.dev/v2/lyrics/get)",
-        "[https://lyricsplus-seven.vercel.app/v2/lyrics/get](https://lyricsplus-seven.vercel.app/v2/lyrics/get)",
-        "[https://lyricsplus.atomix.one/v2/lyrics/get](https://lyricsplus.atomix.one/v2/lyrics/get)"
+    private const val HTTPS = "https" + "://"
+
+    private val KPOE_HOSTS = listOf(
+        "lyricsplus.prjktla.workers.dev",
+        "lyricsplus-seven.vercel.app",
+        "lyricsplus.atomix.one",
+        "lyricsplus.binimum.org"
     )
+    private const val PAX_HOST = "lyrics.paxsenix.org"
+    private const val LRCLIB_HOST = "lrclib.net"
+
+    private val deadHostUntil = ConcurrentHashMap<String, Long>()
+    @Volatile var lastDiagnostic: String = ""
+        private set
 
     private val client by lazy {
         OkHttpClient.Builder()
-            .connectTimeout(6, TimeUnit.SECONDS)
-            .readTimeout(10, TimeUnit.SECONDS)
+            .connectTimeout(5, TimeUnit.SECONDS)
+            .readTimeout(9, TimeUnit.SECONDS)
             .followRedirects(true)
             .build()
     }
 
-    private fun buildQueries(track: Track): List<String> {
+    private data class HttpRes(val code: Int, val body: String?)
+
+    private fun isHostAlive(host: String): Boolean {
+        val until = deadHostUntil[host] ?: return true
+        return System.currentTimeMillis() >= until
+    }
+
+    private fun markHostDead(host: String) {
+        deadHostUntil[host] = System.currentTimeMillis() + 8L * 60L * 1000L
+    }
+
+    private fun httpGet(host: String, pathAndQuery: String): HttpRes {
+        if (!isHostAlive(host)) return HttpRes(-2, null)
+        return try {
+            val req = Request.Builder()
+                .url(HTTPS + host + pathAndQuery)
+                .header("User-Agent", "AIDJPlayer/4.2 (Android)")
+                .header("Accept", "application/json, text/plain, */*")
+                .build()
+            client.newCall(req).execute().use { r ->
+                val code = r.code
+                val body = if (r.isSuccessful) r.body?.string() else null
+                if (code >= 500 || code == 403 || code == 429) markHostDead(host)
+                HttpRes(code, body)
+            }
+        } catch (_: Exception) {
+            markHostDead(host)
+            HttpRes(-1, null)
+        }
+    }
+
+    private fun buildKpoeQueries(track: Track, sources: String): List<String> {
         val rawTitle = track.title.trim()
         val clTitle = cleanTitle(rawTitle)
         val rawArtist = track.artist.trim()
@@ -31,76 +73,212 @@ object RichLyricsFetcher {
         if (clArtist.isBlank() || clTitle.isBlank() || clArtist.equals("Unknown", true)) return emptyList()
 
         val durSec = (track.durationMs / 1000L).toInt().takeIf { it > 10 }
-        val album = track.album.trim()
 
-        fun qs(t: String, a: String, alb: String, includeDur: Boolean): String = buildString {
-            append("?title=").append(enc(t))
+        fun qs(t: String, a: String, includeDur: Boolean): String = buildString {
+            append("/v2/lyrics/get?title=").append(enc(t))
             append("&artist=").append(enc(a))
-            if (alb.isNotEmpty()) append("&album=").append(enc(alb))
             if (includeDur && durSec != null) append("&duration=").append(durSec)
-            append("&source=apple,lyricsplus,musixmatch,musixmatch-word,spotify")
+            if (sources.isNotEmpty()) append("&source=").append(sources)
         }
 
         val out = LinkedHashSet<String>()
-        // 1. Full artist (handles duets like "СТИНТ, mzlff") without strict album first
-        out.add(qs(clTitle, rawArtist, "", true))
-        // 2. Primary artist without album (fixes featured artist / album tag mismatches)
+        out.add(qs(clTitle, rawArtist, true))
         if (!clArtist.equals(rawArtist, true)) {
-            out.add(qs(clTitle, clArtist, "", true))
+            out.add(qs(clTitle, clArtist, true))
         }
-        // 3. With album tag if present
-        if (album.isNotEmpty()) {
-            out.add(qs(clTitle, clArtist, album, true))
-        }
+        out.add(qs(clTitle, clArtist, false))
         return out.toList()
     }
 
     fun fetchRichOnly(track: Track): TrackLyrics? {
-        val queries = buildQueries(track)
-        if (queries.isEmpty()) return null
-        for (qs in queries) {
-            for (base in ENDPOINTS) {
-                val body = httpGet(base + qs) ?: continue
-                val parsed = LyricsParsers.parseAuto(body, "LyricsPlus")
-                if (parsed.hasLyrics && parsed.isRichSynced) return parsed
-            }
+        val log = ArrayList<String>(4)
+        // 1. KPoe / LyricsPlus v2 (rich-only providers first)
+        queryKpoe(track, "apple,lyricsplus,musixmatch-word", richOnly = true, log = log)?.let {
+            lastDiagnostic = "${it.syncType.name} · ${it.source}"
+            return it
         }
+        // 2. Paxsenix Apple Music Search + Lyrics (handles Cyrillic е/ё & duets)
+        queryPaxsenixApple(track, richOnly = true, log = log)?.let {
+            lastDiagnostic = "${it.syncType.name} · ${it.source}"
+            return it
+        }
+        lastDiagnostic = log.joinToString(" | ").ifEmpty { "no rich sync" }
         return null
     }
 
     fun fetchBestOnline(track: Track): TrackLyrics? {
-        val queries = buildQueries(track)
-        if (queries.isEmpty()) return null
-
+        val log = ArrayList<String>(6)
         var bestLine: TrackLyrics? = null
-        for (qs in queries) {
-            for (base in ENDPOINTS) {
-                val body = httpGet(base + qs) ?: continue
-                val parsed = LyricsParsers.parseAuto(body, "LyricsPlus")
-                if (parsed.hasLyrics) {
-                    if (parsed.isRichSynced) return parsed
-                    if (parsed.isSynced && bestLine == null) bestLine = parsed
+
+        // 1. KPoe rich-only pass
+        queryKpoe(track, "apple,lyricsplus,musixmatch-word", richOnly = false, log = log)?.let { res ->
+            if (res.isRichSynced) {
+                lastDiagnostic = "${res.syncType.name} · ${res.source}"
+                return res
+            }
+            if (res.isSynced && bestLine == null) bestLine = res
+        }
+
+        // 2. Paxsenix Apple Music Search + Lyrics
+        queryPaxsenixApple(track, richOnly = false, log = log)?.let { res ->
+            if (res.isRichSynced) {
+                lastDiagnostic = "${res.syncType.name} · ${res.source}"
+                return res
+            }
+            if (res.isSynced && bestLine == null) bestLine = res
+        }
+
+        // 3. KPoe full providers (including musixmatch line / spotify) if still no synced
+        if (bestLine == null) {
+            queryKpoe(track, "apple,lyricsplus,musixmatch-word,musixmatch,spotify", richOnly = false, log = log)?.let { res ->
+                if (res.isRichSynced) {
+                    lastDiagnostic = "${res.syncType.name} · ${res.source}"
+                    return res
                 }
+                if (res.isSynced) bestLine = res
             }
         }
-        if (bestLine != null) return bestLine
 
+        if (bestLine != null) {
+            lastDiagnostic = "${bestLine!!.syncType.name} · ${bestLine!!.source}"
+            return bestLine
+        }
+
+        // 4. LRCLIB fallback
         val artist = cleanArtist(track.artist)
         val title = cleanTitle(track.title)
         val durSec = (track.durationMs / 1000L).toInt().takeIf { it > 10 }
-        val lrcRaw = fetchLrclib(artist, title, track.album.trim(), durSec) ?: return null
-        val parsedLrc = LyricsParsers.parseLrc(lrcRaw, "LRCLIB")
-        return if (parsedLrc.hasLyrics) parsedLrc else null
+        val lrcRaw = fetchLrclib(artist, title, track.album.trim(), durSec)
+        if (lrcRaw != null) {
+            val parsedLrc = LyricsParsers.parseLrc(lrcRaw, "LRCLIB")
+            if (parsedLrc.hasLyrics) {
+                lastDiagnostic = "${parsedLrc.syncType.name} · LRCLIB"
+                return parsedLrc
+            }
+        }
+
+        lastDiagnostic = log.joinToString(" | ").ifEmpty { "not found" }
+        return null
+    }
+
+    private fun queryKpoe(track: Track, sources: String, richOnly: Boolean, log: MutableList<String>): TrackLyrics? {
+        val queries = buildKpoeQueries(track, sources)
+        if (queries.isEmpty()) return null
+        var bestLine: TrackLyrics? = null
+        var any200 = false
+        var lastCode = 0
+
+        for (qs in queries) {
+            for (host in KPOE_HOSTS) {
+                val res = httpGet(host, qs)
+                lastCode = res.code
+                val body = res.body ?: continue
+                any200 = true
+                val parsed = LyricsParsers.parseAuto(body, "LyricsPlus")
+                if (parsed.hasLyrics) {
+                    if (parsed.isRichSynced) return parsed
+                    if (!richOnly && parsed.isSynced && bestLine == null) bestLine = parsed
+                }
+                // Got valid 200 JSON without rich sync — no need to hammer other mirrors with identical query
+                break
+            }
+        }
+        log.add(if (any200) "KPoe:line-only" else "KPoe:$lastCode")
+        return if (richOnly) null else bestLine
+    }
+
+    private fun queryPaxsenixApple(track: Track, richOnly: Boolean, log: MutableList<String>): TrackLyrics? {
+        val artist = cleanArtist(track.artist)
+        val title = cleanTitle(track.title)
+        if (artist.isBlank() || title.isBlank() || artist.equals("Unknown", true)) return null
+
+        val searchRes = httpGet(PAX_HOST, "/apple-music/search?q=" + enc("$artist $title"))
+        val searchBody = searchRes.body?.trim()
+        if (searchBody.isNullOrEmpty()) {
+            log.add("Apple:${searchRes.code}")
+            return null
+        }
+
+        val items = runCatching {
+            if (searchBody.startsWith("[")) JSONArray(searchBody)
+            else {
+                val o = JSONObject(searchBody)
+                o.optJSONArray("results") ?: o.optJSONArray("data") ?: JSONArray()
+            }
+        }.getOrNull() ?: return null
+
+        if (items.length() == 0) {
+            log.add("Apple:0")
+            return null
+        }
+
+        val wantTitle = normMatch(title)
+        val wantArtist = normMatch(artist)
+        val wantDurSec = (track.durationMs / 1000L).toInt()
+
+        val scoredIds = ArrayList<Pair<Int, String>>()
+        for (i in 0 until minOf(items.length(), 10)) {
+            val o = items.optJSONObject(i) ?: continue
+            val id = o.optString("id", "").trim()
+            if (id.isEmpty()) continue
+            val sTitle = normMatch(cleanTitle(o.optString("songName", o.optString("trackName", o.optString("name", "")))))
+            val sArtist = normMatch(o.optString("artistName", o.optString("artist", "")))
+            val rawD = o.optLong("duration", o.optLong("durationInMillis", 0L))
+            val dSec = if (rawD > 10_000L) (rawD / 1000L).toInt() else rawD.toInt()
+
+            var score = 0
+            if (sTitle == wantTitle) score += 60
+            else if (sTitle.contains(wantTitle) || wantTitle.contains(sTitle)) score += 35
+            else continue
+
+            if (sArtist == wantArtist) score += 45
+            else if (sArtist.contains(wantArtist) || wantArtist.contains(sArtist)) score += 28
+            else score -= 15
+
+            if (wantDurSec > 20 && dSec > 20) {
+                val diff = abs(dSec - wantDurSec)
+                score += when {
+                    diff <= 3 -> 25
+                    diff <= 8 -> 12
+                    diff <= 16 -> 0
+                    else -> -40
+                }
+            }
+            if (score > 20) scoredIds.add(score to id)
+        }
+
+        scoredIds.sortByDescending { it.first }
+        if (scoredIds.isEmpty()) {
+            log.add("Apple:nomatch")
+            return null
+        }
+
+        var bestLine: TrackLyrics? = null
+        for ((_, id) in scoredIds.take(2)) {
+            val lyrRes = httpGet(PAX_HOST, "/apple-music/lyrics?id=" + enc(id))
+            val body = lyrRes.body?.trim()
+            if (body.isNullOrEmpty()) {
+                log.add("AppleLyr:${lyrRes.code}")
+                continue
+            }
+            val parsed = LyricsParsers.parseAuto(body, "Apple Music")
+            if (parsed.hasLyrics) {
+                if (parsed.isRichSynced) return parsed
+                if (!richOnly && parsed.isSynced && bestLine == null) bestLine = parsed
+            }
+        }
+        if (bestLine == null) log.add("Apple:nosyl")
+        return if (richOnly) null else bestLine
     }
 
     private fun fetchLrclib(artist: String, title: String, album: String, durSec: Int?): String? {
-        val getUrl = buildString {
-            append("[https://lrclib.net/api/get?artist_name=](https://lrclib.net/api/get?artist_name=)").append(enc(artist))
+        val getPath = buildString {
+            append("/api/get?artist_name=").append(enc(artist))
             append("&track_name=").append(enc(title))
             if (album.isNotEmpty()) append("&album_name=").append(enc(album))
             if (durSec != null) append("&duration=").append(durSec)
         }
-        httpGet(getUrl)?.let { body ->
+        httpGet(LRCLIB_HOST, getPath).body?.let { body ->
             runCatching {
                 val o = JSONObject(body)
                 val sy = o.optString("syncedLyrics").trim()
@@ -110,7 +288,7 @@ object RichLyricsFetcher {
             }
         }
 
-        val searchBody = httpGet("[https://lrclib.net/api/search?q=](https://lrclib.net/api/search?q=)" + enc("$artist $title")) ?: return null
+        val searchBody = httpGet(LRCLIB_HOST, "/api/search?q=" + enc("$artist $title")).body ?: return null
         return runCatching {
             val arr = JSONArray(searchBody)
             var plainFallback: String? = null
@@ -129,15 +307,10 @@ object RichLyricsFetcher {
         }.getOrNull()
     }
 
-    private fun httpGet(url: String): String? = runCatching {
-        val req = Request.Builder()
-            .url(url)
-            .header("User-Agent", "AIDJPlayer/4.1 (Android)")
-            .build()
-        client.newCall(req).execute().use { r ->
-            if (r.isSuccessful) r.body?.string() else null
-        }
-    }.getOrNull()
+    private fun normMatch(s: String): String =
+        s.lowercase(Locale.ROOT)
+            .replace('ё', 'е')
+            .filter { it.isLetterOrDigit() }
 
     private fun cleanArtist(raw: String): String =
         raw.substringBefore(',').substringBefore(" feat").substringBefore(" ft.").trim()

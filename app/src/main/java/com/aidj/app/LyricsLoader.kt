@@ -27,7 +27,7 @@ object LyricsLoader {
 
     private fun richDir(ctx: Context): File = File(ctx.filesDir, "lyrics_rich").apply { mkdirs() }
     private fun richFile(ctx: Context, trackId: Long): File = File(richDir(ctx), "$trackId.json")
-    private fun missFile(ctx: Context, trackId: Long): File = File(richDir(ctx), "$trackId.miss")
+    private fun missFile(ctx: Context, trackId: Long): File = File(richDir(ctx), "$trackId.miss_v2")
 
     fun loadRawText(ctx: Context, track: Track): String? =
         (if (track.isRadio) RadioEngine.readRadioLrc(ctx, track.id) else null)

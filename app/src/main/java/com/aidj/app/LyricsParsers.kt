@@ -201,7 +201,7 @@ object LyricsParsers {
                             "p" -> if (inP) {
                                 val builtText = if (pSyls.isNotEmpty()) joinSyllables(pSyls) else pPlain.toString().replace(Regex("""\s+"""), " ").trim()
                                 if (builtText.isNotEmpty() && pStart >= 0L) {
-                                    if (pSyls.any { !it.spaceAfter }) hasSubWordSyl = true
+                                    if (pSyls.dropLast(1).any { !it.spaceAfter }) hasSubWordSyl = true
                                     lines.add(LyricLine(pStart, pEnd, builtText, pSyls.toList(), pBgs.toList(), pAlign, false))
                                 }
                                 inP = false; inBg = false; inWordSpan = false
@@ -225,16 +225,34 @@ object LyricsParsers {
     fun parseLyricsPlusJson(raw: String, fallbackSource: String = "LyricsPlus"): TrackLyrics {
         return runCatching {
             val root = JSONObject(raw)
-            val embeddedTtml = root.optString("ttml", "").trim()
+            val meta = root.optJSONObject("metadata")
+            val src = meta?.optString("source")?.trim().orEmpty().ifEmpty { fallbackSource }
+
+            // 1. Embedded TTML XML string (KPoe / Paxsenix)
+            val embeddedTtml = root.optString("ttmlContent", root.optString("ttml", "")).trim()
             if (embeddedTtml.startsWith("<")) {
-                val tRes = parseTtml(embeddedTtml, root.optJSONObject("metadata")?.optString("source")?.ifBlank { fallbackSource } ?: fallbackSource)
+                val tRes = parseTtml(embeddedTtml, src)
                 if (tRes.hasLyrics) return tRes
             }
+
+            // 2. Paxsenix Apple Music structured `content` array
+            val contentArr = root.optJSONArray("content")
+            if (contentArr != null && contentArr.length() > 0) {
+                val pax = parsePaxsenixContent(root, contentArr, src)
+                if (pax.hasLyrics) return pax
+            }
+
+            // 3. Embedded Enhanced LRC
+            val elrc = root.optString("elrc", "").trim()
+            if (elrc.contains("<") && elrc.contains("[")) {
+                val eRes = parseLrc(elrc, src)
+                if (eRes.hasLyrics) return eRes
+            }
+
+            // 4. KPoe / LyricsPlus v2 `lyrics` / `lines` array
             val arr = root.optJSONArray("lyrics") ?: root.optJSONArray("lines") ?: return TrackLyrics()
             if (arr.length() == 0) return TrackLyrics()
 
-            val meta = root.optJSONObject("metadata")
-            val src = meta?.optString("source")?.trim().orEmpty().ifEmpty { fallbackSource }
             val writersArr = meta?.optJSONArray("songWriters") ?: meta?.optJSONArray("writers")
             val credits = if (writersArr != null && writersArr.length() > 0) {
                 List(writersArr.length()) { writersArr.optString(it).trim() }.filter { it.isNotEmpty() }.joinToString(", ")
@@ -252,11 +270,17 @@ object LyricsParsers {
                 val endRaw = o.optLong("endTimeMs", if (start >= 0L && dur > 0L) start + dur else -1L)
                 val elem = o.optJSONObject("element")
                 val singer = elem?.optString("singer").orEmpty().ifEmpty { o.optString("singer", "") }
-                val align = alignForAgent(singer, primaryAgent)
+                val align = if (o.optBoolean("oppositeTurn", false) || elem?.optBoolean("oppositeTurn", false) == true) {
+                    LyricAlign.RIGHT
+                } else alignForAgent(singer, primaryAgent)
 
+                val parentText = o.optString("text", o.optString("words", "")).trim()
                 val sylArr: JSONArray? = o.optJSONArray("syllabus") ?: o.optJSONArray("syllables") ?: o.optJSONArray("words")
                 val mainSyls = ArrayList<LyricSyllable>()
                 val bgSyls = ArrayList<LyricSyllable>()
+                var hadPartFlag = false
+                var hadAnyWhitespace = false
+
                 if (sylArr != null && sylArr.length() > 0) {
                     for (j in 0 until sylArr.length()) {
                         val so = sylArr.optJSONObject(j) ?: continue
@@ -265,13 +289,37 @@ object LyricsParsers {
                         val st = so.optLong("time", so.optLong("startTimeMs", start))
                         val sd = so.optLong("duration", -1L)
                         val en = so.optLong("endTimeMs", if (st >= 0L && sd > 0L) st + sd else -1L)
-                        val isPart = so.optBoolean("isPart", false)
-                        val spAfter = if (so.has("isPart")) !isPart else (rawT.lastOrNull()?.isWhitespace() == true)
+                        val isBg = so.optBoolean("isBackground", false)
+                        val targetList = if (isBg) bgSyls else mainSyls
+
+                        if (rawT.first().isWhitespace()) {
+                            hadAnyWhitespace = true
+                            if (targetList.isNotEmpty()) {
+                                val prev = targetList.removeAt(targetList.lastIndex)
+                                targetList.add(prev.copy(spaceAfter = true))
+                            }
+                        }
+                        if (rawT.last().isWhitespace()) hadAnyWhitespace = true
+
+                        val hasP = so.has("isPart") || so.has("part")
+                        if (hasP) hadPartFlag = true
+                        val spAfter = when {
+                            so.has("isPart") -> !so.optBoolean("isPart", false)
+                            so.has("part") -> !so.optBoolean("part", false)
+                            else -> rawT.last().isWhitespace()
+                        }
                         val cleanT = rawT.trim()
                         if (cleanT.isEmpty()) continue
-                        val item = LyricSyllable(cleanT, st, en, spAfter)
-                        if (so.optBoolean("isBackground", false)) bgSyls.add(item) else mainSyls.add(item)
+                        targetList.add(LyricSyllable(cleanT, st, en, spAfter))
                     }
+                }
+
+                // If API returned trimmed words without spaces or part flags, restore word spacing
+                if (mainSyls.size >= 2 && !hadPartFlag && !hadAnyWhitespace && parentText.contains(' ')) {
+                    for (k in mainSyls.indices) mainSyls[k] = mainSyls[k].copy(spaceAfter = true)
+                }
+                if (bgSyls.size >= 2 && !hadPartFlag && !hadAnyWhitespace) {
+                    for (k in bgSyls.indices) bgSyls[k] = bgSyls[k].copy(spaceAfter = true)
                 }
 
                 if (mainSyls.isNotEmpty()) {
@@ -298,8 +346,7 @@ object LyricsParsers {
                     }
                 }
 
-                val lineText = if (mainSyls.isNotEmpty()) joinSyllables(mainSyls)
-                else o.optString("text", o.optString("words", "")).trim()
+                val lineText = if (mainSyls.isNotEmpty()) joinSyllables(mainSyls) else parentText
                 if (lineText.isEmpty() && bgs.isEmpty()) continue
 
                 if (lineText.isEmpty() && bgs.isNotEmpty() && out.isNotEmpty()) {
@@ -320,6 +367,96 @@ object LyricsParsers {
             }
             finalizeLyrics(out, sync, src, credits)
         }.getOrDefault(TrackLyrics())
+    }
+
+    private fun parsePaxsenixContent(root: JSONObject, arr: JSONArray, source: String): TrackLyrics {
+        val out = ArrayList<LyricLine>(arr.length())
+        var anySyl = false
+        var hasSubWord = false
+
+        fun parseSylArray(sa: JSONArray, fallbackStart: Long): MutableList<LyricSyllable> {
+            val res = ArrayList<LyricSyllable>(sa.length())
+            for (j in 0 until sa.length()) {
+                val so = sa.optJSONObject(j) ?: continue
+                val rawT = so.optString("text", "")
+                if (rawT.isBlank()) continue
+                val st = so.optLong("timestamp", so.optLong("time", fallbackStart))
+                val en = so.optLong("endtime", so.optLong("endTime", -1L))
+                val isPart = so.optBoolean("part", so.optBoolean("isPart", false))
+                val spAfter = if (so.has("part") || so.has("isPart")) !isPart else (rawT.last().isWhitespace() || j == sa.length() - 1)
+                if (rawT.first().isWhitespace() && res.isNotEmpty()) {
+                    val prev = res.removeAt(res.lastIndex)
+                    res.add(prev.copy(spaceAfter = true))
+                }
+                val clean = rawT.trim()
+                if (clean.isNotEmpty()) res.add(LyricSyllable(clean, st, en, spAfter))
+            }
+            if (res.isNotEmpty()) {
+                val last = res.removeAt(res.lastIndex)
+                res.add(last.copy(spaceAfter = true))
+            }
+            return res
+        }
+
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            val start = o.optLong("timestamp", o.optLong("time", -1L))
+            val end = o.optLong("endtime", o.optLong("endTime", -1L))
+            val align = if (o.optBoolean("oppositeTurn", false)) LyricAlign.RIGHT else LyricAlign.LEFT
+            val isBgLine = o.optBoolean("background", false)
+
+            val rawTextField = o.opt("text")
+            val mainSyls = if (rawTextField is JSONArray) parseSylArray(rawTextField, start) else mutableListOf()
+            if (mainSyls.isNotEmpty()) {
+                anySyl = true
+                if (mainSyls.dropLast(1).any { !it.spaceAfter }) hasSubWord = true
+            }
+            val lineText = if (mainSyls.isNotEmpty()) joinSyllables(mainSyls)
+            else (rawTextField as? String)?.trim().orEmpty()
+
+            val bgs = ArrayList<LyricLine>()
+            val bgField = o.opt("backgroundText")
+            if (bgField is JSONArray && bgField.length() > 0) {
+                val bgSyls = stripOuterParens(parseSylArray(bgField, start))
+                val bgTxt = joinSyllables(bgSyls).trim().removePrefix("(").removeSuffix(")").trim()
+                if (bgTxt.isNotEmpty()) {
+                    bgs.add(
+                        LyricLine(
+                            startMs = bgSyls.firstOrNull()?.startMs ?: start,
+                            endMs = bgSyls.lastOrNull()?.endMs?.takeIf { it > 0L } ?: end,
+                            text = bgTxt,
+                            syllables = bgSyls,
+                            alignment = align
+                        )
+                    )
+                }
+            } else if (bgField is String && bgField.isNotBlank()) {
+                val bgTxt = bgField.trim().removePrefix("(").removeSuffix(")").trim()
+                if (bgTxt.isNotEmpty()) bgs.add(LyricLine(start, end, bgTxt, emptyList(), emptyList(), align, false))
+            }
+
+            if (lineText.isEmpty() && bgs.isEmpty()) continue
+            if (isBgLine && out.isNotEmpty()) {
+                val cleanBgSyls = stripOuterParens(mainSyls)
+                val bgTxt = lineText.removePrefix("(").removeSuffix(")").trim()
+                if (bgTxt.isNotEmpty()) {
+                    val prev = out.removeAt(out.lastIndex)
+                    out.add(prev.copy(bgVocals = prev.bgVocals + LyricLine(start, end, bgTxt, cleanBgSyls, emptyList(), align, false)))
+                }
+            } else {
+                out.add(LyricLine(start, end, lineText, mainSyls, bgs, align, false))
+            }
+        }
+
+        if (out.isEmpty()) return TrackLyrics()
+        val typeStr = root.optString("type", "").lowercase()
+        val sync = when {
+            anySyl && (hasSubWord || typeStr == "syllable") -> LyricSyncType.SYLLABLE
+            anySyl -> LyricSyncType.WORD
+            out.count { it.startMs >= 0L } >= 2 -> LyricSyncType.LINE
+            else -> LyricSyncType.UNSYNCED
+        }
+        return finalizeLyrics(out, sync, source, "")
     }
 
     fun parseLrc(raw: String, source: String = "Local .lrc"): TrackLyrics {
