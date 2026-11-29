@@ -17,6 +17,7 @@ object LyricsLoader {
     private val emptyIds = ConcurrentHashMap.newKeySet<Long>()
     private val upgradingIds = ConcurrentHashMap.newKeySet<Long>()
     private val forceRefreshIds = ConcurrentHashMap.newKeySet<Long>()
+    private val prevBeforeRefresh = ConcurrentHashMap<Long, TrackLyrics>()
     private val tsRegex = Regex("""\[(\d{1,2}):(\d{2})(?:[.:](\d{1,3}))?]""")
     private val bgScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
@@ -29,6 +30,15 @@ object LyricsLoader {
     private fun richFile(ctx: Context, trackId: Long): File = File(richDir(ctx), "$trackId.json")
     private fun missFile(ctx: Context, trackId: Long): File = File(richDir(ctx), "$trackId.miss_v2")
 
+    private fun qualityRank(l: TrackLyrics?): Int = when {
+        l == null || !l.hasLyrics -> 0
+        l.syncType == LyricSyncType.UNSYNCED -> 1
+        l.syncType == LyricSyncType.LINE -> 2
+        l.syncType == LyricSyncType.WORD -> 3
+        l.syncType == LyricSyncType.SYLLABLE -> 4
+        else -> 0
+    }
+
     fun loadRawText(ctx: Context, track: Track): String? =
         (if (track.isRadio) RadioEngine.readRadioLrc(ctx, track.id) else null)
             ?: readCustomLyrics(ctx, track.id)?.first
@@ -40,13 +50,23 @@ object LyricsLoader {
         return cache.get(trackId) ?: if (emptyIds.contains(trackId)) TrackLyrics() else null
     }
 
-    fun invalidateForRefresh(ctx: Context, trackId: Long) {
+    fun invalidateForRefresh(ctx: Context, trackId: Long, hardClear: Boolean = false) {
+        val app = ctx.applicationContext
+        if (hardClear) {
+            prevBeforeRefresh.remove(trackId)
+            runCatching { richFile(app, trackId).delete() }
+        } else {
+            val existing = cache.get(trackId) ?: readRichCache(app, trackId)
+            if (existing != null && existing.hasLyrics) {
+                prevBeforeRefresh[trackId] = existing
+            }
+        }
         forceRefreshIds.add(trackId)
         cache.remove(trackId)
         emptyIds.remove(trackId)
         upgradingIds.remove(trackId)
-        runCatching { richFile(ctx.applicationContext, trackId).delete() }
-        runCatching { missFile(ctx.applicationContext, trackId).delete() }
+        runCatching { missFile(app, trackId).delete() }
+        RichLyricsFetcher.resetDeadHosts()
         _revision.value += 1
     }
 
@@ -75,15 +95,41 @@ object LyricsLoader {
                 }
             }
 
-            // On explicit user Refresh, try online rich lyrics first before local fallback
+            // Explicit user Refresh: never downgrade an existing higher-quality sync (e.g. SYLLABLE -> LINE)
             if (force) {
+                val prev = prevBeforeRefresh.remove(track.id)
                 val online = RichLyricsFetcher.fetchBestOnline(track)
-                if (online != null && online.hasLyrics) {
-                    saveRichCache(app, track.id, online)
-                    emptyIds.remove(track.id)
-                    cache.put(track.id, online)
-                    return@withContext online
+                val local = loadLocalParsed(app, track)
+                val prevRank = qualityRank(prev)
+                val onlineRank = qualityRank(online)
+                val localRank = qualityRank(local)
+
+                val chosen = when {
+                    prev != null && prevRank > onlineRank && prevRank >= localRank -> {
+                        RichLyricsFetcher.noteKeptExisting()
+                        prev
+                    }
+                    online != null && online.hasLyrics && onlineRank >= localRank -> {
+                        if (online.isRichSynced || !local.hasLyrics || onlineRank > localRank) {
+                            saveRichCache(app, track.id, online)
+                        }
+                        online
+                    }
+                    local.hasLyrics -> local
+                    prev != null && prev.hasLyrics -> {
+                        RichLyricsFetcher.noteKeptExisting()
+                        prev
+                    }
+                    else -> null
                 }
+
+                if (chosen != null && chosen.hasLyrics) {
+                    emptyIds.remove(track.id)
+                    cache.put(track.id, chosen)
+                    return@withContext chosen
+                }
+                emptyIds.add(track.id)
+                return@withContext TrackLyrics()
             }
 
             // Local sources (custom imported, sidecar .ttml / .lrc, radio .lrc, embedded FLAC/ID3)
@@ -98,7 +144,7 @@ object LyricsLoader {
             }
 
             // No local lyrics: fetch online if allowed and not recently missed
-            if (allowOnline && (force || !isFreshMiss(app, track.id))) {
+            if (allowOnline && !isFreshMiss(app, track.id)) {
                 val online = RichLyricsFetcher.fetchBestOnline(track)
                 if (online != null && online.hasLyrics) {
                     saveRichCache(app, track.id, online)
@@ -176,6 +222,7 @@ object LyricsLoader {
             richFile(ctx.applicationContext, trackId).delete()
             missFile(ctx.applicationContext, trackId).delete()
         }
+        prevBeforeRefresh.remove(trackId)
         emptyIds.remove(trackId)
         cache.put(trackId, parsed)
         _revision.value += 1

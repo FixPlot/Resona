@@ -698,7 +698,8 @@ private fun DjScreen(
                                         accent = accent,
                                         onSeek = onSeek,
                                         onImportLrc = { onImportLrc(tr) },
-                                        onRefresh = { LyricsLoader.invalidateForRefresh(ctx, tr.id) },
+                                        onRefresh = { LyricsLoader.invalidateForRefresh(ctx, tr.id, hardClear = false) },
+                                        onHardRefresh = { LyricsLoader.invalidateForRefresh(ctx, tr.id, hardClear = true) },
                                         onClose = { activeScreen = ActiveScreen.PLAYER }
                                     )
                                 }

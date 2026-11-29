@@ -95,6 +95,7 @@ fun LyricsOverlay(
     onSeek: (Long) -> Unit,
     onImportLrc: () -> Unit,
     onRefresh: () -> Unit,
+    onHardRefresh: () -> Unit = onRefresh,
     onClose: () -> Unit
 ) {
     val curClose by rememberUpdatedState(onClose)
@@ -148,8 +149,9 @@ fun LyricsOverlay(
             pendingRefreshToast = false
             val msg = if (lyrics.hasLyrics) {
                 val base = "${lyrics.syncType.name} · ${lyrics.source.ifBlank { "Local" }}"
-                if (!lyrics.isRichSynced && RichLyricsFetcher.lastDiagnostic.isNotBlank()) {
-                    "$base (${RichLyricsFetcher.lastDiagnostic})"
+                val diag = RichLyricsFetcher.lastDiagnostic
+                if (diag.isNotBlank() && (!lyrics.isRichSynced || diag.startsWith("kept"))) {
+                    "$base ($diag)"
                 } else base
             } else {
                 val diag = RichLyricsFetcher.lastDiagnostic
@@ -220,6 +222,15 @@ fun LyricsOverlay(
                     translation = null
                     hasCachedTr = false
                     onRefresh()
+                },
+                onHardRefresh = {
+                    Haptics.snap(ctx, view)
+                    pendingRefreshToast = true
+                    translateOn = false
+                    LyricsTranslator.invalidate(ctx, track.id, targetLang)
+                    translation = null
+                    hasCachedTr = false
+                    onHardRefresh()
                 },
                 onClose = { Haptics.tick(ctx, view); curClose() }
             )
@@ -361,6 +372,7 @@ private fun SpicyLyricsHeader(
     onToggleTranslate: () -> Unit,
     onForceRetranslate: () -> Unit,
     onRefresh: () -> Unit,
+    onHardRefresh: () -> Unit,
     onClose: () -> Unit
 ) {
     Column(
@@ -482,7 +494,7 @@ private fun SpicyLyricsHeader(
             Box(
                 modifier = Modifier.size(34.dp).clip(CircleShape)
                     .background(Color.White.copy(alpha = 0.10f))
-                    .clickable { onRefresh() },
+                    .combinedClickable(onClick = onRefresh, onLongClick = onHardRefresh),
                 contentAlignment = Alignment.Center
             ) { IconRefresh(Color.White.copy(alpha = 0.88f), 16.dp) }
 
@@ -577,6 +589,9 @@ private fun SpicyLyricsLinesView(
         if (!isUserDragging && resumeAutoScrollAt > 0L) {
             val wait = resumeAutoScrollAt - System.currentTimeMillis()
             if (wait > 0L) delay(wait)
+            while (!isUserDragging && listState.isScrollInProgress) {
+                delay(100L)
+            }
             if (!isUserDragging) userBrowsing = false
         }
     }
@@ -1320,7 +1335,7 @@ private fun LyricsEmptyState(
                 color = accent.copy(alpha = 0.85f), fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
                 modifier = Modifier.clickable {
                     val q = URLEncoder.encode("$artist $title lyrics", "UTF-8")
-                    runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https" + "://[www.google.com/search?q=$q](https://www.google.com/search?q=$q)"))) }
+                    runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https" + "://www." + "google.com/search?q=$q"))) }
                 }.padding(vertical = 6.dp)
             )
         }

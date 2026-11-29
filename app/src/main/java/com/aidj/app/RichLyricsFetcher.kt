@@ -23,18 +23,33 @@ object RichLyricsFetcher {
     private const val LRCLIB_HOST = "lrclib.net"
 
     private val deadHostUntil = ConcurrentHashMap<String, Long>()
+    @Volatile private var preferredKpoeHost: String? = null
     @Volatile var lastDiagnostic: String = ""
         private set
 
     private val client by lazy {
         OkHttpClient.Builder()
-            .connectTimeout(4, TimeUnit.SECONDS)
-            .readTimeout(6, TimeUnit.SECONDS)
+            .connectTimeout(5, TimeUnit.SECONDS)
+            .readTimeout(8, TimeUnit.SECONDS)
             .followRedirects(true)
             .build()
     }
 
     private data class HttpRes(val code: Int, val body: String?)
+
+    fun resetDeadHosts() {
+        deadHostUntil.clear()
+    }
+
+    fun noteKeptExisting() {
+        val prev = lastDiagnostic
+        lastDiagnostic = if (prev.isNotBlank() && !prev.startsWith("kept")) "kept · $prev" else "kept"
+    }
+
+    private fun orderedKpoeHosts(): List<String> {
+        val pref = preferredKpoeHost ?: return KPOE_HOSTS
+        return listOf(pref) + KPOE_HOSTS.filter { it != pref }
+    }
 
     private fun isHostAlive(host: String): Boolean {
         val until = deadHostUntil[host] ?: return true
@@ -42,7 +57,7 @@ object RichLyricsFetcher {
     }
 
     private fun markHostDead(host: String) {
-        deadHostUntil[host] = System.currentTimeMillis() + 8L * 60L * 1000L
+        deadHostUntil[host] = System.currentTimeMillis() + 2L * 60L * 1000L
     }
 
     private fun httpGet(host: String, pathAndQuery: String): HttpRes {
@@ -50,7 +65,7 @@ object RichLyricsFetcher {
         return try {
             val req = Request.Builder()
                 .url(HTTPS + host + pathAndQuery)
-                .header("User-Agent", "AIDJPlayer/4.3 (Android)")
+                .header("User-Agent", "AIDJPlayer/4.4 (Android)")
                 .header("Accept", "application/json, text/plain, */*")
                 .build()
             client.newCall(req).execute().use { r ->
@@ -82,10 +97,19 @@ object RichLyricsFetcher {
         }
 
         val out = LinkedHashSet<String>()
-        out.add(qs(clTitle, rawArtist, true))
+        // 1. Exact raw title first (matches Apple Music titles like "Dracula (with JENNIE)")
+        out.add(qs(rawTitle, rawArtist, true))
         if (!clArtist.equals(rawArtist, true)) {
-            out.add(qs(clTitle, clArtist, true))
+            out.add(qs(rawTitle, clArtist, true))
         }
+        // 2. Cleaned title variants
+        if (!clTitle.equals(rawTitle, true)) {
+            out.add(qs(clTitle, rawArtist, true))
+            if (!clArtist.equals(rawArtist, true)) {
+                out.add(qs(clTitle, clArtist, true))
+            }
+        }
+        // 3. Relaxed duration fallback
         out.add(qs(clTitle, clArtist, false))
         return out.toList()
     }
@@ -100,16 +124,16 @@ object RichLyricsFetcher {
             lastDiagnostic = "${it.syncType.name} · ${it.source}"
             return it
         }
-        lastDiagnostic = log.joinToString(" | ").ifEmpty { "no rich sync" }
+        lastDiagnostic = log.joinToString(" | ").ifEmpty { "no rich" }
         return null
     }
 
     fun fetchBestOnline(track: Track): TrackLyrics? {
-        val log = ArrayList<String>(4)
+        val log = ArrayList<String>(6)
         var bestLine: TrackLyrics? = null
 
-        // 1. Single KPoe pass (rich providers ordered first, line providers as backup)
-        queryKpoe(track, "apple,lyricsplus,musixmatch-word,musixmatch,spotify", richOnly = false, log = log)?.let { res ->
+        // 1. KPoe rich-only providers first (Apple / LyricsPlus / Musixmatch-word)
+        queryKpoe(track, "apple,lyricsplus,musixmatch-word", richOnly = false, log = log)?.let { res ->
             if (res.isRichSynced) {
                 lastDiagnostic = "${res.syncType.name} · ${res.source}"
                 return res
@@ -117,7 +141,7 @@ object RichLyricsFetcher {
             if (res.isSynced) bestLine = res
         }
 
-        // 2. Paxsenix Apple Music Search + Lyrics (only if still not rich-synced)
+        // 2. Paxsenix Apple Music Search + Lyrics
         queryPaxsenixApple(track, richOnly = false, log = log)?.let { res ->
             if (res.isRichSynced) {
                 lastDiagnostic = "${res.syncType.name} · ${res.source}"
@@ -126,12 +150,23 @@ object RichLyricsFetcher {
             if (res.isSynced && bestLine == null) bestLine = res
         }
 
+        // 3. KPoe line-sync providers if we still have no synced lyrics
+        if (bestLine == null) {
+            queryKpoe(track, "musixmatch,spotify", richOnly = false, log = log)?.let { res ->
+                if (res.isRichSynced) {
+                    lastDiagnostic = "${res.syncType.name} · ${res.source}"
+                    return res
+                }
+                if (res.isSynced) bestLine = res
+            }
+        }
+
         if (bestLine != null) {
-            lastDiagnostic = "${bestLine!!.syncType.name} · ${bestLine!!.source}"
+            lastDiagnostic = log.joinToString(" | ").ifEmpty { "line only" }
             return bestLine
         }
 
-        // 3. LRCLIB fallback
+        // 4. LRCLIB fallback (preserve KPoe/Apple diagnostic log so user sees why rich missed)
         val artist = cleanArtist(track.artist)
         val title = cleanTitle(track.title)
         val durSec = (track.durationMs / 1000L).toInt().takeIf { it > 10 }
@@ -139,7 +174,7 @@ object RichLyricsFetcher {
         if (lrcRaw != null) {
             val parsedLrc = LyricsParsers.parseLrc(lrcRaw, "LRCLIB")
             if (parsedLrc.hasLyrics) {
-                lastDiagnostic = "${parsedLrc.syncType.name} · LRCLIB"
+                lastDiagnostic = log.joinToString(" | ").ifEmpty { "no rich" }
                 return parsedLrc
             }
         }
@@ -154,35 +189,49 @@ object RichLyricsFetcher {
         var bestLine: TrackLyrics? = null
         var any200 = false
         var lastCode = 0
+        val hosts = orderedKpoeHosts()
 
         for (qs in queries) {
-            for (host in KPOE_HOSTS) {
+            var missesOnQuery = 0
+            for (host in hosts) {
                 val res = httpGet(host, qs)
+                if (res.code == -2) continue
                 lastCode = res.code
                 if (res.code == 404) {
-                    // Alive mirror confirmed miss for this query — move to next query variant immediately
-                    break
+                    missesOnQuery++
+                    // Try up to 2 alive mirrors per query in case mirror #1 lacks Apple token
+                    if (missesOnQuery >= 2) break
+                    continue
                 }
                 val body = res.body ?: continue
                 any200 = true
                 val parsed = LyricsParsers.parseAuto(body, "LyricsPlus")
                 if (parsed.hasLyrics) {
-                    if (parsed.isRichSynced) return parsed
+                    if (parsed.isRichSynced) {
+                        preferredKpoeHost = host
+                        return parsed
+                    }
                     if (!richOnly && parsed.isSynced && bestLine == null) bestLine = parsed
                 }
                 break
             }
         }
-        log.add(if (any200) "KPoe:line-only" else "KPoe:$lastCode")
+        log.add(if (any200) "KPoe:line" else "KPoe:$lastCode")
         return if (richOnly) null else bestLine
     }
 
     private fun queryPaxsenixApple(track: Track, richOnly: Boolean, log: MutableList<String>): TrackLyrics? {
-        val artist = cleanArtist(track.artist)
-        val title = cleanTitle(track.title)
+        val rawArtist = track.artist.trim()
+        val artist = cleanArtist(rawArtist)
+        val rawTitle = track.title.trim()
+        val title = cleanTitle(rawTitle)
         if (artist.isBlank() || title.isBlank() || artist.equals("Unknown", true)) return null
 
-        val searchRes = httpGet(PAX_HOST, "/apple-music/search?q=" + enc("$artist $title"))
+        val searchQuery = if (!rawTitle.equals(title, true)) "$artist $rawTitle" else "$artist $title"
+        var searchRes = httpGet(PAX_HOST, "/apple-music/search?q=" + enc(searchQuery))
+        if (searchRes.body.isNullOrBlank() && searchQuery != "$artist $title") {
+            searchRes = httpGet(PAX_HOST, "/apple-music/search?q=" + enc("$artist $title"))
+        }
         val searchBody = searchRes.body?.trim()
         if (searchBody.isNullOrEmpty()) {
             log.add("Apple:${searchRes.code}")
@@ -202,6 +251,7 @@ object RichLyricsFetcher {
             return null
         }
 
+        val wantRawTitle = normMatch(rawTitle)
         val wantTitle = normMatch(title)
         val wantArtist = normMatch(artist)
         val wantDurSec = (track.durationMs / 1000L).toInt()
@@ -211,13 +261,16 @@ object RichLyricsFetcher {
             val o = items.optJSONObject(i) ?: continue
             val id = o.optString("id", "").trim()
             if (id.isEmpty()) continue
-            val sTitle = normMatch(cleanTitle(o.optString("songName", o.optString("trackName", o.optString("name", "")))))
+            val origSongName = o.optString("songName", o.optString("trackName", o.optString("name", "")))
+            val sRawTitle = normMatch(origSongName)
+            val sTitle = normMatch(cleanTitle(origSongName))
             val sArtist = normMatch(o.optString("artistName", o.optString("artist", "")))
             val rawD = o.optLong("duration", o.optLong("durationInMillis", 0L))
             val dSec = if (rawD > 10_000L) (rawD / 1000L).toInt() else rawD.toInt()
 
             var score = 0
-            if (sTitle == wantTitle) score += 60
+            if (sRawTitle == wantRawTitle) score += 75
+            else if (sTitle == wantTitle) score += 55
             else if (sTitle.contains(wantTitle) || wantTitle.contains(sTitle)) score += 35
             else continue
 
