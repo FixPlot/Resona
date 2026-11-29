@@ -60,7 +60,8 @@ internal fun synthBars(trackId: Long, n: Int): FloatArray {
 
 internal fun decodeBars(trackId: Long, peaks: String, n: Int): FloatArray {
     if (peaks.length < 16) return synthBars(trackId, n)
-    val src = FloatArray(peaks.length) { i ->
+    val isV2 = peaks.length >= 200
+    val raw = FloatArray(peaks.length) { i ->
         val ch = peaks[i]
         val v = when (ch) {
             in '0'..'9' -> ch - '0'
@@ -68,7 +69,25 @@ internal fun decodeBars(trackId: Long, peaks: String, n: Int): FloatArray {
             in 'A'..'Z' -> 10 + (ch - 'A')
             else -> 12
         }
-        (v / 35f).coerceIn(0.06f, 1.0f)
+        (v / 35f).coerceIn(0.025f, 1.0f)
+    }
+    val src = if (isV2) {
+        raw
+    } else {
+        var hi = 0.25f; var lo = 1.0f
+        for (v in raw) {
+            if (v > hi) hi = v
+            if (v > 0.08f && v < lo) lo = v
+        }
+        val span = (hi - lo).coerceAtLeast(0.12f)
+        FloatArray(raw.size) { i ->
+            val v = raw[i]
+            if (v <= 0.08f) 0.03f
+            else {
+                val u = ((v - lo) / span).coerceIn(0f, 1f)
+                (0.14f + 0.86f * u * u).coerceIn(0.03f, 1.0f)
+            }
+        }
     }
     if (src.size == n) return src
     return FloatArray(n) { i -> src[(i.toFloat() / n * src.size).toInt().coerceIn(0, src.lastIndex)] }
@@ -156,7 +175,7 @@ fun PowerampTapeWaveform(
     isMixing: Boolean, accent: Color, showRemaining: Boolean,
     onToggle: () -> Unit, onPrev: () -> Unit, onNext: () -> Unit, onSeek: (Long) -> Unit
 ) {
-    val bars = remember(trackId, peaks) { decodeBars(trackId, peaks, 130) }
+    val bars = remember(trackId, peaks) { decodeBars(trackId, peaks, 220) }
     val dragState = remember(trackId) { mutableStateOf<Long?>(null) }
     val isScrubbing = dragState.value != null
     val smoothPosState = rememberSmoothPosMs(trackId, durationMs, isPlaying, isScrubbing)
@@ -177,7 +196,7 @@ fun PowerampTapeWaveform(
                     onHorizontalDrag = { ch, dx ->
                         ch.consume()
                         val d = curDur; if (d > 0L) {
-                            val totalW = 130 * 7.2.dp.toPx()
+                            val totalW = 220 * 6.2.dp.toPx()
                             val base = dragState.value ?: smoothPosState.longValue
                             dragState.value = (base - (dx / totalW) * d).toLong().coerceIn(0L, d)
                         }
@@ -193,7 +212,7 @@ fun PowerampTapeWaveform(
                 )
             }
         ) {
-            val step = 7.2.dp.toPx(); val barW = 3.8.dp.toPx()
+            val step = 6.2.dp.toPx(); val barW = 3.2.dp.toPx()
             val totalW = bars.size * step; val cx = size.width / 2f; val cy = size.height / 2f
             val pos = dragState.value ?: smoothPosState.longValue
             val frac = if (curDur > 0L) (pos.toFloat() / curDur).coerceIn(0f, 1f) else 0f
@@ -204,7 +223,7 @@ fun PowerampTapeWaveform(
                 val x = cx + (i * step - headX)
                 if (x < -barW || x > size.width + barW) continue
                 val edge = (minOf(x, size.width - x) / (size.width * 0.14f)).coerceIn(0.10f, 1f)
-                val h = (size.height * 0.82f * bars[i]).coerceAtLeast(barW)
+                val h = (size.height * 0.84f * bars[i]).coerceAtLeast(barW)
                 val col = if (x <= cx) Color.White.copy(alpha = 0.24f * edge) else upcomingCol.copy(alpha = 0.88f * edge)
                 drawRoundRect(col, Offset(x - barW / 2f, cy - h / 2f), Size(barW, h), CornerRadius(barW / 2f, barW / 2f))
             }
@@ -296,7 +315,7 @@ fun StaticWaveformControls(
     isMixing: Boolean, accent: Color, showRemaining: Boolean,
     onToggle: () -> Unit, onPrev: () -> Unit, onNext: () -> Unit, onSeek: (Long) -> Unit
 ) {
-    val bars = remember(trackId, peaks) { decodeBars(trackId, peaks, 54) }
+    val bars = remember(trackId, peaks) { decodeBars(trackId, peaks, 64) }
     var widthPx by remember { mutableFloatStateOf(1f) }
     val dragMsState = remember(trackId) { mutableStateOf<Long?>(null) }
     val smoothPosState = rememberSmoothPosMs(trackId, durationMs, isPlaying, dragMsState.value != null)

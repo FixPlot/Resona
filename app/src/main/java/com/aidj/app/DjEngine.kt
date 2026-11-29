@@ -375,7 +375,7 @@ object DjEngine {
             if (changed) {
                 val cur = queue.getOrNull(queueIndex)
                 val nxt = queue.getOrNull(queueIndex + 1)
-                val idxCnt = tracks.count { it.bpm > 0f && it.beatMs >= 0L && it.peak > 0f }
+                val idxCnt = tracks.count { it.bpm > 0f && it.beatMs >= 0L && it.peak > 0f && it.wfVer >= 2 }
                 _state.update {
                     it.copy(
                         allTracks = tracks,
@@ -418,7 +418,7 @@ object DjEngine {
             _state.update { it.copy(status = AppStrings.current().statusScanning) }
             val list = withContext(Dispatchers.IO) { TrackRepository.scanTracks(ctx) }
             tracks = list
-            val idxCnt = list.count { it.bpm > 0f && it.beatMs >= 0L && it.peak > 0f }
+            val idxCnt = list.count { it.bpm > 0f && it.beatMs >= 0L && it.peak > 0f && it.wfVer >= 2 }
             if (resetQueue) {
                 mixJob?.cancel(); mixJob = null; tailJob?.cancel(); tailJob = null
                 pendingVibeTrackId = -1L

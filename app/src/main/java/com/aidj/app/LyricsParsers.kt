@@ -359,10 +359,12 @@ object LyricsParsers {
 
             if (out.isEmpty()) return TrackLyrics()
             val typeStr = root.optString("type", "").lowercase()
+            val isStaticType = typeStr == "static" || typeStr == "unsynced" || typeStr == "plain" || typeStr == "none"
             val sync = when {
+                isStaticType -> LyricSyncType.UNSYNCED
                 anySyl && (hasSubWord || typeStr == "syllable") -> LyricSyncType.SYLLABLE
                 anySyl -> LyricSyncType.WORD
-                out.count { it.startMs >= 0L } >= 2 -> LyricSyncType.LINE
+                TrackLyrics.hasValidSyncTimings(out) -> LyricSyncType.LINE
                 else -> LyricSyncType.UNSYNCED
             }
             finalizeLyrics(out, sync, src, credits)
@@ -574,8 +576,10 @@ object LyricsParsers {
         credits: String
     ): TrackLyrics {
         if (rawLines.isEmpty()) return TrackLyrics()
-        if (syncType == LyricSyncType.UNSYNCED) {
-            return TrackLyrics(rawLines, LyricSyncType.UNSYNCED, source, credits)
+        if (syncType == LyricSyncType.UNSYNCED || !TrackLyrics.hasValidSyncTimings(rawLines)) {
+            val plain = rawLines.filter { !it.isInterlude && it.text.isNotBlank() }
+                .map { it.copy(startMs = -1L, endMs = -1L, syllables = emptyList(), isInterlude = false) }
+            return TrackLyrics(plain, LyricSyncType.UNSYNCED, source, credits)
         }
 
         val sorted = rawLines.sortedBy { it.startMs }

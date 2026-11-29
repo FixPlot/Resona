@@ -79,12 +79,38 @@ data class TrackLyrics(
             )
         }
 
+        fun hasValidSyncTimings(lines: List<LyricLine>): Boolean {
+            val real = lines.filter { !it.isInterlude && it.text.isNotBlank() }
+            if (real.isEmpty()) return false
+            val starts = real.map { it.startMs }.filter { it >= 0L }
+            if (starts.size < 2) return false
+            var minS = Long.MAX_VALUE
+            var maxS = Long.MIN_VALUE
+            val distinct = HashSet<Long>(starts.size)
+            for (s in starts) {
+                if (s < minS) minS = s
+                if (s > maxS) maxS = s
+                distinct.add(s)
+            }
+            if (distinct.size < 2 || maxS < 1500L) return false
+            if (real.size >= 3 && (maxS - minS) < 2000L) return false
+            return true
+        }
+
         fun fromJson(raw: String): TrackLyrics? = runCatching {
             val o = JSONObject(raw)
             val arr = o.optJSONArray("lines") ?: return null
             val list = List(arr.length()) { i -> lineFromJson(arr.getJSONObject(i)) }
-            val sync = runCatching { LyricSyncType.valueOf(o.optString("sync", "UNSYNCED")) }.getOrDefault(LyricSyncType.UNSYNCED)
-            TrackLyrics(list, sync, o.optString("src", ""), o.optString("cred", ""))
+            val rawSync = runCatching { LyricSyncType.valueOf(o.optString("sync", "UNSYNCED")) }.getOrDefault(LyricSyncType.UNSYNCED)
+            val src = o.optString("src", "")
+            val cred = o.optString("cred", "")
+            if (rawSync != LyricSyncType.UNSYNCED && !hasValidSyncTimings(list)) {
+                val plain = list.filter { !it.isInterlude && it.text.isNotBlank() }
+                    .map { it.copy(startMs = -1L, endMs = -1L, syllables = emptyList(), isInterlude = false) }
+                TrackLyrics(plain, LyricSyncType.UNSYNCED, src, cred)
+            } else {
+                TrackLyrics(list, rawSync, src, cred)
+            }
         }.getOrNull()
     }
 }

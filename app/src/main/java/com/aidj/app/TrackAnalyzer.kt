@@ -34,7 +34,10 @@ object TrackAnalyzer {
     private var batchJob: Job? = null
     private var upcomingJob: Job? = null
 
-    private const val WAVE_BARS = 140
+    private const val WAVE_BARS = 240
+    private const val WAVE_VER = 2
+    private const val PCM_24_PACKED = 21
+    private const val PCM_32_INT = 22
     private const val HOP_SAMPLES = 512
     private const val KEY_WIN = 1024
     private const val KEY_DECIM = 4
@@ -51,7 +54,7 @@ object TrackAnalyzer {
     private val majorCamelot = arrayOf("8B", "3B", "10B", "5B", "12B", "7B", "2B", "9B", "4B", "11B", "6B", "1B")
     private val minorCamelot = arrayOf("5A", "12A", "7A", "2A", "9A", "4A", "11A", "6A", "1A", "8A", "3A", "10A")
 
-    fun needsAnalysis(t: Track): Boolean = !t.isRadio && (t.bpm <= 0f || t.waveform.length < 16 || t.beatMs < 0L || t.peak <= 0f) && t.id !in failedIds
+    fun needsAnalysis(t: Track): Boolean = !t.isRadio && (t.bpm <= 0f || t.waveform.length < 16 || t.beatMs < 0L || t.peak <= 0f || t.wfVer < WAVE_VER) && t.id !in failedIds
 
     fun analyzeUpcoming(ctx: Context, candidates: List<Track>) {
         if (batchJob?.isActive == true) return
@@ -85,7 +88,7 @@ object TrackAnalyzer {
         if (batchJob?.isActive == true) return
         upcomingJob?.cancel()
         failedIds.clear()
-        val todo = allTracks.filter { !it.isRadio && (it.bpm <= 0f || it.waveform.length < 16 || it.beatMs < 0L || it.peak <= 0f) }
+        val todo = allTracks.filter { !it.isRadio && (it.bpm <= 0f || it.waveform.length < 16 || it.beatMs < 0L || it.peak <= 0f || it.wfVer < WAVE_VER) }
         if (todo.isEmpty()) return
 
         val app = ctx.applicationContext
@@ -158,13 +161,17 @@ object TrackAnalyzer {
             dec.configure(fmt, null, null, 0)
             dec.start()
 
-            // Streaming accumulators
-            val wavePeaks = FloatArray(WAVE_BARS)
+            // Streaming accumulators (50ms RMS+peak windows for true Poweramp dynamics)
+            val wfWindows = ArrayList<Float>((effectiveDurUs / 50_000L).toInt().coerceIn(320, 12400))
             val env100ms = ArrayList<Float>((effectiveDurUs / 100_000L).toInt().coerceIn(160, 6200))
             val hopFullE = ArrayList<Float>(8192)
             val hopLowE = ArrayList<Float>(8192)
             val chroma = DoubleArray(12)
 
+            var wfSqSum = 0.0
+            var wfPeakMax = 0f
+            var wfCount = 0
+            var wfWindowSamples = (sampleRate / 20).coerceAtLeast(400)
             var envSqSum = 0.0
             var envCount = 0
             var hopSqFull = 0.0
@@ -180,8 +187,8 @@ object TrackAnalyzer {
             var decimCnt = 0
             var keyWindows = 0
             var keyCooldown = 0
-            val keyStartSample = ((effectiveDurUs * 0.16 / 1_000_000.0) * sampleRate).toLong()
-            val keyEndSample = ((effectiveDurUs * 0.84 / 1_000_000.0) * sampleRate).toLong()
+            var keyStartSample = ((effectiveDurUs * 0.16 / 1_000_000.0) * sampleRate).toLong()
+            var keyEndSample = ((effectiveDurUs * 0.84 / 1_000_000.0) * sampleRate).toLong()
             var totalMonoSamples = 0L
 
             val lufsBlocks = ArrayList<Double>(2048)
@@ -199,15 +206,22 @@ object TrackAnalyzer {
             }
             updateKw(sampleRate.toDouble())
 
+            var shortScratch = ShortArray(0)
+            var floatScratch = FloatArray(0)
+            var byteScratch = ByteArray(0)
+
             val bufInfo = MediaCodec.BufferInfo()
             var inputDone = false
             var outputDone = false
+            var timedOut = false
             val startedAt = System.currentTimeMillis()
-            val expectedTotalSamples = ((effectiveDurUs / 1_000_000.0) * sampleRate).toLong().coerceAtLeast(1L)
 
             while (!outputDone) {
                 currentCoroutineContext().ensureActive()
-                if (System.currentTimeMillis() - startedAt > 10_000L) break
+                if (System.currentTimeMillis() - startedAt > 35_000L) {
+                    timedOut = true
+                    break
+                }
 
                 if (!inputDone) {
                     val inIdx = dec.dequeueInputBuffer(8_000L)
@@ -236,16 +250,64 @@ object TrackAnalyzer {
                             outBuf.limit(bufInfo.offset + bufInfo.size)
                             outBuf.order(ByteOrder.LITTLE_ENDIAN)
 
-                            val isFloat = pcmEnc == AudioFormat.ENCODING_PCM_FLOAT
-                            val bytesPerSample = if (isFloat) 4 else 2
+                            val bytesPerSample = when (pcmEnc) {
+                                AudioFormat.ENCODING_PCM_FLOAT, PCM_32_INT -> 4
+                                PCM_24_PACKED -> 3
+                                else -> 2
+                            }
                             val frameBytes = bytesPerSample * channels
                             val frameCount = bufInfo.size / frameBytes
+                            val totalSamples = frameCount * channels
                             val samplesPer100ms = (sampleRate / 10).coerceAtLeast(800)
 
+                            if (totalSamples > 0) {
+                                when (pcmEnc) {
+                                    AudioFormat.ENCODING_PCM_FLOAT -> {
+                                        if (floatScratch.size < totalSamples) floatScratch = FloatArray(totalSamples)
+                                        outBuf.asFloatBuffer().get(floatScratch, 0, totalSamples)
+                                    }
+                                    PCM_24_PACKED -> {
+                                        val needBytes = totalSamples * 3
+                                        if (byteScratch.size < needBytes) byteScratch = ByteArray(needBytes)
+                                        outBuf.get(byteScratch, 0, needBytes)
+                                    }
+                                    PCM_32_INT -> {
+                                        val needBytes = totalSamples * 4
+                                        if (byteScratch.size < needBytes) byteScratch = ByteArray(needBytes)
+                                        outBuf.get(byteScratch, 0, needBytes)
+                                    }
+                                    else -> {
+                                        if (shortScratch.size < totalSamples) shortScratch = ShortArray(totalSamples)
+                                        outBuf.asShortBuffer().get(shortScratch, 0, totalSamples)
+                                    }
+                                }
+                            }
+
+                            val invCh = 1f / channels
                             for (f in 0 until frameCount) {
                                 var mono = 0f; var kwPow = 0.0
+                                val base = f * channels
                                 for (c in 0 until channels) {
-                                    val smp = if (isFloat) outBuf.float else (outBuf.short / 32768f)
+                                    val sIdx = base + c
+                                    val smp = when (pcmEnc) {
+                                        AudioFormat.ENCODING_PCM_FLOAT -> floatScratch[sIdx]
+                                        PCM_24_PACKED -> {
+                                            val bi = sIdx * 3
+                                            val v = (byteScratch[bi].toInt() and 0xFF) or
+                                                ((byteScratch[bi + 1].toInt() and 0xFF) shl 8) or
+                                                (byteScratch[bi + 2].toInt() shl 16)
+                                            v / 8388608f
+                                        }
+                                        PCM_32_INT -> {
+                                            val bi = sIdx * 4
+                                            val v = (byteScratch[bi].toInt() and 0xFF) or
+                                                ((byteScratch[bi + 1].toInt() and 0xFF) shl 8) or
+                                                ((byteScratch[bi + 2].toInt() and 0xFF) shl 16) or
+                                                (byteScratch[bi + 3].toInt() shl 24)
+                                            (v / 2147483648.0).toFloat()
+                                        }
+                                        else -> shortScratch[sIdx] / 32768f
+                                    }
                                     val aS = abs(smp); if (aS > maxPeak) maxPeak = aS
                                     mono += smp
                                     if (c < 2) {
@@ -258,15 +320,22 @@ object TrackAnalyzer {
                                         kwPow += hp * hp
                                     }
                                 }
-                                mono /= channels; lufsSqSum += kwPow
+                                mono *= invCh; lufsSqSum += kwPow
 
-                                // 1. Waveform bucket
-                                val bIdx = ((totalMonoSamples * WAVE_BARS) / expectedTotalSamples).toInt().coerceIn(0, WAVE_BARS - 1)
+                                val sq = (mono * mono).toDouble()
                                 val am = abs(mono)
-                                if (am > wavePeaks[bIdx]) wavePeaks[bIdx] = am
+
+                                // 1. 50ms RMS+peak waveform window (exact full-track coverage)
+                                wfSqSum += sq
+                                if (am > wfPeakMax) wfPeakMax = am
+                                wfCount++
+                                if (wfCount >= wfWindowSamples) {
+                                    val rms = sqrt(wfSqSum / wfCount).toFloat()
+                                    wfWindows.add(0.82f * rms + 0.18f * wfPeakMax)
+                                    wfSqSum = 0.0; wfPeakMax = 0f; wfCount = 0
+                                }
 
                                 // 2. 100ms envelope (for LUFS & Cue In/Out)
-                                val sq = (mono * mono).toDouble()
                                 envSqSum += sq
                                 envCount++
                                 if (envCount >= samplesPer100ms) {
@@ -319,6 +388,9 @@ object TrackAnalyzer {
                         val of = dec.outputFormat
                         if (of.containsKey(MediaFormat.KEY_SAMPLE_RATE)) {
                             sampleRate = of.getInteger(MediaFormat.KEY_SAMPLE_RATE).coerceAtLeast(8000)
+                            wfWindowSamples = (sampleRate / 20).coerceAtLeast(400)
+                            keyStartSample = ((effectiveDurUs * 0.16 / 1_000_000.0) * sampleRate).toLong()
+                            keyEndSample = ((effectiveDurUs * 0.84 / 1_000_000.0) * sampleRate).toLong()
                             lpAlpha = 1.0 - exp(-2.0 * PI * 180.0 / sampleRate); updateKw(sampleRate.toDouble())
                         }
                         if (of.containsKey(MediaFormat.KEY_CHANNEL_COUNT)) {
@@ -331,10 +403,15 @@ object TrackAnalyzer {
                 }
             }
 
-            if (totalMonoSamples < sampleRate * 5L) return null
+            if (timedOut || totalMonoSamples < sampleRate * 5L) return null
+            if (wfCount > 0) {
+                val rms = sqrt(wfSqSum / wfCount).toFloat()
+                wfWindows.add(0.82f * rms + 0.18f * wfPeakMax)
+            }
 
             // --- Compute final metrics ---
-            val peaksStr = encodePeaks(wavePeaks)
+            val waveBars = resampleWaveform(wfWindows, WAVE_BARS)
+            val peaksStr = encodePeaks(waveBars)
             val lufsMean = if (lufsBlocks.isNotEmpty()) { val m1 = lufsBlocks.average(); val g2 = lufsBlocks.filter { it >= m1 * 0.1 }; if (g2.isNotEmpty()) g2.average() else m1 } else 0.04
             val lufs = (-0.691 + 10.0 * log10(lufsMean.coerceAtLeast(1e-7))).coerceIn(-26.0, -3.0)
 
@@ -358,6 +435,7 @@ object TrackAnalyzer {
                 put("cue_in", (cueInSec * 10.0).roundToInt() / 10.0)
                 put("cue_out", (cueOutSec * 10.0).roundToInt() / 10.0)
                 put("peaks", peaksStr)
+                put("wf_v", WAVE_VER)
                 put("beat_ms", beatMs)
                 put("intro_bass", (introBass * 100.0).roundToInt() / 100.0)
                 put("outro_bass", (outroBass * 100.0).roundToInt() / 100.0)
@@ -370,15 +448,50 @@ object TrackAnalyzer {
         }
     }
 
+    private fun resampleWaveform(windows: List<Float>, bars: Int): FloatArray {
+        val out = FloatArray(bars)
+        val n = windows.size
+        if (n == 0) return out
+        if (n <= bars) {
+            for (b in 0 until bars) {
+                out[b] = windows[(b.toFloat() / bars * n).toInt().coerceIn(0, n - 1)]
+            }
+            return out
+        }
+        for (b in 0 until bars) {
+            val i0 = (b * n) / bars
+            val i1 = (((b + 1) * n) / bars).coerceIn(i0 + 1, n)
+            var sq = 0.0
+            var pk = 0f
+            for (i in i0 until i1) {
+                val v = windows[i]
+                sq += v * v
+                if (v > pk) pk = v
+            }
+            val rms = sqrt(sq / (i1 - i0)).toFloat()
+            out[b] = 0.72f * rms + 0.28f * pk
+        }
+        return out
+    }
+
     private fun encodePeaks(raw: FloatArray): String {
-        var maxP = 0.05f
-        for (v in raw) if (v > maxP) maxP = v
+        val active = raw.filter { it > 0.004f }.sorted()
+        if (active.isEmpty()) return "1".repeat(raw.size)
+        val p97 = active[(active.size * 0.97f).toInt().coerceIn(0, active.lastIndex)].coerceAtLeast(0.03f)
+        val p08 = active[(active.size * 0.08f).toInt().coerceIn(0, active.lastIndex)]
+        val floor = (p08 * 0.72f).coerceAtMost(p97 * 0.68f)
+        val span = (p97 - floor).coerceAtLeast(0.01f)
         val sb = StringBuilder(raw.size)
         for (v in raw) {
-            val norm = (v / maxP).coerceIn(0f, 1f)
-            // Slight perceptual curve so quiet dynamics still stay legible
-            val shaped = norm.pow(0.78f)
-            val idx = (shaped * 35f).roundToInt().coerceIn(2, 35)
+            val idx = if (v <= 0.004f) {
+                1
+            } else {
+                val norm = (v / p97).coerceIn(0f, 1f)
+                val stretched = ((v - floor) / span).coerceIn(0f, 1f)
+                val combined = norm * 0.55f + stretched * 0.45f
+                val shaped = combined.pow(1.42f)
+                (1 + (shaped * 34f).roundToInt()).coerceIn(1, 35)
+            }
             sb.append(if (idx < 10) ('0' + idx) else ('a' + (idx - 10)))
         }
         return sb.toString()

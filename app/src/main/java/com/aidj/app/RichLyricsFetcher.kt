@@ -131,6 +131,7 @@ object RichLyricsFetcher {
     fun fetchBestOnline(track: Track): TrackLyrics? {
         val log = ArrayList<String>(6)
         var bestLine: TrackLyrics? = null
+        var bestPlain: TrackLyrics? = null
 
         // 1. KPoe rich-only providers first (Apple / LyricsPlus / Musixmatch-word)
         queryKpoe(track, "apple,lyricsplus,musixmatch-word", richOnly = false, log = log)?.let { res ->
@@ -139,6 +140,7 @@ object RichLyricsFetcher {
                 return res
             }
             if (res.isSynced) bestLine = res
+            else if (res.hasLyrics && bestPlain == null) bestPlain = res
         }
 
         // 2. Paxsenix Apple Music Search + Lyrics
@@ -148,6 +150,7 @@ object RichLyricsFetcher {
                 return res
             }
             if (res.isSynced && bestLine == null) bestLine = res
+            else if (res.hasLyrics && bestPlain == null) bestPlain = res
         }
 
         // 3. KPoe line-sync providers if we still have no synced lyrics
@@ -158,6 +161,7 @@ object RichLyricsFetcher {
                     return res
                 }
                 if (res.isSynced) bestLine = res
+                else if (res.hasLyrics && bestPlain == null) bestPlain = res
             }
         }
 
@@ -174,9 +178,16 @@ object RichLyricsFetcher {
         if (lrcRaw != null) {
             val parsedLrc = LyricsParsers.parseLrc(lrcRaw, "LRCLIB")
             if (parsedLrc.hasLyrics) {
-                lastDiagnostic = log.joinToString(" | ").ifEmpty { "no rich" }
-                return parsedLrc
+                if (parsedLrc.isSynced || bestPlain == null) {
+                    lastDiagnostic = log.joinToString(" | ").ifEmpty { "no rich" }
+                    return parsedLrc
+                }
             }
+        }
+
+        if (bestPlain != null) {
+            lastDiagnostic = log.joinToString(" | ").ifEmpty { "plain only" }
+            return bestPlain
         }
 
         lastDiagnostic = log.joinToString(" | ").ifEmpty { "not found" }
@@ -187,6 +198,7 @@ object RichLyricsFetcher {
         val queries = buildKpoeQueries(track, sources)
         if (queries.isEmpty()) return null
         var bestLine: TrackLyrics? = null
+        var bestPlain: TrackLyrics? = null
         var any200 = false
         var lastCode = 0
         val hosts = orderedKpoeHosts()
@@ -211,13 +223,16 @@ object RichLyricsFetcher {
                         preferredKpoeHost = host
                         return parsed
                     }
-                    if (!richOnly && parsed.isSynced && bestLine == null) bestLine = parsed
+                    if (!richOnly) {
+                        if (parsed.isSynced && bestLine == null) bestLine = parsed
+                        else if (!parsed.isSynced && bestPlain == null) bestPlain = parsed
+                    }
                 }
                 break
             }
         }
-        log.add(if (any200) "KPoe:line" else "KPoe:$lastCode")
-        return if (richOnly) null else bestLine
+        log.add(if (bestLine != null) "KPoe:line" else if (any200) "KPoe:plain" else "KPoe:$lastCode")
+        return if (richOnly) null else (bestLine ?: bestPlain)
     }
 
     private fun queryPaxsenixApple(track: Track, richOnly: Boolean, log: MutableList<String>): TrackLyrics? {

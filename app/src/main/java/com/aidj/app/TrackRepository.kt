@@ -41,6 +41,7 @@ data class Track(
     val introBass: Float = 0.5f,
     val outroBass: Float = 0.5f,
     val peak: Float = 0f,
+    val wfVer: Int = 0,
     val isRadio: Boolean = false,
     val artworkUrl: String = "",
 )
@@ -113,6 +114,7 @@ object TrackRepository {
         introBass = meta.optDouble("intro_bass", t.introBass.toDouble()).toFloat(),
         outroBass = meta.optDouble("outro_bass", t.outroBass.toDouble()).toFloat(),
         peak = meta.optDouble("peak", t.peak.toDouble()).toFloat(),
+        wfVer = meta.optInt("wf_v", t.wfVer),
     )
 
     private fun writeIndexAtomically(context: Context, root: JSONObject) {
@@ -266,6 +268,7 @@ object TrackRepository {
                         introBass = meta?.optDouble("intro_bass", 0.5)?.toFloat() ?: 0.5f,
                         outroBass = meta?.optDouble("outro_bass", 0.5)?.toFloat() ?: 0.5f,
                         peak = meta?.optDouble("peak", 0.0)?.toFloat() ?: 0f,
+                        wfVer = meta?.optInt("wf_v", 0) ?: 0,
                     )
                 )
             }
