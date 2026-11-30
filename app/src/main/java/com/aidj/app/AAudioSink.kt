@@ -273,10 +273,8 @@ class AAudioSink(
                     for (i in 0 until sampleCount) floatBuf.putFloat((buffer.int / 2147483648.0).toFloat())
                 }
                 C.ENCODING_PCM_FLOAT -> {
-                    val lim = buffer.limit()
-                    buffer.limit(buffer.position() + floatBytes)
-                    floatBuf.put(buffer)
-                    buffer.limit(lim)
+                    buffer.order(prevOrder)
+                    for (i in 0 until sampleCount) floatBuf.putFloat(buffer.float)
                 }
             }
             buffer.order(prevOrder)
@@ -299,19 +297,21 @@ class AAudioSink(
         // 3. Zero-copy DirectByteBuffer push into C++ Master Mixer lane
         val outFloats = finalOut.remaining() / 4
         val outFrames = outFloats / inChannels
+        var writtenFrames = 0
         if (outFrames > 0) {
             if (finalOut.isDirect && finalOut.order() == ByteOrder.nativeOrder()) {
-                NativeAAudio.writeFloatBuffer(h, finalOut, finalOut.position(), outFrames)
-                finalOut.position(finalOut.position() + outFrames * inChannels * 4)
+                writtenFrames = NativeAAudio.writeFloatBuffer(h, finalOut, finalOut.position(), outFrames)
+                finalOut.position(finalOut.position() + writtenFrames * inChannels * 4)
             } else {
                 if (floatScratch.size < outFloats) floatScratch = FloatArray(outFloats)
+                val sp = finalOut.position()
                 finalOut.asFloatBuffer().get(floatScratch, 0, outFloats)
-                finalOut.position(finalOut.position() + outFloats * 4)
-                NativeAAudio.writeFloats(h, floatScratch, 0, outFrames)
+                writtenFrames = NativeAAudio.writeFloats(h, floatScratch, 0, outFrames)
+                finalOut.position(sp + writtenFrames * inChannels * 4)
             }
         }
 
-        submittedInputFrames += inFrames
+        submittedInputFrames += if (outFrames > 0) writtenFrames else inFrames
         lastSubmittedEndUs = startPtsUs + (submittedInputFrames * 1_000_000L) / inSampleRate
         if (isPlaying && !streamStarted) { NativeAAudio.start(h); streamStarted = true }
         return true

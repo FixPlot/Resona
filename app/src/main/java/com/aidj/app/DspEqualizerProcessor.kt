@@ -747,18 +747,8 @@ class DspEqualizerProcessor(
 
                     val gMin = min(lgHi, lgLo); if (gMin < minLimGain) minLimGain = gMin
 
-                    val oLowL: Double; val oLowR: Double; val oHiL: Double; val oHiR: Double
-                    if (idx < dLen) {
-                        oLowL = lowL; oLowR = lowR; oHiL = highL; oHiR = highR
-                    } else if (idx < dLen + 64) {
-                        val a = (idx - dLen) / 64.0
-                        oLowL = lowL + (delLL - lowL) * a; oLowR = lowR + (delLR - lowR) * a
-                        oHiL = highL + (delHL - highL) * a; oHiR = highR + (delHR - highR) * a
-                    } else {
-                        oLowL = delLL; oLowR = delLR; oHiL = delHL; oHiR = delHR
-                    }
-                    sumL = oLowL * lgLo + oHiL * lgHi
-                    sumR = oLowR * lgLo + oHiR * lgHi
+                    sumL = delLL * lgLo + delHL * lgHi
+                    sumR = delLR * lgLo + delHR * lgHi
                 } else {
                     sumL = l; sumR = r
                 }
@@ -829,7 +819,11 @@ class DspEqualizerProcessor(
                 if (doComp) {
                     cRms += cRmsA * (peak * peak - cRms)
                     val over = 10.0 * log10(cRms.coerceAtLeast(1e-12)) - cThresh
-                    val targetGr = if (over <= 0.0) 0.0 else over * cSlope
+                    val targetGr = when {
+                        over <= -COMP_KNEE_DB * 0.5 -> 0.0
+                        over >= COMP_KNEE_DB * 0.5 -> over * cSlope
+                        else -> { val x = over + COMP_KNEE_DB * 0.5; cSlope * (x * x) / (2.0 * COMP_KNEE_DB) }
+                    }
                     cEnv += (if (targetGr < cEnv) cAtt else cRel) * (targetGr - cEnv)
                     val cg = exp((cEnv + cMakeup) * DB_TO_LN)
                     peak = 0.0

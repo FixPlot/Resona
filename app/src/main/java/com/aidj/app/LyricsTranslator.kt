@@ -32,7 +32,8 @@ data class TranslatedLine(
 @Immutable
 data class TrackLyricsTranslation(
     val targetLang: String,
-    val lines: Map<Int, TranslatedLine> = emptyMap()
+    val lines: Map<Int, TranslatedLine> = emptyMap(),
+    val lyricsHash: String = ""
 )
 
 object LyricsTranslator {
@@ -68,19 +69,29 @@ object LyricsTranslator {
         }
     }
 
-    fun hasDiskCache(ctx: Context, trackId: Long, lang: String): Boolean {
+    fun contentHash(lyrics: TrackLyrics): String {
+        var h = -3750763034362895579L
+        for (i in lyrics.lines.indices) {
+            val ln = lyrics.lines[i]; if (ln.isInterlude || ln.text.isBlank()) continue
+            h = (h xor i.toLong()) * 1099511628211L
+            for (c in ln.text) h = (h xor c.code.toLong()) * 1099511628211L
+        }
+        return java.lang.Long.toHexString(h)
+    }
+
+    fun hasDiskCache(ctx: Context, trackId: Long, lang: String, expectedHash: String? = null): Boolean {
+        if (expectedHash != null) return getCached(ctx, trackId, lang, expectedHash) != null
         val key = "${trackId}_$lang"
         if (memCache.get(key) != null) return true
         val f = trFile(ctx.applicationContext, trackId, lang)
         return f.exists() && f.length() > 16L
     }
 
-    fun getCached(ctx: Context, trackId: Long, lang: String): TrackLyricsTranslation? {
+    fun getCached(ctx: Context, trackId: Long, lang: String, expectedHash: String? = null): TrackLyricsTranslation? {
         val key = "${trackId}_$lang"
-        memCache.get(key)?.let { return it }
-        val loaded = readFromDisk(ctx.applicationContext, trackId, lang)
-        if (loaded != null) memCache.put(key, loaded)
-        return loaded
+        val c = memCache.get(key) ?: readFromDisk(ctx.applicationContext, trackId, lang)?.also { memCache.put(key, it) }
+        if (c != null && expectedHash != null && c.lyricsHash != expectedHash) return null
+        return c
     }
 
     fun invalidate(ctx: Context, trackId: Long, lang: String) {
@@ -97,8 +108,9 @@ object LyricsTranslator {
     ): Result<TrackLyricsTranslation> = withContext(Dispatchers.IO) {
         val app = ctx.applicationContext
         val key = "${track.id}_$targetLang"
+        val lHash = contentHash(lyrics)
         if (!forceRefresh) {
-            getCached(app, track.id, targetLang)?.let { return@withContext Result.success(it) }
+            getCached(app, track.id, targetLang, lHash)?.let { return@withContext Result.success(it) }
         } else {
             invalidate(app, track.id, targetLang)
         }
@@ -139,7 +151,7 @@ object LyricsTranslator {
                     IllegalStateException(if (enUi) "Empty translation response" else "Пустой ответ от переводчика")
                 )
             }
-            val result = TrackLyricsTranslation(targetLang, merged)
+            val result = TrackLyricsTranslation(targetLang, merged, lHash)
             saveToDisk(app, track.id, targetLang, result)
             memCache.put(key, result)
             Result.success(result)
@@ -299,7 +311,7 @@ object LyricsTranslator {
                 }
                 arr.put(o)
             }
-            val root = JSONObject().put("lang", data.targetLang).put("items", arr)
+            val root = JSONObject().put("lang", data.targetLang).put("hash", data.lyricsHash).put("items", arr)
             val f = trFile(ctx, trackId, lang)
             val tmp = File(f.parentFile, f.name + ".tmp")
             tmp.writeText(root.toString(), Charsets.UTF_8)
@@ -314,7 +326,7 @@ object LyricsTranslator {
             val raw = f.readText(Charsets.UTF_8)
             val root = JSONObject(raw)
             val map = parseChunkJson(raw)
-            if (map.isEmpty()) null else TrackLyricsTranslation(root.optString("lang", lang), map)
+            if (map.isEmpty()) null else TrackLyricsTranslation(root.optString("lang", lang), map, root.optString("hash", ""))
         }.getOrNull()
     }
 }

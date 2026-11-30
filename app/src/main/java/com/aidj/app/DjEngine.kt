@@ -3,6 +3,9 @@ package com.aidj.app
 import android.content.Context
 import android.content.Intent
 import android.database.ContentObserver
+import android.media.AudioAttributes as SysAudioAttributes
+import android.media.AudioFocusRequest
+import android.media.AudioManager
 import android.media.audiofx.AudioEffect
 import android.os.Handler
 import android.os.Looper
@@ -80,7 +83,13 @@ object DjEngine {
     private var rawVolA = 1f
     private var rawVolB = 1f
     @Volatile private var duckMultiplier = 1f
+    @Volatile private var focusDuckMultiplier = 1f
     private var duckJob: Job? = null
+    private var audioManager: AudioManager? = null
+    private var audioFocusReq: AudioFocusRequest? = null
+    private var hasAudioFocus = false
+    private var resumeOnFocusGain = false
+    private var consecutiveErrors = 0
     private var tracksSinceLastDj = 0
     private var nextDjTarget = kotlin.random.Random.nextInt(4, 11)
     private fun rollNextDjTarget() { nextDjTarget = kotlin.random.Random.nextInt(4, 11) }
@@ -140,12 +149,48 @@ object DjEngine {
     }
 
     private fun applyDeckVolumes() {
-        val va = (rawVolA * duckMultiplier).coerceIn(0f, 1f)
-        val vb = (rawVolB * duckMultiplier).coerceIn(0f, 1f)
-        eqProcA.spectrumGain = va
-        eqProcB.spectrumGain = vb
-        deckA?.volume = va
-        deckB?.volume = vb
+        val duck = duckMultiplier * focusDuckMultiplier
+        val va = (rawVolA * duck).coerceIn(0f, 1f)
+        val vb = (rawVolB * duck).coerceIn(0f, 1f)
+        eqProcA.spectrumGain = va; eqProcB.spectrumGain = vb
+        deckA?.volume = va; deckB?.volume = vb
+    }
+
+    private val focusListener = AudioManager.OnAudioFocusChangeListener { ch ->
+        scope.launch {
+            when (ch) {
+                AudioManager.AUDIOFOCUS_LOSS -> {
+                    hasAudioFocus = false; resumeOnFocusGain = false; focusDuckMultiplier = 1f
+                    if (_state.value.isPlaying) pause(abandonFocus = false)
+                }
+                AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> {
+                    hasAudioFocus = false; focusDuckMultiplier = 1f
+                    if (_state.value.isPlaying) { resumeOnFocusGain = true; pause(abandonFocus = false) }
+                }
+                AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> { focusDuckMultiplier = 0.25f; applyDeckVolumes() }
+                AudioManager.AUDIOFOCUS_GAIN -> {
+                    hasAudioFocus = true; focusDuckMultiplier = 1f; applyDeckVolumes()
+                    if (resumeOnFocusGain) { resumeOnFocusGain = false; appCtx?.let { if (!_state.value.isPlaying) play(it) } }
+                }
+            }
+        }
+    }
+
+    private fun requestAudioFocus(): Boolean {
+        val am = audioManager ?: (appCtx?.getSystemService(Context.AUDIO_SERVICE) as? AudioManager)?.also { audioManager = it } ?: return true
+        if (hasAudioFocus) { focusDuckMultiplier = 1f; applyDeckVolumes(); return true }
+        val req = audioFocusReq ?: AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+            .setAudioAttributes(SysAudioAttributes.Builder().setUsage(SysAudioAttributes.USAGE_MEDIA).setContentType(SysAudioAttributes.CONTENT_TYPE_MUSIC).build())
+            .setAcceptsDelayedFocusGain(false).setOnAudioFocusChangeListener(focusListener).build().also { audioFocusReq = it }
+        hasAudioFocus = runCatching { am.requestAudioFocus(req) }.getOrDefault(AudioManager.AUDIOFOCUS_REQUEST_GRANTED) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
+        if (hasAudioFocus) { focusDuckMultiplier = 1f; resumeOnFocusGain = false; applyDeckVolumes() }
+        return hasAudioFocus
+    }
+
+    private fun abandonAudioFocus() {
+        val am = audioManager ?: return; val req = audioFocusReq ?: return
+        runCatching { am.abandonAudioFocusRequest(req) }
+        hasAudioFocus = false; focusDuckMultiplier = 1f
     }
 
     private fun setDeckVol(deck: ExoPlayer?, vol: Float) {
@@ -316,13 +361,31 @@ object DjEngine {
         player.addListener(object : Player.Listener {
             override fun onAudioSessionIdChanged(sid: Int) = broadcastEq(ctx, sid)
             override fun onPlaybackStateChanged(playbackState: Int) {
+                if (playbackState == Player.STATE_READY && activeDeck() === player) consecutiveErrors = 0
                 if (playbackState == Player.STATE_ENDED && activeDeck() === player) {
                     val st = _state.value
                     if (st.isPlaying && !st.isMixing && st.repeatMode != DjRepeatMode.ONE) onTrackEndedNaturally()
                 }
             }
+            override fun onPlayerError(error: PlaybackException) {
+                if (activeDeck() === player) handleActiveDeckError(error)
+                else {
+                    mixJob?.cancel(); mixJob = null; player.stop(); spareProc().resetTransition(); setDeckVol(player, 0f)
+                    if (_state.value.isMixing) { _mixProgress.value = 0f; _state.update { it.copy(isMixing = false, mixProgress = 0f, status = AppStrings.current().statusOnAir) } }
+                }
+            }
         })
         return player
+    }
+
+    private fun handleActiveDeckError(error: PlaybackException) {
+        val st = _state.value; val errMsg = error.errorCodeName.ifBlank { "Playback error" }
+        mixJob?.cancel(); mixJob = null; tailJob?.cancel(); tailJob = null; procA.resetTransition(); procB.resetTransition()
+        if (st.isPlaying && queueIndex + 1 in queue.indices && consecutiveErrors < 3) {
+            consecutiveErrors++
+            _state.update { it.copy(isMixing = false, mixProgress = 0f, status = "Skip ($errMsg)") }
+            skipToIndex(queueIndex + 1, autoPlayIfPaused = true)
+        } else { consecutiveErrors = 0; pause(); _state.update { it.copy(status = errMsg) } }
     }
 
     private fun pickPoolTrack(last: Track?, pool: List<Track>, recentIds: Set<Long>, smart: Boolean): Track? =
@@ -346,6 +409,10 @@ object DjEngine {
 
     private fun ensureQueueAhead() {
         if (tracks.isEmpty()) return
+        if (queueIndex > 25 && !_state.value.isMixing) {
+            val drop = queueIndex - 20
+            if (drop > 0 && drop < queue.size) { queue.subList(0, drop).clear(); queueIndex -= drop }
+        }
         val smart = _state.value.smartDj
         val mood = activeMood
         val activePool = if (mood != null) DjRequestEngine.filterAndRankPool(tracks, mood).ifEmpty { tracks } else tracks
@@ -417,19 +484,17 @@ object DjEngine {
         scope.launch {
             var changed = false
             tracks = tracks.map { t ->
-                val m = entries[t.fileName]
+                val m = entries[TrackRepository.indexKey(t)] ?: entries[t.fileName]
                 if (m != null) { changed = true; TrackRepository.applyMeta(t, m) } else t
             }
             for (i in queue.indices) {
-                val m = entries[queue[i].fileName]
-                if (m != null) {
-                    queue[i] = TrackRepository.applyMeta(queue[i], m)
-                    changed = true
-                }
+                val qt = queue[i]
+                val m = entries[TrackRepository.indexKey(qt)] ?: entries[qt.fileName]
+                if (m != null) { queue[i] = TrackRepository.applyMeta(qt, m); changed = true }
             }
             if (changed) {
                 val cur = queue.getOrNull(queueIndex)
-                if (cur != null && entries.containsKey(cur.fileName) && !_state.value.isMixing) {
+                if (cur != null && (entries.containsKey(TrackRepository.indexKey(cur)) || entries.containsKey(cur.fileName)) && !_state.value.isMixing) {
                     activeEqProc().inputGain = lufsGain(cur)
                 }
                 val idxCnt = tracks.count { it.bpm > 0f && it.beatMs >= 0L && it.peak > 0f && it.wfVer >= 2 }
@@ -567,9 +632,16 @@ object DjEngine {
             val newIds = list.mapTo(HashSet()) { it.id }
             if (oldIds == newIds) return@launch
 
-            val added = list.filter { it.id !in oldIds }
-            tracks = list
-            val idxCnt = list.count { it.bpm > 0f && it.beatMs >= 0L && it.peak > 0f && it.wfVer >= 2 }
+            val oldById = tracks.associateBy { it.id }
+            val merged = list.map { t ->
+                val prev = oldById[t.id]
+                if (prev != null && !TrackAnalyzer.needsAnalysis(prev) && TrackAnalyzer.needsAnalysis(t))
+                    t.copy(bpm = prev.bpm, key = prev.key, energy = prev.energy, lufs = prev.lufs, cueInMs = prev.cueInMs, cueOutMs = prev.cueOutMs, waveform = prev.waveform, beatMs = prev.beatMs, introBass = prev.introBass, outroBass = prev.outroBass, peak = prev.peak, wfVer = prev.wfVer)
+                else t
+            }
+            val added = merged.filter { it.id !in oldIds }
+            tracks = merged
+            val idxCnt = merged.count { it.bpm > 0f && it.beatMs >= 0L && it.peak > 0f && it.wfVer >= 2 }
             if (queue.isNotEmpty()) {
                 var i = queue.lastIndex
                 while (i > queueIndex) {
@@ -584,9 +656,9 @@ object DjEngine {
             val cur = queue.getOrNull(queueIndex)
             _state.update {
                 it.copy(
-                    tracksCount = list.size,
+                    tracksCount = merged.size,
                     indexedCount = idxCnt,
-                    allTracks = list,
+                    allTracks = merged,
                     queue = queue.toList(),
                     current = it.current ?: cur,
                     next = queue.getOrNull(queueIndex + 1)
@@ -651,10 +723,9 @@ object DjEngine {
         val ctx = appCtx ?: return
         if (queue.getOrNull(queueIndex)?.id == track.id) { seekTo(0L); if (!_state.value.isPlaying) togglePlay(ctx); return }
         if (queue.isEmpty()) { queue.add(track); queueIndex = 0; ensureQueueAhead(); skipToIndex(0, autoPlayIfPaused = true); return }
-        val targetIdx = queueIndex + 1
-        while (queue.size > targetIdx) queue.removeAt(queue.lastIndex)
+        while (queue.size > queueIndex + 1) queue.removeAt(queue.lastIndex)
         queue.add(track); ensureQueueAhead(); preloadAround(ctx)
-        skipToIndex(targetIdx, autoPlayIfPaused = true)
+        skipToIndex((queueIndex + 1).coerceIn(0, queue.lastIndex), autoPlayIfPaused = true)
     }
 
     fun enqueueNext(track: Track) {
@@ -677,6 +748,11 @@ object DjEngine {
         syncQueueState(_state.value.isPlaying, _state.value.isMixing)
     }
 
+    fun play(ctx: Context) {
+        init(ctx); if (tracks.isEmpty()) { loadLibrary(ctx); return }
+        if (!_state.value.isPlaying) togglePlay(ctx)
+    }
+
     fun togglePlay(ctx: Context) {
         init(ctx)
         if (tracks.isEmpty()) { loadLibrary(ctx); return }
@@ -689,26 +765,19 @@ object DjEngine {
         }
         val d = activeDeck() ?: return
         if (st.isPlaying) {
-            cancelDjRequest()
-            pendingVibeTrackId = -1L
-            AiDjController.stopSpeaking()
-            mixJob?.cancel(); mixJob = null; tailJob?.cancel(); tailJob = null
-            procA.resetTransition(); procB.resetTransition()
-            d.pause(); d.setPlaybackParameters(PlaybackParameters.DEFAULT); cancelTail()
-            AudioSpectrumBus.clear()
-            activeEqProc().inputGain = lufsGain(cur); setDeckVol(d, 1f)
-            syncQueueState(isPlaying = false, isMixing = false, status = AppStrings.current().statusPaused)
+            pause()
         } else if (d.playbackState == Player.STATE_IDLE || d.playbackState == Player.STATE_ENDED || d.currentMediaItem == null) {
             startDirect(cur)
         } else {
+            if (!requestAudioFocus()) return
             activeEqProc().inputGain = lufsGain(cur); setDeckVol(d, 1f)
             d.play(); syncQueueState(isPlaying = true, isMixing = false, status = AppStrings.current().statusOnAir)
         }
     }
 
-    fun pause() {
-        requestJob?.cancel(); requestJob = null
-        _state.update { it.copy(isRequestBusy = false) }
+    fun pause(abandonFocus: Boolean = true) {
+        if (abandonFocus) { resumeOnFocusGain = false; abandonAudioFocus() }
+        cancelDjRequest()
         pendingVibeTrackId = -1L
         AiDjController.stopSpeaking()
         mixJob?.cancel(); mixJob = null; tailJob?.cancel(); tailJob = null
@@ -773,10 +842,10 @@ object DjEngine {
             return
         }
         val fadeMs = _state.value.quickFadeMs
-        if (fadeMs <= 20 || !wasPlaying || wasMixing) { startDirect(target); return }
-
-        val outD = activeDeck() ?: run { startDirect(target); return }
+        val outD = activeDeck()
+        if (fadeMs <= 20 || !wasPlaying || wasMixing || outD == null || outD.playbackState == Player.STATE_IDLE) { startDirect(target); return }
         val inD = spareDeck() ?: run { startDirect(target); return }
+        if (!requestAudioFocus()) return
         val outBase = rawDeckVol(outD)
         val inBase = 1f
         activeIsA = !activeIsA
@@ -803,6 +872,7 @@ object DjEngine {
 
     private fun startDirect(t: Track) {
         ensureDecksReady()
+        if (!requestAudioFocus()) return
         mixJob?.cancel(); mixJob = null; tailJob?.cancel(); tailJob = null
         pendingVibeTrackId = -1L
         cancelTail(); procA.resetTransition(); procB.resetTransition()
@@ -832,6 +902,7 @@ object DjEngine {
         mixJob?.cancel(); mixJob = null
         cancelTail()
 
+        if (!requestAudioFocus()) return
         if (underVoice) setDucked(true) else setDucked(false)
         if (d.currentMediaItem == null || d.playbackState == Player.STATE_IDLE) {
             val cue = cur.cueInMs.takeIf { it > 1000L && it < cur.durationMs - 15000L } ?: 0L
@@ -950,11 +1021,12 @@ object DjEngine {
                 _state.update { it.copy(activeMoodLabel = synth.plan.label, isRequestBusy = false) }
 
                 val hadQueue = queue.isNotEmpty()
-                val targetIdx = if (!hadQueue) { queue.add(firstTrack); queueIndex = 0; 0 } else {
+                val offset = if (!hadQueue) { queue.add(firstTrack); queueIndex = 0; 0 } else {
                     while (queue.size > queueIndex + 1) queue.removeAt(queue.lastIndex)
-                    queue.add(firstTrack); queueIndex + 1
+                    queue.add(firstTrack); 1
                 }
                 ensureQueueAhead(); preloadAround(ctx)
+                val targetIdx = (queueIndex + offset).coerceIn(0, queue.lastIndex)
 
                 val speechFile = synth.speechFile
                 if (speechFile != null && speechFile.exists()) {
@@ -1223,8 +1295,11 @@ object DjEngine {
         savePlaybackCheckpoint()
         pendingVibeTrackId = -1L
         AudioSpectrumBus.clear()
+        abandonAudioFocus()
+        resumeOnFocusGain = false; consecutiveErrors = 0
+        activeIsA = true; rawVolA = 1f; rawVolB = 1f; duckMultiplier = 1f; focusDuckMultiplier = 1f
         DvcManager.releaseAllSessions()
-        TrackAnalyzer.stopBatch()
+        TrackAnalyzer.stopBatch(userInitiated = false)
         AiDjController.release()
         queueFillJob?.cancel(); queueFillJob = null; requestJob?.cancel(); duckJob?.cancel(); mixJob?.cancel(); tailJob?.cancel(); tickerJob?.cancel(); tickerJob = null
         appCtx?.let { ctx ->

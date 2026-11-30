@@ -117,8 +117,9 @@ object TrackAnalyzer {
                     _state.value = AnalyzerUiState(isRunning = true, isBatch = false, currentTitle = t.title, done = 0, total = todo.size)
                     val meta = analyzeWithRetry(app, t)
                     if (meta != null) {
-                        saved[t.fileName] = meta
-                        DjEngine.applyAnalyzedTrack(t.fileName, meta)
+                        val k = TrackRepository.indexKey(t)
+                        saved[k] = meta
+                        DjEngine.applyAnalyzedTrack(k, meta)
                     } else {
                         failedIds.add(t.id)
                     }
@@ -232,8 +233,9 @@ object TrackAnalyzer {
                                 synchronized(flushLock) {
                                     val now = System.currentTimeMillis()
                                     if (meta != null) {
-                                        diskBuf[t.fileName] = meta
-                                        uiBuf[t.fileName] = meta
+                                        val k = TrackRepository.indexKey(t)
+                                        diskBuf[k] = meta
+                                        uiBuf[k] = meta
                                     } else {
                                         failedIds.add(t.id)
                                     }

@@ -70,7 +70,7 @@ data class PcRemoteState(
 
 @Immutable
 data class PhoneConnectUiState(
-    val serverEnabled: Boolean = true,
+    val serverEnabled: Boolean = false,
     val serverRunning: Boolean = false,
     val localIp: String = "127.0.0.1",
     val pcAddress: String = "",
@@ -118,7 +118,7 @@ object PhoneConnectManager {
         }
         appCtx = c
         val p = c.getSharedPreferences("ai_dj_connect", Context.MODE_PRIVATE)
-        val srvOn = p.getBoolean("srv_on", true)
+        val srvOn = p.getBoolean("srv_on", false)
         val pcAddr = p.getString("pc_addr", "") ?: ""
         _state.update { it.copy(serverEnabled = srvOn, localIp = detectLanIp(), pcAddress = pcAddr) }
         if (srvOn) startLibraryServer()

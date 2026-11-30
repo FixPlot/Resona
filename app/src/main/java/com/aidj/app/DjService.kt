@@ -64,7 +64,7 @@ class DjService : Service() {
 
         session = MediaSession(this, "AIDJSession").apply {
             setCallback(object : MediaSession.Callback() {
-                override fun onPlay() = DjEngine.togglePlay(this@DjService)
+                override fun onPlay() = DjEngine.play(this@DjService)
                 override fun onPause() = DjEngine.pause()
                 override fun onSkipToNext() = DjEngine.nextQuick()
                 override fun onSkipToPrevious() = DjEngine.previousQuick(false)
@@ -98,7 +98,7 @@ class DjService : Service() {
             }
         }
         updateNotification()
-        return START_STICKY
+        return START_NOT_STICKY
     }
 
     private fun startFg(n: Notification) {

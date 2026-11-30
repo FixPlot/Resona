@@ -206,13 +206,14 @@ fun LyricsOverlay(
         if (lyrics != null && lyrics.hasLyrics) LyricsTranslator.resolveTargetLang(lyrics, theme.lyricsTranslateLang)
         else "ru"
     }
-    var translateOn by remember(track.id) { mutableStateOf(false) }
+    val lyricsHash = remember(lyrics) { lyrics?.takeIf { it.hasLyrics }?.let { LyricsTranslator.contentHash(it) } }
+    var translateOn by remember(track.id, lyricsHash) { mutableStateOf(false) }
     var isTranslating by remember(track.id) { mutableStateOf(false) }
-    var translation by remember(track.id, targetLang) {
-        mutableStateOf(LyricsTranslator.getCached(ctx, track.id, targetLang))
+    var translation by remember(track.id, targetLang, lyricsHash) {
+        mutableStateOf(LyricsTranslator.getCached(ctx, track.id, targetLang, lyricsHash))
     }
-    var hasCachedTr by remember(track.id, targetLang, translation) {
-        mutableStateOf(translation != null || LyricsTranslator.hasDiskCache(ctx, track.id, targetLang))
+    var hasCachedTr by remember(track.id, targetLang, lyricsHash, translation) {
+        mutableStateOf(translation != null || LyricsTranslator.hasDiskCache(ctx, track.id, targetLang, lyricsHash))
     }
     var trJob by remember { mutableStateOf<Job?>(null) }
     var pendingRefreshToast by remember(track.id) { mutableStateOf(false) }

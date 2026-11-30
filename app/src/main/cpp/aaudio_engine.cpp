@@ -122,13 +122,13 @@ struct LaneState {
 struct MasterAAudio {
     std::mutex mtx;
     AAudioStream* stream = nullptr;
-    int32_t actualSampleRate = 48000;
-    int32_t sessionId = 0;
+    std::atomic<int32_t> actualSampleRate{48000};
+    std::atomic<int32_t> sessionId{0};
     int32_t reqOutRate = 0;
     int32_t burstMult = 8;
-    bool isFloat = true;
-    bool isExclusive = false;
-    bool dvcBypass = false;
+    std::atomic<bool> isFloat{true};
+    std::atomic<bool> isExclusive{false};
+    std::atomic<bool> dvcBypass{false};
     bool wantExclusive = true;
     std::atomic<float> dvcGainLinear{1.0f};
     std::atomic<float> dvcMaxLinear{1.0f};
@@ -154,7 +154,7 @@ struct MasterAAudio {
 
     inline void writeOutSample(void* audioData, int32_t idx, float v, float maxLin) const {
         if (!std::isfinite(v)) v = 0.0f;
-        if (isFloat) {
+        if (isFloat.load(std::memory_order_relaxed)) {
             static_cast<float*>(audioData)[idx] = std::clamp(v, -maxLin, maxLin);
         } else {
             v = std::clamp(v, -1.0f, 1.0f);
@@ -171,7 +171,7 @@ struct MasterAAudio {
 
         const float tgtVol = ln.targetVolume.load(std::memory_order_relaxed);
         const float sp = std::clamp(ln.speed.load(std::memory_order_relaxed), 0.5f, 2.0f);
-        const double step = (static_cast<double>(ln.inputSampleRate) / static_cast<double>(std::max(8000, actualSampleRate))) * static_cast<double>(sp);
+        const double step = (static_cast<double>(ln.inputSampleRate) / static_cast<double>(std::max(8000, actualSampleRate.load(std::memory_order_relaxed)))) * static_cast<double>(sp);
         const bool directCopy = std::abs(step - 1.0) < 1e-5 && std::abs(ln.fracPos) < 1e-5;
 
         uint64_t r = ln.readFrame.load(std::memory_order_relaxed);
@@ -267,7 +267,7 @@ struct MasterAAudio {
             if (renderLane(lanes[0], mix, n)) activeCount++;
             if (renderLane(lanes[1], mix, n)) activeCount++;
 
-            const bool dvcOn = (isFloat && !isExclusive && dvcBypass);
+            const bool dvcOn = (isFloat.load(std::memory_order_relaxed) && !isExclusive.load(std::memory_order_relaxed) && dvcBypass.load(std::memory_order_relaxed));
             const float tgtGain = dvcOn ? std::clamp(dvcGainLinear.load(std::memory_order_relaxed), 1.0f, 6.0f) : 1.0f;
             const float tgtCeil = dvcOn ? std::clamp(dvcMaxLinear.load(std::memory_order_relaxed), 1.0f, 16.0f) : 1.0f;
             const bool softMixGuard = (activeCount > 1);
@@ -298,12 +298,14 @@ struct MasterAAudio {
             AAudioStream_close(stream);
             stream = nullptr;
         }
-        isExclusive = false;
+        isExclusive.store(false, std::memory_order_release);
         disconnected.store(false, std::memory_order_release);
     }
 
-    bool openStreamLocked(int32_t hintInRate) {
+    bool openStreamLocked(int32_t hintInRate, bool nextDvcBypass, bool nextWantExcl, int32_t nextOutRate, int32_t nextBurstMult) {
         closeStreamLocked();
+        dvcBypass.store(nextDvcBypass, std::memory_order_release);
+        wantExclusive = nextWantExcl; reqOutRate = nextOutRate; burstMult = nextBurstMult;
 
         auto tryOpen = [&](int32_t sr, aaudio_format_t fmt, bool useExcl) -> bool {
             AAudioStreamBuilder* builder = nullptr;
@@ -317,7 +319,7 @@ struct MasterAAudio {
 
             if (auto fn = reinterpret_cast<SetUsageFn>(dlsym(RTLD_DEFAULT, "AAudioStreamBuilder_setUsage"))) fn(builder, kUsageMedia);
             if (auto fn = reinterpret_cast<SetContentTypeFn>(dlsym(RTLD_DEFAULT, "AAudioStreamBuilder_setContentType"))) fn(builder, kContentTypeMusic);
-            if (auto fn = reinterpret_cast<SetSessionIdFn>(dlsym(RTLD_DEFAULT, "AAudioStreamBuilder_setSessionId"))) fn(builder, dvcBypass ? kSessionIdNone : kSessionIdAllocate);
+            if (auto fn = reinterpret_cast<SetSessionIdFn>(dlsym(RTLD_DEFAULT, "AAudioStreamBuilder_setSessionId"))) fn(builder, dvcBypass.load(std::memory_order_relaxed) ? kSessionIdNone : kSessionIdAllocate);
             if (auto fn = reinterpret_cast<SetSpatialFn>(dlsym(RTLD_DEFAULT, "AAudioStreamBuilder_setSpatializationBehavior"))) fn(builder, kSpatialNever);
 
             AAudioStreamBuilder_setDataCallback(builder, &MasterAAudio::dataCallback, this);
@@ -335,10 +337,10 @@ struct MasterAAudio {
             }
 
             stream = s;
-            actualSampleRate = AAudioStream_getSampleRate(s);
-            isFloat = (AAudioStream_getFormat(s) == AAUDIO_FORMAT_PCM_FLOAT);
-            isExclusive = gotExcl;
-            if (auto fn = reinterpret_cast<GetSessionIdFn>(dlsym(RTLD_DEFAULT, "AAudioStream_getSessionId"))) sessionId = fn(s);
+            actualSampleRate.store(AAudioStream_getSampleRate(s), std::memory_order_release);
+            isFloat.store(AAudioStream_getFormat(s) == AAUDIO_FORMAT_PCM_FLOAT, std::memory_order_release);
+            isExclusive.store(gotExcl, std::memory_order_release);
+            if (auto fn = reinterpret_cast<GetSessionIdFn>(dlsym(RTLD_DEFAULT, "AAudioStream_getSessionId"))) sessionId.store(fn(s), std::memory_order_release);
 
             const int32_t burst = AAudioStream_getFramesPerBurst(s);
             if (burst > 0) {
@@ -347,14 +349,14 @@ struct MasterAAudio {
                 const int32_t targetBuf = std::min(cap, burst * mult);
                 if (targetBuf > 0) AAudioStream_setBufferSizeInFrames(s, targetBuf);
             }
-            const bool dvcOn = (isFloat && !isExclusive && dvcBypass);
+            const bool dvcOn = (isFloat.load(std::memory_order_relaxed) && !gotExcl && dvcBypass.load(std::memory_order_relaxed));
             curDvcGain = dvcOn ? std::clamp(dvcGainLinear.load(std::memory_order_relaxed), 1.0f, 6.0f) : 1.0f;
             curOutCeil = dvcOn ? std::clamp(dvcMaxLinear.load(std::memory_order_relaxed), 1.0f, 16.0f) : 1.0f;
             disconnected.store(false, std::memory_order_release);
             return true;
         };
 
-        const bool allowExcl = wantExclusive && !dvcBypass;
+        const bool allowExcl = wantExclusive && !dvcBypass.load(std::memory_order_relaxed);
         bool ok = false;
         if (reqOutRate > 0) {
             if (allowExcl) {
@@ -409,33 +411,17 @@ struct MasterAAudio {
 
         const bool otherPlaying = lanes[other].playing.load(std::memory_order_acquire);
         const int32_t clampedMult = std::clamp(bMult, 4, 16);
-        const bool cfgChanged = (dvcBypass != bypassDvc) || (wantExclusive != wantExcl) || (reqOutRate != outRate) || (burstMult != clampedMult);
-        const bool rateSwitch = (outRate == 0 && !otherPlaying && stream != nullptr && isExclusive && actualSampleRate != ln.inputSampleRate);
+        const bool cfgChanged = (dvcBypass.load(std::memory_order_relaxed) != bypassDvc) || (wantExclusive != wantExcl) || (reqOutRate != outRate) || (burstMult != clampedMult);
+        const bool rateSwitch = (outRate == 0 && !otherPlaying && stream != nullptr && isExclusive.load(std::memory_order_relaxed) && actualSampleRate.load(std::memory_order_relaxed) != ln.inputSampleRate);
         const bool needOpen = (stream == nullptr) || disconnected.load(std::memory_order_acquire) || (!otherPlaying && (cfgChanged || rateSwitch));
 
         if (needOpen) {
-            dvcBypass = bypassDvc;
-            wantExclusive = wantExcl;
-            reqOutRate = outRate;
-            burstMult = clampedMult;
-            if (!openStreamLocked(ln.inputSampleRate)) {
-                ln.configured.store(false, std::memory_order_release);
-                return 0L;
-            }
-            for (int l = 0; l < 2; ++l) {
-                if (lanes[l].configured.load(std::memory_order_acquire)) {
-                    lanes[l].acquireLock();
-                    lanes[l].buildTables(actualSampleRate);
-                    lanes[l].releaseLock();
-                }
-            }
-            if (otherPlaying && stream) {
-                AAudioStream_requestStart(stream);
-            }
+            if (!openStreamLocked(ln.inputSampleRate, bypassDvc, wantExcl, outRate, clampedMult)) { ln.configured.store(false, std::memory_order_release); return 0L; }
+            const int32_t srNow = actualSampleRate.load(std::memory_order_acquire);
+            for (int l = 0; l < 2; ++l) if (lanes[l].configured.load(std::memory_order_acquire)) { lanes[l].acquireLock(); lanes[l].buildTables(srNow); lanes[l].releaseLock(); }
+            if (otherPlaying && stream) AAudioStream_requestStart(stream);
         } else {
-            ln.acquireLock();
-            ln.buildTables(actualSampleRate);
-            ln.releaseLock();
+            ln.acquireLock(); ln.buildTables(actualSampleRate.load(std::memory_order_acquire)); ln.releaseLock();
         }
         return static_cast<jlong>(idx + 1);
     }
@@ -445,14 +431,9 @@ struct MasterAAudio {
         std::lock_guard<std::mutex> g(mtx);
         if (!disconnected.load(std::memory_order_acquire)) return true;
         const int32_t hintRate = lanes[idx].inputSampleRate;
-        if (!openStreamLocked(hintRate)) return false;
-        for (int l = 0; l < 2; ++l) {
-            if (lanes[l].configured.load(std::memory_order_acquire)) {
-                lanes[l].acquireLock();
-                lanes[l].buildTables(actualSampleRate);
-                lanes[l].releaseLock();
-            }
-        }
+        if (!openStreamLocked(hintRate, dvcBypass.load(std::memory_order_relaxed), wantExclusive, reqOutRate, burstMult)) return false;
+        const int32_t srNow = actualSampleRate.load(std::memory_order_acquire);
+        for (int l = 0; l < 2; ++l) if (lanes[l].configured.load(std::memory_order_acquire)) { lanes[l].acquireLock(); lanes[l].buildTables(srNow); lanes[l].releaseLock(); }
         if ((lanes[0].playing.load(std::memory_order_acquire) || lanes[1].playing.load(std::memory_order_acquire)) && stream) {
             AAudioStream_requestStart(stream);
         }
@@ -579,7 +560,7 @@ JNIEXPORT void JNICALL Java_com_aidj_app_NativeAAudio_setVolume(JNIEnv*, jclass,
     LaneState& ln = master().lanes[idx];
     float v = std::clamp(vol, 0.0f, 1.0f);
     ln.targetVolume.store(v, std::memory_order_relaxed);
-    if (!ln.playing.load(std::memory_order_acquire)) ln.curVolume = v;
+    if (!ln.playing.load(std::memory_order_acquire)) { ln.acquireLock(); if (!ln.playing.load(std::memory_order_acquire)) ln.curVolume = v; ln.releaseLock(); }
 }
 
 JNIEXPORT void JNICALL Java_com_aidj_app_NativeAAudio_setSpeed(JNIEnv*, jclass, jlong handle, jfloat sp) {
@@ -637,7 +618,7 @@ JNIEXPORT jlong JNICALL Java_com_aidj_app_NativeAAudio_getBufferedInputFrames(JN
         const int64_t hwW = AAudioStream_getFramesWritten(m.stream);
         const int64_t hwR = AAudioStream_getFramesRead(m.stream);
         const int64_t hwPending = std::clamp<int64_t>(hwW - hwR, 0, AAudioStream_getBufferSizeInFrames(m.stream));
-        const double ratio = (static_cast<double>(ln.inputSampleRate) / static_cast<double>(std::max(8000, m.actualSampleRate)))
+        const double ratio = (static_cast<double>(ln.inputSampleRate) / static_cast<double>(std::max(8000, m.actualSampleRate.load(std::memory_order_acquire))))
                              * static_cast<double>(ln.speed.load(std::memory_order_relaxed));
         hwInput = static_cast<int64_t>(hwPending * ratio);
     }
@@ -655,7 +636,8 @@ JNIEXPORT jlong JNICALL Java_com_aidj_app_NativeAAudio_getOutputLatencyMs(JNIEnv
     const int64_t ringFrames = (w >= r) ? static_cast<int64_t>(w - r) : 0;
     const double sp = static_cast<double>(std::clamp(ln.speed.load(std::memory_order_relaxed), 0.5f, 2.0f));
     const double ringMs = (static_cast<double>(ringFrames) * 1000.0) / (static_cast<double>(std::max(8000, ln.inputSampleRate)) * sp);
-    const double sincMs = (m.actualSampleRate != ln.inputSampleRate) ? (static_cast<double>(ln.sincTaps) * 500.0 / static_cast<double>(std::max(8000, ln.inputSampleRate))) : 0.0;
+    const int32_t outSr = std::max(8000, m.actualSampleRate.load(std::memory_order_acquire));
+    const double sincMs = (outSr != ln.inputSampleRate) ? (static_cast<double>(ln.sincTaps) * 500.0 / static_cast<double>(std::max(8000, ln.inputSampleRate))) : 0.0;
 
     double hwMs = -1.0;
     if (m.stream && ln.playing.load(std::memory_order_acquire)) {
@@ -665,38 +647,38 @@ JNIEXPORT jlong JNICALL Java_com_aidj_app_NativeAAudio_getOutputLatencyMs(JNIEnv
             struct timespec nowTs{};
             clock_gettime(CLOCK_MONOTONIC, &nowTs);
             const int64_t nowNs = static_cast<int64_t>(nowTs.tv_sec) * 1000000000LL + static_cast<int64_t>(nowTs.tv_nsec);
-            const double est = (static_cast<double>(hwWritten - tsFrame) * 1000.0) / static_cast<double>(std::max(8000, m.actualSampleRate)) - static_cast<double>(nowNs - tsTimeNs) / 1000000.0;
+            const double est = (static_cast<double>(hwWritten - tsFrame) * 1000.0) / static_cast<double>(outSr) - static_cast<double>(nowNs - tsTimeNs) / 1000000.0;
             if (std::isfinite(est) && est >= 0.0 && est <= 800.0) hwMs = est;
         }
         if (hwMs < 0.0) {
             const int64_t hwRead = AAudioStream_getFramesRead(m.stream);
             const int64_t hwPending = std::clamp<int64_t>(hwWritten - hwRead, 0, AAudioStream_getBufferSizeInFrames(m.stream));
-            hwMs = (static_cast<double>(hwPending) * 1000.0) / static_cast<double>(std::max(8000, m.actualSampleRate));
+            hwMs = (static_cast<double>(hwPending) * 1000.0) / static_cast<double>(outSr);
         }
     } else hwMs = 0.0;
     return static_cast<jlong>(std::clamp(ringMs + sincMs + hwMs, 0.0, 1500.0));
 }
 
 JNIEXPORT jint JNICALL Java_com_aidj_app_NativeAAudio_getActualSampleRate(JNIEnv*, jclass, jlong handle) {
-    return (laneFromHandle(handle) >= 0) ? master().actualSampleRate : 0;
+    return (laneFromHandle(handle) >= 0) ? master().actualSampleRate.load(std::memory_order_acquire) : 0;
 }
 
 JNIEXPORT jint JNICALL Java_com_aidj_app_NativeAAudio_getSessionId(JNIEnv*, jclass, jlong handle) {
-    return (laneFromHandle(handle) >= 0) ? master().sessionId : 0;
+    return (laneFromHandle(handle) >= 0) ? master().sessionId.load(std::memory_order_acquire) : 0;
 }
 
 JNIEXPORT jboolean JNICALL Java_com_aidj_app_NativeAAudio_isFloatOutput(JNIEnv*, jclass, jlong handle) {
-    return (laneFromHandle(handle) >= 0 && master().isFloat) ? JNI_TRUE : JNI_FALSE;
+    return (laneFromHandle(handle) >= 0 && master().isFloat.load(std::memory_order_acquire)) ? JNI_TRUE : JNI_FALSE;
 }
 
 JNIEXPORT jboolean JNICALL Java_com_aidj_app_NativeAAudio_isExclusive(JNIEnv*, jclass, jlong handle) {
-    return (laneFromHandle(handle) >= 0 && master().isExclusive) ? JNI_TRUE : JNI_FALSE;
+    return (laneFromHandle(handle) >= 0 && master().isExclusive.load(std::memory_order_acquire)) ? JNI_TRUE : JNI_FALSE;
 }
 
 JNIEXPORT jboolean JNICALL Java_com_aidj_app_NativeAAudio_isResampling(JNIEnv*, jclass, jlong handle) {
     int32_t idx = laneFromHandle(handle);
     if (idx < 0) return JNI_FALSE;
-    return (master().lanes[idx].inputSampleRate != master().actualSampleRate) ? JNI_TRUE : JNI_FALSE;
+    return (master().lanes[idx].inputSampleRate != master().actualSampleRate.load(std::memory_order_acquire)) ? JNI_TRUE : JNI_FALSE;
 }
 
 JNIEXPORT jboolean JNICALL Java_com_aidj_app_NativeAAudio_reopenIfDisconnected(JNIEnv*, jclass, jlong handle) {

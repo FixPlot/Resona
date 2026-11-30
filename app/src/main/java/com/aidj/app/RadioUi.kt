@@ -143,7 +143,7 @@ fun RadioSettingsCard(st: DjUiState, accent: Color) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 IconRadio(if (cfg.mode != RadioMode.OFF) accent else Color.White.copy(alpha = 0.72f), 17.dp)
-                Text(if (en) "Radio & Mi 9 SE Bridge" else "Радио и комбайн Mi 9 SE", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                Text(if (en) "Radio & FLAC Bridge" else "Радио и FLAC-сервер", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold)
             }
             Text("" + rUi.cacheUsedMb + " / " + cfg.cacheLimitMb + " MB", color = accent, fontSize = 11.sp, fontWeight = FontWeight.Bold)
         }
@@ -159,7 +159,7 @@ fun RadioSettingsCard(st: DjUiState, accent: Color) {
                     IconHeart(Color(0xFFF43F5E), filled = true, size = 13.dp)
                     Text(if (en) "Add to Spotify Liked" else "Добавлять в Spotify Liked", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                 }
-                Text(if (en) "Server saves FLAC + adds song to Spotify" else "Комбайн скачает FLAC и лайкнет в Spotify", color = Color.White.copy(alpha = 0.55f), fontSize = 11.sp)
+                Text(if (en) "Server saves FLAC + adds song to Spotify" else "Сервер скачает FLAC и лайкнет в Spotify", color = Color.White.copy(alpha = 0.55f), fontSize = 11.sp)
             }
             Switch(checked = cfg.likeToSpotify, onCheckedChange = { v -> RadioStore.update { it.copy(likeToSpotify = v) } }, colors = SwitchDefaults.colors(checkedTrackColor = accent, checkedThumbColor = Color(0xFF0A0B0F)))
         }
@@ -168,15 +168,15 @@ fun RadioSettingsCard(st: DjUiState, accent: Color) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                     IconHeart(Color(0xFFF43F5E), filled = true, size = 12.dp)
-                    Text((if (en) "Pending FLAC queue: " else "Очередь на комбайн: ") + rUi.pendingLikesCount, color = Color(0xFFF43F5E), fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
+                    Text((if (en) "Pending FLAC queue: " else "В очереди на сервер: ") + rUi.pendingLikesCount, color = Color(0xFFF43F5E), fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
                 }
                 Text(if (en) "Send now →" else "Отправить →", color = accent, fontSize = 11.5.sp, fontWeight = FontWeight.Bold, modifier = Modifier.clickable { RadioEngine.flushPendingLikes() })
             }
         }
 
         Text(
-            if (showServer) (if (en) "▾ Hide Mi 9 SE server settings" else "▾ Скрыть настройки сервера Mi 9 SE")
-            else (if (en) "▸ Mi 9 SE server (FLAC + Spotify)" else "▸ Сервер Mi 9 SE (FLAC + Spotify)"),
+            if (showServer) (if (en) "▾ Hide bridge server settings" else "▾ Скрыть настройки FLAC-сервера")
+            else (if (en) "▸ Bridge server (FLAC + Spotify)" else "▸ FLAC-сервер (FLAC + Spotify)"),
             color = Color.White.copy(alpha = 0.65f), fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold,
             modifier = Modifier.clickable { showServer = !showServer }.padding(vertical = 2.dp)
         )
@@ -185,13 +185,13 @@ fun RadioSettingsCard(st: DjUiState, accent: Color) {
             Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(
                     value = cfg.serverUrl, onValueChange = { v -> RadioStore.update { it.copy(serverUrl = v) } },
-                    label = { Text(if (en) "Mi 9 SE URL" else "Адрес Mi 9 SE", fontSize = 12.sp) },
-                    placeholder = { Text("http://45.83.26.119:8080", color = Color.White.copy(alpha = 0.35f), fontSize = 11.sp) },
+                    label = { Text(if (en) "Bridge Server URL" else "URL FLAC-сервера", fontSize = 12.sp) },
+                    placeholder = { Text("https://your-server:8080", color = Color.White.copy(alpha = 0.35f), fontSize = 11.sp) },
                     singleLine = true, shape = RoundedCornerShape(12.dp), colors = fieldColors, modifier = Modifier.fillMaxWidth()
                 )
                 OutlinedTextField(
                     value = cfg.serverKey, onValueChange = { v -> RadioStore.update { it.copy(serverKey = v) } },
-                    label = { Text(if (en) "Secret Key (secrets.json)" else "Секретный ключ (secrets.json)", fontSize = 12.sp) },
+                    label = { Text(if (en) "Server API Key" else "API-ключ сервера", fontSize = 12.sp) },
                     singleLine = true, visualTransformation = if (showKey) VisualTransformation.None else PasswordVisualTransformation(),
                     trailingIcon = {
                         Text(if (showKey) (if (en) "Hide" else "Скр.") else (if (en) "Show" else "Пок."), color = accent, fontSize = 11.sp, fontWeight = FontWeight.Bold, modifier = Modifier.clickable { showKey = !showKey }.padding(horizontal = 8.dp))

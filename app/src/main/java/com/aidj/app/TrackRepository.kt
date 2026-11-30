@@ -115,6 +115,10 @@ object TrackRepository {
         }
     }
 
+    fun indexKey(folderPath: String, fileName: String): String =
+        if (folderPath.isNotBlank()) "$folderPath/$fileName" else fileName
+    fun indexKey(t: Track): String = indexKey(t.folderPath, t.fileName)
+
     fun applyMeta(t: Track, meta: JSONObject): Track = t.copy(
         bpm = meta.optDouble("bpm", t.bpm.toDouble()).toFloat(),
         key = meta.optString("key", t.key),
@@ -181,11 +185,10 @@ object TrackRepository {
 
     private fun loadIndex(context: Context): Map<String, JSONObject> {
         val map = HashMap<String, JSONObject>()
-        val root = synchronized(indexLock) { loadRawIndexJson(context) }
-        val keys = root.keys()
-        while (keys.hasNext()) {
-            val k = keys.next()
-            root.optJSONObject(k)?.let { map[k] = it }
+        synchronized(indexLock) {
+            val root = loadRawIndexJson(context)
+            val keys = root.keys()
+            while (keys.hasNext()) { val k = keys.next(); root.optJSONObject(k)?.let { map[k] = it } }
         }
         return map
     }
@@ -265,7 +268,7 @@ object TrackRepository {
                 val id = c.getLong(idI)
                 val fn = c.getString(fnI) ?: ""
                 val dur = c.getLong(durI)
-                val meta = indexMap[fn]
+                val meta = indexMap[indexKey(folder, fn)] ?: indexMap[fn]
                 val rawArt = c.getString(artI)
                 val rawTit = c.getString(titI)
                 val artist = if (rawArt.isNullOrBlank() || rawArt == "<unknown>") fn.substringBefore(" - ", "Unknown") else rawArt

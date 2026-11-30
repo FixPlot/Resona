@@ -176,28 +176,13 @@ object RadioEngine {
         val cfg = RadioStore.config.value
         RadioStore.markLiked(track.artist, track.title)
         LastFmStore.loveTrack(track)
-        val item = PendingRadioLike(
-            id = RadioStore.normKey(track.artist, track.title),
-            artist = track.artist, title = track.title, album = track.album,
-            durationMs = track.durationMs, addToSpotify = cfg.likeToSpotify,
-            createdAtMs = System.currentTimeMillis()
-        )
-        RadioStore.enqueueLike(item)
-        _uiState.update {
-            it.copy(
-                likedKeys = RadioStore.likedKeys.value,
-                pendingLikesCount = RadioStore.pendingLikes.value.size,
-                lastLikedTitle = track.artist + " — " + track.title
-            )
-        }
+        val hasServer = cfg.serverUrl.trim().isNotBlank() && cfg.serverKey.trim().isNotBlank()
+        if (hasServer) RadioStore.enqueueLike(PendingRadioLike(RadioStore.normKey(track.artist, track.title), track.artist, track.title, track.album, track.durationMs, cfg.likeToSpotify, System.currentTimeMillis()))
+        _uiState.update { it.copy(likedKeys = RadioStore.likedKeys.value, pendingLikesCount = RadioStore.pendingLikes.value.size, lastLikedTitle = track.artist + " — " + track.title) }
         val en = AppStrings.current().isEn
-        val msg = if (cfg.likeToSpotify) {
-            if (en) "Queued for FLAC + Spotify" else "В очередь на FLAC + Spotify"
-        } else {
-            if (en) "Queued for FLAC download" else "В очередь на скачивание FLAC"
-        }
+        val msg = when { !hasServer -> if (en) "Liked" else "Добавлено в избранное"; cfg.likeToSpotify -> if (en) "Queued for FLAC + Spotify" else "В очередь на FLAC + Spotify"; else -> if (en) "Queued for FLAC download" else "В очередь на скачивание FLAC" }
         Toast.makeText(app, msg, Toast.LENGTH_SHORT).show()
-        flushPendingLikes()
+        if (hasServer) flushPendingLikes()
     }
 
     fun dislikeTrack(ctx: Context, track: Track) {
@@ -602,17 +587,17 @@ object RadioEngine {
             httpClient.newCall(req).execute().use { resp ->
                 if (!resp.isSuccessful) return false
                 val body = resp.body ?: return false
-                var total = 0L; val buf = ByteArray(32768)
+                var total = 0L; var tooLarge = false; val buf = ByteArray(32768)
                 body.byteStream().use { ins ->
                     FileOutputStream(tmp).use { fos ->
                         while (true) {
                             val n = ins.read(buf); if (n <= 0) break
                             fos.write(buf, 0, n); total += n
-                            if (total > 26_000_000L) break
+                            if (total > 26_000_000L) { tooLarge = true; break }
                         }
                     }
                 }
-                if (total < 120_000L) { runCatching { tmp.delete() }; return false }
+                if (tooLarge || total < 120_000L) { runCatching { tmp.delete() }; return false }
             }
             if (outFile.exists()) outFile.delete()
             if (!tmp.renameTo(outFile)) { tmp.copyTo(outFile, overwrite = true); tmp.delete() }

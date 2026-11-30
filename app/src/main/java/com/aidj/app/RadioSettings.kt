@@ -17,7 +17,7 @@ data class RadioConfig(
     val mode: RadioMode = RadioMode.OFF,
     val mixEveryN: Int = 2,
     val likeToSpotify: Boolean = true,
-    val serverUrl: String = "http://45.83.26.119:8080",
+    val serverUrl: String = "",
     val serverKey: String = "",
     val cacheLimitMb: Int = 150
 )
@@ -77,7 +77,7 @@ object RadioStore {
             mode = runCatching { RadioMode.valueOf(p.getString("mode", "OFF")!!) }.getOrDefault(RadioMode.OFF),
             mixEveryN = p.getInt("mixEveryN", 2).coerceIn(1, 5),
             likeToSpotify = p.getBoolean("likeToSpotify", true),
-            serverUrl = p.getString("serverUrl", "http://45.83.26.119:8080") ?: "http://45.83.26.119:8080",
+            serverUrl = p.getString("serverUrl", "") ?: "",
             serverKey = p.getString("serverKey", "") ?: "",
             cacheLimitMb = p.getInt("cacheLimitMb", 150).coerceIn(60, 500)
         )
