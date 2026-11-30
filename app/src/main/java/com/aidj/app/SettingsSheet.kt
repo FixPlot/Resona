@@ -38,318 +38,8 @@ import java.util.Date
 import java.util.Locale
 import kotlin.math.roundToInt
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun SettingsModalSheet(
-    st: DjUiState, theme: ThemeConfig, accent: Color, initialTab: Int,
-    onRescan: () -> Unit, onImportIndex: () -> Unit, onOpenFolders: () -> Unit, onDismiss: () -> Unit
-) {
-    val s = LocalStrings.current
-    var tab by remember { mutableIntStateOf(initialTab) }
-    var showGradColorPicker by remember { mutableStateOf(false) }
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        containerColor = Color(0xFF11141D), contentColor = Color.White
-    ) {
-        Column(
-            Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = 26.dp)
-                .animateContentSize(spring(dampingRatio = 0.86f, stiffness = Spring.StiffnessMediumLow))
-        ) {
-            SegmentedChoice(
-                listOf(0 to s.tabMixer, 1 to s.tabTheme, 2 to s.tabAiDj, 3 to s.tabLastFm, 4 to "PC"),
-                tab, accent
-            ) { tab = it }
-            Spacer(Modifier.height(16.dp))
-
-            AnimatedContent(
-                targetState = tab,
-                transitionSpec = {
-                    val dir = if (targetState > initialState) 1 else -1
-                    (slideInHorizontally(tween(260, easing = FastOutSlowInEasing)) { dir * it / 8 } + fadeIn(tween(230))) togetherWith
-                        (slideOutHorizontally(tween(200, easing = FastOutSlowInEasing)) { -dir * it / 8 } + fadeOut(tween(150))) using
-                        SizeTransform(clip = false) { _, _ -> spring(dampingRatio = 0.86f, stiffness = Spring.StiffnessMediumLow) }
-                },
-                label = "settingsTab"
-            ) { currentTab ->
-                Column(Modifier.fillMaxWidth().heightIn(max = 530.dp).verticalScroll(rememberScrollState())) {
-                    when (currentTab) {
-                        0 -> {
-                            ToggleRow(s.autoMixTitle, s.autoMixSub, st.autoMix, accent) { DjEngine.setAutoMix(it) }
-                            ToggleRow(s.bassSwapTitle, s.bassSwapSub, st.bassSwap, accent) { DjEngine.setBassSwap(it) }
-                            ToggleRow(s.smartDjTitle, s.smartDjSub, st.smartDj, accent) { DjEngine.toggleSmartDj() }
-                            ToggleRow(s.tempoMatchTitle, s.tempoMatchSub, st.tempoMatch, accent) { DjEngine.setTempoMatch(it) }
-                            ToggleRow(s.lufsNormTitle, s.lufsNormSub, st.lufsNorm, accent) { DjEngine.setLufsNorm(it) }
-                            AnimatedVisibility(visible = st.lufsNorm, enter = expandVertically(tween(220, easing = FastOutSlowInEasing)) + fadeIn(tween(180)), exit = shrinkVertically(tween(180, easing = FastOutSlowInEasing)) + fadeOut(tween(120))) {
-                                val tgtKey = when { st.lufsTarget >= -10f -> -9; st.lufsTarget >= -11.5f -> -11; st.lufsTarget >= -13f -> -12; else -> -14 }
-                                Column(Modifier.fillMaxWidth().padding(bottom = 6.dp)) {
-                                    SegmentedChoice(listOf(-14 to "-14", -12 to "-12", -11 to "-11", -9 to "-9 LUFS"), tgtKey, accent) { DjEngine.setLufsTarget(it.toFloat()) }
-                                }
-                            }
-                            ToggleRow(s.prevRewindTitle, s.prevRewindSub, st.prevRewinds, accent) { DjEngine.setPrevRewinds(it) }
-                            AnimatedVisibility(
-                                visible = !st.autoMix,
-                                enter = expandVertically(tween(220, easing = FastOutSlowInEasing)) + fadeIn(tween(180)),
-                                exit = shrinkVertically(tween(180, easing = FastOutSlowInEasing)) + fadeOut(tween(120))
-                            ) {
-                                SliderRow(s.autoCrossfade, "${st.crossfadeSec.toInt()} ${s.secShort}", st.crossfadeSec, 4f..14f, accent) { DjEngine.setCrossfade(it) }
-                            }
-                            SliderRow(s.quickSkip, if (st.quickFadeMs <= 20) s.instant else "${st.quickFadeMs} ${s.msShort}", st.quickFadeMs.toFloat(), 0f..500f, accent) { DjEngine.setQuickFade(it.toInt()) }
-                            Spacer(Modifier.height(6.dp))
-                            val folderCtx = LocalContext.current
-                            val folderLabel = remember(st.tracksCount, theme.appLanguage) { TrackRepository.folderSummary(folderCtx) }
-                            Row(
-                                modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
-                                    .background(Color.White.copy(alpha = 0.05f))
-                                    .border(0.6.dp, Color.White.copy(alpha = 0.10f), RoundedCornerShape(12.dp))
-                                    .clickable { onOpenFolders() }
-                                    .padding(horizontal = 14.dp, vertical = 12.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Column(Modifier.weight(1f)) {
-                                    Text(s.musicFolders, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                                    Text(folderLabel, color = accent, fontSize = 11.sp, fontWeight = FontWeight.Medium)
-                                }
-                                Text(s.selectArrow, color = Color.White.copy(alpha = 0.72f), fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                            }
-                            Spacer(Modifier.height(8.dp))
-                            AudioAnalyzerCard(st, accent)
-                            Spacer(Modifier.height(8.dp))
-                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                                Text("EQ: ${if (st.eqSessionCount > 0) s.eqActive else s.eqWaiting} · BPM: ${st.indexedCount}", color = Color.White.copy(alpha = 0.6f), fontSize = 12.sp)
-                                Row {
-                                    TextButton(onClick = { onImportIndex() }) { Text(s.indexJsonBtn, color = Color.White.copy(alpha = 0.85f), fontSize = 12.sp) }
-                                    TextButton(onClick = { onRescan(); onDismiss() }) { Text(s.refreshBtn, color = accent, fontWeight = FontWeight.Bold, fontSize = 12.sp) }
-                                }
-                            }
-                        }
-                        1 -> {
-                            SectionLabel(s.appLanguage)
-                            SegmentedChoice(
-                                listOf(AppLanguage.RU to "Русский", AppLanguage.EN to "English"),
-                                theme.appLanguage, accent
-                            ) { lang -> ThemeStore.update { it.copy(appLanguage = lang) } }
-                            Spacer(Modifier.height(12.dp))
-
-                            SectionLabel(s.colorPalette)
-                            SegmentedChoice(listOf(ThemeColorMode.COVER to s.paletteCover, ThemeColorMode.MATERIAL_YOU to "Material You", ThemeColorMode.AMOLED to "AMOLED"), theme.colorMode, accent) { m -> ThemeStore.update { it.copy(colorMode = m) } }
-                            Spacer(Modifier.height(12.dp))
-                            SectionLabel(s.bgStyle)
-                            SegmentedChoice(listOf(BgStyle.BLUR_COVER to s.bgBlur, BgStyle.GRADIENT to s.bgGradient, BgStyle.SOLID to s.bgSolid), theme.bgStyle, accent) { b -> ThemeStore.update { it.copy(bgStyle = b) } }
-                            Spacer(Modifier.height(8.dp))
-
-                            AnimatedVisibility(
-                                visible = theme.bgStyle == BgStyle.BLUR_COVER,
-                                enter = expandVertically(tween(260, easing = FastOutSlowInEasing)) + fadeIn(tween(240)),
-                                exit = shrinkVertically(tween(220, easing = FastOutSlowInEasing)) + fadeOut(tween(150))
-                            ) {
-                                Column(Modifier.fillMaxWidth()) {
-                                    SliderRow(if (s.isEn) "Background Blur" else "Размытие фона", "${theme.bgBlurLevel}", theme.bgBlurLevel.toFloat(), 1f..10f, accent) { v -> ThemeStore.update { it.copy(bgBlurLevel = v.roundToInt().coerceIn(1, 10)) } }
-                                    SliderRow(if (s.isEn) "Background Details" else "Детализация фона", "${theme.bgDetails}", theme.bgDetails.toFloat(), 1f..10f, accent) { v -> ThemeStore.update { it.copy(bgDetails = v.roundToInt().coerceIn(1, 10)) } }
-                                    SliderRow(if (s.isEn) "Background Intensity" else "Яркость фона", "${(theme.bgIntensity * 100).roundToInt()}%", theme.bgIntensity, 0.25f..1.25f, accent) { v -> ThemeStore.update { it.copy(bgIntensity = v) } }
-                                    SliderRow(if (s.isEn) "Background Saturation" else "Насыщенность фона", "${(theme.bgSaturation * 100).roundToInt()}%", theme.bgSaturation, 0f..2.0f, accent) { v -> ThemeStore.update { it.copy(bgSaturation = v) } }
-                                }
-                            }
-
-                            AnimatedVisibility(
-                                visible = theme.bgStyle == BgStyle.GRADIENT,
-                                enter = expandVertically(tween(280, easing = FastOutSlowInEasing)) + fadeIn(tween(240)),
-                                exit = shrinkVertically(tween(230, easing = FastOutSlowInEasing)) + fadeOut(tween(150))
-                            ) {
-                                Column(Modifier.fillMaxWidth()) {
-                                    SliderRow(s.gradientTint, "${(theme.gradientTint * 100).toInt()}%", theme.gradientTint, 0f..1f, accent) { v -> ThemeStore.update { it.copy(gradientTint = v) } }
-                                    SliderRow(s.scrimDarkness, "${(theme.scrimDarkness * 100).toInt()}%", theme.scrimDarkness, 0.15f..0.85f, accent) { v -> ThemeStore.update { it.copy(scrimDarkness = v) } }
-                                    ToggleRow(s.angledGradTitle, s.angledGradSub, theme.gradientAngled, accent) { v -> ThemeStore.update { it.copy(gradientAngled = v) } }
-                                }
-                            }
-
-                            SliderRow(
-                                if (s.isEn) "Bottom gradient" else "Нижний градиент",
-                                if (theme.bottomGradStrength == 0) (if (s.isEn) "Off" else "Выкл") else "${theme.bottomGradStrength}",
-                                theme.bottomGradStrength.toFloat(), 0f..10f, accent
-                            ) { v -> ThemeStore.update { it.copy(bottomGradStrength = v.roundToInt().coerceIn(0, 10)) } }
-
-                            AnimatedVisibility(
-                                visible = theme.bottomGradStrength > 0,
-                                enter = expandVertically(tween(240, easing = FastOutSlowInEasing)) + fadeIn(tween(220)),
-                                exit = shrinkVertically(tween(200, easing = FastOutSlowInEasing)) + fadeOut(tween(140))
-                            ) {
-                                Column(Modifier.fillMaxWidth().padding(bottom = 6.dp)) {
-                                    val previewCol = if (theme.bottomGradColor != 0) Color(theme.bottomGradColor) else accent
-                                    val colorLabel = if (theme.bottomGradColor == 0) (if (s.isEn) "Auto · Cover" else "Авто · Обложка")
-                                        else String.format(Locale.US, "#%06X", theme.bottomGradColor and 0xFFFFFF)
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)
-                                            .clip(RoundedCornerShape(12.dp))
-                                            .background(Color.White.copy(alpha = 0.05f))
-                                            .border(0.6.dp, Color.White.copy(alpha = 0.10f), RoundedCornerShape(12.dp))
-                                            .clickable { showGradColorPicker = true }
-                                            .padding(horizontal = 14.dp, vertical = 10.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.SpaceBetween
-                                    ) {
-                                        Column(Modifier.weight(1f)) {
-                                            Text(if (s.isEn) "Bottom gradient color" else "Цвет нижнего градиента", color = Color.White, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold)
-                                            Text(colorLabel, color = Color.White.copy(alpha = 0.56f), fontSize = 11.sp)
-                                        }
-                                        Box(
-                                            Modifier.width(42.dp).height(24.dp).clip(RoundedCornerShape(50))
-                                                .background(previewCol)
-                                                .border(0.8.dp, Color.White.copy(alpha = 0.25f), RoundedCornerShape(50))
-                                        )
-                                    }
-                                    ToggleRow(
-                                        if (s.isEn) "Gradient for lists & EQ" else "Градиент в списках и EQ",
-                                        if (s.isEn) "Apply bottom gradient to library, search & equalizer" else "Применять нижний градиент в библиотеке, поиске и EQ",
-                                        theme.bottomGradForLists, accent
-                                    ) { v -> ThemeStore.update { it.copy(bottomGradForLists = v) } }
-                                }
-                            }
-
-                            SliderRow(s.coverCorners, "${theme.coverCornerDp.toInt()} dp", theme.coverCornerDp, 8f..34f, accent) { v -> ThemeStore.update { it.copy(coverCornerDp = v) } }
-                            SectionLabel(s.waveformStyle)
-                            SegmentedChoice(listOf(WaveformStyle.TAPE to s.waveTape, WaveformStyle.STATIC to s.waveStatic), theme.waveformStyle, accent) { w -> ThemeStore.update { it.copy(waveformStyle = w) } }
-                            Spacer(Modifier.height(8.dp))
-                            ToggleRow(s.showRemTitle, s.showRemSub, theme.showRemaining, accent) { v -> ThemeStore.update { it.copy(showRemaining = v) } }
-                            Spacer(Modifier.height(10.dp))
-                            Column(
-                                modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
-                                    .background(Color.White.copy(alpha = 0.045f))
-                                    .border(0.6.dp, Color.White.copy(alpha = 0.10f), RoundedCornerShape(14.dp))
-                                    .padding(horizontal = 14.dp, vertical = 12.dp)
-                            ) {
-                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    IconLyrics(accent, 16.dp)
-                                    Text(
-                                        if (s.isEn) "Lyrics (Spicy Lyrics)" else "Текст песен (Spicy Lyrics)",
-                                        color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold
-                                    )
-                                }
-                                Spacer(Modifier.height(6.dp))
-                                ToggleRow(
-                                    if (s.isEn) "Online syllable sync" else "Авто-поиск послоговых текстов",
-                                    if (s.isEn) "Auto-fetch Apple / LyricsPlus timings & cache offline" else "Подтягивает послоговый синк онлайн и кэширует офлайн",
-                                    theme.lyricsOnlineRich, accent
-                                ) { v -> ThemeStore.update { it.copy(lyricsOnlineRich = v) } }
-                                ToggleRow(
-                                    if (s.isEn) "Blur inactive lines" else "Размытие неактивных строк",
-                                    if (s.isEn) "Depth-of-field blur (clears when scrolling)" else "Эффект глубины резкости (снимается при скролле)",
-                                    theme.lyricsBlurInactive, accent
-                                ) { v -> ThemeStore.update { it.copy(lyricsBlurInactive = v) } }
-                                ToggleRow(
-                                    if (s.isEn) "Cascade scroll wave" else "Каскадная прокрутка (лесенкой)",
-                                    if (s.isEn) "Poweramp-style elastic wave on line transitions" else "Плавное подтягивание строк волной как в Poweramp",
-                                    theme.lyricsCascadeScroll, accent
-                                ) { v -> ThemeStore.update { it.copy(lyricsCascadeScroll = v) } }
-                                ToggleRow(
-                                    if (s.isEn) "Dynamic fluid background" else "Динамический фон текста",
-                                    if (s.isEn) "Slowly rotating blurred artwork behind lyrics" else "Живой переливающийся фон из обложки за текстом",
-                                    theme.lyricsFluidBg, accent
-                                ) { v -> ThemeStore.update { it.copy(lyricsFluidBg = v) } }
-                                SliderRow(
-                                    if (s.isEn) "Lyrics sync offset" else "Сдвиг синхронизации текста",
-                                    if (theme.lyricsOffsetMs == 0) "0 ms" else String.format(Locale.US, "%+d ms", theme.lyricsOffsetMs),
-                                    theme.lyricsOffsetMs.toFloat(), -400f..400f, accent
-                                ) { v ->
-                                    val snapped = if (kotlin.math.abs(v) < 16f) 0 else (v / 10f).roundToInt() * 10
-                                    ThemeStore.update { it.copy(lyricsOffsetMs = snapped.coerceIn(-400, 400)) }
-                                }
-                                Spacer(Modifier.height(4.dp))
-                                SectionLabel(if (s.isEn) "Lyrics font size" else "Размер шрифта текста")
-                                SegmentedChoice(
-                                    listOf(
-                                        LyricsFontSize.COMPACT to (if (s.isEn) "Compact" else "Компакт"),
-                                        LyricsFontSize.STANDARD to (if (s.isEn) "Standard" else "Стандарт"),
-                                        LyricsFontSize.LARGE to (if (s.isEn) "Large" else "Крупный")
-                                    ),
-                                    theme.lyricsFontSize, accent
-                                ) { sz -> ThemeStore.update { it.copy(lyricsFontSize = sz) } }
-                                Spacer(Modifier.height(8.dp))
-                                ToggleRow(
-                                    if (s.isEn) "Word-by-word breakdown" else "Пословный разбор при переводе",
-                                    if (s.isEn) "Show phrase gloss cards under the active line" else "Карточки оригинал/перевод под активной строкой",
-                                    theme.lyricsWordBreakdown, accent
-                                ) { v -> ThemeStore.update { it.copy(lyricsWordBreakdown = v) } }
-                                Spacer(Modifier.height(4.dp))
-                                SectionLabel(if (s.isEn) "AI translation language" else "Язык AI-перевода")
-                                SegmentedChoice(
-                                    listOf(
-                                        LyricsTranslateLang.AUTO to (if (s.isEn) "Auto" else "Авто"),
-                                        LyricsTranslateLang.RU to "Русский",
-                                        LyricsTranslateLang.EN to "English"
-                                    ),
-                                    theme.lyricsTranslateLang, accent
-                                ) { lg -> ThemeStore.update { it.copy(lyricsTranslateLang = lg) } }
-                                Spacer(Modifier.height(10.dp))
-                                val lyrCtx = LocalContext.current
-                                var showSpicyKey by remember { mutableStateOf(false) }
-                                val lyrFieldColors = OutlinedTextFieldDefaults.colors(
-                                    focusedBorderColor = accent, unfocusedBorderColor = Color.White.copy(alpha = 0.18f),
-                                    focusedTextColor = Color.White, unfocusedTextColor = Color.White, cursorColor = accent,
-                                    focusedContainerColor = Color.White.copy(alpha = 0.05f), unfocusedContainerColor = Color.White.copy(alpha = 0.03f)
-                                )
-                                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                                    Text(
-                                        if (s.isEn) "Spicy Lyrics Key (Community)" else "Ключ Spicy Lyrics (Community)",
-                                        color = Color.White.copy(alpha = 0.72f), fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold
-                                    )
-                                    Text(
-                                        if (s.isEn) "Get free key →" else "Получить ключ →",
-                                        color = accent, fontSize = 11.sp, fontWeight = FontWeight.Bold,
-                                        modifier = Modifier.clickable {
-                                            runCatching { lyrCtx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://developers.spicylyrics.org/"))) }
-                                        }
-                                    )
-                                }
-                                Spacer(Modifier.height(5.dp))
-                                OutlinedTextField(
-                                    value = theme.spicyLyricsKey,
-                                    onValueChange = { v ->
-                                        val clean = v.trim()
-                                        ThemeStore.update { it.copy(spicyLyricsKey = clean) }
-                                        if (clean.length >= 12) LyricsLoader.clearAllMisses(lyrCtx)
-                                    },
-                                    placeholder = { Text("sl_sk_... / sl_pk_...", color = Color.White.copy(alpha = 0.35f), fontSize = 12.sp) },
-                                    singleLine = true,
-                                    visualTransformation = if (showSpicyKey) VisualTransformation.None else PasswordVisualTransformation(),
-                                    trailingIcon = {
-                                        Text(
-                                            if (showSpicyKey) s.hide else s.show,
-                                            color = accent, fontSize = 11.sp, fontWeight = FontWeight.Bold,
-                                            modifier = Modifier.clickable { showSpicyKey = !showSpicyKey }.padding(horizontal = 8.dp)
-                                        )
-                                    },
-                                    shape = RoundedCornerShape(12.dp),
-                                    colors = lyrFieldColors,
-                                    modifier = Modifier.fillMaxWidth()
-                                )
-                            }
-                            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
-                                TextButton(onClick = { ThemeStore.reset() }) { Text(s.resetTheme, color = Color.White.copy(alpha = 0.65f)) }
-                            }
-                        }
-                        2 -> AiDjSettingsTab(st, accent)
-                        3 -> LastFmSettingsTab(accent)
-                        else -> ConnectSettingsTab(st, accent)
-                    }
-                }
-            }
-        }
-    }
-    if (showGradColorPicker) {
-        BottomGradientColorDialog(
-            initialArgb = theme.bottomGradColor,
-            fallbackCoverColor = accent,
-            accent = accent,
-            onSelect = { argb -> ThemeStore.update { it.copy(bottomGradColor = argb) } },
-            onDismiss = { showGradColorPicker = false }
-        )
-    }
-}
-
-@Composable
-private fun AiDjSettingsTab(st: DjUiState, accent: Color) {
+internal fun AiDjSettingsTab(st: DjUiState, accent: Color) {
     val s = LocalStrings.current
     val cfg by AiDjStore.config.collectAsState()
     val aiUi by AiDjController.uiState.collectAsState()
@@ -558,9 +248,6 @@ private fun AiDjSettingsTab(st: DjUiState, accent: Color) {
         Text("${s.lastBroadcast}: ${aiUi.lastEngine}", color = Color.White.copy(alpha = 0.52f), fontSize = 11.sp, lineHeight = 15.sp)
     }
 
-    Spacer(Modifier.height(12.dp))
-    RadioSettingsCard(st, accent)
-
     Spacer(Modifier.height(10.dp))
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         Button(
@@ -586,7 +273,7 @@ private fun AiDjSettingsTab(st: DjUiState, accent: Color) {
 }
 
 @Composable
-private fun LastFmSettingsTab(accent: Color) {
+internal fun LastFmSettingsTab(accent: Color) {
     val s = LocalStrings.current
     val lfm by LastFmStore.state.collectAsState()
     val ctx = LocalContext.current
@@ -830,7 +517,7 @@ private fun StatChip(value: String, icon: @Composable () -> Unit) {
 }
 
 @Composable
-private fun SectionLabel(text: String) {
+internal fun SectionLabel(text: String) {
     Text(text, color = Color.White.copy(alpha = 0.6f), fontSize = 12.sp, fontWeight = FontWeight.Medium)
     Spacer(Modifier.height(6.dp))
 }
@@ -876,7 +563,7 @@ internal fun <T> SegmentedChoice(options: List<Pair<T, String>>, selected: T, ac
 }
 
 @Composable
-private fun ToggleRow(title: String, sub: String, checked: Boolean, accent: Color, onChange: (Boolean) -> Unit) {
+internal fun ToggleRow(title: String, sub: String, checked: Boolean, accent: Color, onChange: (Boolean) -> Unit) {
     Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
         Column(Modifier.weight(1f).padding(end = 10.dp)) {
             Text(title, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
@@ -887,7 +574,7 @@ private fun ToggleRow(title: String, sub: String, checked: Boolean, accent: Colo
 }
 
 @Composable
-private fun SliderRow(title: String, valueText: String, value: Float, range: ClosedFloatingPointRange<Float>, accent: Color, onChange: (Float) -> Unit) {
+internal fun SliderRow(title: String, valueText: String, value: Float, range: ClosedFloatingPointRange<Float>, accent: Color, onChange: (Float) -> Unit) {
     Column(Modifier.fillMaxWidth().padding(top = 4.dp)) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             Text(title, color = Color.White, fontSize = 13.sp)
@@ -923,7 +610,7 @@ fun TrackInfoSheet(track: Track, spec: String, accent: Color, onOpenLyrics: () -
 
 
 @Composable
-private fun AudioAnalyzerCard(st: DjUiState, accent: Color) {
+internal fun AudioAnalyzerCard(st: DjUiState, accent: Color) {
     val en = LocalStrings.current.isEn
     val ctx = LocalContext.current
     val ana by TrackAnalyzer.state.collectAsState()

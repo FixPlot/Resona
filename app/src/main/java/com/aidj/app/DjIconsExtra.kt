@@ -309,3 +309,70 @@ fun IconTranslate(tint: Color, size: Dp = 17.dp) {
         drawLine(tint, Offset(w * 0.58f, h * 0.70f), Offset(w * 0.82f, h * 0.70f), sw, StrokeCap.Round)
     }
 }
+
+@Composable
+fun IconBack(tint: Color, size: Dp = 20.dp) {
+    Canvas(Modifier.size(size)) {
+        val w = this.size.width; val h = this.size.height; val sw = w * 0.11f
+        val st = Stroke(sw, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        drawLine(tint, Offset(w * 0.78f, h * 0.50f), Offset(w * 0.24f, h * 0.50f), sw, StrokeCap.Round)
+        val p = Path().apply { moveTo(w * 0.48f, h * 0.24f); lineTo(w * 0.22f, h * 0.50f); lineTo(w * 0.48f, h * 0.76f) }
+        drawPath(p, tint, style = st)
+    }
+}
+
+@Composable
+fun IconChevronRight(tint: Color, size: Dp = 16.dp) {
+    Canvas(Modifier.size(size)) {
+        val w = this.size.width; val h = this.size.height
+        val p = Path().apply { moveTo(w * 0.36f, h * 0.22f); lineTo(w * 0.66f, h * 0.50f); lineTo(w * 0.36f, h * 0.78f) }
+        drawPath(p, tint, style = Stroke(w * 0.12f, cap = StrokeCap.Round, join = StrokeJoin.Round))
+    }
+}
+
+@Composable
+fun IconSpeaker(tint: Color, size: Dp = 19.dp) {
+    Canvas(Modifier.size(size)) {
+        val w = this.size.width; val h = this.size.height; val st = Stroke(w * 0.10f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        val p = Path().apply {
+            moveTo(w * 0.14f, h * 0.38f); lineTo(w * 0.34f, h * 0.38f); lineTo(w * 0.56f, h * 0.18f)
+            lineTo(w * 0.56f, h * 0.82f); lineTo(w * 0.34f, h * 0.62f); lineTo(w * 0.14f, h * 0.62f); close()
+        }
+        drawPath(p, tint, style = st)
+        drawPath(Path().apply { moveTo(w * 0.70f, h * 0.35f); quadraticTo(w * 0.82f, h * 0.50f, w * 0.70f, h * 0.65f) }, tint, style = st)
+        drawPath(Path().apply { moveTo(w * 0.80f, h * 0.24f); quadraticTo(w * 0.96f, h * 0.50f, w * 0.80f, h * 0.76f) }, tint.copy(alpha = 0.65f), style = st)
+    }
+}
+
+@Composable
+fun IconFolder(tint: Color, size: Dp = 19.dp) {
+    Canvas(Modifier.size(size)) {
+        val w = this.size.width; val h = this.size.height; val st = Stroke(w * 0.10f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        val p = Path().apply {
+            moveTo(w * 0.12f, h * 0.26f); lineTo(w * 0.42f, h * 0.26f); lineTo(w * 0.52f, h * 0.36f)
+            lineTo(w * 0.88f, h * 0.36f); lineTo(w * 0.88f, h * 0.78f); lineTo(w * 0.12f, h * 0.78f); close()
+        }
+        drawPath(p, tint, style = st)
+    }
+}
+
+@Composable
+fun IconPalette(tint: Color, size: Dp = 19.dp) {
+    Canvas(Modifier.size(size)) {
+        val w = this.size.width; val h = this.size.height; val st = Stroke(w * 0.10f, cap = StrokeCap.Round)
+        drawCircle(tint, w * 0.38f, Offset(w * 0.50f, h * 0.50f), style = st)
+        drawCircle(tint, w * 0.08f, Offset(w * 0.36f, h * 0.42f))
+        drawCircle(tint, w * 0.08f, Offset(w * 0.52f, h * 0.32f))
+        drawCircle(tint, w * 0.08f, Offset(w * 0.66f, h * 0.44f))
+        drawCircle(tint, w * 0.10f, Offset(w * 0.56f, h * 0.64f))
+    }
+}
+
+@Composable
+fun IconLaptop(tint: Color, size: Dp = 19.dp) {
+    Canvas(Modifier.size(size)) {
+        val w = this.size.width; val h = this.size.height; val sw = w * 0.10f
+        drawRoundRect(tint, Offset(w * 0.18f, h * 0.20f), Size(w * 0.64f, h * 0.46f), CornerRadius(w * 0.08f), style = Stroke(sw))
+        drawLine(tint, Offset(w * 0.08f, h * 0.76f), Offset(w * 0.92f, h * 0.76f), sw, StrokeCap.Round)
+    }
+}

@@ -50,7 +50,7 @@ import kotlin.math.abs
 import kotlin.math.absoluteValue
 import kotlin.math.roundToInt
 
-private enum class ActiveScreen { PLAYER, LIBRARY, EQUALIZER, SEARCH, LYRICS }
+private enum class ActiveScreen { PLAYER, LIBRARY, EQUALIZER, SEARCH, LYRICS, SETTINGS }
 
 class MainActivity : ComponentActivity() {
     private val indexPicker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -343,13 +343,19 @@ private fun DjScreen(
 
     var activeScreen by remember { mutableStateOf(ActiveScreen.PLAYER) }
     var libraryTab by remember { mutableIntStateOf(1) }
-    var settingsTab by remember { mutableStateOf<Int?>(null) }
+    var settingsSection by remember { mutableStateOf<SettingsSection?>(null) }
     var showTrackInfo by remember { mutableStateOf(false) }
     var showFolders by remember { mutableStateOf(false) }
     var showDjRequest by remember { mutableStateOf(false) }
 
+    fun openSettings(sec: SettingsSection? = null) {
+        settingsSection = sec
+        activeScreen = ActiveScreen.SETTINGS
+    }
+
     BackHandler(enabled = activeScreen != ActiveScreen.PLAYER) {
-        activeScreen = ActiveScreen.PLAYER
+        if (activeScreen == ActiveScreen.SETTINGS && settingsSection != null) settingsSection = null
+        else activeScreen = ActiveScreen.PLAYER
     }
 
     val pageCount = st.queue.size.coerceAtLeast(1)
@@ -461,7 +467,7 @@ private fun DjScreen(
                     ) { screen ->
                         when (screen) {
                             ActiveScreen.PLAYER -> if (conn.controlPcMode && conn.pcConnected) {
-                                PcRemotePlayerView(conn, theme, accent) { settingsTab = 4 }
+                                PcRemotePlayerView(conn, theme, accent) { openSettings(SettingsSection.PC_CONNECT) }
                             } else {
                                 BoxWithConstraints(
                                     Modifier.fillMaxSize().statusBarsPadding().padding(top = 6.dp, bottom = 6.dp)
@@ -664,7 +670,7 @@ private fun DjScreen(
                                         Text(
                                             text = specLine, color = Color.White.copy(alpha = 0.72f), fontSize = 10.sp, fontWeight = FontWeight.Bold,
                                             letterSpacing = 1.2.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                                            modifier = Modifier.clickable { settingsTab = 0 }.padding(horizontal = 16.dp, vertical = 4.dp)
+                                            modifier = Modifier.clickable { openSettings(SettingsSection.AUDIO_OUTPUT) }.padding(horizontal = 16.dp, vertical = 4.dp)
                                         )
                                     }
                                 }
@@ -694,7 +700,8 @@ private fun DjScreen(
                                     accent = accent,
                                     isPlaying = st.isPlaying,
                                     onOpenExternalEq = { openEqualizer(ctx) },
-                                    onImportPreset = onImportEqPreset
+                                    onImportPreset = onImportEqPreset,
+                                    onOpenAudioSettings = { openSettings(SettingsSection.AUDIO_OUTPUT) }
                                 )
                             }
 
@@ -731,6 +738,19 @@ private fun DjScreen(
                                         onClose = { activeScreen = ActiveScreen.PLAYER }
                                     )
                                 }
+                            }
+
+                            ActiveScreen.SETTINGS -> {
+                                SettingsScreenContent(
+                                    st = st,
+                                    theme = theme,
+                                    accent = accent,
+                                    section = settingsSection,
+                                    onSelectSection = { settingsSection = it },
+                                    onRescan = onRescan,
+                                    onImportIndex = onImportIndex,
+                                    onOpenFolders = { showFolders = true }
+                                )
                             }
                         }
                     }
@@ -797,23 +817,22 @@ private fun DjScreen(
                         ) { tint -> IconSearch(tint, 22.dp) }
 
                         BottomNavItem(
-                            selected = settingsTab != null,
+                            selected = activeScreen == ActiveScreen.SETTINGS,
                             accent = accent,
                             modifier = Modifier.weight(1f),
-                            onClick = { settingsTab = 0 },
-                            onLongClick = { settingsTab = 1 }
+                            onClick = {
+                                if (activeScreen == ActiveScreen.SETTINGS) {
+                                    if (settingsSection != null) settingsSection = null
+                                    else activeScreen = ActiveScreen.PLAYER
+                                } else openSettings(null)
+                            },
+                            onLongClick = { openSettings(SettingsSection.APPEARANCE) }
                         ) { tint -> IconMenu(tint, 22.dp) }
                     }
                 }
             }
         }
 
-        settingsTab?.let { t ->
-            SettingsModalSheet(
-                st, theme, accent, t, onRescan, onImportIndex,
-                onOpenFolders = { settingsTab = null; showFolders = true }
-            ) { settingsTab = null }
-        }
         if (showFolders) {
             FoldersModalSheet(accent = accent, onApplied = { DjEngine.loadLibrary(ctx, resetQueue = true) }) { showFolders = false }
         }
@@ -823,7 +842,8 @@ private fun DjScreen(
                 onSubmit = { req -> showDjRequest = false; DjEngine.applyDjRequest(ctx, req) },
                 onClearMood = { DjEngine.clearActiveMood() },
                 onSummonDj = { showDjRequest = false; DjEngine.summonDjNow(); Toast.makeText(ctx, s.summoningDj, Toast.LENGTH_SHORT).show() },
-                onOpenAiSettings = { showDjRequest = false; settingsTab = 2 },
+                onOpenAiSettings = { showDjRequest = false; openSettings(SettingsSection.AI_DJ) },
+                onOpenRadioSettings = { showDjRequest = false; openSettings(SettingsSection.RADIO) },
                 onDismiss = { showDjRequest = false }
             )
         }

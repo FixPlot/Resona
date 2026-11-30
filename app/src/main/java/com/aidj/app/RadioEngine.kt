@@ -52,10 +52,16 @@ object RadioEngine {
     )
 
     private val PIPED_INSTANCES = listOf(
-        "https://pipedapi.kavin.rocks",
         "https://api.piped.private.coffee",
-        "https://pipedapi.adminforge.de"
+        "https://pipedapi.adminforge.de",
+        "https://pipedapi.kavin.rocks"
     )
+    private val INVIDIOUS_INSTANCES = listOf(
+        "https://inv.nadeko.net",
+        "https://invidious.nerdvpn.de",
+        "https://yewtu.be"
+    )
+    @Volatile private var lastFailReason = ""
 
     private val httpClient by lazy {
         OkHttpClient.Builder()
@@ -134,6 +140,9 @@ object RadioEngine {
                         synchronized(candidateQueue) { fresh.forEach { candidateQueue.addLast(it) } }
                     }
 
+                    lastFailReason = ""
+                    val qSize = synchronized(candidateQueue) { candidateQueue.size }
+                    if (qSize == 0) lastFailReason = "no candidates (check VPN/API)"
                     var builtTrack: Track? = null
                     var attempts = 0
                     while (attempts < 4 && builtTrack == null) {
@@ -158,8 +167,9 @@ object RadioEngine {
                         }
                         DjEngine.injectRadioTrack(builtTrack, playNow = playNow)
                     } else {
-                        val msg = if (en) "Couldn't fetch radio audio (check VPN/internet)" else "Не удалось загрузить радио-трек (проверь интернет / VPN)"
-                        _uiState.update { it.copy(isFetching = false, statusNote = "", lastError = msg) }
+                        val baseMsg = if (en) "Couldn't fetch radio audio" else "Не удалось загрузить радио-трек"
+                        val detail = lastFailReason.takeIf { it.isNotBlank() }?.let { " ($it)" } ?: ""
+                        _uiState.update { it.copy(isFetching = false, statusNote = "", lastError = baseMsg + detail) }
                     }
                 } catch (e: CancellationException) {
                     _uiState.update { it.copy(isFetching = false) }
@@ -433,6 +443,7 @@ object RadioEngine {
 
     private fun downloadAudio(dir: File, absId: Long, cand: RadioCandidate): Pair<File, String>? {
         val videoIds = searchYouTubeVideoIds(cand)
+        if (videoIds.isEmpty()) lastFailReason = "yt search=0 (VPN?)"
         for (vid in videoIds.take(4)) {
             val resolved = resolveYouTubeStream(vid, cand) ?: continue
             val ext = if (resolved.mime.startsWith("audio/mp4")) "m4a" else "webm"
@@ -454,7 +465,7 @@ object RadioEngine {
 
         runCatching {
             val body = JSONObject()
-                .put("context", JSONObject().put("client", JSONObject().put("clientName", "WEB_REMIX").put("clientVersion", "1.20250101.01.00").put("hl", "en").put("gl", "US")))
+                .put("context", JSONObject().put("client", JSONObject().put("clientName", "WEB_REMIX").put("clientVersion", "1.20260601.01.00").put("hl", "en").put("gl", "US")))
                 .put("query", qBase).put("params", "EgWKAQIIAWoKEAkQBRAKEAMQBA==")
             val req = Request.Builder()
                 .url("https://music.youtube.com/youtubei/v1/search?prettyPrint=false")
@@ -467,7 +478,7 @@ object RadioEngine {
         if (ids.size < 2) {
             runCatching {
                 val body = JSONObject()
-                    .put("context", JSONObject().put("client", JSONObject().put("clientName", "WEB").put("clientVersion", "2.20250101.00.00").put("hl", "en").put("gl", "US")))
+                    .put("context", JSONObject().put("client", JSONObject().put("clientName", "WEB").put("clientVersion", "2.20260601.00.00").put("hl", "en").put("gl", "US")))
                     .put("query", qBase + " audio")
                 val req = Request.Builder()
                     .url("https://www.youtube.com/youtubei/v1/search?prettyPrint=false")
@@ -483,9 +494,10 @@ object RadioEngine {
 
     private fun resolveYouTubeStream(videoId: String, cand: RadioCandidate): ResolvedAudio? {
         val clients = listOf(
-            YtClientSpec("ANDROID_VR", "1.60.19", "28", "com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip", mapOf("androidSdkVersion" to 32, "osName" to "Android", "osVersion" to "12L", "deviceMake" to "Oculus", "deviceModel" to "Quest 3")),
-            YtClientSpec("IOS", "20.10.4", "5", "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)", mapOf("deviceMake" to "Apple", "deviceModel" to "iPhone16,2", "osName" to "iPhone", "osVersion" to "18.3.2.22D82")),
-            YtClientSpec("ANDROID_TESTSUITE", "1.9", "30", "com.google.android.youtube/1.9 (Linux; U; Android 11) gzip", mapOf("androidSdkVersion" to 30, "osName" to "Android", "osVersion" to "11"))
+            YtClientSpec("ANDROID_VR", "1.71.26", "28", "com.google.android.apps.youtube.vr.oculus/1.71.26 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip", mapOf("androidSdkVersion" to 32, "osName" to "Android", "osVersion" to "12L", "deviceMake" to "Oculus", "deviceModel" to "Quest 3")),
+            YtClientSpec("ANDROID_VR", "1.65.10", "28", "com.google.android.apps.youtube.vr.oculus/1.65.10 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip", mapOf("androidSdkVersion" to 32, "osName" to "Android", "osVersion" to "12L", "deviceMake" to "Oculus", "deviceModel" to "Quest 3")),
+            YtClientSpec("WEB_EMBEDDED_PLAYER", "1.20260601.01.00", "56", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/136.0.0.0 Safari/537.36", emptyMap()),
+            YtClientSpec("IOS", "21.02.3", "5", "com.google.ios.youtube/21.02.3 (iPhone16,2; U; CPU iOS 18_4_1 like Mac OS X;)", mapOf("deviceMake" to "Apple", "deviceModel" to "iPhone16,2", "osName" to "iPhone", "osVersion" to "18.4.1.22E252"))
         )
         var rejectedByMeta = false
         for (cl in clients) {
@@ -501,13 +513,14 @@ object RadioEngine {
                 val txt = httpClient.newCall(req).execute().use { r -> if (r.isSuccessful) r.body?.string().orEmpty() else "" }
                 if (txt.isEmpty()) return@runCatching null
                 val root = JSONObject(txt)
-                if (root.optJSONObject("playabilityStatus")?.optString("status") != "OK") return@runCatching null
+                val ps = root.optJSONObject("playabilityStatus")?.optString("status").orEmpty()
+                if (ps != "OK") { lastFailReason = "yt:${cl.name}=$ps"; return@runCatching null }
                 val vd = root.optJSONObject("videoDetails")
                 if (vd != null && !isAcceptableVideo(vd.optString("title"), vd.optString("lengthSeconds").toLongOrNull() ?: 0L, cand)) {
                     rejectedByMeta = true; return@runCatching null
                 }
-                val formats = root.optJSONObject("streamingData")?.optJSONArray("adaptiveFormats") ?: return@runCatching null
-                pickBestAudioFormat(formats, cl.ua)
+                val formats = root.optJSONObject("streamingData")?.optJSONArray("adaptiveFormats") ?: run { lastFailReason = "yt:${cl.name}=nofmt"; return@runCatching null }
+                pickBestAudioFormat(formats, cl.ua).also { if (it == null) lastFailReason = "yt:${cl.name}=nourl" }
             }.getOrNull()
             if (rejectedByMeta) return null
             if (res != null) return res
@@ -530,6 +543,19 @@ object RadioEngine {
                     else if (m.startsWith("audio/webm") && bestWebm == null) bestWebm = ResolvedAudio(u, "audio/webm", ua)
                 }
                 bestM4a ?: bestWebm
+            }.getOrNull()
+            if (rejectedByMeta) return null
+            if (res != null) return res
+        }
+        for (inst in INVIDIOUS_INSTANCES) {
+            val res = runCatching {
+                val body = httpGetText("$inst/api/v1/videos/$videoId") ?: return@runCatching null
+                val root = JSONObject(body)
+                if (!isAcceptableVideo(root.optString("title"), root.optLong("lengthSeconds", 0L), cand)) {
+                    rejectedByMeta = true; return@runCatching null
+                }
+                val fmts = root.optJSONArray("adaptiveFormats") ?: return@runCatching null
+                pickBestAudioFormat(fmts, "Mozilla/5.0 (Android 14; Mobile) AppleWebKit/537.36")
             }.getOrNull()
             if (rejectedByMeta) return null
             if (res != null) return res
@@ -564,7 +590,7 @@ object RadioEngine {
 
     private fun tryDownloadAudius(cand: RadioCandidate, outFile: File): Boolean = runCatching {
         val q = cand.artist.substringBefore(',').trim() + " " + cand.title
-        val body = httpGetText("https://discoveryprovider.audius.co/v1/tracks/search?query=" + enc(q) + "&app_name=AIDJ") ?: return@runCatching false
+        val body = httpGetText("https://api.audius.co/v1/tracks/search?query=" + enc(q) + "&app_name=AIDJ") ?: return@runCatching false
         val arr = JSONObject(body).optJSONArray("data") ?: return@runCatching false
         val wantT = RadioStore.normKey("", cand.title)
         for (i in 0 until minOf(5, arr.length())) {
@@ -573,7 +599,7 @@ object RadioEngine {
             if (id.isBlank() || dur !in 70..540) continue
             val nt = RadioStore.normKey("", o.optString("title"))
             if (nt.contains(wantT) || wantT.contains(nt)) {
-                val streamUrl = "https://discoveryprovider.audius.co/v1/tracks/" + id + "/stream?app_name=AIDJ"
+                val streamUrl = "https://api.audius.co/v1/tracks/" + id + "/stream?app_name=AIDJ"
                 if (downloadStreamToFile(streamUrl, "AIDJPlayer/3.8", outFile)) return@runCatching true
             }
         }
@@ -585,7 +611,7 @@ object RadioEngine {
         return try {
             val req = Request.Builder().url(url).header("User-Agent", ua).header("Accept", "*/*").build()
             httpClient.newCall(req).execute().use { resp ->
-                if (!resp.isSuccessful) return false
+                if (!resp.isSuccessful) { lastFailReason = "dl=HTTP ${resp.code}"; return false }
                 val body = resp.body ?: return false
                 var total = 0L; var tooLarge = false; val buf = ByteArray(32768)
                 body.byteStream().use { ins ->

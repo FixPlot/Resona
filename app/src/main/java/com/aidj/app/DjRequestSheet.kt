@@ -58,6 +58,7 @@ fun DjRequestModalSheet(
     onClearMood: () -> Unit,
     onSummonDj: () -> Unit,
     onOpenAiSettings: () -> Unit,
+    onOpenRadioSettings: () -> Unit = onOpenAiSettings,
     onDismiss: () -> Unit
 ) {
     val en = LocalStrings.current.isEn
@@ -135,7 +136,7 @@ fun DjRequestModalSheet(
             }
 
             Spacer(Modifier.height(10.dp))
-            RadioSheetCard(st = st, accent = accent, onOpenRadioSettings = onOpenAiSettings, onCloseSheet = onDismiss)
+            RadioSheetCard(st = st, accent = accent, onOpenRadioSettings = onOpenRadioSettings, onCloseSheet = onDismiss)
             Spacer(Modifier.height(10.dp))
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(

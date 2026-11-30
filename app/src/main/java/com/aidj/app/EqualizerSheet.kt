@@ -132,7 +132,8 @@ fun EqualizerScreenContent(
     accent: Color,
     isPlaying: Boolean,
     onOpenExternalEq: () -> Unit,
-    onImportPreset: () -> Unit = {}
+    onImportPreset: () -> Unit = {},
+    onOpenAudioSettings: () -> Unit = {}
 ) {
     val en = LocalStrings.current.isEn
     val ctx = LocalContext.current
@@ -211,6 +212,7 @@ fun EqualizerScreenContent(
                     cfg = cfg,
                     accent = accent,
                     isPlaying = isPlaying,
+                    onOpenAudioSettings = onOpenAudioSettings,
                     onRequestNumericEdit = { editRequest = it }
                 )
             }
@@ -992,6 +994,7 @@ private fun CompressorOutputPage(
     cfg: EqConfig,
     accent: Color,
     isPlaying: Boolean,
+    onOpenAudioSettings: () -> Unit,
     onRequestNumericEdit: (NumericEditRequest) -> Unit
 ) {
     val en = LocalStrings.current.isEn
@@ -1388,175 +1391,35 @@ private fun CompressorOutputPage(
             Box(Modifier.fillMaxWidth().padding(vertical = 2.dp).height(0.6.dp).background(Color.White.copy(alpha = 0.08f)))
 
             val djSt by DjEngine.state.collectAsState()
+            val dvcTel by DvcManager.telemetry.collectAsState()
             val activeRoute by EqStore.activeRoute.collectAsState()
             val activeDev by EqStore.activeDeviceName.collectAsState()
             val profilesOn by EqStore.deviceProfilesEnabled.collectAsState()
-            Text(
-                if (en) "Audio Output Driver" else "Драйвер вывода звука",
-                color = Color.White.copy(alpha = 0.80f), fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold
-            )
-            SegmentedChoice(
-                options = listOf(
-                    AudioDriver.AAUDIO to "AAudio (32-bit)",
-                    AudioDriver.AUDIOTRACK to "AudioTrack"
-                ),
-                selected = cfg.driver,
-                accent = accent
-            ) { drv ->
-                if (drv != cfg.driver) {
-                    Haptics.snap(ctx, view)
-                    EqStore.update { it.copy(driver = drv) }
-                    DjEngine.recreateDecksForAudioConfig()
-                }
-            }
-            if (djSt.activeOutputSpec.isNotBlank()) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) { Box(Modifier.size(6.dp).clip(CircleShape).background(accent)); Text(djSt.activeOutputSpec + if (cfg.dvcEnabled) " · DVC" else "", color = accent, fontSize = 10.5.sp, fontWeight = FontWeight.Bold) }
-            }
 
-            val dvcTel by DvcManager.telemetry.collectAsState()
-            DspSwitchRow(
-                title = "Direct Float DVC",
-                sub = if (en) "32-bit float headroom without volume loss · uses system volume margin"
-                else "32-bit float запас без потери громкости · использует запас громкости Android",
-                checked = cfg.dvcEnabled,
-                accent = accent
-            ) { on ->
-                Haptics.snap(ctx, view)
-                EqStore.update { it.copy(dvcEnabled = on) }
-                DjEngine.recreateDecksForAudioConfig()
-            }
-
-            if (cfg.dvcEnabled) {
-                val stCol = when (dvcTel.status) {
-                    DvcStatus.ACTIVE -> Color(0xFF34D399)
-                    DvcStatus.BT_ABSVOL_BLOCKED -> Color(0xFFF59E0B)
-                    else -> Color(0xFFF87171)
-                }
-                val stText = when (dvcTel.status) {
-                    DvcStatus.ACTIVE -> when {
-                        dvcTel.activeGainDb > 0.05f ->
-                            String.format(Locale.US, "Float DVC · +%.1f dB · EQ +%.1f", dvcTel.activeGainDb, dvcTel.activeHeadroomDb)
-                        dvcTel.activeHeadroomDb > 0.05f ->
-                            String.format(Locale.US, "Float DVC · EQ +%.1f dB", dvcTel.activeHeadroomDb)
-                        else -> if (en) "Float DVC · 100% Vol (LR2)" else "Float DVC · 100% громк. (LR2)"
-                    }
-                    DvcStatus.BT_ABSVOL_BLOCKED -> if (en) "Paused · BT AbsVol is ON" else "Пауза · включена Абс. громкость BT"
-                    DvcStatus.NOT_FLOAT_SHARED -> if (en) "Needs 32-bit Float Shared stream" else "Нужен 32-bit Float Shared поток"
-                    DvcStatus.OFF -> "OFF"
-                }
-                val freeDb = (-dvcTel.effVolDb - 1.8f).coerceAtLeast(0f)
-                val drvTag = (if (dvcTel.usingAAudio) "AAudio" else "AudioTrack") + (if (dvcTel.isFloat) " Float" else " 16b")
-                val volTag = if (dvcTel.maxVolDb < -0.5f) {
-                    String.format(Locale.US, "Rel %.1f (%.0f/%.0f)", dvcTel.effVolDb, dvcTel.sysVolDb, dvcTel.maxVolDb)
-                } else {
-                    String.format(Locale.US, "Rel %.1f dB", dvcTel.effVolDb)
-                }
-                Column(
-                    Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
-                        .background(stCol.copy(alpha = 0.08f))
-                        .border(0.6.dp, stCol.copy(alpha = 0.34f), RoundedCornerShape(10.dp))
-                        .padding(horizontal = 10.dp, vertical = 8.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                        Row(Modifier.weight(1f).padding(end = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Box(Modifier.size(7.dp).clip(CircleShape).background(stCol))
-                            Text(stText, color = stCol, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1)
-                        }
-                        Text(
-                            volTag,
-                            color = Color.White.copy(alpha = 0.72f), fontSize = 10.sp, fontWeight = FontWeight.SemiBold
-                        )
-                    }
+            Row(
+                modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(11.dp))
+                    .background(Color.White.copy(alpha = 0.05f))
+                    .border(0.6.dp, Color.White.copy(alpha = 0.11f), RoundedCornerShape(11.dp))
+                    .clickable { Haptics.tick(ctx, view); onOpenAudioSettings() }
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(Modifier.weight(1f).padding(end = 8.dp)) {
                     Text(
-                        String.format(
-                            Locale.US,
-                            if (en) "EQ +%.1f dB · Free +%.1f dB · Vol %d/%d · %s"
-                            else "EQ +%.1f дБ · Свободно +%.1f дБ · Громк. %d/%d · %s",
-                            dvcTel.targetHeadroomDb, freeDb, dvcTel.volStep, dvcTel.volMax, drvTag
-                        ),
-                        color = Color.White.copy(alpha = 0.58f), fontSize = 10.sp
+                        djSt.activeOutputSpec.ifBlank { if (cfg.driver == AudioDriver.AAUDIO) "AAUDIO · 32-BIT FLOAT" else "AUDIOTRACK" } + if (cfg.dvcEnabled) " · DVC" else "",
+                        color = accent, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1
                     )
-                    SegmentedChoice(
-                        DvcBoostMode.entries.map { it to (if (en) it.en else it.ru) },
-                        cfg.dvcBoostMode, accent
-                    ) { m -> Haptics.tick(ctx, view); EqStore.update { it.copy(dvcBoostMode = m) } }
-                    DspSwitchRow(
-                        title = if (en) "No DVC for BT Absolute Volume" else "Пауза при Абс. громкости BT",
-                        sub = if (en) "Auto-pauses DVC if Android reports Absolute Volume is enabled"
-                        else "Отключает DVC, если система сообщает, что Абс. громкость BT включена",
-                        checked = cfg.dvcNoBtAbsVol,
-                        accent = accent
-                    ) { on -> Haptics.tick(ctx, view); EqStore.update { it.copy(dvcNoBtAbsVol = on) } }
+                    Text(
+                        buildString {
+                            if (cfg.dvcEnabled && dvcTel.status == DvcStatus.ACTIVE) append(String.format(Locale.US, "DVC +%.1f dB · ", dvcTel.activeGainDb))
+                            if (profilesOn) append(routeLabel(activeRoute, activeDev, en) + " · ")
+                            append(if (en) "Driver, DVC, Buffer & Resampler" else "Драйвер, DVC, буфер и ресемплер")
+                        },
+                        color = Color.White.copy(alpha = 0.56f), fontSize = 10.5.sp, maxLines = 1
+                    )
                 }
-            }
-
-            DspSwitchRow(
-                title = if (en) "External EQ Session" else "Сессия внешнего EQ",
-                sub = if (en) "Broadcasts audio session to Poweramp EQ / Dolby (off = prevents double EQ)"
-                else "Передаёт сессию во внешний EQ / Dolby (выкл = защита от двойного перегруза)",
-                checked = !cfg.dvcEnabled && cfg.allowExternalEq,
-                accent = accent
-            ) { on ->
-                Haptics.tick(ctx, view)
-                EqStore.update { it.copy(allowExternalEq = on, dvcEnabled = if (on) false else it.dvcEnabled) }
-                DjEngine.applyDvcSessionMode()
-                if (on) DjEngine.recreateDecksForAudioConfig()
-            }
-
-            Text(if (en) "Limiter Ceiling" else "Потолок лимитера", color = Color.White.copy(alpha = 0.80f), fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
-            SegmentedChoice(listOf(LimiterCeiling.CLEAN to (if (en) "Clean (-0.5 dB)" else "Чистый (-0.5 дБ)"), LimiterCeiling.LOUD to (if (en) "Loud (-0.15 dB)" else "Громкий (-0.15 дБ)")), cfg.limiterCeiling, accent) { c -> Haptics.tick(ctx, view); EqStore.update { it.copy(limiterCeiling = c) } }
-
-            if (cfg.driver == AudioDriver.AAUDIO) {
-                DspSwitchRow(
-                    title = if (en) "AAudio Exclusive (Direct)" else "AAudio Exclusive (Прямой)",
-                    sub = if (en) "Bypasses Android mixer on wired/DAC (auto-fallback to Shared on BT)"
-                    else "Обходит системный микшер Android (авто-откат на Shared для BT)",
-                    checked = cfg.aaudioExclusive,
-                    accent = accent
-                ) { on ->
-                    Haptics.snap(ctx, view)
-                    EqStore.update { it.copy(aaudioExclusive = on) }
-                    DjEngine.recreateDecksForAudioConfig()
-                }
-                Text(if (en) "Resampler (Kaiser-Sinc)" else "Ресемплер (Kaiser-Sinc)", color = Color.White.copy(alpha = 0.80f), fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
-                SegmentedChoice(listOf(ResamplerQuality.STANDARD to "Standard (32t)", ResamplerQuality.SOX_HIGH to "SoX High (64t)"), cfg.resamplerQuality, accent) { q ->
-                    if (q != cfg.resamplerQuality) { Haptics.snap(ctx, view); EqStore.update { it.copy(resamplerQuality = q) }; DjEngine.recreateDecksForAudioConfig() }
-                }
-                Text(if (en) "Output Sample Rate" else "Частота вывода", color = Color.White.copy(alpha = 0.80f), fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
-                SegmentedChoice(listOf(OutputSampleRate.AUTO to (if (en) "Auto (Native)" else "Авто (Натив)"), OutputSampleRate.SR_48K to "48 kHz", OutputSampleRate.SR_96K to "96 kHz"), cfg.outputSampleRate, accent) { sr ->
-                    if (sr != cfg.outputSampleRate) { Haptics.snap(ctx, view); EqStore.update { it.copy(outputSampleRate = sr) }; DjEngine.recreateDecksForAudioConfig() }
-                }
-                Text(if (en) "AAudio Buffer Size" else "Буфер AAudio", color = Color.White.copy(alpha = 0.80f), fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
-                SegmentedChoice(listOf(AAudioBufferPreset.FAST_120 to "120 ms", AAudioBufferPreset.STANDARD_240 to "240 ms", AAudioBufferPreset.SAFE_400 to "400 ms"), cfg.aaudioBuffer, accent) { b ->
-                    if (b != cfg.aaudioBuffer) { Haptics.snap(ctx, view); EqStore.update { it.copy(aaudioBuffer = b) }; DjEngine.recreateDecksForAudioConfig() }
-                }
-            }
-
-            DspSwitchRow(
-                title = if (en) "TPDF Dithering (16-bit)" else "TPDF-дизеринг (16-бит)",
-                sub = if (en) "Triangular noise shaping for cleaner quiet tails & Bluetooth"
-                else "Убирает ступеньки квантования — чище хвосты, воздух и Bluetooth",
-                checked = cfg.ditherEnabled,
-                accent = accent
-            ) { on ->
-                Haptics.tick(ctx, view)
-                EqStore.update { it.copy(ditherEnabled = on) }
-            }
-            DspSwitchRow(
-                title = if (en) "Device Audio Profiles" else "Профили устройств",
-                sub = if (profilesOn) {
-                    (if (en) "Active: " else "Активен: ") + routeLabel(activeRoute, activeDev, en) +
-                        (if (en) " · auto-switches EQ, DVC & BT delay" else " · авто-смена EQ, DVC и задержки")
-                } else {
-                    if (en) "Separate EQ, DVC & spectrum delay for BT / Wired / Speaker"
-                    else "Отдельные EQ, DVC и задержка для BT / Провода / Динамика"
-                },
-                checked = profilesOn,
-                accent = accent
-            ) { on ->
-                Haptics.snap(ctx, view)
-                EqStore.setDeviceProfilesEnabled(on)
+                IconChevronRight(Color.White.copy(alpha = 0.6f), 16.dp)
             }
         }
         Spacer(Modifier.height(4.dp))
@@ -1611,31 +1474,6 @@ private fun CompactParamSlider(
                 inactiveTrackColor = Color.White.copy(alpha = 0.14f)
             ),
             modifier = Modifier.fillMaxWidth().height(28.dp)
-        )
-    }
-}
-
-@Composable
-private fun DspSwitchRow(
-    title: String,
-    sub: String,
-    checked: Boolean,
-    accent: Color,
-    onChange: (Boolean) -> Unit
-) {
-    Row(
-        Modifier.fillMaxWidth().padding(vertical = 2.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween
-    ) {
-        Column(Modifier.weight(1f).padding(end = 10.dp)) {
-            Text(title, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-            Text(sub, color = Color.White.copy(alpha = 0.54f), fontSize = 10.5.sp, lineHeight = 14.sp)
-        }
-        Switch(
-            checked = checked,
-            onCheckedChange = onChange,
-            colors = SwitchDefaults.colors(checkedTrackColor = accent, checkedThumbColor = Color(0xFF0A0B0F))
         )
     }
 }
