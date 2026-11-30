@@ -1415,9 +1415,9 @@ private fun CompressorOutputPage(
 
             val dvcTel by DvcManager.telemetry.collectAsState()
             DspSwitchRow(
-                title = "True DVC (Direct Volume Control)",
-                sub = if (en) "32-bit float DynamicsProcessing headroom · full volume without limiting"
-                else "32-bit float DynamicsProcessing · честный запас EQ без потери громкости",
+                title = "Direct Float DVC",
+                sub = if (en) "32-bit float headroom without volume loss · uses system volume margin"
+                else "32-bit float запас без потери громкости · использует запас громкости Android",
                 checked = cfg.dvcEnabled,
                 accent = accent
             ) { on ->
@@ -1429,23 +1429,19 @@ private fun CompressorOutputPage(
             if (cfg.dvcEnabled) {
                 val stCol = when (dvcTel.status) {
                     DvcStatus.ACTIVE -> Color(0xFF34D399)
-                    DvcStatus.FLAT_BYPASS -> accent
-                    DvcStatus.BT_ABSVOL_BLOCKED, DvcStatus.WAITING_SESSION -> Color(0xFFF59E0B)
+                    DvcStatus.BT_ABSVOL_BLOCKED -> Color(0xFFF59E0B)
                     else -> Color(0xFFF87171)
                 }
                 val stText = when (dvcTel.status) {
                     DvcStatus.ACTIVE -> if (dvcTel.activeHeadroomDb > 0.05f)
-                        String.format(Locale.US, "True DVC · +%.1f dB", dvcTel.activeHeadroomDb)
-                    else (if (en) "True DVC · Max Vol (LR2 active)" else "True DVC · 100% громк. (LR2)")
-                    DvcStatus.FLAT_BYPASS -> if (en) "True DVC Ready · Flat EQ (0 dB)" else "True DVC готов · EQ ровный (0 дБ)"
+                        String.format(Locale.US, "Float DVC · +%.1f dB", dvcTel.activeHeadroomDb)
+                    else (if (en) "Float DVC · 100% Vol (LR2)" else "Float DVC · 100% громк. (LR2)")
                     DvcStatus.BT_ABSVOL_BLOCKED -> if (en) "Paused · BT AbsVol is ON" else "Пауза · включена Абс. громкость BT"
-                    DvcStatus.WAITING_SESSION -> if (en) "Waiting for audio session (Play)" else "Ожидание аудиосессии (нажми Play)"
-                    DvcStatus.ATTACH_FAILED -> (if (en) "DP attach failed (try AudioTrack)" else "Ошибка DP (попробуй AudioTrack)") +
-                        if (dvcTel.errorNote.isNotBlank()) " · ${dvcTel.errorNote}" else ""
-                    DvcStatus.UNSUPPORTED_API -> "Android 9+ required"
+                    DvcStatus.NOT_FLOAT_SHARED -> if (en) "Needs 32-bit Float Shared stream" else "Нужен 32-bit Float Shared поток"
                     DvcStatus.OFF -> "OFF"
                 }
-                val freeDb = (-dvcTel.sysVolDb - 0.5f).coerceAtLeast(0f)
+                val freeDb = (-dvcTel.sysVolDb - 1.5f).coerceAtLeast(0f)
+                val drvTag = (if (dvcTel.usingAAudio) "AAudio" else "AudioTrack") + (if (dvcTel.isFloat) " Float" else " 16b")
                 Column(
                     Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
                         .background(stCol.copy(alpha = 0.08f))
@@ -1466,9 +1462,9 @@ private fun CompressorOutputPage(
                     Text(
                         String.format(
                             Locale.US,
-                            if (en) "Need +%.1f dB · Free +%.1f dB · Vol %d/%d · Sid #%d"
-                            else "Нужно +%.1f дБ · Свободно +%.1f дБ · Громк. %d/%d · Sid #%d",
-                            dvcTel.targetHeadroomDb, freeDb, dvcTel.volStep, dvcTel.volMax, dvcTel.sessionId
+                            if (en) "EQ +%.1f dB · Free +%.1f dB · Vol %d/%d · %s"
+                            else "EQ +%.1f дБ · Свободно +%.1f дБ · Громк. %d/%d · %s",
+                            dvcTel.targetHeadroomDb, freeDb, dvcTel.volStep, dvcTel.volMax, drvTag
                         ),
                         color = Color.White.copy(alpha = 0.58f), fontSize = 10.sp
                     )

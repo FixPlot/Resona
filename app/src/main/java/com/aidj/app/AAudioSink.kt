@@ -33,6 +33,7 @@ object NativeAAudio {
     external fun flush(handle: Long)
     external fun setVolume(handle: Long, volume: Float)
     external fun setSpeed(handle: Long, speed: Float)
+    external fun setDvcCeilingLinear(maxLin: Float)
     external fun getFreeInputFrames(handle: Long): Int
     external fun writeFloats(handle: Long, data: FloatArray, offsetFloats: Int, frames: Int): Int
     external fun writeFloatBuffer(handle: Long, directBuf: ByteBuffer, byteOffset: Int, frames: Int): Int
@@ -134,6 +135,7 @@ class AAudioSink(
         }
 
         useAAudio = false
+        DvcManager.onOutputCapsChanged(isAAudio = false, isFloat = (inputFormat.pcmEncoding == C.ENCODING_PCM_FLOAT), isExclusive = false)
         val srKhz = fmtKhz(inputFormat.sampleRate.coerceAtLeast(8000))
         val bitsTag = if (inputFormat.pcmEncoding == C.ENCODING_PCM_FLOAT) "32-BIT FLOAT"
         else if (EqStore.config.value.ditherEnabled) "16-BIT TPDF" else "16-BIT"
@@ -143,8 +145,11 @@ class AAudioSink(
 
     private fun publishSpec(h: Long) {
         val sr = NativeAAudio.getActualSampleRate(h).takeIf { it > 0 } ?: inSampleRate
-        val bits = if (NativeAAudio.isFloatOutput(h)) "32-BIT FLOAT" else "16-BIT"
-        val excl = if (NativeAAudio.isExclusive(h)) " EXCL" else ""
+        val isFlt = NativeAAudio.isFloatOutput(h)
+        val isExcl = NativeAAudio.isExclusive(h)
+        DvcManager.onOutputCapsChanged(isAAudio = true, isFloat = isFlt, isExclusive = isExcl)
+        val bits = if (isFlt) "32-BIT FLOAT" else "16-BIT"
+        val excl = if (isExcl) " EXCL" else ""
         val rs = if (NativeAAudio.isResampling(h)) {
             if (EqStore.config.value.resamplerQuality == ResamplerQuality.SOX_HIGH) " · SINC64" else " · SINC32"
         } else ""

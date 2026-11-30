@@ -275,7 +275,6 @@ object DjEngine {
                     deckLane = if (isDeckA) 0 else 1,
                     isPrimaryDeck = { activeIsA == isDeckA },
                     onOutputInfo = { spec, sid ->
-                        if (sid > 0) DvcManager.onSessionReady(if (isDeckA) 0 else 1, sid, isAAudio = true)
                         scope.launch {
                             if (isDeckA) outputSpecA = spec else outputSpecB = spec
                             if (activeIsA == isDeckA) _state.update { it.copy(activeOutputSpec = spec) }
@@ -290,10 +289,7 @@ object DjEngine {
         player.setAudioAttributes(attrs, false)
         player.setWakeMode(C.WAKE_MODE_LOCAL)
         player.addListener(object : Player.Listener {
-            override fun onAudioSessionIdChanged(sid: Int) {
-                if (EqStore.config.value.driver == AudioDriver.AUDIOTRACK && sid > 0) DvcManager.onSessionReady(if (isDeckA) 0 else 1, sid, isAAudio = false)
-                broadcastEq(ctx, sid)
-            }
+            override fun onAudioSessionIdChanged(sid: Int) = broadcastEq(ctx, sid)
             override fun onPlaybackStateChanged(playbackState: Int) {
                 if (playbackState == Player.STATE_ENDED && activeDeck() === player) {
                     val st = _state.value

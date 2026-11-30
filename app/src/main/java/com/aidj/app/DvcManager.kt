@@ -6,16 +6,16 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
-import android.media.audiofx.DynamicsProcessing
 import android.os.Build
 import androidx.compose.runtime.Immutable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlin.math.abs
 import kotlin.math.min
+import kotlin.math.pow
 
 enum class DvcStatus {
-    OFF, UNSUPPORTED_API, BT_ABSVOL_BLOCKED, WAITING_SESSION, ATTACH_FAILED, FLAT_BYPASS, ACTIVE
+    OFF, BT_ABSVOL_BLOCKED, NOT_FLOAT_SHARED, ACTIVE
 }
 
 @Immutable
@@ -27,9 +27,9 @@ data class DvcTelemetry(
     val volStep: Int = 0,
     val volMax: Int = 15,
     val btAbsVolDisabledProp: Boolean? = null,
-    val sessionId: Int = 0,
     val usingAAudio: Boolean = true,
-    val errorNote: String = ""
+    val isFloat: Boolean = true,
+    val isExclusive: Boolean = false
 )
 
 object DvcManager {
@@ -38,14 +38,12 @@ object DvcManager {
     private var audioManager: AudioManager? = null
     private var receiverRegistered = false
 
-    private val laneSessions = intArrayOf(0, 0)
-    private val effects = HashMap<Int, DynamicsProcessing>()
     private var usingAAudio = true
+    private var outputIsFloat = true
+    private var outputIsExclusive = false
     private var route = AudioOutputRoute.SPEAKER
     private var deviceType = AudioDeviceInfo.TYPE_BUILTIN_SPEAKER
     private var lastVolStep = -1
-    private var lastAppliedGainDb = Float.NaN
-    private var lastAttachError = ""
 
     @Volatile var activeHeadroomDb: Float = 0f
         private set
@@ -90,6 +88,15 @@ object DvcManager {
         recompute()
     }
 
+    fun onOutputCapsChanged(isAAudio: Boolean, isFloat: Boolean, isExclusive: Boolean) {
+        synchronized(lock) {
+            usingAAudio = isAAudio
+            outputIsFloat = isFloat
+            outputIsExclusive = isExclusive
+        }
+        recompute()
+    }
+
     fun onEqConfigChanged(@Suppress("UNUSED_PARAMETER") cfg: EqConfig) = recompute()
 
     fun pollVolumeIfChanged() {
@@ -99,80 +106,11 @@ object DvcManager {
         if (cur != lastVolStep) recompute()
     }
 
-    fun onSessionReady(lane: Int, sessionId: Int, isAAudio: Boolean) {
-        if (sessionId <= 0) return
-        synchronized(lock) {
-            usingAAudio = isAAudio
-            if (isAAudio) {
-                laneSessions[0] = sessionId
-                laneSessions[1] = sessionId
-            } else {
-                laneSessions[lane.coerceIn(0, 1)] = sessionId
-            }
-            lastAttachError = ""
-            syncEffectsLocked(EqStore.config.value.dvcEnabled)
-        }
-        recompute()
-    }
-
     fun releaseAllSessions() {
         synchronized(lock) {
-            laneSessions[0] = 0
-            laneSessions[1] = 0
-            releaseEffectsLocked()
-            lastAppliedGainDb = Float.NaN
-            lastAttachError = ""
-            updateActiveHeadroomLocked(0f)
+            updateHeadroomLocked(0f)
         }
         recompute()
-    }
-
-    private fun releaseEffectsLocked() {
-        effects.values.forEach { dp -> runCatching { dp.enabled = false; dp.release() } }
-        effects.clear()
-    }
-
-    private fun syncEffectsLocked(wantEnabled: Boolean) {
-        if (!wantEnabled || Build.VERSION.SDK_INT < 28) {
-            releaseEffectsLocked()
-            return
-        }
-        val wanted = LinkedHashSet<Int>()
-        for (sid in laneSessions) if (sid > 0) wanted.add(sid)
-
-        val it = effects.entries.iterator()
-        while (it.hasNext()) {
-            val e = it.next()
-            if (e.key !in wanted) {
-                runCatching { e.value.enabled = false; e.value.release() }
-                it.remove()
-            }
-        }
-        for (sid in wanted) {
-            if (sid !in effects) {
-                attachEffectLocked(sid)?.let { effects[sid] = it }
-            }
-        }
-    }
-
-    private fun attachEffectLocked(sessionId: Int): DynamicsProcessing? {
-        if (Build.VERSION.SDK_INT < 28 || sessionId <= 0) return null
-        return runCatching {
-            val cfg = DynamicsProcessing.Config.Builder(
-                DynamicsProcessing.VARIANT_FAVOR_TIME_RESOLUTION,
-                2,
-                false, 0,
-                false, 0,
-                false, 0,
-                false
-            ).build()
-            DynamicsProcessing(0, sessionId, cfg).apply {
-                setInputGainAllChannelsTo(0f)
-                enabled = true
-            }
-        }.onFailure { err ->
-            lastAttachError = err.message?.take(80) ?: err.javaClass.simpleName
-        }.getOrNull()
     }
 
     private fun readBtDisableAbsVolProp(): Boolean? {
@@ -207,7 +145,9 @@ object DvcManager {
         return (-42f * (1f - step.toFloat() / maxStep.coerceAtLeast(1))).coerceIn(-60f, 0f)
     }
 
-    private fun updateActiveHeadroomLocked(nextDb: Float) {
+    private fun updateHeadroomLocked(nextDb: Float) {
+        val ceilLin = 10.0.pow(nextDb.toDouble() / 20.0).toFloat().coerceIn(1.0f, 6.0f)
+        if (NativeAAudio.loaded) runCatching { NativeAAudio.setDvcCeilingLinear(ceilLin) }
         if (abs(nextDb - activeHeadroomDb) >= 0.05f) {
             activeHeadroomDb = nextDb
             version++
@@ -217,7 +157,7 @@ object DvcManager {
     fun recompute() {
         val cfg = EqStore.config.value
         val sr = AudioSpectrumBus.sampleRate.coerceAtLeast(8000)
-        val targetH = if (cfg.dvcEnabled) DspEqualizerProcessor.computeNeededDvcHeadroomDb(cfg, sr) else 0f
+        val needH = if (cfg.dvcEnabled) DspEqualizerProcessor.computeNeededDvcHeadroomDb(cfg, sr) else 0f
 
         synchronized(lock) {
             val am = audioManager
@@ -228,85 +168,42 @@ object DvcManager {
             val btProp = if (route == AudioOutputRoute.BLUETOOTH) readBtDisableAbsVolProp() else null
 
             if (!cfg.dvcEnabled) {
-                releaseEffectsLocked()
-                lastAppliedGainDb = Float.NaN
-                updateActiveHeadroomLocked(0f)
-                _telemetry.value = DvcTelemetry(DvcStatus.OFF, 0f, 0f, sysDb, curVol, maxVol, btProp, 0, usingAAudio)
+                updateHeadroomLocked(0f)
+                _telemetry.value = DvcTelemetry(DvcStatus.OFF, 0f, 0f, sysDb, curVol, maxVol, btProp, usingAAudio, outputIsFloat, outputIsExclusive)
                 return
             }
 
-            if (Build.VERSION.SDK_INT < 28) {
-                releaseEffectsLocked()
-                updateActiveHeadroomLocked(0f)
-                _telemetry.value = DvcTelemetry(DvcStatus.UNSUPPORTED_API, 0f, targetH, sysDb, curVol, maxVol, btProp, 0, usingAAudio)
+            if (!outputIsFloat || outputIsExclusive) {
+                updateHeadroomLocked(0f)
+                _telemetry.value = DvcTelemetry(DvcStatus.NOT_FLOAT_SHARED, 0f, needH, sysDb, curVol, maxVol, btProp, usingAAudio, outputIsFloat, outputIsExclusive)
                 return
             }
 
             if (route == AudioOutputRoute.BLUETOOTH && cfg.dvcNoBtAbsVol && btProp == false) {
-                applyGainToEffectsLocked(0f)
-                updateActiveHeadroomLocked(0f)
-                val sid = laneSessions.firstOrNull { it > 0 } ?: 0
-                _telemetry.value = DvcTelemetry(DvcStatus.BT_ABSVOL_BLOCKED, 0f, targetH, sysDb, curVol, maxVol, btProp, sid, usingAAudio)
+                updateHeadroomLocked(0f)
+                _telemetry.value = DvcTelemetry(DvcStatus.BT_ABSVOL_BLOCKED, 0f, needH, sysDb, curVol, maxVol, btProp, usingAAudio, outputIsFloat, outputIsExclusive)
                 return
             }
 
-            syncEffectsLocked(true)
-            val primarySid = laneSessions.firstOrNull { it > 0 } ?: 0
-            if (primarySid <= 0) {
-                updateActiveHeadroomLocked(0f)
-                _telemetry.value = DvcTelemetry(DvcStatus.WAITING_SESSION, 0f, targetH, sysDb, curVol, maxVol, btProp, 0, usingAAudio)
-                return
+            val capDb = when (cfg.dvcHeadroomMode) {
+                DvcHeadroomMode.AUTO -> 14f
+                else -> cfg.dvcHeadroomMode.fixedDb
             }
-
-            if (effects.isEmpty()) {
-                updateActiveHeadroomLocked(0f)
-                _telemetry.value = DvcTelemetry(DvcStatus.ATTACH_FAILED, 0f, targetH, sysDb, curVol, maxVol, btProp, primarySid, usingAAudio, lastAttachError)
-                return
-            }
-
-            if (targetH < 0.1f) {
-                applyGainToEffectsLocked(0f)
-                updateActiveHeadroomLocked(0f)
-                _telemetry.value = DvcTelemetry(DvcStatus.FLAT_BYPASS, 0f, 0f, sysDb, curVol, maxVol, btProp, primarySid, usingAAudio)
-                return
-            }
-
-            val availDb = (-sysDb - 0.5f).coerceAtLeast(0f)
-            val rawApplied = min(targetH, availDb).coerceIn(0f, 15f)
-            val quantized = (rawApplied * 4f).toInt() / 4f
-            val ok = applyGainToEffectsLocked(quantized)
-            val finalH = if (ok) quantized else 0f
-            updateActiveHeadroomLocked(finalH)
+            val freeDb = (-sysDb - 1.5f).coerceAtLeast(0f)
+            val applied = ((min(freeDb, capDb).coerceIn(0f, 15f)) * 4f).toInt() / 4f
+            updateHeadroomLocked(applied)
             _telemetry.value = DvcTelemetry(
-                status = if (ok) DvcStatus.ACTIVE else DvcStatus.ATTACH_FAILED,
-                activeHeadroomDb = finalH,
-                targetHeadroomDb = targetH,
+                status = DvcStatus.ACTIVE,
+                activeHeadroomDb = applied,
+                targetHeadroomDb = needH,
                 sysVolDb = sysDb,
                 volStep = curVol,
                 volMax = maxVol,
                 btAbsVolDisabledProp = btProp,
-                sessionId = primarySid,
                 usingAAudio = usingAAudio,
-                errorNote = if (ok) "" else lastAttachError
+                isFloat = outputIsFloat,
+                isExclusive = outputIsExclusive
             )
         }
-    }
-
-    private fun applyGainToEffectsLocked(gainDb: Float): Boolean {
-        if (effects.isEmpty()) return false
-        if (lastAppliedGainDb.isFinite() && abs(lastAppliedGainDb - gainDb) < 0.05f) return true
-        var anyOk = false
-        for (dp in effects.values) {
-            val res = runCatching {
-                dp.setInputGainAllChannelsTo(gainDb)
-                if (!dp.enabled) dp.enabled = true
-                true
-            }.onFailure { err ->
-                lastAttachError = err.message?.take(80) ?: err.javaClass.simpleName
-            }.getOrDefault(false)
-            if (res) anyOk = true
-        }
-        if (anyOk) lastAppliedGainDb = gainDb
-        return anyOk
     }
 }

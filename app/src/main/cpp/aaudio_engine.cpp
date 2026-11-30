@@ -130,6 +130,8 @@ struct MasterAAudio {
     bool isExclusive = false;
     bool dvcBypass = false;
     bool wantExclusive = true;
+    std::atomic<float> dvcMaxLinear{1.0f};
+    float curOutCeil = 1.0f;
     std::atomic<bool> disconnected{false};
 
     LaneState lanes[2];
@@ -148,12 +150,12 @@ struct MasterAAudio {
         }
     }
 
-    inline void writeOutSample(void* audioData, int32_t idx, float v) const {
+    inline void writeOutSample(void* audioData, int32_t idx, float v, float maxLin) const {
         if (!std::isfinite(v)) v = 0.0f;
-        v = std::clamp(v, -1.0f, 1.0f);
         if (isFloat) {
-            static_cast<float*>(audioData)[idx] = v;
+            static_cast<float*>(audioData)[idx] = std::clamp(v, -maxLin, maxLin);
         } else {
+            v = std::clamp(v, -1.0f, 1.0f);
             int32_t iv = static_cast<int32_t>(std::lrintf(v * 32767.0f));
             static_cast<int16_t*>(audioData)[idx] = static_cast<int16_t>(std::clamp(iv, -32768, 32767));
         }
@@ -263,16 +265,25 @@ struct MasterAAudio {
             if (renderLane(lanes[0], mix, n)) activeCount++;
             if (renderLane(lanes[1], mix, n)) activeCount++;
 
+            const float tgtCeil = (isFloat && !isExclusive && dvcBypass)
+                ? std::clamp(dvcMaxLinear.load(std::memory_order_relaxed), 1.0f, 6.0f)
+                : 1.0f;
+            const float cStep = 0.0018f;
             const bool softMixGuard = (activeCount > 1);
-            for (int32_t i = 0; i < n * 2; ++i) {
-                float v = mix[i];
-                if (softMixGuard) {
+            for (int32_t f = 0; f < n; ++f) {
+                if (std::abs(tgtCeil - curOutCeil) <= cStep) curOutCeil = tgtCeil;
+                else curOutCeil += (tgtCeil > curOutCeil ? cStep : -cStep);
+                const float knee = curOutCeil * (softMixGuard ? 0.975f : 0.985f);
+                const float span = std::max(0.008f, curOutCeil - knee);
+                for (int ch = 0; ch < 2; ++ch) {
+                    const int32_t i = f * 2 + ch;
+                    float v = mix[i];
                     const float av = std::abs(v);
-                    if (av > 0.99f) {
-                        v = std::copysign(0.99f + 0.009f * std::tanh((av - 0.99f) / 0.009f), v);
+                    if (av > knee) {
+                        v = std::copysign(knee + span * std::tanh((av - knee) / span), v);
                     }
+                    writeOutSample(audioData, offset * 2 + i, v, curOutCeil);
                 }
-                writeOutSample(audioData, offset * 2 + i, v);
             }
             offset += n;
         }
@@ -304,7 +315,7 @@ struct MasterAAudio {
 
             if (auto fn = reinterpret_cast<SetUsageFn>(dlsym(RTLD_DEFAULT, "AAudioStreamBuilder_setUsage"))) fn(builder, kUsageMedia);
             if (auto fn = reinterpret_cast<SetContentTypeFn>(dlsym(RTLD_DEFAULT, "AAudioStreamBuilder_setContentType"))) fn(builder, kContentTypeMusic);
-            if (auto fn = reinterpret_cast<SetSessionIdFn>(dlsym(RTLD_DEFAULT, "AAudioStreamBuilder_setSessionId"))) fn(builder, kSessionIdAllocate);
+            if (auto fn = reinterpret_cast<SetSessionIdFn>(dlsym(RTLD_DEFAULT, "AAudioStreamBuilder_setSessionId"))) fn(builder, dvcBypass ? kSessionIdNone : kSessionIdAllocate);
             if (auto fn = reinterpret_cast<SetSpatialFn>(dlsym(RTLD_DEFAULT, "AAudioStreamBuilder_setSpatializationBehavior"))) fn(builder, kSpatialNever);
 
             AAudioStreamBuilder_setDataCallback(builder, &MasterAAudio::dataCallback, this);
@@ -334,6 +345,7 @@ struct MasterAAudio {
                 const int32_t targetBuf = std::min(cap, burst * mult);
                 if (targetBuf > 0) AAudioStream_setBufferSizeInFrames(s, targetBuf);
             }
+            curOutCeil = (isFloat && !isExclusive && dvcBypass) ? std::clamp(dvcMaxLinear.load(std::memory_order_relaxed), 1.0f, 6.0f) : 1.0f;
             disconnected.store(false, std::memory_order_release);
             return true;
         };
@@ -687,6 +699,10 @@ JNIEXPORT jboolean JNICALL Java_com_aidj_app_NativeAAudio_reopenIfDisconnected(J
     int32_t idx = laneFromHandle(handle);
     if (idx < 0) return JNI_FALSE;
     return master().reopenIfDisconnected(idx) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT void JNICALL Java_com_aidj_app_NativeAAudio_setDvcCeilingLinear(JNIEnv*, jclass, jfloat maxLin) {
+    master().dvcMaxLinear.store(std::clamp(maxLin, 1.0f, 6.0f), std::memory_order_relaxed);
 }
 
 JNIEXPORT void JNICALL Java_com_aidj_app_NativeAAudio_destroy(JNIEnv*, jclass, jlong handle) {
