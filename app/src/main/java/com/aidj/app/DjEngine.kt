@@ -25,6 +25,7 @@ import kotlinx.coroutines.flow.update
 import kotlin.math.*
 
 enum class DjRepeatMode { OFF, ONE }
+enum class DjOrderMode { SEQUENTIAL, SHUFFLE, SMART_SHUFFLE }
 
 @Immutable
 data class DjUiState(
@@ -46,6 +47,7 @@ data class DjUiState(
     val bassSwap: Boolean = true,
     val repeatMode: DjRepeatMode = DjRepeatMode.OFF,
     val smartDj: Boolean = true,
+    val orderMode: DjOrderMode = DjOrderMode.SMART_SHUFFLE,
     val tempoMatch: Boolean = true,
     val lufsNorm: Boolean = true,
     val lufsTarget: Float = -11f,
@@ -232,6 +234,7 @@ object DjEngine {
     fun init(ctx: Context) {
         val c = ctx.applicationContext
         appCtx = c
+        FavoritesStore.init(c)
         EqStore.init(c)
         LastFmStore.init(c)
         AiDjStore.init(c)
@@ -246,7 +249,8 @@ object DjEngine {
                     quickFadeMs = pr.getInt("qf", 250),
                     autoMix = pr.getBoolean("amix", true),
                     bassSwap = pr.getBoolean("bs", true),
-                    smartDj = pr.getBoolean("sdj", true),
+                    smartDj = (pr.getString("ord", null)?.let { runCatching { DjOrderMode.valueOf(it) }.getOrNull() } ?: if (pr.getBoolean("sdj", true)) DjOrderMode.SMART_SHUFFLE else DjOrderMode.SHUFFLE) == DjOrderMode.SMART_SHUFFLE,
+                    orderMode = pr.getString("ord", null)?.let { runCatching { DjOrderMode.valueOf(it) }.getOrNull() } ?: if (pr.getBoolean("sdj", true)) DjOrderMode.SMART_SHUFFLE else DjOrderMode.SHUFFLE,
                     tempoMatch = pr.getBoolean("tm", true),
                     lufsNorm = pr.getBoolean("ln", true),
                     lufsTarget = pr.getFloat("lufs_t", -11f).coerceIn(-16f, -8f),
@@ -388,9 +392,19 @@ object DjEngine {
         } else { consecutiveErrors = 0; pause(); _state.update { it.copy(status = errMsg) } }
     }
 
-    private fun pickPoolTrack(last: Track?, pool: List<Track>, recentIds: Set<Long>, smart: Boolean): Track? =
-        if (smart) TrackRepository.pickNext(last, pool, recentIds, false)
-        else pool.filter { it.id !in recentIds }.ifEmpty { pool }.randomOrNull()
+    private fun pickPoolTrack(last: Track?, pool: List<Track>, recentIds: Set<Long>, mode: DjOrderMode, ordered: List<Track>? = null): Track? = when (mode) {
+        DjOrderMode.SMART_SHUFFLE -> TrackRepository.pickNext(last, pool, recentIds, false)
+        DjOrderMode.SHUFFLE -> pool.filter { it.id !in recentIds }.ifEmpty { pool }.randomOrNull()
+        DjOrderMode.SEQUENTIAL -> {
+            val ord = ordered ?: pool.sortedWith(compareBy<Track>({ it.folderPath.lowercase() }, { it.fileName.lowercase() }))
+            if (ord.isEmpty()) null
+            else if (last == null) ord.first()
+            else {
+                val idx = ord.indexOfFirst { it.id == last.id }
+                if (idx >= 0) ord[(idx + 1) % ord.size] else ord.first()
+            }
+        }
+    }
 
     fun activeMoodPrompt(): String = activeMood?.let { "${it.label} (${it.prompt})" } ?: ""
 
@@ -413,18 +427,20 @@ object DjEngine {
             val drop = queueIndex - 20
             if (drop > 0 && drop < queue.size) { queue.subList(0, drop).clear(); queueIndex -= drop }
         }
-        val smart = _state.value.smartDj
+        val mode = _state.value.orderMode
         val mood = activeMood
         val activePool = if (mood != null) DjRequestEngine.filterAndRankPool(tracks, mood).ifEmpty { tracks } else tracks
+        val orderedPool = if (mode == DjOrderMode.SEQUENTIAL) activePool.sortedWith(compareBy<Track>({ it.folderPath.lowercase() }, { it.fileName.lowercase() })) else null
         val recentIds = queue.takeLast(45).mapTo(HashSet()) { it.id }
         while (queue.size - queueIndex < 4) {
-            val nxt = pickPoolTrack(queue.lastOrNull(), activePool, recentIds, smart) ?: break
+            val nxt = pickPoolTrack(queue.lastOrNull(), activePool, recentIds, mode, orderedPool) ?: break
             queue.add(nxt); recentIds.add(nxt.id)
         }
         val need = 22 - (queue.size - queueIndex)
         if (need <= 0) return
         val gen = ++queueGen
         val poolSnap = activePool
+        val ordSnap = orderedPool
         val seedLast = queue.lastOrNull()
         val recentSnap = HashSet(recentIds)
         queueFillJob?.cancel()
@@ -433,7 +449,7 @@ object DjEngine {
                 val res = ArrayList<Track>(need)
                 var prev = seedLast
                 repeat(need) {
-                    val nxt = pickPoolTrack(prev, poolSnap, recentSnap, smart) ?: return@withContext res
+                    val nxt = pickPoolTrack(prev, poolSnap, recentSnap, mode, ordSnap) ?: return@withContext res
                     res.add(nxt); recentSnap.add(nxt.id); prev = nxt
                 }
                 res
@@ -693,7 +709,7 @@ object DjEngine {
         val st = _state.value
         appCtx?.getSharedPreferences("ai_dj_mixer", Context.MODE_PRIVATE)?.edit()
             ?.putFloat("cf", st.crossfadeSec)?.putInt("qf", st.quickFadeMs)
-            ?.putBoolean("amix", st.autoMix)?.putBoolean("bs", st.bassSwap)?.putBoolean("sdj", st.smartDj)?.putBoolean("tm", st.tempoMatch)
+            ?.putBoolean("amix", st.autoMix)?.putBoolean("bs", st.bassSwap)?.putBoolean("sdj", st.smartDj)?.putString("ord", st.orderMode.name)?.putBoolean("tm", st.tempoMatch)
             ?.putBoolean("ln", st.lufsNorm)?.putFloat("lufs_t", st.lufsTarget)?.putBoolean("pr", st.prevRewinds)?.putBoolean("auto_ana", st.autoAnalyze)?.apply()
     }
     fun setCrossfade(sec: Float) { _state.update { it.copy(crossfadeSec = sec.coerceIn(4f, 14f)) }; saveMixer() }
@@ -707,7 +723,22 @@ object DjEngine {
         deckA?.repeatMode = rm; deckB?.repeatMode = rm
         _state.update { it.copy(repeatMode = nxt) }
     }
-    fun toggleSmartDj() { _state.update { it.copy(smartDj = !it.smartDj) }; saveMixer() }
+    fun toggleSmartDj() { setOrderMode(if (_state.value.orderMode == DjOrderMode.SMART_SHUFFLE) DjOrderMode.SHUFFLE else DjOrderMode.SMART_SHUFFLE) }
+    fun setOrderMode(mode: DjOrderMode) {
+        val prev = _state.value.orderMode
+        _state.update { it.copy(orderMode = mode, smartDj = mode == DjOrderMode.SMART_SHUFFLE) }
+        saveMixer()
+        if (prev != mode) regenerateQueue()
+    }
+    fun cycleOrderMode(): DjOrderMode {
+        val nxt = when (_state.value.orderMode) {
+            DjOrderMode.SEQUENTIAL -> DjOrderMode.SHUFFLE
+            DjOrderMode.SHUFFLE -> DjOrderMode.SMART_SHUFFLE
+            DjOrderMode.SMART_SHUFFLE -> DjOrderMode.SEQUENTIAL
+        }
+        setOrderMode(nxt)
+        return nxt
+    }
     fun setTempoMatch(v: Boolean) { _state.update { it.copy(tempoMatch = v) }; saveMixer() }
     fun setLufsNorm(v: Boolean) { _state.update { it.copy(lufsNorm = v) }; saveMixer(); queue.getOrNull(queueIndex)?.let { activeEqProc().inputGain = lufsGain(it) } }
     fun setLufsTarget(target: Float) { _state.update { it.copy(lufsTarget = target.coerceIn(-16f, -8f)) }; saveMixer(); queue.getOrNull(queueIndex)?.let { activeEqProc().inputGain = lufsGain(it) } }
@@ -746,6 +777,29 @@ object DjEngine {
         if (queue.isNotEmpty()) while (queue.size > queueIndex + 1) queue.removeAt(queue.lastIndex)
         ensureQueueAhead(); appCtx?.let { preloadAround(it) }
         syncQueueState(_state.value.isPlaying, _state.value.isMixing)
+    }
+
+    fun moveQueueItem(fromIdx: Int, toIdx: Int) {
+        if (fromIdx !in queue.indices || toIdx !in queue.indices || fromIdx == toIdx) return
+        if (fromIdx <= queueIndex || toIdx <= queueIndex) return
+        val item = queue.removeAt(fromIdx)
+        queue.add(toIdx, item)
+        appCtx?.let { preloadAround(it) }
+        syncQueueState(_state.value.isPlaying, _state.value.isMixing)
+    }
+
+    fun playCollection(list: List<Track>, shuffle: Boolean = false) {
+        val ctx = appCtx ?: return
+        if (list.isEmpty()) return
+        val ordered = if (shuffle) list.shuffled() else list
+        mixJob?.cancel(); mixJob = null; tailJob?.cancel(); tailJob = null
+        pendingVibeTrackId = -1L
+        queue.clear()
+        queue.addAll(ordered)
+        queueIndex = 0
+        ensureQueueAhead()
+        preloadAround(ctx)
+        skipToIndex(0, autoPlayIfPaused = true)
     }
 
     fun play(ctx: Context) {
@@ -1173,7 +1227,7 @@ object DjEngine {
             outP.resetTransition(); inP.resetTransition()
             activeEqProc().inputGain = lufsGain(cur); spareEqProc().inputGain = lufsGain(target)
             val useBass = _state.value.bassSwap
-            val useAutoMix = _state.value.autoMix
+            val useAutoMix = _state.value.autoMix && _state.value.orderMode == DjOrderMode.SMART_SHUFFLE
             val outDur = outD.duration.takeIf { it > 0L } ?: cur.durationMs
             val outPosNow = outD.currentPosition.coerceAtLeast(0L)
             val remMs = (outDur - outPosNow).coerceAtLeast(1800L)
@@ -1275,7 +1329,7 @@ object DjEngine {
                     LastFmStore.onPlaybackTick(st.current, pos, dur)
                     if (dur != st.durationMs) _state.update { it.copy(durationMs = dur) }
                     val cueOut = st.current?.cueOutMs?.takeIf { it > 15000L && it < dur } ?: dur
-                    val leadMs = if (st.autoMix && st.current != null && st.next != null) AutoMixPlanner.estimateTriggerLeadMs(st.current, st.next) else (st.crossfadeSec * 1000L).toLong()
+                    val leadMs = if (st.autoMix && st.orderMode == DjOrderMode.SMART_SHUFFLE && st.current != null && st.next != null) AutoMixPlanner.estimateTriggerLeadMs(st.current, st.next) else (st.crossfadeSec * 1000L).toLong()
                     val trigger = (cueOut - leadMs).coerceAtLeast(5000L)
 
                     val aiCfg = AiDjStore.config.value

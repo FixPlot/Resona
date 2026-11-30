@@ -376,3 +376,63 @@ fun IconLaptop(tint: Color, size: Dp = 19.dp) {
         drawLine(tint, Offset(w * 0.08f, h * 0.76f), Offset(w * 0.92f, h * 0.76f), sw, StrokeCap.Round)
     }
 }
+
+@Composable
+fun IconArrowUp(tint: Color, size: Dp = 16.dp) {
+    Canvas(Modifier.size(size)) {
+        val w = this.size.width; val h = this.size.height; val sw = w * 0.11f
+        val st = Stroke(sw, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        drawLine(tint, Offset(w * 0.50f, h * 0.80f), Offset(w * 0.50f, h * 0.22f), sw, StrokeCap.Round)
+        val p = Path().apply { moveTo(w * 0.24f, h * 0.46f); lineTo(w * 0.50f, h * 0.20f); lineTo(w * 0.76f, h * 0.46f) }
+        drawPath(p, tint, style = st)
+    }
+}
+
+@Composable
+fun IconArrowDown(tint: Color, size: Dp = 16.dp) {
+    Canvas(Modifier.size(size)) {
+        val w = this.size.width; val h = this.size.height; val sw = w * 0.11f
+        val st = Stroke(sw, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        drawLine(tint, Offset(w * 0.50f, h * 0.20f), Offset(w * 0.50f, h * 0.78f), sw, StrokeCap.Round)
+        val p = Path().apply { moveTo(w * 0.24f, h * 0.54f); lineTo(w * 0.50f, h * 0.80f); lineTo(w * 0.76f, h * 0.54f) }
+        drawPath(p, tint, style = st)
+    }
+}
+
+@Composable
+fun IconSmartShuffle(tint: Color, size: Dp = 22.dp) {
+    Canvas(Modifier.size(size)) {
+        val w = this.size.width; val h = this.size.height; val sw = w * 0.088f
+        val st = Stroke(sw, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        val p1 = Path().apply {
+            moveTo(w * 0.10f, h * 0.38f); lineTo(w * 0.30f, h * 0.38f)
+            lineTo(w * 0.56f, h * 0.78f); lineTo(w * 0.76f, h * 0.78f)
+            moveTo(w * 0.66f, h * 0.68f); lineTo(w * 0.77f, h * 0.78f); lineTo(w * 0.66f, h * 0.88f)
+        }
+        val p2 = Path().apply {
+            moveTo(w * 0.10f, h * 0.78f); lineTo(w * 0.30f, h * 0.78f)
+            lineTo(w * 0.56f, h * 0.38f); lineTo(w * 0.76f, h * 0.38f)
+            moveTo(w * 0.66f, h * 0.28f); lineTo(w * 0.77f, h * 0.38f); lineTo(w * 0.66f, h * 0.48f)
+        }
+        drawPath(p1, tint, style = st); drawPath(p2, tint, style = st)
+        val cx = w * 0.80f; val cy = h * 0.18f; val r = w * 0.16f
+        val star = Path().apply {
+            moveTo(cx, cy - r); quadraticTo(cx + r * 0.14f, cy - r * 0.14f, cx + r, cy)
+            quadraticTo(cx + r * 0.14f, cy + r * 0.14f, cx, cy + r)
+            quadraticTo(cx - r * 0.14f, cy + r * 0.14f, cx - r, cy)
+            quadraticTo(cx - r * 0.14f, cy - r * 0.14f, cx, cy - r); close()
+        }
+        drawPath(star, tint)
+    }
+}
+
+@Composable
+fun IconOrderList(tint: Color, size: Dp = 20.dp) {
+    Canvas(Modifier.size(size)) {
+        val w = this.size.width; val h = this.size.height; val sw = w * 0.095f
+        listOf(0.28f, 0.50f, 0.72f).forEach { y ->
+            drawLine(tint, Offset(w * 0.30f, h * y), Offset(w * 0.86f, h * y), sw, StrokeCap.Round)
+            drawCircle(tint, w * 0.055f, Offset(w * 0.16f, h * y))
+        }
+    }
+}

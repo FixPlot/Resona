@@ -118,6 +118,7 @@ class MainActivity : ComponentActivity() {
             navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
         )
         ThemeStore.init(this)
+        FavoritesStore.init(this)
         EqStore.init(this)
         LastFmStore.init(this)
         AiDjStore.init(this)
@@ -347,6 +348,8 @@ private fun DjScreen(
     var showTrackInfo by remember { mutableStateOf(false) }
     var showFolders by remember { mutableStateOf(false) }
     var showDjRequest by remember { mutableStateOf(false) }
+    var showQueueSheet by remember { mutableStateOf(false) }
+    var showOrderMenu by remember { mutableStateOf(false) }
 
     fun openSettings(sec: SettingsSection? = null) {
         settingsSection = sec
@@ -611,14 +614,67 @@ private fun DjScreen(
                                                 ),
                                                 contentAlignment = Alignment.Center
                                             ) { IconCrossfade(if (st.autoMix || st.isMixing) accent else Color.White.copy(alpha = 0.52f), 22.dp) }
-                                            Box(Modifier.clip(RoundedCornerShape(50)).clickable { libraryTab = 0; activeScreen = ActiveScreen.LIBRARY }.padding(horizontal = 10.dp, vertical = 4.dp)) {
+                                            Box(Modifier.clip(RoundedCornerShape(50)).clickable { showQueueSheet = true }.padding(horizontal = 10.dp, vertical = 4.dp)) {
                                                 Text("${st.queueIndex + 1} / ${st.tracksCount}", color = Color.White.copy(alpha = 0.9f), fontSize = 12.sp, fontWeight = FontWeight.Bold)
                                             }
                                             IconButton(onClick = { DjEngine.toggleRepeat() }) {
                                                 IconRepeat(if (st.repeatMode == DjRepeatMode.ONE) accent else Color.White.copy(alpha = 0.65f), one = st.repeatMode == DjRepeatMode.ONE, size = 21.dp)
                                             }
-                                            IconButton(onClick = { DjEngine.toggleSmartDj() }) {
-                                                IconShuffle(if (st.smartDj) Color.White.copy(alpha = 0.92f) else Color.White.copy(alpha = 0.45f), 21.dp)
+                                            Box {
+                                                Box(
+                                                    modifier = Modifier.size(44.dp).clip(CircleShape).combinedClickable(
+                                                        onClick = {
+                                                            Haptics.tick(ctx, view)
+                                                            val m = DjEngine.cycleOrderMode()
+                                                            val lbl = when (m) {
+                                                                DjOrderMode.SEQUENTIAL -> if (s.isEn) "Play in order" else "По порядку"
+                                                                DjOrderMode.SHUFFLE -> if (s.isEn) "Standard Shuffle" else "Обычный шафл"
+                                                                DjOrderMode.SMART_SHUFFLE -> if (s.isEn) "Smart Shuffle" else "Умный шафл"
+                                                            }
+                                                            Toast.makeText(ctx, lbl, Toast.LENGTH_SHORT).show()
+                                                        },
+                                                        onLongClick = { Haptics.snap(ctx, view); showOrderMenu = true }
+                                                    ),
+                                                    contentAlignment = Alignment.Center
+                                                ) {
+                                                    when (st.orderMode) {
+                                                        DjOrderMode.SEQUENTIAL -> IconShuffle(Color.White.copy(alpha = 0.42f), 21.dp)
+                                                        DjOrderMode.SHUFFLE -> IconShuffle(accent, 21.dp)
+                                                        DjOrderMode.SMART_SHUFFLE -> IconSmartShuffle(accent, 22.dp)
+                                                    }
+                                                }
+                                                DropdownMenu(
+                                                    expanded = showOrderMenu,
+                                                    onDismissRequest = { showOrderMenu = false },
+                                                    containerColor = Color(0xFF151924),
+                                                    shape = RoundedCornerShape(16.dp)
+                                                ) {
+                                                    val opts = listOf(
+                                                        Triple(DjOrderMode.SEQUENTIAL, if (s.isEn) "In order" else "По порядку", if (s.isEn) "Folder order" else "По очереди в папке"),
+                                                        Triple(DjOrderMode.SHUFFLE, if (s.isEn) "Standard Shuffle" else "Обычный шафл", if (s.isEn) "Random & classic fade" else "Рандом и обычный фейд"),
+                                                        Triple(DjOrderMode.SMART_SHUFFLE, if (s.isEn) "Smart Shuffle" else "Умный шафл", if (s.isEn) "BPM, key & Auto-Mix" else "BPM, ключ и Auto-Mix")
+                                                    )
+                                                    opts.forEach { (mode, title, sub) ->
+                                                        val sel = st.orderMode == mode
+                                                        DropdownMenuItem(
+                                                            text = {
+                                                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                                                    when (mode) {
+                                                                        DjOrderMode.SEQUENTIAL -> IconOrderList(if (sel) accent else Color.White.copy(alpha = 0.78f), 19.dp)
+                                                                        DjOrderMode.SHUFFLE -> IconShuffle(if (sel) accent else Color.White.copy(alpha = 0.78f), 19.dp)
+                                                                        DjOrderMode.SMART_SHUFFLE -> IconSmartShuffle(if (sel) accent else Color.White.copy(alpha = 0.78f), 20.dp)
+                                                                    }
+                                                                    Column(Modifier.weight(1f)) {
+                                                                        Text(title, color = if (sel) accent else Color.White, fontSize = 13.5.sp, fontWeight = if (sel) FontWeight.Bold else FontWeight.SemiBold)
+                                                                        Text(sub, color = Color.White.copy(alpha = 0.55f), fontSize = 11.sp)
+                                                                    }
+                                                                    if (sel) IconCheck(accent, 14.dp)
+                                                                }
+                                                            },
+                                                            onClick = { Haptics.tick(ctx, view); DjEngine.setOrderMode(mode); showOrderMenu = false }
+                                                        )
+                                                    }
+                                                }
                                             }
                                         }
 
@@ -833,6 +889,17 @@ private fun DjScreen(
             }
         }
 
+        if (showQueueSheet) {
+            QueueModalSheet(
+                st = st, accent = accent,
+                onJumpQueue = { DjEngine.skipToIndex(it, autoPlayIfPaused = true) },
+                onMoveQueue = { f, t -> DjEngine.moveQueueItem(f, t) },
+                onRemoveQueue = { DjEngine.removeFromQueue(it) },
+                onRegenQueue = { DjEngine.regenerateQueue() },
+                onVibe = onVibe,
+                onDismiss = { showQueueSheet = false }
+            )
+        }
         if (showFolders) {
             FoldersModalSheet(accent = accent, onApplied = { DjEngine.loadLibrary(ctx, resetQueue = true) }) { showFolders = false }
         }

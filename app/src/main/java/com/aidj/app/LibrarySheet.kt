@@ -1,17 +1,12 @@
 package com.aidj.app
 
-import androidx.compose.animation.*
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
@@ -34,13 +29,21 @@ import kotlinx.coroutines.delay
 private enum class TrackSort {
     TITLE, ARTIST, BPM, ENERGY, DURATION;
     fun label(s: Strings): String = when (this) {
-        TITLE -> s.sortTitle
-        ARTIST -> s.sortArtist
-        BPM -> "BPM"
-        ENERGY -> s.sortEnergy
-        DURATION -> s.sortDuration
+        TITLE -> s.sortTitle; ARTIST -> s.sortArtist; BPM -> "BPM"; ENERGY -> s.sortEnergy; DURATION -> s.sortDuration
     }
 }
+
+private enum class LibCategory(val ru: String, val en: String) {
+    TRACKS("Треки", "Tracks"), ARTISTS("Артисты", "Artists"), ALBUMS("Альбомы", "Albums"), FOLDERS("Папки", "Folders"), FAVORITES("Избранное", "Favorites")
+}
+
+private sealed class LibDrillDown {
+    data class ArtistView(val name: String) : LibDrillDown()
+    data class AlbumView(val title: String, val artist: String) : LibDrillDown()
+    data class FolderView(val path: String) : LibDrillDown()
+}
+
+private data class GroupCardInfo(val key: String, val title: String, val subtitle: String, val tracks: List<Track>)
 
 @Composable
 fun TrackThumb(track: Track, accent: Color, size: Dp = 44.dp) {
@@ -56,112 +59,69 @@ fun TrackThumb(track: Track, accent: Color, size: Dp = 44.dp) {
 }
 
 private fun trackSubLine(tr: Track): String = buildString {
-    append(tr.artist)
-    append(" · "); append(fmtTime(tr.durationMs))
+    append(tr.artist); append(" · "); append(fmtTime(tr.durationMs))
     if (tr.bpm > 0f) append(" · ${tr.bpm.toInt()} BPM")
     if (tr.key.isNotEmpty()) append(" · ${tr.key}")
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun LibraryScreenContent(
-    st: DjUiState,
-    accent: Color,
-    tab: Int,
-    onTabChange: (Int) -> Unit,
-    onJumpQueue: (Int) -> Unit,
-    onRemoveQueue: (Int) -> Unit,
-    onPlayTrack: (Track) -> Unit,
-    onEnqueueNext: (Track) -> Unit,
-    onVibe: () -> Unit,
-    onRegenQueue: () -> Unit,
-    onOpenPlayer: () -> Unit
+    st: DjUiState, accent: Color, tab: Int, onTabChange: (Int) -> Unit,
+    onJumpQueue: (Int) -> Unit, onRemoveQueue: (Int) -> Unit, onPlayTrack: (Track) -> Unit,
+    onEnqueueNext: (Track) -> Unit, onVibe: () -> Unit, onRegenQueue: () -> Unit, onOpenPlayer: () -> Unit
 ) {
-    val s = LocalStrings.current
+    val s = LocalStrings.current; val en = s.isEn
     val th by ThemeStore.config.collectAsState()
+    val favIds by FavoritesStore.ids.collectAsState()
+    var cat by remember { mutableStateOf(LibCategory.TRACKS) }
+    var drill by remember { mutableStateOf<LibDrillDown?>(null) }
     var sortBy by remember { mutableStateOf(TrackSort.TITLE) }
     var sortAsc by remember { mutableStateOf(true) }
+    var menuTrack by remember { mutableStateOf<Track?>(null) }
 
     Column(
-        Modifier
-            .fillMaxSize()
+        Modifier.fillMaxSize()
             .background(Color(0xFF0A0D14).copy(alpha = if (th.bottomGradStrength > 0 && th.bottomGradForLists) 0.44f else 0.72f))
-            .statusBarsPadding()
-            .padding(horizontal = 16.dp)
-            .padding(top = 12.dp, bottom = 6.dp)
+            .statusBarsPadding().padding(horizontal = 16.dp).padding(top = 12.dp, bottom = 6.dp)
     ) {
-        SegmentedChoice(
-            listOf(0 to "${s.queueTab} (${st.queue.size})", 1 to "${s.allTracksTab} (${st.allTracks.size})"),
-            tab, accent, onTabChange
-        )
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(7.dp), modifier = Modifier.fillMaxWidth()) {
+            items(LibCategory.entries) { c ->
+                val sel = drill == null && cat == c
+                val suf = if (c == LibCategory.FAVORITES && favIds.isNotEmpty()) " (${favIds.size})" else ""
+                Box(Modifier.clip(RoundedCornerShape(50)).background(if (sel) accent else Color.White.copy(alpha = 0.08f)).clickable { drill = null; cat = c }.padding(horizontal = 13.dp, vertical = 7.dp)) {
+                    Text((if (en) c.en else c.ru) + suf, color = if (sel) Color(0xFF0A0B0F) else Color.White.copy(alpha = 0.86f), fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                }
+            }
+        }
         Spacer(Modifier.height(10.dp))
 
-        AnimatedContent(
-            targetState = tab,
-            transitionSpec = {
-                val dir = if (targetState > initialState) 1 else -1
-                (slideInHorizontally(tween(240, easing = FastOutSlowInEasing)) { dir * it / 8 } + fadeIn(tween(210))) togetherWith
-                    (slideOutHorizontally(tween(180, easing = FastOutSlowInEasing)) { -dir * it / 8 } + fadeOut(tween(140)))
-            },
-            modifier = Modifier.fillMaxWidth().weight(1f),
-            label = "libTab"
-        ) { curTab ->
-            Column(Modifier.fillMaxSize()) {
-                if (curTab == 0) {
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text(s.currentMixWave, color = Color.White.copy(alpha = 0.65f), fontSize = 12.sp)
-                        Row {
-                            TextButton(onClick = onRegenQueue) { Text(s.rebuildBtn, color = Color.White.copy(alpha = 0.8f), fontSize = 12.sp) }
-                            TextButton(onClick = { onVibe(); onOpenPlayer() }) { IconSparkle(accent, 14.dp); Spacer(Modifier.width(5.dp)); Text(s.vibeChip, color = accent, fontSize = 12.sp, fontWeight = FontWeight.Bold) }
-                        }
-                    }
-                    if (st.activeMoodLabel.isNotEmpty()) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp).clip(RoundedCornerShape(10.dp))
-                                .background(accent.copy(alpha = 0.14f)).border(0.6.dp, accent.copy(alpha = 0.40f), RoundedCornerShape(10.dp))
-                                .padding(horizontal = 12.dp, vertical = 7.dp),
-                            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                                IconSparkle(accent, 14.dp)
-                                Text(st.activeMoodLabel, color = accent, fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            }
-                            Box(Modifier.size(26.dp).clip(CircleShape).clickable { DjEngine.clearActiveMood() }, contentAlignment = Alignment.Center) {
-                                IconClose(Color.White.copy(alpha = 0.8f), 13.dp)
-                            }
-                        }
-                    }
-                    val start = (st.queueIndex - 2).coerceAtLeast(0)
-                    val slice = if (st.queue.isNotEmpty()) st.queue.subList(start, st.queue.size) else emptyList()
-                    LazyColumn(
-                        Modifier.fillMaxWidth().weight(1f),
-                        contentPadding = PaddingValues(bottom = 10.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        itemsIndexed(slice, key = { offset, tr -> "${start + offset}_${tr.id}" }) { offset, tr ->
-                            val realIdx = start + offset
-                            val isCur = realIdx == st.queueIndex
-                            Row(
-                                modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
-                                    .background(if (isCur) accent.copy(alpha = 0.18f) else Color.White.copy(alpha = 0.04f))
-                                    .clickable { if (isCur) onOpenPlayer() else onJumpQueue(realIdx) }
-                                    .padding(horizontal = 10.dp, vertical = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                TrackThumb(tr, accent, 42.dp)
-                                Spacer(Modifier.width(10.dp))
-                                Column(Modifier.weight(1f)) {
-                                    Text(tr.title, color = if (isCur) accent else Color.White, fontSize = 14.sp, fontWeight = if (isCur) FontWeight.Bold else FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    Text((if (tr.isRadio) "RADIO · " else "") + (if (isCur) "${s.playingBadge} · ${trackSubLine(tr)}" else trackSubLine(tr)), color = Color.White.copy(alpha = 0.58f), fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                }
-                                if (realIdx > st.queueIndex) {
-                                    Box(Modifier.size(32.dp).clip(CircleShape).clickable { onRemoveQueue(realIdx) }, contentAlignment = Alignment.Center) {
-                                        IconClose(Color.White.copy(alpha = 0.55f), 14.dp)
-                                    }
-                                }
-                            }
-                        }
-                    }
-                } else {
+        val curDrill = drill
+        if (curDrill != null) {
+            val (hdrTitle, hdrSub, list) = when (curDrill) {
+                is LibDrillDown.ArtistView -> st.allTracks.filter { it.artist.equals(curDrill.name, true) }.let { Triple(curDrill.name, "${it.size} ${if (en) "tracks" else "треков"}", it) }
+                is LibDrillDown.AlbumView -> st.allTracks.filter { it.album == curDrill.title && (curDrill.artist.isEmpty() || it.artist == curDrill.artist) }.let { Triple(curDrill.title.ifBlank { if (en) "Single" else "Без альбома" }, curDrill.artist.ifBlank { "${it.size} ${if (en) "tracks" else "треков"}" }, it) }
+                is LibDrillDown.FolderView -> st.allTracks.filter { it.folderPath == curDrill.path }.let { Triple(curDrill.path.substringAfterLast('/'), "${it.size} ${if (en) "tracks" else "треков"}", it) }
+            }
+            Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Box(Modifier.size(34.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.08f)).clickable { drill = null }, contentAlignment = Alignment.Center) { IconBack(Color.White, 18.dp) }
+                Column(Modifier.weight(1f)) {
+                    Text(hdrTitle, color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(hdrSub, color = Color.White.copy(alpha = 0.56f), fontSize = 11.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            }
+            Row(Modifier.fillMaxWidth().padding(bottom = 10.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Button(onClick = { DjEngine.playCollection(list, shuffle = false); onOpenPlayer() }, enabled = list.isNotEmpty(), modifier = Modifier.weight(1f), colors = ButtonDefaults.buttonColors(containerColor = accent)) { Text(if (en) "Play" else "Играть", color = Color(0xFF0A0B0F), fontWeight = FontWeight.Bold) }
+                OutlinedButton(onClick = { DjEngine.playCollection(list, shuffle = true); onOpenPlayer() }, enabled = list.isNotEmpty(), modifier = Modifier.weight(1f)) { IconShuffle(Color.White, 15.dp); Spacer(Modifier.width(6.dp)); Text(if (en) "Shuffle" else "Микс", color = Color.White, fontWeight = FontWeight.SemiBold) }
+            }
+            LazyColumn(Modifier.fillMaxWidth().weight(1f), contentPadding = PaddingValues(bottom = 10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                items(list, key = { it.id }, contentType = { "track" }) { tr ->
+                    TrackListRow(tr, st.current?.id == tr.id, tr.id in favIds, accent, { if (st.current?.id == tr.id) onOpenPlayer() else onPlayTrack(tr) }, { FavoritesStore.toggle(tr.id) }, { menuTrack = tr })
+                }
+            }
+        } else {
+            when (cat) {
+                LibCategory.TRACKS -> {
                     val sortedTracks = remember(st.allTracks, sortBy, sortAsc) {
                         val base = when (sortBy) {
                             TrackSort.TITLE -> st.allTracks.sortedBy { it.title.lowercase() }
@@ -175,125 +135,164 @@ fun LibraryScreenContent(
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp)) {
                         items(TrackSort.entries) { opt ->
                             val sel = sortBy == opt
-                            Box(
-                                modifier = Modifier.clip(RoundedCornerShape(50))
-                                    .background(if (sel) accent else Color.White.copy(alpha = 0.09f))
-                                    .clickable { if (sortBy == opt) sortAsc = !sortAsc else { sortBy = opt; sortAsc = opt != TrackSort.BPM && opt != TrackSort.ENERGY } }
-                                    .padding(horizontal = 12.dp, vertical = 6.dp)
-                            ) {
-                                val arrow = if (sel) (if (sortAsc) " ↑" else " ↓") else ""
-                                Text("${opt.label(s)}$arrow", color = if (sel) Color(0xFF0A0B0F) else Color.White.copy(alpha = 0.84f), fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                            Box(Modifier.clip(RoundedCornerShape(50)).background(if (sel) accent else Color.White.copy(alpha = 0.09f)).clickable { if (sortBy == opt) sortAsc = !sortAsc else { sortBy = opt; sortAsc = opt != TrackSort.BPM && opt != TrackSort.ENERGY } }.padding(horizontal = 12.dp, vertical = 6.dp)) {
+                                Text("${opt.label(s)}${if (sel) (if (sortAsc) " ↑" else " ↓") else ""}", color = if (sel) Color(0xFF0A0B0F) else Color.White.copy(alpha = 0.84f), fontSize = 11.sp, fontWeight = FontWeight.Bold)
                             }
                         }
                     }
-                    LazyColumn(
-                        Modifier.fillMaxWidth().weight(1f),
-                        contentPadding = PaddingValues(bottom = 10.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
+                    LazyColumn(Modifier.fillMaxWidth().weight(1f), contentPadding = PaddingValues(bottom = 10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         items(sortedTracks, key = { it.id }, contentType = { "track" }) { tr ->
                             val isCur = st.current?.id == tr.id
-                            TrackListRow(
-                                tr, isCur, accent,
-                                onPlay = { if (isCur) onOpenPlayer() else onPlayTrack(tr) },
-                                onAddNext = { onEnqueueNext(tr) }
-                            )
+                            TrackListRow(tr, isCur, tr.id in favIds, accent, { if (isCur) onOpenPlayer() else onPlayTrack(tr) }, { FavoritesStore.toggle(tr.id) }, { menuTrack = tr })
+                        }
+                    }
+                }
+                LibCategory.ARTISTS -> GroupList(remember(st.allTracks) { st.allTracks.groupBy { it.artist.trim().ifBlank { "Unknown" } }.map { (a, l) -> GroupCardInfo(a, a, "${l.size} ${if (en) "tracks" else "треков"}", l) }.sortedByDescending { it.tracks.size } }, accent) { drill = LibDrillDown.ArtistView(it.key) }
+                LibCategory.ALBUMS -> GroupList(remember(st.allTracks) { st.allTracks.groupBy { (it.album.trim().ifBlank { if (en) "Single" else "Без альбома" }) to it.artist.trim() }.map { (p, l) -> GroupCardInfo("${p.first}::${p.second}", p.first, p.second.ifBlank { "${l.size} ${if (en) "tracks" else "треков"}" }, l) }.sortedBy { it.title.lowercase() } }, accent) { g -> val p = g.key.split("::", limit = 2); drill = LibDrillDown.AlbumView(p.firstOrNull().orEmpty(), p.getOrNull(1).orEmpty()) }
+                LibCategory.FOLDERS -> GroupList(remember(st.allTracks) { st.allTracks.groupBy { it.folderPath.ifBlank { s.internalStorage } }.map { (p, l) -> GroupCardInfo(p, p.substringAfterLast('/'), "${l.size} ${if (en) "tracks" else "треков"} · $p", l) }.sortedByDescending { it.tracks.size } }, accent) { drill = LibDrillDown.FolderView(it.key) }
+                LibCategory.FAVORITES -> {
+                    val favList = remember(st.allTracks, favIds) { st.allTracks.filter { it.id in favIds } }
+                    if (favList.isEmpty()) Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Text(if (en) "Tap the heart on any track to save it here" else "Нажми сердечко на треке, чтобы добавить сюда", color = Color.White.copy(alpha = 0.55f), fontSize = 13.sp) }
+                    else LazyColumn(Modifier.fillMaxWidth().weight(1f), contentPadding = PaddingValues(bottom = 10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        items(favList, key = { it.id }, contentType = { "track" }) { tr ->
+                            val isCur = st.current?.id == tr.id
+                            TrackListRow(tr, isCur, true, accent, { if (isCur) onOpenPlayer() else onPlayTrack(tr) }, { FavoritesStore.toggle(tr.id) }, { menuTrack = tr })
                         }
                     }
                 }
             }
         }
     }
+
+    menuTrack?.let { tr ->
+        ModalBottomSheet(onDismissRequest = { menuTrack = null }, containerColor = Color(0xFF141824), contentColor = Color.White) {
+            Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(tr.title, fontSize = 17.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(tr.artist + if (tr.bpm > 0f) " · ${tr.bpm.toInt()} BPM" else "", fontSize = 12.sp, color = Color.White.copy(alpha = 0.6f))
+                Spacer(Modifier.height(6.dp))
+                SheetActionItem(if (en) "Play next" else "Играть следующим", accent) { onEnqueueNext(tr); menuTrack = null }
+                SheetActionItem(if (tr.id in favIds) (if (en) "Remove from Favorites" else "Убрать из избранного") else (if (en) "Add to Favorites" else "В избранное"), Color(0xFFF43F5E)) { FavoritesStore.toggle(tr.id); menuTrack = null }
+                if (tr.artist.isNotBlank()) SheetActionItem(if (en) "Go to artist: ${tr.artist}" else "К артисту: ${tr.artist}", Color.White) { cat = LibCategory.ARTISTS; drill = LibDrillDown.ArtistView(tr.artist); menuTrack = null }
+                if (tr.album.isNotBlank()) SheetActionItem(if (en) "Go to album: ${tr.album}" else "К альбому: ${tr.album}", Color.White) { cat = LibCategory.ALBUMS; drill = LibDrillDown.AlbumView(tr.album, tr.artist); menuTrack = null }
+            }
+        }
+    }
 }
 
 @Composable
-private fun TrackListRow(tr: Track, isCur: Boolean, accent: Color, onPlay: () -> Unit, onAddNext: () -> Unit) {
+private fun SheetActionItem(label: String, tint: Color, onClick: () -> Unit) {
+    Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(11.dp)).background(Color.White.copy(alpha = 0.05f)).clickable { onClick() }.padding(horizontal = 14.dp, vertical = 12.dp)) {
+        Text(label, color = tint, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+@Composable
+private fun GroupList(groups: List<GroupCardInfo>, accent: Color, onClick: (GroupCardInfo) -> Unit) {
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 10.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+        items(groups, key = { it.key }) { g ->
+            Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Color.White.copy(alpha = 0.045f)).clickable { onClick(g) }.padding(horizontal = 10.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                TrackThumb(g.tracks.first(), accent, 44.dp)
+                Spacer(Modifier.width(12.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(g.title, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(g.subtitle, color = Color.White.copy(alpha = 0.56f), fontSize = 11.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                IconChevronRight(Color.White.copy(alpha = 0.45f), 16.dp)
+            }
+        }
+    }
+}
+
+@Composable
+private fun TrackListRow(tr: Track, isCur: Boolean, isFav: Boolean, accent: Color, onPlay: () -> Unit, onToggleFav: () -> Unit, onMore: () -> Unit) {
     Row(
-        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
-            .background(if (isCur) accent.copy(alpha = 0.18f) else Color.White.copy(alpha = 0.04f))
-            .clickable { onPlay() }.padding(horizontal = 10.dp, vertical = 8.dp),
+        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(if (isCur) accent.copy(alpha = 0.18f) else Color.White.copy(alpha = 0.04f)).clickable { onPlay() }.padding(start = 10.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         TrackThumb(tr, accent, 44.dp)
         Spacer(Modifier.width(10.dp))
-        Column(Modifier.weight(1f).padding(end = 6.dp)) {
+        Column(Modifier.weight(1f).padding(end = 4.dp)) {
             Text(tr.title, color = if (isCur) accent else Color.White, fontSize = 14.sp, fontWeight = if (isCur) FontWeight.Bold else FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(trackSubLine(tr), color = Color.White.copy(alpha = 0.58f), fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
-        Box(
-            modifier = Modifier.size(34.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.08f))
-                .border(0.6.dp, Color.White.copy(alpha = 0.14f), CircleShape).clickable { onAddNext() },
-            contentAlignment = Alignment.Center
-        ) { IconPlus(Color.White.copy(alpha = 0.9f), 16.dp) }
+        Box(Modifier.size(34.dp).clip(CircleShape).clickable { onToggleFav() }, contentAlignment = Alignment.Center) { IconHeart(if (isFav) Color(0xFFF43F5E) else Color.White.copy(alpha = 0.55f), filled = isFav, size = 17.dp) }
+        Box(Modifier.size(34.dp).clip(CircleShape).clickable { onMore() }, contentAlignment = Alignment.Center) { IconMoreVert(Color.White.copy(alpha = 0.72f), 17.dp) }
     }
 }
 
 @Composable
 fun SearchScreenContent(
-    allTracks: List<Track>,
-    currentId: Long?,
-    accent: Color,
-    onPlayTrack: (Track) -> Unit,
-    onEnqueueNext: (Track) -> Unit,
-    onOpenPlayer: () -> Unit
+    allTracks: List<Track>, currentId: Long?, accent: Color,
+    onPlayTrack: (Track) -> Unit, onEnqueueNext: (Track) -> Unit, onOpenPlayer: () -> Unit
 ) {
-    val s = LocalStrings.current
+    val s = LocalStrings.current; val en = s.isEn
     val th by ThemeStore.config.collectAsState()
+    val favIds by FavoritesStore.ids.collectAsState()
     var query by remember { mutableStateOf("") }
+    var smartFilter by remember { mutableStateOf<String?>(null) }
     val focusReq = remember { FocusRequester() }
     LaunchedEffect(Unit) { delay(140); runCatching { focusReq.requestFocus() } }
 
-    val results = remember(query, allTracks) {
-        val q = query.trim()
-        if (q.isEmpty()) allTracks.take(80)
-        else allTracks.filter { t ->
-            t.title.contains(q, ignoreCase = true) || t.artist.contains(q, ignoreCase = true) ||
-                t.album.contains(q, ignoreCase = true) || t.fileName.contains(q, ignoreCase = true) ||
-                (t.key.isNotEmpty() && t.key.contains(q, ignoreCase = true)) ||
-                (t.bpm > 0f && t.bpm.toInt().toString().contains(q))
+    val q = query.trim()
+    val filteredTracks = remember(q, smartFilter, allTracks, favIds) {
+        allTracks.filter { t ->
+            val matchChip = when (smartFilter) { "fav" -> t.id in favIds; "dnb" -> t.bpm >= 160f; "chill" -> t.energy < 0.45f; "drive" -> t.energy >= 0.68f; else -> true }
+            val matchQ = q.isEmpty() || t.title.contains(q, true) || t.artist.contains(q, true) || t.album.contains(q, true) || t.fileName.contains(q, true) || (t.key.isNotEmpty() && t.key.contains(q, true)) || (t.bpm > 0f && t.bpm.toInt().toString().contains(q))
+            matchChip && matchQ
         }
     }
+    val matchedArtists = remember(q, allTracks) { if (q.length < 2) emptyList() else allTracks.filter { it.artist.contains(q, true) }.groupBy { it.artist }.entries.take(8).map { it.key to it.value.first() } }
+    val matchedAlbums = remember(q, allTracks) { if (q.length < 2) emptyList() else allTracks.filter { it.album.isNotBlank() && it.album.contains(q, true) }.groupBy { it.album }.entries.take(8).map { it.key to it.value.first() } }
 
-    Column(
-        Modifier
-            .fillMaxSize()
-            .background(Color(0xFF0A0D14).copy(alpha = if (th.bottomGradStrength > 0 && th.bottomGradForLists) 0.46f else 0.74f))
-            .statusBarsPadding()
-            .padding(horizontal = 16.dp)
-            .padding(top = 12.dp, bottom = 6.dp)
-    ) {
+    Column(Modifier.fillMaxSize().background(Color(0xFF0A0D14).copy(alpha = if (th.bottomGradStrength > 0 && th.bottomGradForLists) 0.46f else 0.74f)).statusBarsPadding().padding(horizontal = 16.dp).padding(top = 12.dp, bottom = 6.dp)) {
         OutlinedTextField(
             value = query, onValueChange = { query = it },
             placeholder = { Text(s.searchPlaceholder, color = Color.White.copy(alpha = 0.45f), fontSize = 14.sp) },
             singleLine = true, shape = RoundedCornerShape(14.dp),
-            trailingIcon = {
-                if (query.isNotEmpty()) IconButton(onClick = { query = "" }) { IconClose(Color.White.copy(alpha = 0.7f), 16.dp) }
-            },
-            colors = OutlinedTextFieldDefaults.colors(
-                focusedBorderColor = accent, unfocusedBorderColor = Color.White.copy(alpha = 0.2f),
-                focusedTextColor = Color.White, unfocusedTextColor = Color.White, cursorColor = accent,
-                focusedContainerColor = Color.White.copy(alpha = 0.07f), unfocusedContainerColor = Color.White.copy(alpha = 0.05f)
-            ),
+            trailingIcon = { if (query.isNotEmpty()) IconButton(onClick = { query = "" }) { IconClose(Color.White.copy(alpha = 0.7f), 16.dp) } },
+            colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = accent, unfocusedBorderColor = Color.White.copy(alpha = 0.2f), focusedTextColor = Color.White, unfocusedTextColor = Color.White, cursorColor = accent, focusedContainerColor = Color.White.copy(alpha = 0.07f), unfocusedContainerColor = Color.White.copy(alpha = 0.05f)),
             modifier = Modifier.fillMaxWidth().focusRequester(focusReq)
         )
         Spacer(Modifier.height(8.dp))
-        Text(
-            if (query.isBlank()) String.format(s.quickPickTotal, allTracks.size) else String.format(s.foundCount, results.size),
-            color = Color.White.copy(alpha = 0.55f), fontSize = 11.sp
-        )
-        Spacer(Modifier.height(8.dp))
-        LazyColumn(
-            Modifier.fillMaxWidth().weight(1f).imePadding(),
-            contentPadding = PaddingValues(bottom = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp)
-        ) {
-            items(results, key = { it.id }, contentType = { "track" }) { tr ->
+        val chips = listOf("fav" to (if (en) "Favorites" else "Избранное"), "dnb" to "160+ BPM", "chill" to (if (en) "Chill" else "Чилл"), "drive" to (if (en) "High Energy" else "Драйв"))
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(7.dp), modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp)) {
+            items(chips) { (code, lbl) ->
+                val sel = smartFilter == code
+                Box(Modifier.clip(RoundedCornerShape(50)).background(if (sel) accent else Color.White.copy(alpha = 0.08f)).clickable { smartFilter = if (sel) null else code }.padding(horizontal = 12.dp, vertical = 6.dp)) {
+                    Text(lbl, color = if (sel) Color(0xFF0A0B0F) else Color.White.copy(alpha = 0.85f), fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+        LazyColumn(Modifier.fillMaxWidth().weight(1f).imePadding(), contentPadding = PaddingValues(bottom = 10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            if (matchedArtists.isNotEmpty()) {
+                item(key = "hdr_art") { Text(if (en) "Artists" else "Артисты", color = Color.White.copy(alpha = 0.55f), fontSize = 11.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(vertical = 4.dp)) }
+                item(key = "row_art") {
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(bottom = 6.dp)) {
+                        items(matchedArtists, key = { "a_${it.first}" }) { (artName, sample) ->
+                            Row(Modifier.clip(RoundedCornerShape(12.dp)).background(Color.White.copy(alpha = 0.06f)).clickable { query = artName }.padding(horizontal = 10.dp, vertical = 7.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                TrackThumb(sample, accent, 30.dp); Text(artName, color = Color.White, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                            }
+                        }
+                    }
+                }
+            }
+            if (matchedAlbums.isNotEmpty()) {
+                item(key = "hdr_alb") { Text(if (en) "Albums" else "Альбомы", color = Color.White.copy(alpha = 0.55f), fontSize = 11.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(vertical = 4.dp)) }
+                item(key = "row_alb") {
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(bottom = 6.dp)) {
+                        items(matchedAlbums, key = { "al_${it.first}" }) { (albName, sample) ->
+                            Row(Modifier.clip(RoundedCornerShape(12.dp)).background(Color.White.copy(alpha = 0.06f)).clickable { query = albName }.padding(horizontal = 10.dp, vertical = 7.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                TrackThumb(sample, accent, 30.dp); Text(albName, color = Color.White, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                            }
+                        }
+                    }
+                }
+            }
+            item(key = "cnt_hdr") { Text(if (q.isBlank() && smartFilter == null) String.format(s.quickPickTotal, allTracks.size) else String.format(s.foundCount, filteredTracks.size), color = Color.White.copy(alpha = 0.55f), fontSize = 11.sp, modifier = Modifier.padding(vertical = 2.dp)) }
+            val shownList = if (q.isBlank() && smartFilter == null) filteredTracks.take(80) else filteredTracks
+            items(shownList, key = { it.id }, contentType = { "track" }) { tr ->
                 val isCur = tr.id == currentId
-                TrackListRow(
-                    tr, isCur, accent,
-                    onPlay = { if (isCur) onOpenPlayer() else onPlayTrack(tr) },
-                    onAddNext = { onEnqueueNext(tr) }
-                )
+                TrackListRow(tr, isCur, tr.id in favIds, accent, { if (isCur) onOpenPlayer() else onPlayTrack(tr) }, { FavoritesStore.toggle(tr.id) }, { onEnqueueNext(tr) })
             }
         }
     }
