@@ -7,7 +7,6 @@ import android.graphics.Bitmap
 import android.media.audiofx.AudioEffect
 import android.os.Build
 import android.os.Bundle
-import android.widget.Toast
 import androidx.compose.ui.platform.LocalView
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
@@ -58,7 +57,7 @@ class MainActivity : ComponentActivity() {
             lifecycleScope.launch {
                 val cnt = withContext(Dispatchers.IO) { runCatching { TrackRepository.importIndexFromUri(this@MainActivity, uri) }.getOrDefault(0) }
                 val s = AppStrings.current()
-                Toast.makeText(this@MainActivity, if (cnt > 0) String.format(s.indexLoadedFmt, cnt) else s.indexReadError, Toast.LENGTH_SHORT).show()
+                AppToast.show(if (cnt > 0) String.format(s.indexLoadedFmt, cnt) else s.indexReadError, isError = cnt <= 0)
                 if (cnt > 0) DjEngine.loadLibrary(this@MainActivity)
             }
         }
@@ -69,12 +68,11 @@ class MainActivity : ComponentActivity() {
             lifecycleScope.launch {
                 val imported = withContext(Dispatchers.IO) { EqStore.importPresetFromUri(this@MainActivity, uri, "Imported") }
                 val en = AppStrings.current().isEn
-                Toast.makeText(
-                    this@MainActivity,
+                AppToast.show(
                     if (imported != null) (if (en) "Preset imported: ${imported.name}" else "Импортирован пресет: ${imported.name}")
                     else (if (en) "Unsupported preset file" else "Не удалось прочитать пресет"),
-                    Toast.LENGTH_SHORT
-                ).show()
+                    isError = imported == null
+                )
             }
         }
     }
@@ -87,12 +85,11 @@ class MainActivity : ComponentActivity() {
             lifecycleScope.launch {
                 val ok = LyricsLoader.importLrcForTrack(this@MainActivity, tid, uri)
                 val en = AppStrings.current().isEn
-                Toast.makeText(
-                    this@MainActivity,
+                AppToast.show(
                     if (ok) (if (en) "Lyrics imported" else "Текст загружен")
                     else (if (en) "Couldn't read .lrc file" else "Не удалось прочитать .lrc"),
-                    Toast.LENGTH_SHORT
-                ).show()
+                    isError = !ok
+                )
             }
         }
     }
@@ -102,7 +99,7 @@ class MainActivity : ComponentActivity() {
             runCatching { contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
             PlaylistStore.addFolderUri(this, uri, DjEngine.state.value.allTracks)
             val en = AppStrings.current().isEn
-            Toast.makeText(this, if (en) "Playlist folder added" else "Папка .m3u8 подключена", Toast.LENGTH_SHORT).show()
+            AppToast.show(if (en) "Playlist folder added" else "Папка .m3u8 подключена")
         }
     }
 
@@ -111,7 +108,7 @@ class MainActivity : ComponentActivity() {
             runCatching { contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
             PlaylistStore.addFileUri(this, uri, DjEngine.state.value.allTracks)
             val en = AppStrings.current().isEn
-            Toast.makeText(this, if (en) "Playlist added" else "Плейлист .m3u8 добавлен", Toast.LENGTH_SHORT).show()
+            AppToast.show(if (en) "Playlist added" else "Плейлист .m3u8 добавлен")
         }
     }
 
@@ -374,6 +371,7 @@ private fun DjScreen(
     var showDjRequest by remember { mutableStateOf(false) }
     var showQueueSheet by remember { mutableStateOf(false) }
     var showOrderMenu by remember { mutableStateOf(false) }
+    var addToPlaylistTrack by remember { mutableStateOf<Track?>(null) }
 
     fun openSettings(sec: SettingsSection? = null) {
         settingsSection = sec
@@ -605,7 +603,7 @@ private fun DjScreen(
                                             if (shownTrack?.isRadio == true) {
                                                 val isLiked = RadioStore.normKey(shownTrack.artist, shownTrack.title) in radioUi.likedKeys
                                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(start = 8.dp)) {
-                                                    Box(Modifier.size(38.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.09f)).border(0.6.dp, Color.White.copy(alpha = 0.14f), CircleShape).clickable { Haptics.snap(ctx, view); RadioEngine.dislikeTrack(ctx, shownTrack); Toast.makeText(ctx, if (s.isEn) "Skipped & hidden" else "Пропущено и скрыто", Toast.LENGTH_SHORT).show() }, contentAlignment = Alignment.Center) { IconThumbDown(Color.White.copy(alpha = 0.84f), 17.dp) }
+                                                    Box(Modifier.size(38.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.09f)).border(0.6.dp, Color.White.copy(alpha = 0.14f), CircleShape).clickable { Haptics.snap(ctx, view); RadioEngine.dislikeTrack(ctx, shownTrack); AppToast.show(if (s.isEn) "Skipped & hidden" else "Пропущено и скрыто") }, contentAlignment = Alignment.Center) { IconThumbDown(Color.White.copy(alpha = 0.84f), 17.dp) }
                                                     Box(Modifier.size(38.dp).clip(CircleShape).background(if (isLiked) Color(0xFFF43F5E).copy(alpha = 0.22f) else Color.White.copy(alpha = 0.09f)).border(0.7.dp, if (isLiked) Color(0xFFF43F5E).copy(alpha = 0.65f) else Color.White.copy(alpha = 0.14f), CircleShape).clickable { Haptics.snap(ctx, view); RadioEngine.likeTrack(ctx, shownTrack) }, contentAlignment = Alignment.Center) { IconHeart(if (isLiked) Color(0xFFF43F5E) else Color.White.copy(alpha = 0.90f), filled = isLiked, size = 18.dp) }
                                                 }
                                             }
@@ -633,7 +631,7 @@ private fun DjScreen(
                                                     onClick = {
                                                         Haptics.tick(ctx, view)
                                                         val on = DjEngine.toggleAutoMix()
-                                                        Toast.makeText(ctx, if (on) s.autoMixOnToast else s.autoMixOffToast, Toast.LENGTH_SHORT).show()
+                                                        AppToast.show(if (on) s.autoMixOnToast else s.autoMixOffToast)
                                                     },
                                                     onLongClick = {
                                                         Haptics.snap(ctx, view)
@@ -643,9 +641,15 @@ private fun DjScreen(
                                                 contentAlignment = Alignment.Center
                                             ) { IconCrossfade(if (st.autoMix || st.isMixing) accent else Color.White.copy(alpha = 0.52f), 22.dp) }
                                             Box(Modifier.clip(RoundedCornerShape(50)).clickable { showQueueSheet = true }.padding(horizontal = 10.dp, vertical = 4.dp)) {
-                                                Text("${st.queueIndex + 1} / ${st.tracksCount}", color = Color.White.copy(alpha = 0.9f), fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                                val ctxCnt = st.activeContextCount
+                                                val cntText = if (ctxCnt > 0) "${(st.queueIndex % ctxCnt) + 1} / $ctxCnt" else "${st.queueIndex + 1} / ${st.tracksCount}"
+                                                Text(cntText, color = Color.White.copy(alpha = 0.9f), fontSize = 12.sp, fontWeight = FontWeight.Bold)
                                             }
-                                            IconButton(onClick = { DjEngine.toggleRepeat() }) {
+                                            IconButton(onClick = {
+                                                Haptics.tick(ctx, view)
+                                                val rm = DjEngine.toggleRepeat()
+                                                AppToast.show(if (rm == DjRepeatMode.ONE) (if (s.isEn) "Repeat track: On" else "Повтор трека: Вкл") else (if (s.isEn) "Repeat: Off" else "Повтор: Выкл"))
+                                            }) {
                                                 IconRepeat(if (st.repeatMode == DjRepeatMode.ONE) accent else Color.White.copy(alpha = 0.65f), one = st.repeatMode == DjRepeatMode.ONE, size = 21.dp)
                                             }
                                             Box {
@@ -659,7 +663,7 @@ private fun DjScreen(
                                                                 DjOrderMode.SHUFFLE -> if (s.isEn) "Standard Shuffle" else "Обычный шафл"
                                                                 DjOrderMode.SMART_SHUFFLE -> if (s.isEn) "Smart Shuffle" else "Умный шафл"
                                                             }
-                                                            Toast.makeText(ctx, lbl, Toast.LENGTH_SHORT).show()
+                                                            AppToast.show(lbl)
                                                         },
                                                         onLongClick = { Haptics.snap(ctx, view); showOrderMenu = true }
                                                     ),
@@ -699,7 +703,7 @@ private fun DjScreen(
                                                                     if (sel) IconCheck(accent, 14.dp)
                                                                 }
                                                             },
-                                                            onClick = { Haptics.tick(ctx, view); DjEngine.setOrderMode(mode); showOrderMenu = false }
+                                                            onClick = { Haptics.tick(ctx, view); DjEngine.setOrderMode(mode); AppToast.show(title); showOrderMenu = false }
                                                         )
                                                     }
                                                 }
@@ -732,30 +736,7 @@ private fun DjScreen(
                                             }
                                         }
 
-                                        val liveTrackSpec = buildString {
-                                            if (visuals.audioSpec.isNotEmpty()) append(visuals.audioSpec)
-                                            val b = shownTrack?.bpm ?: 0f
-                                            if (b > 0f) { if (isNotEmpty()) append(" · "); append("${b.toInt()} BPM") }
-                                            val k = shownTrack?.key.orEmpty()
-                                            if (k.isNotEmpty()) { if (isNotEmpty()) append(" · "); append(k) }
-                                        }
-                                        val specLine = buildString {
-                                            if (st.activeOutputSpec.isNotBlank()) {
-                                                append(st.activeOutputSpec)
-                                                if (liveTrackSpec.isNotEmpty()) append(" · ")
-                                            }
-                                            if (liveTrackSpec.isNotEmpty()) append(liveTrackSpec)
-                                            else if (st.activeOutputSpec.isBlank()) append("AAUDIO · 32-BIT FLOAT")
-                                            if (st.autoMix) append(" · AUTO-MIX") else if (st.bassSwap) append(" · BASS SWAP")
-                                            if ((eqCfg.eqEnabled || eqCfg.toneEnabled)) append(" · 64-BIT EQ")
-                                            if (eqCfg.compEnabled) append(" · COMP")
-                                            if (eqCfg.dvcEnabled) append(" · DVC")
-                                        }
-                                        Text(
-                                            text = specLine, color = Color.White.copy(alpha = 0.72f), fontSize = 10.sp, fontWeight = FontWeight.Bold,
-                                            letterSpacing = 1.2.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                                            modifier = Modifier.clickable { openSettings(SettingsSection.AUDIO_OUTPUT) }.padding(horizontal = 16.dp, vertical = 4.dp)
-                                        )
+
                                     }
                                 }
                             }
@@ -769,10 +750,10 @@ private fun DjScreen(
                                     onJumpQueue = { DjEngine.skipToIndex(it, autoPlayIfPaused = true) },
                                     onRemoveQueue = { DjEngine.removeFromQueue(it) },
                                     onPlayTrack = { DjEngine.playTrackFromLibrary(it) },
-                                    onPlayFromList = { list, idx -> DjEngine.playTrackInContext(list, idx) },
+                                    onPlayFromList = { list, idx, label -> DjEngine.playTrackInContext(list, idx, label) },
                                     onEnqueueNext = { tr ->
                                         DjEngine.enqueueNext(tr)
-                                        Toast.makeText(ctx, "${s.upNextPrefix}${tr.title}", Toast.LENGTH_SHORT).show()
+                                        AppToast.show("${s.upNextPrefix}${tr.title}")
                                     },
                                     onVibe = onVibe,
                                     onRegenQueue = { DjEngine.regenerateQueue() },
@@ -800,7 +781,7 @@ private fun DjScreen(
                                     onPlayTrack = { DjEngine.playTrackFromLibrary(it) },
                                     onEnqueueNext = { tr ->
                                         DjEngine.enqueueNext(tr)
-                                        Toast.makeText(ctx, "${s.upNextPrefix}${tr.title}", Toast.LENGTH_SHORT).show()
+                                        AppToast.show("${s.upNextPrefix}${tr.title}")
                                     },
                                     onOpenPlayer = { activeScreen = ActiveScreen.PLAYER }
                                 )
@@ -915,6 +896,14 @@ private fun DjScreen(
                     }
                 }
             }
+
+            AppToastHost(
+                accent = accent,
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .statusBarsPadding()
+                    .padding(top = 10.dp, start = 20.dp, end = 20.dp)
+            )
         }
 
         if (showQueueSheet) {
@@ -936,7 +925,7 @@ private fun DjScreen(
                 st = st, accent = accent,
                 onSubmit = { req -> showDjRequest = false; DjEngine.applyDjRequest(ctx, req) },
                 onClearMood = { DjEngine.clearActiveMood() },
-                onSummonDj = { showDjRequest = false; DjEngine.summonDjNow(); Toast.makeText(ctx, s.summoningDj, Toast.LENGTH_SHORT).show() },
+                onSummonDj = { showDjRequest = false; DjEngine.summonDjNow(); AppToast.show(s.summoningDj) },
                 onOpenAiSettings = { showDjRequest = false; openSettings(SettingsSection.AI_DJ) },
                 onOpenRadioSettings = { showDjRequest = false; openSettings(SettingsSection.RADIO) },
                 onDismiss = { showDjRequest = false }
@@ -948,7 +937,14 @@ private fun DjScreen(
                 if (shownTrack.bpm > 0f) { if (isNotEmpty()) append(" · "); append("${shownTrack.bpm.toInt()} BPM") }
                 if (shownTrack.key.isNotEmpty()) { if (isNotEmpty()) append(" · "); append(shownTrack.key) }
             }
-            TrackInfoSheet(shownTrack, infoSpec, accent, onOpenLyrics = { showTrackInfo = false; activeScreen = ActiveScreen.LYRICS }) { showTrackInfo = false }
+            TrackInfoSheet(
+                shownTrack, infoSpec, accent,
+                onOpenLyrics = { showTrackInfo = false; activeScreen = ActiveScreen.LYRICS },
+                onAddToPlaylist = { showTrackInfo = false; addToPlaylistTrack = shownTrack }
+            ) { showTrackInfo = false }
+        }
+        addToPlaylistTrack?.let { tr ->
+            AddToPlaylistSheet(track = tr, allTracks = st.allTracks, accent = accent, onDismiss = { addToPlaylistTrack = null })
         }
     }
 }
@@ -1004,5 +1000,5 @@ private fun openEqualizer(ctx: Context) {
         val sid = DjEngine.activeAudioSessionId(); if (sid > 0) putExtra(AudioEffect.EXTRA_AUDIO_SESSION, sid)
     }
     if (sys.resolveActivity(pm) != null) ctx.startActivity(sys)
-    else Toast.makeText(ctx, AppStrings.current().eqNotFound, Toast.LENGTH_SHORT).show()
+    else AppToast.show(AppStrings.current().eqNotFound, isError = true)
 }

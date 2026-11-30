@@ -5,7 +5,6 @@ import android.content.Intent
 import android.graphics.BitmapFactory
 import android.net.wifi.WifiManager
 import android.os.Build
-import android.widget.Toast
 import androidx.compose.runtime.Immutable
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
@@ -351,9 +350,9 @@ object PhoneConnectManager {
                 val en = AppStrings.current().isEn
                 if (ok) {
                     _state.update { it.copy(controlPcMode = true) }
-                    appCtx?.let { Toast.makeText(it, if (en) "Playing on PC" else "Передано на ПК", Toast.LENGTH_SHORT).show() }
+                    AppToast.show(if (en) "Playing on PC" else "Передано на ПК")
                 } else {
-                    appCtx?.let { Toast.makeText(it, if (en) "Track not found on PC" else "Трек не найден на ПК", Toast.LENGTH_SHORT).show() }
+                    AppToast.show(if (en) "Track not found on PC" else "Трек не найден на ПК", isError = true)
                 }
             }
         }

@@ -3,7 +3,6 @@ package com.aidj.app
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
-import android.widget.Toast
 import androidx.compose.animation.*
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.Canvas
@@ -217,24 +216,19 @@ fun LyricsOverlay(
     }
     var trJob by remember { mutableStateOf<Job?>(null) }
     var pendingRefreshToast by remember(track.id) { mutableStateOf(false) }
-    var activeToast by remember { mutableStateOf<Toast?>(null) }
 
-    fun showQuickToast(msg: String, duration: Int = Toast.LENGTH_SHORT) {
-        activeToast?.cancel()
-        val t = Toast.makeText(ctx, msg, duration)
-        activeToast = t
-        t.show()
+    fun showQuickToast(msg: String, isError: Boolean = false) {
+        AppToast.show(msg, isError = isError, durationMs = if (isError) 3400L else 2200L)
     }
 
     DisposableEffect(Unit) {
-        onDispose { trJob?.cancel(); activeToast?.cancel() }
+        onDispose { trJob?.cancel() }
     }
 
     LaunchedEffect(track.id) {
         trJob?.cancel()
         trJob = null
         isTranslating = false
-        activeToast?.cancel()
     }
 
     LaunchedEffect(lyrics, pendingRefreshToast) {
@@ -250,7 +244,7 @@ fun LyricsOverlay(
                 val diag = RichLyricsFetcher.lastDiagnostic
                 if (diag.isNotBlank()) "No lyrics ($diag)" else "No lyrics"
             }
-            showQuickToast(msg, Toast.LENGTH_SHORT)
+            showQuickToast(msg, isError = !lyrics.hasLyrics)
         }
     }
 
@@ -275,7 +269,7 @@ fun LyricsOverlay(
             }.onFailure { err ->
                 translateOn = false
                 val msg = err.message?.takeIf { it.isNotBlank() } ?: AppStrings.current().errGeminiGeneric
-                showQuickToast(msg, Toast.LENGTH_LONG)
+                showQuickToast(msg, isError = true)
             }
         }
     }

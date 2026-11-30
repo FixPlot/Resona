@@ -10,6 +10,8 @@ import androidx.compose.runtime.Immutable
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import org.json.JSONArray
+import org.json.JSONObject
 import java.io.File
 import java.net.URLDecoder
 import java.util.Locale
@@ -20,8 +22,12 @@ data class UserPlaylist(
     val name: String,
     val sourceLabel: String,
     val tracks: List<Track>,
-    val totalEntries: Int
+    val totalEntries: Int,
+    val isCustom: Boolean = false
 )
+
+private data class CustomTrackRef(val id: Long, val fileName: String)
+private data class CustomPlaylistDef(val id: String, val name: String, val createdAt: Long, val refs: List<CustomTrackRef>)
 
 object PlaylistStore {
     private val _playlists = MutableStateFlow<List<UserPlaylist>>(emptyList())
@@ -30,14 +36,23 @@ object PlaylistStore {
     val customCount = _customCount.asStateFlow()
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val lock = Any()
     private var prefs: SharedPreferences? = null
+    private var appCtx: Context? = null
     private var scanJob: Job? = null
+    private var customDefs: List<CustomPlaylistDef> = emptyList()
+    private var lastM3uList: List<UserPlaylist> = emptyList()
 
     fun init(ctx: Context) {
-        if (prefs != null) return
-        val p = ctx.applicationContext.getSharedPreferences("ai_dj_playlists", Context.MODE_PRIVATE)
-        prefs = p
-        updateCustomCount(p)
+        synchronized(lock) {
+            if (prefs != null) return
+            val app = ctx.applicationContext
+            appCtx = app
+            val p = app.getSharedPreferences("ai_dj_playlists", Context.MODE_PRIVATE)
+            prefs = p
+            customDefs = loadCustomDefs(app)
+            updateCustomCount(p)
+        }
     }
 
     private fun updateCustomCount(p: SharedPreferences) {
@@ -73,13 +88,180 @@ object PlaylistStore {
         refresh(ctx, allTracks)
     }
 
+    fun createCustomPlaylist(ctx: Context, rawName: String, initialTracks: List<Track> = emptyList(), allTracks: List<Track>): UserPlaylist? {
+        init(ctx)
+        val name = rawName.trim().take(48)
+        if (name.isEmpty()) return null
+        val app = ctx.applicationContext
+        val now = System.currentTimeMillis()
+        val id = "custom_${now}_${(Math.random() * 9999).toInt()}"
+        val refs = initialTracks.distinctBy { it.id }.map { CustomTrackRef(it.id, it.fileName) }
+        val def = CustomPlaylistDef(id, name, now, refs)
+        synchronized(lock) {
+            customDefs = listOf(def) + customDefs
+            saveCustomDefs(app, customDefs)
+            publishMergedLocked(allTracks)
+        }
+        return _playlists.value.firstOrNull { it.id == id }
+    }
+
+    fun renameCustomPlaylist(ctx: Context, playlistId: String, rawName: String, allTracks: List<Track>): Boolean {
+        init(ctx)
+        val name = rawName.trim().take(48)
+        if (name.isEmpty()) return false
+        val app = ctx.applicationContext
+        synchronized(lock) {
+            if (customDefs.none { it.id == playlistId }) return false
+            customDefs = customDefs.map { if (it.id == playlistId) it.copy(name = name) else it }
+            saveCustomDefs(app, customDefs)
+            publishMergedLocked(allTracks)
+        }
+        return true
+    }
+
+    fun deleteCustomPlaylist(ctx: Context, playlistId: String, allTracks: List<Track>): Boolean {
+        init(ctx)
+        val app = ctx.applicationContext
+        synchronized(lock) {
+            val next = customDefs.filterNot { it.id == playlistId }
+            if (next.size == customDefs.size) return false
+            customDefs = next
+            saveCustomDefs(app, customDefs)
+            publishMergedLocked(allTracks)
+        }
+        return true
+    }
+
+    fun addTrackToCustomPlaylist(ctx: Context, playlistId: String, track: Track, allTracks: List<Track>): Boolean {
+        return addTracksToCustomPlaylist(ctx, playlistId, listOf(track), allTracks) > 0
+    }
+
+    fun addTracksToCustomPlaylist(ctx: Context, playlistId: String, tracksToAdd: List<Track>, allTracks: List<Track>): Int {
+        init(ctx)
+        if (tracksToAdd.isEmpty()) return 0
+        val app = ctx.applicationContext
+        var added = 0
+        synchronized(lock) {
+            customDefs = customDefs.map { def ->
+                if (def.id != playlistId) def
+                else {
+                    val existingIds = def.refs.mapTo(HashSet()) { it.id }
+                    val existingFiles = def.refs.mapNotNullTo(HashSet()) { it.fileName.lowercase(Locale.ROOT).takeIf { fn -> fn.isNotEmpty() } }
+                    val nextRefs = def.refs.toMutableList()
+                    for (t in tracksToAdd) {
+                        val fnLow = t.fileName.lowercase(Locale.ROOT)
+                        if (t.id !in existingIds && (fnLow.isEmpty() || fnLow !in existingFiles)) {
+                            nextRefs.add(CustomTrackRef(t.id, t.fileName))
+                            existingIds.add(t.id)
+                            if (fnLow.isNotEmpty()) existingFiles.add(fnLow)
+                            added++
+                        }
+                    }
+                    def.copy(refs = nextRefs)
+                }
+            }
+            if (added > 0) {
+                saveCustomDefs(app, customDefs)
+                publishMergedLocked(allTracks)
+            }
+        }
+        return added
+    }
+
+    fun removeTrackFromCustomPlaylist(ctx: Context, playlistId: String, trackId: Long, allTracks: List<Track>): Boolean {
+        init(ctx)
+        val app = ctx.applicationContext
+        val targetFile = allTracks.firstOrNull { it.id == trackId }?.fileName?.lowercase(Locale.ROOT).orEmpty()
+        var removed = false
+        synchronized(lock) {
+            customDefs = customDefs.map { def ->
+                if (def.id != playlistId) def
+                else {
+                    val nextRefs = def.refs.filterNot { r ->
+                        r.id == trackId || (targetFile.isNotEmpty() && r.fileName.equals(targetFile, ignoreCase = true))
+                    }
+                    if (nextRefs.size != def.refs.size) removed = true
+                    def.copy(refs = nextRefs)
+                }
+            }
+            if (removed) {
+                saveCustomDefs(app, customDefs)
+                publishMergedLocked(allTracks)
+            }
+        }
+        return removed
+    }
+
     fun refresh(ctx: Context, allTracks: List<Track>) {
         init(ctx)
         val app = ctx.applicationContext
         val snap = allTracks.toList()
+        synchronized(lock) { publishMergedLocked(snap) }
         scanJob?.cancel()
         scanJob = scope.launch {
-            _playlists.value = scanAll(app, snap)
+            val scanned = scanAllM3u(app, snap)
+            synchronized(lock) {
+                lastM3uList = scanned
+                publishMergedLocked(snap)
+            }
+        }
+    }
+
+    private fun publishMergedLocked(allTracks: List<Track>) {
+        val byId = HashMap<Long, Track>(allTracks.size)
+        val byFile = HashMap<String, Track>(allTracks.size)
+        for (t in allTracks) {
+            byId[t.id] = t
+            t.fileName.lowercase(Locale.ROOT).takeIf { it.isNotEmpty() }?.let { byFile.putIfAbsent(it, t) }
+        }
+        val en = AppStrings.current().isEn
+        val customLabel = if (en) "Custom" else "Свой"
+        val resolvedCustom = customDefs.map { def ->
+            val seen = HashSet<Long>()
+            val matched = ArrayList<Track>(def.refs.size)
+            for (r in def.refs) {
+                val hit = byId[r.id] ?: r.fileName.lowercase(Locale.ROOT).takeIf { it.isNotEmpty() }?.let { byFile[it] }
+                if (hit != null && seen.add(hit.id)) matched.add(hit)
+            }
+            UserPlaylist(def.id, def.name, customLabel, matched, def.refs.size, isCustom = true)
+        }
+        _playlists.value = resolvedCustom + lastM3uList
+    }
+
+    private fun customFile(ctx: Context): File = File(ctx.filesDir, "custom_playlists.json")
+
+    private fun loadCustomDefs(ctx: Context): List<CustomPlaylistDef> = runCatching {
+        val f = customFile(ctx)
+        if (!f.exists() || f.length() < 2L) return emptyList()
+        val arr = JSONArray(f.readText(Charsets.UTF_8))
+        List(arr.length()) { i ->
+            val o = arr.getJSONObject(i)
+            val tArr = o.optJSONArray("tracks")
+            val refs = if (tArr != null) List(tArr.length()) { j ->
+                val to = tArr.getJSONObject(j)
+                CustomTrackRef(to.optLong("id", 0L), to.optString("file", ""))
+            } else emptyList()
+            CustomPlaylistDef(
+                id = o.optString("id", "custom_$i"),
+                name = o.optString("name", "Playlist").trim().ifEmpty { "Playlist" },
+                createdAt = o.optLong("createdAt", 0L),
+                refs = refs
+            )
+        }
+    }.getOrDefault(emptyList())
+
+    private fun saveCustomDefs(ctx: Context, list: List<CustomPlaylistDef>) {
+        runCatching {
+            val arr = JSONArray()
+            list.forEach { d ->
+                val tArr = JSONArray()
+                d.refs.forEach { r -> tArr.put(JSONObject().put("id", r.id).put("file", r.fileName)) }
+                arr.put(JSONObject().put("id", d.id).put("name", d.name).put("createdAt", d.createdAt).put("tracks", tArr))
+            }
+            val target = customFile(ctx)
+            val tmp = File(ctx.filesDir, "custom_playlists.json.tmp")
+            tmp.writeText(arr.toString(), Charsets.UTF_8)
+            if (!tmp.renameTo(target)) { tmp.copyTo(target, overwrite = true); tmp.delete() }
         }
     }
 
@@ -92,7 +274,7 @@ object PlaylistStore {
 
     private data class RawPlaylist(val id: String, val name: String, val src: String, val text: String)
 
-    private fun scanAll(ctx: Context, allTracks: List<Track>): List<UserPlaylist> {
+    private fun scanAllM3u(ctx: Context, allTracks: List<Track>): List<UserPlaylist> {
         val rawList = ArrayList<RawPlaylist>()
         val seenNames = HashSet<String>()
         val p = prefs
@@ -105,7 +287,6 @@ object PlaylistStore {
             }
         }
 
-        // 1. User-selected SAF folders (OpenDocumentTree)
         p?.getStringSet("tree_uris", emptySet())?.forEach { rawUri ->
             runCatching {
                 val treeUri = Uri.parse(rawUri)
@@ -118,7 +299,6 @@ object PlaylistStore {
             }
         }
 
-        // 2. User-selected single .m3u8 files
         p?.getStringSet("file_uris", emptySet())?.forEach { rawUri ->
             runCatching {
                 val uri = Uri.parse(rawUri)
@@ -131,7 +311,6 @@ object PlaylistStore {
             }
         }
 
-        // 3. Auto-discover via MediaStore
         runCatching {
             val cols = arrayOf(MediaStore.Files.FileColumns._ID, MediaStore.Files.FileColumns.DISPLAY_NAME)
             val sel = "${MediaStore.Files.FileColumns.DISPLAY_NAME} LIKE '%.m3u8' OR ${MediaStore.Files.FileColumns.DISPLAY_NAME} LIKE '%.m3u'"
@@ -147,7 +326,6 @@ object PlaylistStore {
             }
         }
 
-        // 4. Auto-discover via direct File scan in music folders
         @Suppress("DEPRECATION")
         runCatching {
             val root = Environment.getExternalStorageDirectory()
@@ -165,7 +343,6 @@ object PlaylistStore {
 
         if (rawList.isEmpty()) return emptyList()
 
-        // Fast indexes over library
         val byRel = HashMap<String, Track>(allTracks.size)
         val byFile = HashMap<String, Track>(allTracks.size)
         val byBase = HashMap<String, Track>(allTracks.size)
@@ -187,7 +364,11 @@ object PlaylistStore {
             val usedIds = HashSet<Long>()
             var entries = 0
             var pendingExtInf: String? = null
-            val lines = rp.text.removePrefix("\uFEFF").replace("\r\n", "\n").replace('\r', '\n').split('\n')
+            val lines = rp.text.removePrefix("﻿").replace("
+", "
+").replace('', '
+').split('
+')
             for (rawLine in lines) {
                 val line = rawLine.trim()
                 if (line.isEmpty()) continue
@@ -199,7 +380,7 @@ object PlaylistStore {
                     continue
                 }
                 entries++
-                val cleanPath = line.removePrefix("file:///").removePrefix("file://").replace('\\', '/')
+                val cleanPath = line.removePrefix("file:///").removePrefix("file://").replace('\', '/')
                 val decoded = runCatching { URLDecoder.decode(cleanPath, "UTF-8") }.getOrDefault(cleanPath)
                 val fnRaw = cleanPath.substringAfterLast('/').lowercase(Locale.ROOT)
                 val fnDec = decoded.substringAfterLast('/').lowercase(Locale.ROOT)
@@ -220,7 +401,7 @@ object PlaylistStore {
 
                 if (hit != null && usedIds.add(hit.id)) matched.add(hit)
             }
-            UserPlaylist(rp.id, rp.name, rp.src, matched, entries)
+            UserPlaylist(rp.id, rp.name, rp.src, matched, entries, isCustom = false)
         }.sortedWith(compareByDescending<UserPlaylist> {
             val l = it.name.lowercase(Locale.ROOT)
             l.contains("liked") || l.contains("любим") || l.contains("fav")

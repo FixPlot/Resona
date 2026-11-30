@@ -586,7 +586,7 @@ internal fun SliderRow(title: String, valueText: String, value: Float, range: Cl
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun TrackInfoSheet(track: Track, spec: String, accent: Color, onOpenLyrics: () -> Unit = {}, onDismiss: () -> Unit) {
+fun TrackInfoSheet(track: Track, spec: String, accent: Color, onOpenLyrics: () -> Unit = {}, onAddToPlaylist: (() -> Unit)? = null, onDismiss: () -> Unit) {
     val s = LocalStrings.current
     ModalBottomSheet(onDismissRequest = onDismiss, containerColor = Color(0xFF11141D), contentColor = Color.White) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 22.dp).padding(bottom = 28.dp)) {
@@ -596,6 +596,18 @@ fun TrackInfoSheet(track: Track, spec: String, accent: Color, onOpenLyrics: () -
             Text(spec.ifEmpty { track.fileName }, fontSize = 12.sp, color = accent, fontWeight = FontWeight.SemiBold)
             Text("${s.fileLabel}${track.fileName}", fontSize = 11.sp, color = Color.White.copy(alpha = 0.45f), maxLines = 2, overflow = TextOverflow.Ellipsis)
             Spacer(Modifier.height(16.dp))
+            if (onAddToPlaylist != null) {
+                Button(
+                    onClick = onAddToPlaylist,
+                    colors = ButtonDefaults.buttonColors(containerColor = accent),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    IconPlus(Color(0xFF0A0B0F), 16.dp)
+                    Spacer(Modifier.width(8.dp))
+                    Text(if (s.isEn) "Add to playlist" else "Добавить в плейлист", color = Color(0xFF0A0B0F), fontWeight = FontWeight.Bold)
+                }
+                Spacer(Modifier.height(8.dp))
+            }
             OutlinedButton(
                 onClick = onOpenLyrics,
                 modifier = Modifier.fillMaxWidth()

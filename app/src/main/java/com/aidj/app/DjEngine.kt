@@ -57,6 +57,8 @@ data class DjUiState(
     val tracksSinceLastDj: Int = 0,
     val nextDjTarget: Int = 6,
     val activeMoodLabel: String = "",
+    val activeContextLabel: String = "",
+    val activeContextCount: Int = 0,
     val isRequestBusy: Boolean = false,
     val activeOutputSpec: String = "",
     val status: String = "Tap Play — DJ is ready",
@@ -118,7 +120,8 @@ object DjEngine {
     private var mediaRescanJob: Job? = null
     private var lastResumeCheckMs = 0L
     private var queueBuiltWithoutBpm = false
-    private var sequentialSource: List<Track>? = null
+    private var contextSource: List<Track>? = null
+    private var contextLabel: String = ""
     var onStateChanged: (() -> Unit)? = null
 
     private fun activeDeck() = if (activeIsA) deckA else deckB
@@ -424,6 +427,26 @@ object DjEngine {
         regenerateQueue()
     }
 
+    private fun buildCycleRecentIds(pool: List<Track>): HashSet<Long> {
+        val recent = HashSet<Long>()
+        if (pool.size <= 1) return recent
+        val poolIds = pool.mapTo(HashSet()) { it.id }
+        val cap = minOf(45, pool.size)
+        val tail = HashSet<Long>()
+        for (i in queue.lastIndex downTo 0) {
+            val id = queue[i].id
+            if (id !in poolIds) continue
+            if (!tail.add(id)) break
+            if (tail.size >= cap) break
+        }
+        if (tail.size >= pool.size) {
+            queue.lastOrNull()?.id?.let { recent.add(it) }
+        } else {
+            recent.addAll(tail)
+        }
+        return recent
+    }
+
     private fun ensureQueueAhead() {
         if (tracks.isEmpty()) return
         if (queueIndex > 25 && !_state.value.isMixing) {
@@ -432,16 +455,24 @@ object DjEngine {
         }
         val mode = _state.value.orderMode
         val mood = activeMood
-        val activePool = if (mood != null) DjRequestEngine.filterAndRankPool(tracks, mood).ifEmpty { tracks } else tracks
+        val ctxPool = if (mood == null) contextSource?.takeIf { it.isNotEmpty() } else null
+        val activePool = when {
+            mood != null -> DjRequestEngine.filterAndRankPool(tracks, mood).ifEmpty { tracks }
+            ctxPool != null -> ctxPool
+            else -> tracks
+        }
         val orderedPool = if (mode == DjOrderMode.SEQUENTIAL) {
-            val seq = sequentialSource
-            val lastId = queue.lastOrNull()?.id
-            if (mood == null && !seq.isNullOrEmpty() && (lastId == null || seq.any { it.id == lastId })) seq
+            if (ctxPool != null) ctxPool
             else activePool.sortedWith(compareBy<Track>({ it.folderPath.lowercase() }, { it.title.lowercase() }))
         } else null
-        val recentIds = queue.takeLast(45).mapTo(HashSet()) { it.id }
+        val recentIds = buildCycleRecentIds(activePool)
         while (queue.size - queueIndex < 4) {
-            val nxt = pickPoolTrack(queue.lastOrNull(), activePool, recentIds, mode, orderedPool) ?: break
+            val last = queue.lastOrNull()
+            if (activePool.size > 1 && activePool.all { it.id in recentIds }) {
+                recentIds.clear()
+                last?.id?.let { recentIds.add(it) }
+            }
+            val nxt = pickPoolTrack(last, activePool, recentIds, mode, orderedPool) ?: break
             queue.add(nxt); recentIds.add(nxt.id)
         }
         val need = 22 - (queue.size - queueIndex)
@@ -457,6 +488,10 @@ object DjEngine {
                 val res = ArrayList<Track>(need)
                 var prev = seedLast
                 repeat(need) {
+                    if (poolSnap.size > 1 && poolSnap.all { it.id in recentSnap }) {
+                        recentSnap.clear()
+                        prev?.id?.let { recentSnap.add(it) }
+                    }
                     val nxt = pickPoolTrack(prev, poolSnap, recentSnap, mode, ordSnap) ?: return@withContext res
                     res.add(nxt); recentSnap.add(nxt.id); prev = nxt
                 }
@@ -510,6 +545,10 @@ object DjEngine {
             tracks = tracks.map { t ->
                 val m = entries[TrackRepository.indexKey(t)] ?: entries[t.fileName]
                 if (m != null) { changed = true; TrackRepository.applyMeta(t, m) } else t
+            }
+            contextSource = contextSource?.map { t ->
+                val m = entries[TrackRepository.indexKey(t)] ?: entries[t.fileName]
+                if (m != null) TrackRepository.applyMeta(t, m) else t
             }
             for (i in queue.indices) {
                 val qt = queue[i]
@@ -568,6 +607,8 @@ object DjEngine {
                 isPlaying = isPlaying, isMixing = isMixing, mixProgress = if (isMixing) it.mixProgress else 0f,
                 positionMs = posMs ?: it.positionMs, durationMs = cur?.durationMs ?: it.durationMs,
                 tracksSinceLastDj = tracksSinceLastDj, nextDjTarget = nextDjTarget,
+                activeContextLabel = if (activeMood == null) contextLabel else "",
+                activeContextCount = if (activeMood == null && contextLabel.isNotEmpty()) (contextSource?.size ?: 0) else 0,
                 activeOutputSpec = (if (activeIsA) outputSpecA else outputSpecB).ifBlank { it.activeOutputSpec },
                 status = status ?: it.status
             )
@@ -589,6 +630,7 @@ object DjEngine {
             tracks = list
             val idxCnt = list.count { it.bpm > 0f && it.beatMs >= 0L && it.peak > 0f && it.wfVer >= 2 }
             if (resetQueue) {
+                contextSource = null; contextLabel = ""
                 mixJob?.cancel(); mixJob = null; tailJob?.cancel(); tailJob = null
                 pendingVibeTrackId = -1L
                 val curId = queue.getOrNull(queueIndex)?.id
@@ -666,6 +708,12 @@ object DjEngine {
             }
             val added = merged.filter { it.id !in oldIds }
             tracks = merged
+            contextSource?.let { prevCtx ->
+                val mergedById = merged.associateBy { it.id }
+                val updatedCtx = prevCtx.mapNotNull { mergedById[it.id] }
+                if (updatedCtx.isNotEmpty()) contextSource = updatedCtx
+                else { contextSource = null; contextLabel = "" }
+            }
             val idxCnt = merged.count { it.bpm > 0f && it.beatMs >= 0L && it.peak > 0f && it.wfVer >= 2 }
             if (queue.isNotEmpty()) {
                 var i = queue.lastIndex
@@ -726,11 +774,12 @@ object DjEngine {
     fun setAutoMix(enabled: Boolean) { _state.update { it.copy(autoMix = enabled) }; saveMixer() }
     fun toggleAutoMix(): Boolean { val nxt = !_state.value.autoMix; setAutoMix(nxt); return nxt }
     fun setBassSwap(enabled: Boolean) { _state.update { it.copy(bassSwap = enabled) }; saveMixer() }
-    fun toggleRepeat() {
+    fun toggleRepeat(): DjRepeatMode {
         val nxt = if (_state.value.repeatMode == DjRepeatMode.OFF) DjRepeatMode.ONE else DjRepeatMode.OFF
         val rm = if (nxt == DjRepeatMode.ONE) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
         deckA?.repeatMode = rm; deckB?.repeatMode = rm
         _state.update { it.copy(repeatMode = nxt) }
+        return nxt
     }
     fun toggleSmartDj() { setOrderMode(if (_state.value.orderMode == DjOrderMode.SMART_SHUFFLE) DjOrderMode.SHUFFLE else DjOrderMode.SMART_SHUFFLE) }
     fun setOrderMode(mode: DjOrderMode) {
@@ -761,6 +810,7 @@ object DjEngine {
 
     fun playTrackFromLibrary(track: Track) {
         val ctx = appCtx ?: return
+        contextSource = null; contextLabel = ""
         if (queue.getOrNull(queueIndex)?.id == track.id) { seekTo(0L); if (!_state.value.isPlaying) togglePlay(ctx); return }
         if (queue.isEmpty()) { queue.add(track); queueIndex = 0; ensureQueueAhead(); skipToIndex(0, autoPlayIfPaused = true); return }
         while (queue.size > queueIndex + 1) queue.removeAt(queue.lastIndex)
@@ -797,54 +847,61 @@ object DjEngine {
         syncQueueState(_state.value.isPlaying, _state.value.isMixing)
     }
 
-    fun syncSequentialContext(list: List<Track>) {
-        if (list.isEmpty()) return
-        sequentialSource = list
-        if (_state.value.orderMode == DjOrderMode.SEQUENTIAL) regenerateQueue()
+    fun clearActiveContext() {
+        contextSource = null
+        contextLabel = ""
+        regenerateQueue()
     }
 
-    fun playTrackInContext(list: List<Track>, index: Int) {
+    fun syncPlayContext(list: List<Track>, label: String = "") {
+        if (list.isEmpty()) return
+        contextSource = list
+        contextLabel = label
+        activeMood = null; isManualMood = false
+        _state.update { it.copy(activeMoodLabel = "", isRequestBusy = false) }
+        regenerateQueue()
+    }
+
+    fun playTrackInContext(list: List<Track>, index: Int, label: String = "") {
         val ctx = appCtx ?: return
         if (index !in list.indices) return
         val track = list[index]
-        sequentialSource = list
-        if (_state.value.orderMode != DjOrderMode.SEQUENTIAL) {
-            playTrackFromLibrary(track)
-            return
-        }
+        contextSource = list
+        contextLabel = label
         mixJob?.cancel(); mixJob = null; tailJob?.cancel(); tailJob = null
         pendingVibeTrackId = -1L
         activeMood = null; isManualMood = false
         _state.update { it.copy(activeMoodLabel = "", isRequestBusy = false) }
-        val from = (index - 12).coerceAtLeast(0)
-        val to = (index + 24).coerceAtMost(list.size)
-        queue.clear()
-        for (i in from until to) queue.add(list[i])
-        queueIndex = index - from
+        if (_state.value.orderMode == DjOrderMode.SEQUENTIAL) {
+            val from = (index - 12).coerceAtLeast(0)
+            val to = (index + 24).coerceAtMost(list.size)
+            queue.clear()
+            for (i in from until to) queue.add(list[i])
+            queueIndex = index - from
+        } else {
+            queue.clear()
+            queue.add(track)
+            queueIndex = 0
+        }
         ensureQueueAhead()
         preloadAround(ctx)
         startDirect(track)
     }
 
-    fun playCollection(list: List<Track>, shuffle: Boolean = false) {
-        val ctx = appCtx ?: return
+    fun playCollection(list: List<Track>, shuffle: Boolean = false, label: String = "") {
         if (list.isEmpty()) return
-        sequentialSource = list
         if (!shuffle) {
             _state.update { it.copy(orderMode = DjOrderMode.SEQUENTIAL, smartDj = false) }
             saveMixer()
-            playTrackInContext(list, 0)
+            playTrackInContext(list, 0, label)
             return
         }
-        val ordered = list.shuffled()
-        mixJob?.cancel(); mixJob = null; tailJob?.cancel(); tailJob = null
-        pendingVibeTrackId = -1L
-        queue.clear()
-        queue.addAll(ordered)
-        queueIndex = 0
-        ensureQueueAhead()
-        preloadAround(ctx)
-        skipToIndex(0, autoPlayIfPaused = true)
+        if (_state.value.orderMode == DjOrderMode.SEQUENTIAL) {
+            _state.update { it.copy(orderMode = DjOrderMode.SHUFFLE, smartDj = false) }
+            saveMixer()
+        }
+        val startIdx = kotlin.random.Random.nextInt(list.size)
+        playTrackInContext(list, startIdx, label)
     }
 
     fun play(ctx: Context) {
@@ -1116,6 +1173,7 @@ object DjEngine {
                 val curSnap = queue.getOrNull(queueIndex); val allSnap = tracks
                 val synth = AiDjController.resolveAndSynthesizeRequest(ctx, prompt, allSnap, curSnap)
                 val firstTrack = DjRequestEngine.pickOpeningTrack(allSnap, synth.plan, curSnap?.id) ?: allSnap.firstOrNull() ?: return@launch
+                contextSource = null; contextLabel = ""
                 activeMood = synth.plan; isManualMood = true
                 _state.update { it.copy(activeMoodLabel = synth.plan.label, isRequestBusy = false) }
 
@@ -1181,6 +1239,7 @@ object DjEngine {
         if (st.isMixing && !vibeShift) return
         if (vibeShift) {
             requestJob?.cancel(); requestJob = null
+            contextSource = null; contextLabel = ""
             if (activeMood != null) { activeMood = null; isManualMood = false; _state.update { it.copy(activeMoodLabel = "", isRequestBusy = false) } }
             mixJob?.cancel(); mixJob = null; tailJob?.cancel(); tailJob = null
             val recentIds = queue.takeLast(35).mapTo(HashSet()) { it.id }
@@ -1382,7 +1441,7 @@ object DjEngine {
                     if (aiCfg.enabled && !st.isMixing && st.repeatMode != DjRepeatMode.ONE && dur > 15000L &&
                         tracksSinceLastDj + 1 >= nextDjTarget && pos >= (trigger - 26_000L).coerceAtLeast(3_000L)
                     ) {
-                        if (!isManualMood && tracks.size >= 8) AiDjController.prepareAutoVibeShift(st.current, tracks, activeMood?.label.orEmpty()) else AiDjController.prepareForUpcoming(st.current, st.next)
+                        if (!isManualMood && contextLabel.isEmpty() && tracks.size >= 8) AiDjController.prepareAutoVibeShift(st.current, tracks, activeMood?.label.orEmpty()) else AiDjController.prepareForUpcoming(st.current, st.next)
                     }
 
                     if (!st.isMixing && st.repeatMode != DjRepeatMode.ONE && dur > 15000L && pos >= trigger) mixNow(false)

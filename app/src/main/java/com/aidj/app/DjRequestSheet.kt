@@ -3,7 +3,6 @@ package com.aidj.app
 import android.app.Activity
 import android.content.Intent
 import android.speech.RecognizerIntent
-import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -165,7 +164,7 @@ fun DjRequestModalSheet(
                                 putExtra(RecognizerIntent.EXTRA_PROMPT, if (en) "Tell AI DJ what to play..." else "Скажи диджею, что поставить...")
                             }
                             runCatching { voiceLauncher.launch(intent) }.onFailure {
-                                Toast.makeText(ctx, if (en) "Voice input unavailable" else "Голосовой ввод недоступен", Toast.LENGTH_SHORT).show()
+                                AppToast.show(if (en) "Voice input unavailable" else "Голосовой ввод недоступен", isError = true)
                             }
                         },
                     contentAlignment = Alignment.Center

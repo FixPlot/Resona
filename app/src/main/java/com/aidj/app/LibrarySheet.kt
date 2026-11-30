@@ -97,7 +97,7 @@ fun ArtistAvatarThumb(artistName: String, fallbackTrack: Track?, accent: Color, 
     }
 }
 
-private val artistSplitRx = Regex("""\s*(?:,(?!\s*(?:The\s+Creator|Jr\.?)\b)|;|\s/\s|\s×\s|[\(\[]?\b(?:feat\.?|ft\.?|featuring)\b)\s*""", RegexOption.IGNORE_CASE)
+private val artistSplitRx = Regex("""\s*(?:,(?!\s*(?:The\s+Creator|Jr\.?))|;|\s/\s|\s×\s|[\(\[]?(?:feat\.?|ft\.?|featuring))\s*""", RegexOption.IGNORE_CASE)
 
 internal fun splitTrackArtists(raw: String): List<String> {
     val clean = raw.trim()
@@ -166,7 +166,7 @@ private fun smartTracksList(
 fun LibraryScreenContent(
     st: DjUiState, accent: Color, tab: Int, onTabChange: (Int) -> Unit,
     onJumpQueue: (Int) -> Unit, onRemoveQueue: (Int) -> Unit, onPlayTrack: (Track) -> Unit,
-    onPlayFromList: (List<Track>, Int) -> Unit,
+    onPlayFromList: (List<Track>, Int, String) -> Unit,
     onEnqueueNext: (Track) -> Unit, onVibe: () -> Unit, onRegenQueue: () -> Unit,
     onAddPlaylistFolder: () -> Unit, onAddPlaylistFile: () -> Unit, onOpenPlayer: () -> Unit
 ) {
@@ -183,13 +183,23 @@ fun LibraryScreenContent(
     var sortBy by UiSessionState.libSortByState
     var sortAsc by UiSessionState.libSortAscState
     var menuTrack by remember { mutableStateOf<Track?>(null) }
+    var addToPlaylistTrack by remember { mutableStateOf<Track?>(null) }
+    var showCreatePlaylist by remember { mutableStateOf(false) }
+    var showM3uMenu by remember { mutableStateOf(false) }
+    var showPlaylistActions by remember { mutableStateOf(false) }
+    var renameTarget by remember { mutableStateOf<UserPlaylist?>(null) }
+    var deleteTarget by remember { mutableStateOf<UserPlaylist?>(null) }
+    var pickTracksForPlaylist by remember { mutableStateOf<UserPlaylist?>(null) }
 
-    fun openTrack(list: List<Track>, idx: Int, tr: Track) {
-        if (st.current?.id == tr.id) { DjEngine.syncSequentialContext(list); onOpenPlayer() }
-        else onPlayFromList(list, idx)
+    fun openTrack(list: List<Track>, idx: Int, tr: Track, ctxLabel: String) {
+        if (st.current?.id == tr.id) { DjEngine.syncPlayContext(list, ctxLabel); onOpenPlayer() }
+        else onPlayFromList(list, idx, ctxLabel)
     }
 
     val tracksWord = if (en) "tracks" else "треков"
+    val activeCustomPlaylist = remember(drill, playlists) {
+        (drill as? LibDrillDown.PlaylistView)?.let { pv -> playlists.firstOrNull { it.id == pv.id && it.isCustom } }
+    }
 
     Column(Modifier.fillMaxSize().background(Color(0xFF0A0D14).copy(alpha = if (th.bottomGradStrength > 0 && th.bottomGradForLists) 0.44f else 0.72f)).statusBarsPadding().padding(horizontal = 16.dp).padding(top = 12.dp, bottom = 6.dp)) {
         LazyRow(horizontalArrangement = Arrangement.spacedBy(7.dp), modifier = Modifier.fillMaxWidth()) {
@@ -233,12 +243,43 @@ fun LibraryScreenContent(
                 }
                 is LibDrillDown.FolderView -> st.allTracks.filter { it.folderPath == curDrill.path }.let { Triple(curDrill.path.substringAfterLast('/'), "${it.size} $tracksWord", it) }
             }
-            Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            val drillCtxLabel = if (curDrill is LibDrillDown.TracksHubView && curDrill.kind == TracksSmartKind.ALL) "" else hdrTitle
+
+            Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Box(Modifier.size(34.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.08f)).clickable { drill = null }, contentAlignment = Alignment.Center) { IconBack(Color.White, 18.dp) }
                 if (curDrill is LibDrillDown.ArtistView) ArtistAvatarThumb(curDrill.name, list.firstOrNull(), accent, 40.dp)
                 Column(Modifier.weight(1f)) {
                     Text(hdrTitle, color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text(hdrSub, color = Color.White.copy(alpha = 0.56f), fontSize = 11.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                if (activeCustomPlaylist != null) {
+                    Box(
+                        Modifier.size(34.dp).clip(CircleShape).background(accent.copy(alpha = 0.18f))
+                            .border(0.6.dp, accent.copy(alpha = 0.45f), CircleShape)
+                            .clickable { Haptics.tick(ctx, view); pickTracksForPlaylist = activeCustomPlaylist },
+                        contentAlignment = Alignment.Center
+                    ) { IconPlus(accent, 17.dp) }
+                    Box {
+                        Box(
+                            Modifier.size(34.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.08f))
+                                .clickable { Haptics.tick(ctx, view); showPlaylistActions = true },
+                            contentAlignment = Alignment.Center
+                        ) { IconMoreVert(Color.White, 17.dp) }
+                        DropdownMenu(expanded = showPlaylistActions, onDismissRequest = { showPlaylistActions = false }, containerColor = Color(0xFF151924), shape = RoundedCornerShape(14.dp)) {
+                            DropdownMenuItem(
+                                text = { Text(if (en) "Add tracks" else "Добавить треки", color = accent, fontSize = 13.sp, fontWeight = FontWeight.SemiBold) },
+                                onClick = { showPlaylistActions = false; pickTracksForPlaylist = activeCustomPlaylist }
+                            )
+                            DropdownMenuItem(
+                                text = { Text(if (en) "Rename" else "Переименовать", color = Color.White, fontSize = 13.sp) },
+                                onClick = { showPlaylistActions = false; renameTarget = activeCustomPlaylist }
+                            )
+                            DropdownMenuItem(
+                                text = { Text(if (en) "Delete playlist" else "Удалить плейлист", color = Color(0xFFF87171), fontSize = 13.sp, fontWeight = FontWeight.SemiBold) },
+                                onClick = { showPlaylistActions = false; deleteTarget = activeCustomPlaylist }
+                            )
+                        }
+                    }
                 }
             }
             if (curDrill is LibDrillDown.TracksHubView && curDrill.kind == TracksSmartKind.ALL) {
@@ -255,17 +296,25 @@ fun LibraryScreenContent(
                 }
             }
             Row(Modifier.fillMaxWidth().padding(bottom = 10.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Button(onClick = { DjEngine.playCollection(list, shuffle = false); onOpenPlayer() }, enabled = list.isNotEmpty(), modifier = Modifier.weight(1f), colors = ButtonDefaults.buttonColors(containerColor = accent)) { Text(if (en) "Play" else "Играть", color = Color(0xFF0A0B0F), fontWeight = FontWeight.Bold) }
-                OutlinedButton(onClick = { DjEngine.playCollection(list, shuffle = true); onOpenPlayer() }, enabled = list.isNotEmpty(), modifier = Modifier.weight(1f)) { IconShuffle(Color.White, 15.dp); Spacer(Modifier.width(6.dp)); Text(if (en) "Shuffle" else "Микс", color = Color.White, fontWeight = FontWeight.SemiBold) }
+                Button(onClick = { DjEngine.playCollection(list, shuffle = false, label = drillCtxLabel); onOpenPlayer() }, enabled = list.isNotEmpty(), modifier = Modifier.weight(1f), colors = ButtonDefaults.buttonColors(containerColor = accent)) { Text(if (en) "Play" else "Играть", color = Color(0xFF0A0B0F), fontWeight = FontWeight.Bold) }
+                OutlinedButton(onClick = { DjEngine.playCollection(list, shuffle = true, label = drillCtxLabel); onOpenPlayer() }, enabled = list.isNotEmpty(), modifier = Modifier.weight(1f)) { IconShuffle(Color.White, 15.dp); Spacer(Modifier.width(6.dp)); Text(if (en) "Shuffle" else "Микс", color = Color.White, fontWeight = FontWeight.SemiBold) }
             }
             if (list.isEmpty()) {
                 Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
-                    Text(if (en) "No tracks in this list yet" else "В этом разделе пока пусто", color = Color.White.copy(alpha = 0.52f), fontSize = 13.sp)
+                    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text(if (en) "No tracks in this list yet" else "В этом разделе пока пусто", color = Color.White.copy(alpha = 0.52f), fontSize = 13.sp)
+                        if (activeCustomPlaylist != null) {
+                            Button(
+                                onClick = { Haptics.tick(ctx, view); pickTracksForPlaylist = activeCustomPlaylist },
+                                colors = ButtonDefaults.buttonColors(containerColor = accent)
+                            ) { Text(if (en) "+ Add tracks" else "+ Добавить треки", color = Color(0xFF0A0B0F), fontWeight = FontWeight.Bold) }
+                        }
+                    }
                 }
             } else {
                 LazyColumn(Modifier.fillMaxWidth().weight(1f), state = rememberSessionLazyListState("lib_drill_$curDrill"), contentPadding = PaddingValues(bottom = 10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     itemsIndexed(list, key = { _, tr -> tr.id }, contentType = { _, _ -> "track" }) { idx, tr ->
-                        TrackListRow(tr, st.current?.id == tr.id, tr.id in favIds, accent, { openTrack(list, idx, tr) }, { FavoritesStore.toggle(tr.id) }, { menuTrack = tr })
+                        TrackListRow(tr, st.current?.id == tr.id, tr.id in favIds, accent, { openTrack(list, idx, tr, drillCtxLabel) }, { FavoritesStore.toggle(tr.id) }, { menuTrack = tr })
                     }
                 }
             }
@@ -281,6 +330,7 @@ fun LibraryScreenContent(
                     LazyColumn(Modifier.fillMaxSize(), state = rememberSessionLazyListState("lib_tracks_hub"), contentPadding = PaddingValues(bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         items(hubRows, key = { it.first.name }) { (kind, list) ->
                             var rowMenu by remember { mutableStateOf(false) }
+                            val rowCtx = if (kind == TracksSmartKind.ALL) "" else (if (en) kind.en else kind.ru)
                             Row(
                                 Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
                                     .background(Color.White.copy(alpha = 0.048f))
@@ -309,8 +359,8 @@ fun LibraryScreenContent(
                                         IconMoreVert(Color.White.copy(alpha = if (list.isNotEmpty()) 0.72f else 0.24f), 18.dp)
                                     }
                                     DropdownMenu(expanded = rowMenu, onDismissRequest = { rowMenu = false }, containerColor = Color(0xFF151924), shape = RoundedCornerShape(14.dp)) {
-                                        DropdownMenuItem(text = { Text(if (en) "Play in order" else "Играть по порядку", color = Color.White, fontSize = 13.sp) }, onClick = { rowMenu = false; DjEngine.playCollection(list, shuffle = false); onOpenPlayer() })
-                                        DropdownMenuItem(text = { Text(if (en) "Shuffle" else "Перемешать", color = accent, fontSize = 13.sp, fontWeight = FontWeight.SemiBold) }, onClick = { rowMenu = false; DjEngine.playCollection(list, shuffle = true); onOpenPlayer() })
+                                        DropdownMenuItem(text = { Text(if (en) "Play in order" else "Играть по порядку", color = Color.White, fontSize = 13.sp) }, onClick = { rowMenu = false; DjEngine.playCollection(list, shuffle = false, label = rowCtx); onOpenPlayer() })
+                                        DropdownMenuItem(text = { Text(if (en) "Shuffle" else "Перемешать", color = accent, fontSize = 13.sp, fontWeight = FontWeight.SemiBold) }, onClick = { rowMenu = false; DjEngine.playCollection(list, shuffle = true, label = rowCtx); onOpenPlayer() })
                                     }
                                 }
                             }
@@ -319,20 +369,53 @@ fun LibraryScreenContent(
                 }
                 LibCategory.PLAYLISTS -> {
                     Row(Modifier.fillMaxWidth().padding(bottom = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Button(onClick = onAddPlaylistFolder, colors = ButtonDefaults.buttonColors(containerColor = accent), contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp), modifier = Modifier.weight(1f).height(36.dp)) { Text(if (en) "+ .m3u8 Folder" else "+ Папка .m3u8", color = Color(0xFF0A0B0F), fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1) }
-                        OutlinedButton(onClick = onAddPlaylistFile, contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp), modifier = Modifier.height(36.dp)) { Text(if (en) "+ File" else "+ Файл", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold) }
+                        Button(
+                            onClick = { Haptics.tick(ctx, view); showCreatePlaylist = true },
+                            colors = ButtonDefaults.buttonColors(containerColor = accent),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                            modifier = Modifier.weight(1f).height(36.dp)
+                        ) { Text(if (en) "+ New Playlist" else "+ Создать", color = Color(0xFF0A0B0F), fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1) }
+
+                        Box {
+                            OutlinedButton(
+                                onClick = { Haptics.tick(ctx, view); showM3uMenu = true },
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                modifier = Modifier.height(36.dp)
+                            ) { Text("+ .m3u8", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold) }
+                            DropdownMenu(expanded = showM3uMenu, onDismissRequest = { showM3uMenu = false }, containerColor = Color(0xFF151924), shape = RoundedCornerShape(14.dp)) {
+                                DropdownMenuItem(
+                                    text = { Text(if (en) "Add .m3u8 folder" else "Подключить папку .m3u8", color = Color.White, fontSize = 13.sp) },
+                                    onClick = { showM3uMenu = false; onAddPlaylistFolder() }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text(if (en) "Add .m3u8 file" else "Добавить файл .m3u8", color = Color.White, fontSize = 13.sp) },
+                                    onClick = { showM3uMenu = false; onAddPlaylistFile() }
+                                )
+                                if (customPlCnt > 0) {
+                                    DropdownMenuItem(
+                                        text = { Text(if (en) "Reset linked .m3u8" else "Сбросить привязанные .m3u8", color = Color(0xFFF87171), fontSize = 12.5.sp) },
+                                        onClick = {
+                                            showM3uMenu = false
+                                            PlaylistStore.clearCustomSources(ctx, st.allTracks)
+                                            AppToast.show(if (en) "Linked .m3u8 cleared" else "Привязанные .m3u8 сброшены")
+                                        }
+                                    )
+                                }
+                            }
+                        }
+
                         Box(Modifier.size(36.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.08f)).clickable { Haptics.tick(ctx, view); PlaylistStore.refresh(ctx, st.allTracks) }, contentAlignment = Alignment.Center) { IconRefresh(Color.White.copy(alpha = 0.88f), 18.dp) }
                     }
                     if (playlists.isEmpty()) {
                         Box(Modifier.fillMaxSize().padding(horizontal = 16.dp), contentAlignment = Alignment.Center) {
-                            Text(if (en) "Pick your .m3u8 folder to load Spotify playlists in their exact track order" else "Выбери папку с .m3u8, чтобы загрузить плейлисты (например, «Любимые песни») в точном порядке треков", color = Color.White.copy(alpha = 0.56f), fontSize = 13.sp)
+                            Text(if (en) "Create your own playlist or import .m3u8 playlists" else "Создай свой плейлист кнопкой выше или импортируй .m3u8", color = Color.White.copy(alpha = 0.56f), fontSize = 13.sp)
                         }
                     } else {
-                        val groups = playlists.map { pl -> GroupCardInfo(pl.id, pl.name, (if (pl.totalEntries > pl.tracks.size) "${pl.tracks.size}/${pl.totalEntries}" else "${pl.tracks.size}") + " $tracksWord · ${pl.sourceLabel}", pl.tracks) }
-                        Column(Modifier.fillMaxSize()) {
-                            Box(Modifier.weight(1f)) { GroupList(groups, accent, "lib_playlists") { drill = LibDrillDown.PlaylistView(it.key) } }
-                            if (customPlCnt > 0) TextButton(onClick = { PlaylistStore.clearCustomSources(ctx, st.allTracks) }, modifier = Modifier.align(Alignment.End)) { Text(if (en) "Reset linked .m3u8 folders" else "Сбросить привязанные .m3u8", color = Color.White.copy(alpha = 0.55f), fontSize = 11.sp) }
+                        val groups = playlists.map { pl ->
+                            val cnt = if (!pl.isCustom && pl.totalEntries > pl.tracks.size) "${pl.tracks.size}/${pl.totalEntries}" else "${pl.tracks.size}"
+                            GroupCardInfo(pl.id, pl.name, "$cnt $tracksWord · ${pl.sourceLabel}", pl.tracks)
                         }
+                        GroupList(groups, accent, "lib_playlists") { drill = LibDrillDown.PlaylistView(it.key) }
                     }
                 }
                 LibCategory.ARTISTS -> GroupList(remember(st.allTracks, en) {
@@ -382,10 +465,11 @@ fun LibraryScreenContent(
                 LibCategory.FOLDERS -> GroupList(remember(st.allTracks) { st.allTracks.groupBy { it.folderPath.ifBlank { s.internalStorage } }.map { (p, l) -> GroupCardInfo(p, p.substringAfterLast('/'), "${l.size} $tracksWord · $p", l) }.sortedByDescending { it.tracks.size } }, accent, "lib_folders") { drill = LibDrillDown.FolderView(it.key) }
                 LibCategory.FAVORITES -> {
                     val favList = remember(st.allTracks, favIds) { st.allTracks.filter { it.id in favIds } }
+                    val favCtx = if (en) "Favorites" else "Избранное"
                     if (favList.isEmpty()) Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Text(if (en) "Tap the heart on any track to save it here" else "Нажми сердечко на треке, чтобы добавить сюда", color = Color.White.copy(alpha = 0.55f), fontSize = 13.sp) }
                     else LazyColumn(Modifier.fillMaxWidth().weight(1f), state = rememberSessionLazyListState("lib_favs"), contentPadding = PaddingValues(bottom = 10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         itemsIndexed(favList, key = { _, tr -> tr.id }, contentType = { _, _ -> "track" }) { idx, tr ->
-                            TrackListRow(tr, st.current?.id == tr.id, true, accent, { openTrack(favList, idx, tr) }, { FavoritesStore.toggle(tr.id) }, { menuTrack = tr })
+                            TrackListRow(tr, st.current?.id == tr.id, true, accent, { openTrack(favList, idx, tr, favCtx) }, { FavoritesStore.toggle(tr.id) }, { menuTrack = tr })
                         }
                     }
                 }
@@ -401,12 +485,324 @@ fun LibraryScreenContent(
                 Text(tr.artist + (if (gTag.isNotEmpty()) " · $gTag" else "") + (if (tr.bpm > 0f) " · ${tr.bpm.toInt()} BPM" else ""), fontSize = 12.sp, color = Color.White.copy(alpha = 0.6f))
                 Spacer(Modifier.height(6.dp))
                 SheetActionItem(if (en) "Play next" else "Играть следующим", accent) { onEnqueueNext(tr); menuTrack = null }
+                SheetActionItem(if (en) "Add to playlist" else "Добавить в плейлист", accent) { addToPlaylistTrack = tr; menuTrack = null }
+                if (activeCustomPlaylist != null) {
+                    SheetActionItem(if (en) "Remove from «${activeCustomPlaylist.name}»" else "Убрать из «${activeCustomPlaylist.name}»", Color(0xFFF87171)) {
+                        PlaylistStore.removeTrackFromCustomPlaylist(ctx, activeCustomPlaylist.id, tr.id, st.allTracks)
+                        AppToast.show(if (en) "Removed from playlist" else "Убрано из плейлиста")
+                        menuTrack = null
+                    }
+                }
                 SheetActionItem(if (tr.id in favIds) (if (en) "Remove from Favorites" else "Убрать из избранного") else (if (en) "Add to Favorites" else "В избранное"), Color(0xFFF43F5E)) { FavoritesStore.toggle(tr.id); menuTrack = null }
                 splitTrackArtists(tr.artist).filterNot { it.equals("Unknown", true) }.forEach { artName ->
                     SheetActionItem(if (en) "Go to artist: $artName" else "К артисту: $artName", Color.White) { cat = LibCategory.ARTISTS; drill = LibDrillDown.ArtistView(artName); menuTrack = null }
                 }
                 if (tr.album.isNotBlank()) SheetActionItem(if (en) "Go to album: ${tr.album}" else "К альбому: ${tr.album}", Color.White) { cat = LibCategory.ALBUMS; drill = LibDrillDown.AlbumView(tr.album.trim(), ""); menuTrack = null }
                 if (gTag.isNotEmpty()) SheetActionItem(if (en) "Go to genre: $gTag" else "К жанру: $gTag", Color.White) { cat = LibCategory.GENRES; drill = LibDrillDown.GenreView(gTag); menuTrack = null }
+            }
+        }
+    }
+
+    addToPlaylistTrack?.let { tr ->
+        AddToPlaylistSheet(track = tr, allTracks = st.allTracks, accent = accent, onDismiss = { addToPlaylistTrack = null })
+    }
+
+    if (showCreatePlaylist) {
+        PlaylistNameDialog(
+            title = if (en) "New Playlist" else "Новый плейлист",
+            initialName = "",
+            confirmLabel = if (en) "Create" else "Создать",
+            accent = accent,
+            onConfirm = { name ->
+                val created = PlaylistStore.createCustomPlaylist(ctx, name, emptyList(), st.allTracks)
+                showCreatePlaylist = false
+                if (created != null) {
+                    AppToast.show(if (en) "Created «${created.name}»" else "Создан «${created.name}»")
+                    cat = LibCategory.PLAYLISTS
+                    drill = LibDrillDown.PlaylistView(created.id)
+                }
+            },
+            onDismiss = { showCreatePlaylist = false }
+        )
+    }
+
+    renameTarget?.let { pl ->
+        PlaylistNameDialog(
+            title = if (en) "Rename Playlist" else "Переименовать",
+            initialName = pl.name,
+            confirmLabel = if (en) "Save" else "Сохранить",
+            accent = accent,
+            onConfirm = { newName ->
+                if (PlaylistStore.renameCustomPlaylist(ctx, pl.id, newName, st.allTracks)) {
+                    AppToast.show(if (en) "Renamed to «$newName»" else "Переименовано в «$newName»")
+                }
+                renameTarget = null
+            },
+            onDismiss = { renameTarget = null }
+        )
+    }
+
+    deleteTarget?.let { pl ->
+        AlertDialog(
+            onDismissRequest = { deleteTarget = null },
+            containerColor = Color(0xFF141824),
+            titleContentColor = Color.White,
+            textContentColor = Color.White.copy(alpha = 0.8f),
+            title = { Text(if (en) "Delete playlist?" else "Удалить плейлист?", fontSize = 17.sp, fontWeight = FontWeight.Bold) },
+            text = { Text("«${pl.name}»") },
+            confirmButton = {
+                TextButton(onClick = {
+                    Haptics.snap(ctx, view)
+                    PlaylistStore.deleteCustomPlaylist(ctx, pl.id, st.allTracks)
+                    if ((drill as? LibDrillDown.PlaylistView)?.id == pl.id) drill = null
+                    AppToast.show(if (en) "Deleted «${pl.name}»" else "Удалён «${pl.name}»")
+                    deleteTarget = null
+                }) { Text(if (en) "Delete" else "Удалить", color = Color(0xFFF87171), fontWeight = FontWeight.Bold) }
+            },
+            dismissButton = {
+                TextButton(onClick = { deleteTarget = null }) { Text(if (en) "Cancel" else "Отмена", color = Color.White.copy(alpha = 0.7f)) }
+            }
+        )
+    }
+
+    pickTracksForPlaylist?.let { pl ->
+        PickTracksForPlaylistSheet(
+            playlist = pl,
+            allTracks = st.allTracks,
+            accent = accent,
+            onAddSelected = { selected ->
+                val added = PlaylistStore.addTracksToCustomPlaylist(ctx, pl.id, selected, st.allTracks)
+                if (added > 0) AppToast.show(if (en) "Added $added tracks" else "Добавлено треков: $added")
+                pickTracksForPlaylist = null
+            },
+            onDismiss = { pickTracksForPlaylist = null }
+        )
+    }
+}
+
+@Composable
+internal fun PlaylistNameDialog(
+    title: String,
+    initialName: String,
+    confirmLabel: String,
+    accent: Color,
+    onConfirm: (String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val en = LocalStrings.current.isEn
+    val ctx = LocalContext.current
+    val view = LocalView.current
+    var name by remember(initialName) { mutableStateOf(initialName) }
+    val focusReq = remember { FocusRequester() }
+    LaunchedEffect(Unit) { delay(80); runCatching { focusReq.requestFocus() } }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = Color(0xFF141824),
+        titleContentColor = Color.White,
+        textContentColor = Color.White,
+        title = { Text(title, fontSize = 17.sp, fontWeight = FontWeight.Bold) },
+        text = {
+            OutlinedTextField(
+                value = name,
+                onValueChange = { if (it.length <= 48) name = it },
+                placeholder = { Text(if (en) "Playlist name..." else "Название плейлиста...", color = Color.White.copy(alpha = 0.4f)) },
+                singleLine = true,
+                shape = RoundedCornerShape(12.dp),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedBorderColor = accent, unfocusedBorderColor = Color.White.copy(alpha = 0.22f),
+                    focusedTextColor = Color.White, unfocusedTextColor = Color.White, cursorColor = accent
+                ),
+                modifier = Modifier.fillMaxWidth().focusRequester(focusReq)
+            )
+        },
+        confirmButton = {
+            Button(
+                onClick = { if (name.isNotBlank()) { Haptics.snap(ctx, view); onConfirm(name.trim()) } },
+                enabled = name.isNotBlank(),
+                colors = ButtonDefaults.buttonColors(containerColor = accent)
+            ) { Text(confirmLabel, color = Color(0xFF0A0B0F), fontWeight = FontWeight.Bold) }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text(if (en) "Cancel" else "Отмена", color = Color.White.copy(alpha = 0.7f)) }
+        }
+    )
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun AddToPlaylistSheet(
+    track: Track,
+    allTracks: List<Track>,
+    accent: Color,
+    onDismiss: () -> Unit
+) {
+    val en = LocalStrings.current.isEn
+    val ctx = LocalContext.current
+    val view = LocalView.current
+    val playlists by PlaylistStore.playlists.collectAsState()
+    val customOnly = remember(playlists) { playlists.filter { it.isCustom } }
+    var showCreate by remember { mutableStateOf(false) }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        containerColor = Color(0xFF141824),
+        contentColor = Color.White
+    ) {
+        Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 20.dp).padding(bottom = 22.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(if (en) "Add to playlist" else "Добавить в плейлист", fontSize = 18.sp, fontWeight = FontWeight.Bold)
+            Text("${track.artist} — ${track.title}", color = Color.White.copy(alpha = 0.58f), fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+
+            Button(
+                onClick = { Haptics.tick(ctx, view); showCreate = true },
+                colors = ButtonDefaults.buttonColors(containerColor = accent),
+                modifier = Modifier.fillMaxWidth()
+            ) { Text(if (en) "+ Create new playlist" else "+ Новый плейлист", color = Color(0xFF0A0B0F), fontWeight = FontWeight.Bold) }
+
+            if (customOnly.isEmpty()) {
+                Text(
+                    if (en) "No custom playlists yet — create one above" else "Своих плейлистов пока нет — создай выше",
+                    color = Color.White.copy(alpha = 0.50f), fontSize = 12.5.sp, modifier = Modifier.padding(vertical = 8.dp)
+                )
+            } else {
+                LazyColumn(Modifier.fillMaxWidth().heightIn(max = 320.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    items(customOnly, key = { it.id }) { pl ->
+                        val hasTrack = pl.tracks.any { it.id == track.id }
+                        Row(
+                            Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
+                                .background(if (hasTrack) accent.copy(alpha = 0.16f) else Color.White.copy(alpha = 0.05f))
+                                .border(0.6.dp, if (hasTrack) accent.copy(alpha = 0.45f) else Color.White.copy(alpha = 0.09f), RoundedCornerShape(12.dp))
+                                .clickable {
+                                    Haptics.tick(ctx, view)
+                                    if (hasTrack) {
+                                        PlaylistStore.removeTrackFromCustomPlaylist(ctx, pl.id, track.id, allTracks)
+                                        AppToast.show(if (en) "Removed from «${pl.name}»" else "Убрано из «${pl.name}»")
+                                    } else {
+                                        PlaylistStore.addTrackToCustomPlaylist(ctx, pl.id, track, allTracks)
+                                        AppToast.show(if (en) "Added to «${pl.name}»" else "Добавлено в «${pl.name}»")
+                                        onDismiss()
+                                    }
+                                }
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            val first = pl.tracks.firstOrNull()
+                            if (first != null) TrackThumb(first, accent, 38.dp)
+                            else Box(Modifier.size(38.dp).clip(RoundedCornerShape(9.dp)).background(accent.copy(alpha = 0.16f)), contentAlignment = Alignment.Center) { IconMusicNote(accent, 16.dp) }
+                            Spacer(Modifier.width(12.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text(pl.name, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text("${pl.tracks.size} ${if (en) "tracks" else "треков"}", color = Color.White.copy(alpha = 0.55f), fontSize = 11.5.sp)
+                            }
+                            if (hasTrack) IconCheck(accent, 16.dp)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (showCreate) {
+        PlaylistNameDialog(
+            title = if (en) "New Playlist" else "Новый плейлист",
+            initialName = "",
+            confirmLabel = if (en) "Create & Add" else "Создать",
+            accent = accent,
+            onConfirm = { name ->
+                val created = PlaylistStore.createCustomPlaylist(ctx, name, listOf(track), allTracks)
+                showCreate = false
+                if (created != null) {
+                    AppToast.show(if (en) "Added to «${created.name}»" else "Добавлено в «${created.name}»")
+                    onDismiss()
+                }
+            },
+            onDismiss = { showCreate = false }
+        )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun PickTracksForPlaylistSheet(
+    playlist: UserPlaylist,
+    allTracks: List<Track>,
+    accent: Color,
+    onAddSelected: (List<Track>) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val en = LocalStrings.current.isEn
+    val ctx = LocalContext.current
+    val view = LocalView.current
+    var q by remember { mutableStateOf("") }
+    val existingIds = remember(playlist.tracks) { playlist.tracks.mapTo(HashSet()) { it.id } }
+    var selectedIds by remember { mutableStateOf(setOf<Long>()) }
+    val available = remember(allTracks, existingIds, q) {
+        val clean = q.trim()
+        allTracks.filter { t ->
+            t.id !in existingIds && (clean.isEmpty() || t.title.contains(clean, true) || t.artist.contains(clean, true) || t.album.contains(clean, true))
+        }
+    }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        containerColor = Color(0xFF11141D),
+        contentColor = Color.White
+    ) {
+        Column(Modifier.fillMaxWidth().fillMaxHeight(0.84f).navigationBarsPadding().padding(horizontal = 18.dp).padding(bottom = 16.dp)) {
+            Text(if (en) "Add tracks to «${playlist.name}»" else "Добавить в «${playlist.name}»", fontSize = 17.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Spacer(Modifier.height(10.dp))
+            OutlinedTextField(
+                value = q, onValueChange = { q = it },
+                placeholder = { Text(if (en) "Search track, artist or album..." else "Поиск трека, артиста, альбома...", color = Color.White.copy(alpha = 0.45f), fontSize = 13.5.sp) },
+                singleLine = true, shape = RoundedCornerShape(12.dp),
+                trailingIcon = { if (q.isNotEmpty()) IconButton(onClick = { q = "" }) { IconClose(Color.White.copy(alpha = 0.7f), 15.dp) } },
+                colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = accent, unfocusedBorderColor = Color.White.copy(alpha = 0.18f), focusedTextColor = Color.White, unfocusedTextColor = Color.White, cursorColor = accent),
+                modifier = Modifier.fillMaxWidth()
+            )
+            Spacer(Modifier.height(10.dp))
+            LazyColumn(Modifier.fillMaxWidth().weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                items(available, key = { it.id }) { tr ->
+                    val checked = tr.id in selectedIds
+                    Row(
+                        Modifier.fillMaxWidth().clip(RoundedCornerShape(11.dp))
+                            .background(if (checked) accent.copy(alpha = 0.15f) else Color.White.copy(alpha = 0.04f))
+                            .clickable {
+                                Haptics.tick(ctx, view)
+                                selectedIds = if (checked) selectedIds - tr.id else selectedIds + tr.id
+                            }
+                            .padding(horizontal = 10.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Checkbox(
+                            checked = checked, onCheckedChange = null,
+                            colors = CheckboxDefaults.colors(checkedColor = accent, checkmarkColor = Color(0xFF0A0B0F), uncheckedColor = Color.White.copy(alpha = 0.45f))
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        TrackThumb(tr, accent, 38.dp)
+                        Spacer(Modifier.width(10.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(tr.title, color = Color.White, fontSize = 13.5.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(tr.artist, color = Color.White.copy(alpha = 0.56f), fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                }
+            }
+            Spacer(Modifier.height(10.dp))
+            Button(
+                onClick = {
+                    Haptics.snap(ctx, view)
+                    val picked = allTracks.filter { it.id in selectedIds }
+                    onAddSelected(picked)
+                },
+                enabled = selectedIds.isNotEmpty(),
+                colors = ButtonDefaults.buttonColors(containerColor = accent),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    if (en) "Add (${selectedIds.size})" else "Добавить (${selectedIds.size})",
+                    color = Color(0xFF0A0B0F), fontWeight = FontWeight.Bold
+                )
             }
         }
     }

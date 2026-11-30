@@ -2,7 +2,6 @@ package com.aidj.app
 
 import android.content.Context
 import android.net.Uri
-import android.widget.Toast
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -191,7 +190,7 @@ object RadioEngine {
         _uiState.update { it.copy(likedKeys = RadioStore.likedKeys.value, pendingLikesCount = RadioStore.pendingLikes.value.size, lastLikedTitle = track.artist + " — " + track.title) }
         val en = AppStrings.current().isEn
         val msg = when { !hasServer -> if (en) "Liked" else "Добавлено в избранное"; cfg.likeToSpotify -> if (en) "Queued for FLAC + Spotify" else "В очередь на FLAC + Spotify"; else -> if (en) "Queued for FLAC download" else "В очередь на скачивание FLAC" }
-        Toast.makeText(app, msg, Toast.LENGTH_SHORT).show()
+        AppToast.show(msg)
         if (hasServer) flushPendingLikes()
     }
 

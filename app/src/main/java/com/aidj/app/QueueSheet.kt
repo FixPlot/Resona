@@ -53,9 +53,10 @@ fun QueueModalSheet(
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
                 Column(Modifier.weight(1f)) {
                     Text(if (en) "Play Queue" else "Очередь воспроизведения", fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                    val badge = st.activeMoodLabel.ifEmpty { st.activeContextLabel }
                     Text(
                         "${(st.queueIndex + 1).coerceAtMost(st.queue.size.coerceAtLeast(1))} / ${st.queue.size}" +
-                            if (st.activeMoodLabel.isNotEmpty()) " · ${st.activeMoodLabel}" else "",
+                            if (badge.isNotEmpty()) " · $badge" else "",
                         color = Color.White.copy(alpha = 0.56f), fontSize = 11.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis
                     )
                 }
@@ -83,6 +84,29 @@ fun QueueModalSheet(
                 ) {
                     Text(st.activeMoodLabel, color = accent, fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                     Box(Modifier.size(24.dp).clip(CircleShape).clickable { DjEngine.clearActiveMood() }, contentAlignment = Alignment.Center) {
+                        IconClose(Color.White.copy(alpha = 0.8f), 12.dp)
+                    }
+                }
+            } else if (st.activeContextLabel.isNotEmpty()) {
+                Spacer(Modifier.height(6.dp))
+                Row(
+                    Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
+                        .background(accent.copy(alpha = 0.12f))
+                        .border(0.6.dp, accent.copy(alpha = 0.36f), RoundedCornerShape(10.dp))
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        "${st.activeContextLabel} · ${st.activeContextCount}",
+                        color = accent, fontSize = 12.sp, fontWeight = FontWeight.Bold,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f)
+                    )
+                    Box(Modifier.size(24.dp).clip(CircleShape).clickable {
+                        Haptics.tick(ctx, view)
+                        DjEngine.clearActiveContext()
+                        AppToast.show(if (en) "Playing from all tracks" else "Очередь: все треки")
+                    }, contentAlignment = Alignment.Center) {
                         IconClose(Color.White.copy(alpha = 0.8f), 12.dp)
                     }
                 }
