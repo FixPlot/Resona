@@ -228,6 +228,7 @@ object DjEngine {
 
         mixJob?.cancel(); mixJob = null; tailJob?.cancel(); tailJob = null
         AudioSpectrumBus.clear()
+        DvcManager.releaseAllSessions()
         applyDvcSessionMode()
 
         deckA?.release(); deckB?.release()
@@ -274,6 +275,7 @@ object DjEngine {
                     deckLane = if (isDeckA) 0 else 1,
                     isPrimaryDeck = { activeIsA == isDeckA },
                     onOutputInfo = { spec, sid ->
+                        if (sid > 0) DvcManager.onSessionReady(if (isDeckA) 0 else 1, sid, isAAudio = true)
                         scope.launch {
                             if (isDeckA) outputSpecA = spec else outputSpecB = spec
                             if (activeIsA == isDeckA) _state.update { it.copy(activeOutputSpec = spec) }
@@ -288,7 +290,10 @@ object DjEngine {
         player.setAudioAttributes(attrs, false)
         player.setWakeMode(C.WAKE_MODE_LOCAL)
         player.addListener(object : Player.Listener {
-            override fun onAudioSessionIdChanged(sid: Int) = broadcastEq(ctx, sid)
+            override fun onAudioSessionIdChanged(sid: Int) {
+                if (EqStore.config.value.driver == AudioDriver.AUDIOTRACK && sid > 0) DvcManager.onSessionReady(if (isDeckA) 0 else 1, sid, isAAudio = false)
+                broadcastEq(ctx, sid)
+            }
             override fun onPlaybackStateChanged(playbackState: Int) {
                 if (playbackState == Player.STATE_ENDED && activeDeck() === player) {
                     val st = _state.value
@@ -1061,7 +1066,7 @@ object DjEngine {
     private fun startTicker() {
         tickerJob = scope.launch {
             while (isActive) {
-                delay(200L); val st = _state.value
+                delay(200L); DvcManager.pollVolumeIfChanged(); val st = _state.value
                 if (st.isPlaying) {
                     val d = activeDeck() ?: continue
                     val pos = d.currentPosition.coerceAtLeast(0L)
@@ -1091,6 +1096,7 @@ object DjEngine {
         savePlaybackCheckpoint()
         pendingVibeTrackId = -1L
         AudioSpectrumBus.clear()
+        DvcManager.releaseAllSessions()
         TrackAnalyzer.stopBatch()
         AiDjController.release()
         queueFillJob?.cancel(); queueFillJob = null; requestJob?.cancel(); duckJob?.cancel(); mixJob?.cancel(); tailJob?.cancel(); tickerJob?.cancel(); tickerJob = null

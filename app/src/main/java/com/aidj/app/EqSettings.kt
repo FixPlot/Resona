@@ -19,6 +19,7 @@ enum class ResamplerQuality { STANDARD, SOX_HIGH }
 enum class OutputSampleRate(val hz: Int) { AUTO(0), SR_48K(48000), SR_96K(96000) }
 enum class AAudioBufferPreset(val ms: Int, val burstMult: Int) { FAST_120(120, 5), STANDARD_240(240, 8), SAFE_400(400, 12) }
 enum class LimiterCeiling(val linear: Double, val dbLabel: String) { CLEAN(0.94406, "-0.5 dB"), LOUD(0.98288, "-0.15 dB") }
+enum class DvcHeadroomMode(val fixedDb: Float, val ru: String, val en: String) { AUTO(0f, "Авто", "Auto"), DB_6(6f, "+6 дБ", "+6 dB"), DB_9(9f, "+9 дБ", "+9 dB"), DB_12(12f, "+12 дБ", "+12 dB") }
 
 enum class EqFilterType(val shortLabel: String) {
     PEAKING("PK"),
@@ -143,6 +144,8 @@ data class EqConfig(
     // Output & DVC
     val balance: Float = 0.0f,
     val dvcEnabled: Boolean = false,
+    val dvcHeadroomMode: DvcHeadroomMode = DvcHeadroomMode.AUTO,
+    val dvcNoBtAbsVol: Boolean = true,
     val allowExternalEq: Boolean = false,
     val ditherEnabled: Boolean = true,
     val outputBoostDb: Float = 0f,
@@ -247,6 +250,8 @@ object EqStore {
             compGainDb = p.getFloat("compGain", 0.0f).coerceIn(0f, 24f),
             balance = p.getFloat("balance", 0f).coerceIn(-1f, 1f),
             dvcEnabled = p.getBoolean("dvcEnabled", false),
+            dvcHeadroomMode = runCatching { DvcHeadroomMode.valueOf(p.getString("dvcHeadroomMode", "AUTO")!!) }.getOrDefault(DvcHeadroomMode.AUTO),
+            dvcNoBtAbsVol = p.getBoolean("dvcNoBtAbsVol", true),
             allowExternalEq = p.getBoolean("allowExternalEq", false),
             ditherEnabled = p.getBoolean("ditherEnabled", true),
             outputBoostDb = p.getFloat("outputBoostDb", 0f).coerceIn(-6f, 6f),
@@ -261,7 +266,9 @@ object EqStore {
         _deviceProfilesEnabled.value = p.getBoolean("deviceProfilesEnabled", true)
         AudioSpectrumBus.userDelayOffsetMs = _config.value.spectrumDelayMs.toLong()
         version++
+        DvcManager.init(app)
         AudioProfileManager.init(app)
+        DvcManager.onEqConfigChanged(_config.value)
     }
 
     fun update(block: (EqConfig) -> EqConfig) {
@@ -269,6 +276,7 @@ object EqStore {
         _config.value = next
         AudioSpectrumBus.userDelayOffsetMs = next.spectrumDelayMs.toLong()
         version++
+        DvcManager.onEqConfigChanged(next)
         if (_deviceProfilesEnabled.value) saveRouteProfile(_activeRoute.value, next)
         prefs?.edit()
             ?.putBoolean("eqEnabled", next.eqEnabled)
@@ -299,6 +307,8 @@ object EqStore {
             ?.putFloat("compGain", next.compGainDb)
             ?.putFloat("balance", next.balance)
             ?.putBoolean("dvcEnabled", next.dvcEnabled)
+            ?.putString("dvcHeadroomMode", next.dvcHeadroomMode.name)
+            ?.putBoolean("dvcNoBtAbsVol", next.dvcNoBtAbsVol)
             ?.putBoolean("allowExternalEq", next.allowExternalEq)
             ?.putBoolean("ditherEnabled", next.ditherEnabled)
             ?.putFloat("outputBoostDb", next.outputBoostDb)
@@ -715,6 +725,7 @@ object EqStore {
         _config.value = next
         AudioSpectrumBus.userDelayOffsetMs = next.spectrumDelayMs.toLong()
         version++
+        DvcManager.onEqConfigChanged(next)
         if (needReopen) DjEngine.recreateDecksForAudioConfig()
     }
 
@@ -737,7 +748,7 @@ object EqStore {
             .put("ce", c.compEnabled).put("ca", c.compAttackMs.toDouble()).put("cr", c.compReleaseMs.toDouble())
             .put("crt", c.compRatio.toDouble()).put("cf", c.compFreqHz.toDouble())
             .put("ct", c.compThresholdDb.toDouble()).put("cg", c.compGainDb.toDouble())
-            .put("bal", c.balance.toDouble()).put("dvc", c.dvcEnabled).put("ext", c.allowExternalEq)
+            .put("bal", c.balance.toDouble()).put("dvc", c.dvcEnabled).put("dhm", c.dvcHeadroomMode.name).put("dnb", c.dvcNoBtAbsVol).put("ext", c.allowExternalEq)
             .put("dith", c.ditherEnabled).put("ob", c.outputBoostDb.toDouble())
             .put("rq", c.resamplerQuality.name).put("sr", c.outputSampleRate.name)
             .put("buf", c.aaudioBuffer.name).put("sd", c.spectrumDelayMs).put("excl", c.aaudioExclusive).put("drv", c.driver.name)
@@ -775,6 +786,8 @@ object EqStore {
             compGainDb = o.optDouble("cg", base.compGainDb.toDouble()).toFloat().coerceIn(0f, 24f),
             balance = o.optDouble("bal", base.balance.toDouble()).toFloat().coerceIn(-1f, 1f),
             dvcEnabled = o.optBoolean("dvc", base.dvcEnabled),
+            dvcHeadroomMode = runCatching { DvcHeadroomMode.valueOf(o.optString("dhm", base.dvcHeadroomMode.name)) }.getOrDefault(base.dvcHeadroomMode),
+            dvcNoBtAbsVol = o.optBoolean("dnb", base.dvcNoBtAbsVol),
             allowExternalEq = o.optBoolean("ext", base.allowExternalEq),
             ditherEnabled = o.optBoolean("dith", base.ditherEnabled),
             outputBoostDb = o.optDouble("ob", base.outputBoostDb.toDouble()).toFloat().coerceIn(-6f, 6f),

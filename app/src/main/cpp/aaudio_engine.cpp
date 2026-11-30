@@ -304,7 +304,7 @@ struct MasterAAudio {
 
             if (auto fn = reinterpret_cast<SetUsageFn>(dlsym(RTLD_DEFAULT, "AAudioStreamBuilder_setUsage"))) fn(builder, kUsageMedia);
             if (auto fn = reinterpret_cast<SetContentTypeFn>(dlsym(RTLD_DEFAULT, "AAudioStreamBuilder_setContentType"))) fn(builder, kContentTypeMusic);
-            if (auto fn = reinterpret_cast<SetSessionIdFn>(dlsym(RTLD_DEFAULT, "AAudioStreamBuilder_setSessionId"))) fn(builder, dvcBypass ? kSessionIdNone : kSessionIdAllocate);
+            if (auto fn = reinterpret_cast<SetSessionIdFn>(dlsym(RTLD_DEFAULT, "AAudioStreamBuilder_setSessionId"))) fn(builder, kSessionIdAllocate);
             if (auto fn = reinterpret_cast<SetSpatialFn>(dlsym(RTLD_DEFAULT, "AAudioStreamBuilder_setSpatializationBehavior"))) fn(builder, kSpatialNever);
 
             AAudioStreamBuilder_setDataCallback(builder, &MasterAAudio::dataCallback, this);
@@ -338,9 +338,10 @@ struct MasterAAudio {
             return true;
         };
 
+        const bool allowExcl = wantExclusive && !dvcBypass;
         bool ok = false;
         if (reqOutRate > 0) {
-            if (wantExclusive) {
+            if (allowExcl) {
                 ok = tryOpen(reqOutRate, AAUDIO_FORMAT_PCM_FLOAT, true)
                   || tryOpen(AAUDIO_UNSPECIFIED, AAUDIO_FORMAT_PCM_FLOAT, true);
             }
@@ -352,7 +353,7 @@ struct MasterAAudio {
             }
         } else {
             // AUTO: in Exclusive try true native track rate first; in Shared try HAL native rate first to bypass AudioFlinger resampler
-            if (wantExclusive) {
+            if (allowExcl) {
                 ok = tryOpen(hintInRate, AAUDIO_FORMAT_PCM_FLOAT, true)
                   || tryOpen(AAUDIO_UNSPECIFIED, AAUDIO_FORMAT_PCM_FLOAT, true);
             }

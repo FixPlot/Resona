@@ -245,6 +245,19 @@ class DspEqualizerProcessor(
             return peak
         }
 
+        fun computeNeededDvcHeadroomDb(cfg: EqConfig, sampleRate: Int = 48000): Float {
+            val eqOrTone = cfg.eqEnabled || cfg.toneEnabled
+            val peakBoost = if (eqOrTone) computePeakBoostDb(buildStereoBank(cfg, sampleRate), sampleRate) else 0.0
+            val pre = if (eqOrTone) cfg.preampDb.toDouble() else 0.0
+            val outBoost = cfg.outputBoostDb.toDouble().coerceAtLeast(0.0)
+            val compBoost = if (cfg.compEnabled) (cfg.compGainDb.toDouble() * 0.5).coerceAtLeast(0.0) else 0.0
+            val totalNeed = peakBoost + pre + outBoost + compBoost
+            return when (cfg.dvcHeadroomMode) {
+                DvcHeadroomMode.AUTO -> if (totalNeed > 0.1) (totalNeed + 0.6).coerceIn(1.0, 15.0).toFloat() else 0f
+                else -> if (totalNeed > 0.1 || eqOrTone || cfg.compEnabled || outBoost > 0.05) cfg.dvcHeadroomMode.fixedDb else 0f
+            }
+        }
+
         fun computeAutoPreampCutDb(cfg: EqConfig, sampleRate: Int = 48000): Float {
             val eqOrTone = cfg.eqEnabled || cfg.toneEnabled
             val mult = when (cfg.autoPreampMode) {
@@ -253,7 +266,8 @@ class DspEqualizerProcessor(
                 AutoPreampMode.FULL -> 1.0
             }
             if (!eqOrTone || mult <= 0.0) return 0f
-            val over = cfg.preampDb.toDouble() + computePeakBoostDb(buildStereoBank(cfg, sampleRate), sampleRate) + cfg.outputBoostDb.toDouble().coerceAtLeast(0.0)
+            val dvcDb = if (cfg.dvcEnabled) DvcManager.activeHeadroomDb.toDouble().coerceIn(0.0, 15.0) else 0.0
+            val over = cfg.preampDb.toDouble() + computePeakBoostDb(buildStereoBank(cfg, sampleRate), sampleRate) + cfg.outputBoostDb.toDouble().coerceAtLeast(0.0) - dvcDb
             return if (over > 0.0) (over * mult).toFloat() else 0f
         }
 
@@ -297,6 +311,8 @@ class DspEqualizerProcessor(
     private var channels = 2
     private var encoding = C.ENCODING_PCM_16BIT
     private var appliedVersion = -1L
+    private var appliedDvcVersion = -1L
+    private var dvcHeadroomDb = 0.0
     private var lastCfg = EqConfig()
     private var cachedPeakBoostDb = 0.0
     private var lastAutoPreInGain = 1.0
@@ -410,7 +426,7 @@ class DspEqualizerProcessor(
         limHoldLo = (0.0009 * sampleRate).roundToInt().coerceAtLeast(12)
         compEnvDb = 0.0; compRmsSq = 0.0; compScL = 0.0; compScR = 0.0
         curInputGain = inputGain.toDouble().coerceIn(0.1, 2.0)
-        appliedVersion = -1L
+        appliedVersion = -1L; appliedDvcVersion = -1L
         return input
     }
 
@@ -427,17 +443,19 @@ class DspEqualizerProcessor(
     private fun recalcPreamp(cfg: EqConfig, inGain: Double) {
         val eqOrTone = cfg.eqEnabled || cfg.toneEnabled
         val rawPreDb = if (eqOrTone) cfg.preampDb.toDouble() else 0.0
+        val dvcDb = if (cfg.dvcEnabled) DvcManager.activeHeadroomDb.toDouble().coerceIn(0.0, 15.0) else 0.0
+        dvcHeadroomDb = dvcDb
         val mult = when (cfg.autoPreampMode) {
             AutoPreampMode.OFF -> 0.0
             AutoPreampMode.HALF -> 0.5
             AutoPreampMode.FULL -> 1.0
         }
         val inHeadroomDb = if (inGain < 0.995) (-20.0 * log10(inGain.coerceAtLeast(0.1))) else 0.0
-        val overDb = rawPreDb + cachedPeakBoostDb + cfg.outputBoostDb.toDouble().coerceAtLeast(0.0) - inHeadroomDb
+        val overDb = rawPreDb + cachedPeakBoostDb + cfg.outputBoostDb.toDouble().coerceAtLeast(0.0) - inHeadroomDb - dvcDb
         val autoCutDb = if (eqOrTone && mult > 0.0 && overDb > 0.0) -(overDb * mult) else 0.0
-        val effPreDb = (rawPreDb + autoCutDb).coerceIn(-24.0, 12.0)
+        val effPreDb = (rawPreDb + autoCutDb - dvcDb).coerceIn(-30.0, 12.0)
         if (isPrimaryDeck()) AudioSpectrumBus.autoPreampCutDb = (-autoCutDb).toFloat().coerceAtLeast(0f)
-        targetPreampGain = if (eqOrTone) 10.0.pow(effPreDb / 20.0) else 1.0
+        targetPreampGain = if (eqOrTone || dvcDb > 0.05) 10.0.pow(effPreDb / 20.0) else 1.0
         lastAutoPreInGain = inGain
     }
 
@@ -452,6 +470,7 @@ class DspEqualizerProcessor(
 
         hasAnyEffect = (nextBank.left.count > 0 || nextBank.right.count > 0) ||
             (eqOrTone && abs(targetPreampGain - 1.0) > 0.004) ||
+            dvcHeadroomDb > 0.05 ||
             (eqOrTone && abs(cfg.stereoWidth - 1f) > 0.005f) ||
             cfg.compEnabled || abs(cfg.balance) > 0.01f || abs(cfg.outputBoostDb) > 0.04f
 
@@ -492,9 +511,15 @@ class DspEqualizerProcessor(
 
         val tgtInGain = inputGain.toDouble().coerceIn(0.1, 2.0)
         val v = EqStore.version
+        val dv = DvcManager.version
         if (v != appliedVersion) {
             refreshConfig(EqStore.config.value, tgtInGain)
             appliedVersion = v
+            appliedDvcVersion = dv
+        } else if (dv != appliedDvcVersion) {
+            recalcPreamp(lastCfg, tgtInGain)
+            if (dvcHeadroomDb > 0.05) hasAnyEffect = true
+            appliedDvcVersion = dv
         } else if (lastCfg.autoPreampMode != AutoPreampMode.OFF && abs(tgtInGain - lastAutoPreInGain) > 0.02) {
             recalcPreamp(lastCfg, tgtInGain)
         }
@@ -740,7 +765,8 @@ class DspEqualizerProcessor(
                 r = (oR1 + cdR).coerceIn(-0.998, 0.998); oR2 = oR1; oR1 = sumR
 
                 if (feedSpec) {
-                    specChunk[scIdx++] = ((l + r) * 0.5 * sg).toFloat()
+                    val visSg = sg * 10.0.pow(dvcHeadroomDb / 20.0)
+                    specChunk[scIdx++] = ((l + r) * 0.5 * visSg).toFloat()
                     if (scIdx == specChunk.size) { AudioSpectrumBus.pushBlock(specChunk, scIdx, deckLane); scIdx = 0 }
                 }
                 if (is16) {
@@ -899,6 +925,6 @@ class DspEqualizerProcessor(
         z1 = Array(2) { DoubleArray(MAX_FILTERS) }; z2 = Array(2) { DoubleArray(MAX_FILTERS) }
         dcX = DoubleArray(2); dcY = DoubleArray(2)
         resetLimiter(); compEnvDb = 0.0; compRmsSq = 0.0; compScL = 0.0; compScR = 0.0
-        appliedVersion = -1L
+        appliedVersion = -1L; appliedDvcVersion = -1L; dvcHeadroomDb = 0.0
     }
 }

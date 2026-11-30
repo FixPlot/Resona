@@ -27,13 +27,14 @@ object AudioProfileManager {
     }
 
     private fun refresh(am: AudioManager) {
-        val (route, name) = detectRoute(am)
+        val (route, name, devType) = detectRoute(am)
+        DvcManager.onRouteChanged(route, devType, name)
         EqStore.onAudioRouteChanged(route, name)
     }
 
-    private fun detectRoute(am: AudioManager): Pair<AudioOutputRoute, String> {
+    private fun detectRoute(am: AudioManager): Triple<AudioOutputRoute, String, Int> {
         val outs = runCatching { am.getDevices(AudioManager.GET_DEVICES_OUTPUTS) }.getOrNull()
-            ?: return AudioOutputRoute.SPEAKER to ""
+            ?: return Triple(AudioOutputRoute.SPEAKER, "", AudioDeviceInfo.TYPE_BUILTIN_SPEAKER)
 
         for (d in outs) {
             when (d.type) {
@@ -42,7 +43,7 @@ object AudioProfileManager {
                 AudioDeviceInfo.TYPE_BLE_SPEAKER,
                 AudioDeviceInfo.TYPE_HEARING_AID -> {
                     val n = d.productName?.toString()?.trim().orEmpty()
-                    return AudioOutputRoute.BLUETOOTH to n
+                    return Triple(AudioOutputRoute.BLUETOOTH, n, d.type)
                 }
             }
         }
@@ -55,10 +56,10 @@ object AudioProfileManager {
                 AudioDeviceInfo.TYPE_LINE_ANALOG,
                 AudioDeviceInfo.TYPE_LINE_DIGITAL -> {
                     val n = d.productName?.toString()?.trim().orEmpty()
-                    return AudioOutputRoute.WIRED to n
+                    return Triple(AudioOutputRoute.WIRED, n, d.type)
                 }
             }
         }
-        return AudioOutputRoute.SPEAKER to ""
+        return Triple(AudioOutputRoute.SPEAKER, "", AudioDeviceInfo.TYPE_BUILTIN_SPEAKER)
     }
 }
