@@ -14,6 +14,8 @@ data class DjMoodPlan(
     val energyMax: Float? = null,
     val preferredArtists: List<String> = emptyList(),
     val excludedArtists: List<String> = emptyList(),
+    val preferredGenres: List<String> = emptyList(),
+    val preferredAlbums: List<String> = emptyList(),
     val keywords: List<String> = emptyList(),
     val pinnedTrackIds: List<Long> = emptyList(),
     val preferLastFmTop: Boolean = false,
@@ -46,26 +48,97 @@ object DjRequestEngine {
         val sb = StringBuilder()
         val lfm = LastFmStore.state.value.profile
         val lfmTop = lfm?.topArtistsOverall?.take(25)?.mapTo(HashSet()) { it.name.lowercase(Locale.ROOT) } ?: emptySet()
-        val byArt = allTracks.groupBy { it.artist.trim() }
-            .filterKeys { it.isNotEmpty() && !it.equals("Unknown", true) }
-            .entries.sortedWith(Comparator { a, b ->
-                val aTop = if (a.key.lowercase(Locale.ROOT) in lfmTop) 1 else 0
-                val bTop = if (b.key.lowercase(Locale.ROOT) in lfmTop) 1 else 0
-                if (bTop != aTop) bTop - aTop else b.value.size - a.value.size
-            }).take(140)
-        if (byArt.isNotEmpty()) {
+        val genreMap = GenreStore.artistGenres.value
+        val promptLow = prompt.lowercase(Locale.ROOT)
+
+        // 1. Genres summary
+        val byGenre = LinkedHashMap<String, Int>()
+        for (t in allTracks) {
+            val g = GenreStore.genreFor(t, genreMap)
+            if (g.isNotEmpty()) byGenre[g] = (byGenre[g] ?: 0) + 1
+        }
+        if (byGenre.isNotEmpty()) {
+            val topGenres = byGenre.entries.sortedByDescending { it.value }.take(24)
+            sb.append("Library genres (use exact names in 'genres'): ")
+            sb.appendLine(topGenres.joinToString(", ") { "${it.key}(${it.value})" })
+        }
+
+        // 2. Artists (split feats just like Library -> Artists, include genre)
+        val artBuckets = LinkedHashMap<String, MutableList<Track>>()
+        val artCanonical = HashMap<String, String>()
+        for (t in allTracks) {
+            for (a in splitTrackArtists(t.artist)) {
+                if (a.equals("Unknown", true)) continue
+                val k = a.lowercase(Locale.ROOT)
+                artCanonical.putIfAbsent(k, a)
+                artBuckets.getOrPut(k) { ArrayList() }.add(t)
+            }
+        }
+        val topArtists = artBuckets.entries.sortedWith(Comparator { a, b ->
+            val aHit = if (promptLow.isNotEmpty() && promptLow.contains(a.key)) 2 else 0
+            val bHit = if (promptLow.isNotEmpty() && promptLow.contains(b.key)) 2 else 0
+            if (bHit != aHit) return@Comparator bHit - aHit
+            val aTop = if (a.key in lfmTop) 1 else 0
+            val bTop = if (b.key in lfmTop) 1 else 0
+            if (bTop != aTop) bTop - aTop else b.value.size - a.value.size
+        }).take(130)
+        if (topArtists.isNotEmpty()) {
             sb.append("Library artists (use exact names in 'artists'): ")
-            sb.appendLine(byArt.joinToString("; ") { (art, list) ->
+            sb.appendLine(topArtists.joinToString("; ") { (k, list) ->
+                val name = artCanonical[k] ?: k
                 val bpms = list.mapNotNull { it.bpm.takeIf { b -> b > 0f } }
                 val avgBpm = if (bpms.isNotEmpty()) bpms.average().toInt() else 0
                 val avgE = (list.map { it.energy }.average() * 100).toInt()
-                if (avgBpm > 0) "$art(${list.size}t,${avgBpm}bpm,e$avgE)" else "$art(${list.size}t)"
+                val g = genreMap[k] ?: list.firstNotNullOfOrNull { GenreStore.genreFor(it, genreMap).takeIf { s -> s.isNotEmpty() } }.orEmpty()
+                buildString {
+                    append(name).append('(').append(list.size).append('t')
+                    if (avgBpm > 0) append(',').append(avgBpm).append("bpm,e").append(avgE)
+                    if (g.isNotEmpty()) append(',').append(g)
+                    append(')')
+                }
             })
         }
-        val tokens = prompt.lowercase(Locale.ROOT).split(Regex("""[^\p{L}\p{N}]+""")).filter { it.length >= 3 }.distinct()
+
+        // 3. Albums summary (multi-track albums + any album matching prompt)
+        val albBuckets = LinkedHashMap<String, MutableList<Track>>()
+        val albCanonical = HashMap<String, String>()
+        for (t in allTracks) {
+            val rawAlb = t.album.trim()
+            if (rawAlb.isEmpty()) continue
+            val k = rawAlb.lowercase(Locale.ROOT)
+            albCanonical.putIfAbsent(k, rawAlb)
+            albBuckets.getOrPut(k) { ArrayList() }.add(t)
+        }
+        val topAlbums = albBuckets.entries
+            .filter { (k, l) -> l.size >= 2 || (promptLow.isNotEmpty() && promptLow.contains(k)) }
+            .sortedWith(Comparator { a, b ->
+                val aHit = if (promptLow.isNotEmpty() && promptLow.contains(a.key)) 1 else 0
+                val bHit = if (promptLow.isNotEmpty() && promptLow.contains(b.key)) 1 else 0
+                if (bHit != aHit) bHit - aHit else b.value.size - a.value.size
+            })
+            .take(40)
+        if (topAlbums.isNotEmpty()) {
+            sb.append("Library albums (use exact names in 'albums'): ")
+            sb.appendLine(topAlbums.joinToString("; ") { (k, list) ->
+                val albName = albCanonical[k] ?: k
+                val leadArt = splitTrackArtists(list.first().artist).firstOrNull().orEmpty()
+                if (leadArt.isNotEmpty() && !leadArt.equals("Unknown", true)) "$albName — $leadArt(${list.size}t)" else "$albName(${list.size}t)"
+            })
+        }
+
+        // 4. User playlists
+        val playlists = PlaylistStore.playlists.value.filter { it.tracks.isNotEmpty() }.take(12)
+        if (playlists.isNotEmpty()) {
+            sb.append("User playlists: ")
+            sb.appendLine(playlists.joinToString(", ") { "${it.name}(${it.tracks.size}t)" })
+        }
+
+        // 5. Direct query matches
+        val tokens = promptLow.split(Regex("""[^\p{L}\p{N}]+""")).filter { it.length >= 3 }.distinct()
         if (tokens.isNotEmpty()) {
             val hits = allTracks.mapNotNull { t ->
-                val hay = "${t.artist} ${t.title} ${t.album} ${t.folderPath}".lowercase(Locale.ROOT)
+                val g = GenreStore.genreFor(t, genreMap)
+                val hay = "${t.artist} ${t.title}${t.album} ${t.folderPath}$g".lowercase(Locale.ROOT)
                 val m = tokens.count { hay.contains(it) }
                 if (m > 0) m to t else null
             }.sortedByDescending { it.first }.take(25).map { it.second }
@@ -73,7 +146,9 @@ object DjRequestEngine {
                 sb.appendLine("Direct matches in library (you can put IDs in 'pickIds'):")
                 hits.forEach { t ->
                     val b = if (t.bpm > 0f) ", ${t.bpm.toInt()}bpm" else ""
-                    sb.appendLine("[id=${t.id}] ${t.artist} — ${t.title} (e${(t.energy * 100).toInt()}$b)")
+                    val g = GenreStore.genreFor(t, genreMap).takeIf { it.isNotEmpty() }?.let { ", $it" }.orEmpty()
+                    val alb = t.album.trim().takeIf { it.isNotEmpty() }?.let { " [$it]" }.orEmpty()
+                    sb.appendLine("[id=${t.id}] ${t.artist} —${t.title}$alb (e${(t.energy * 100).toInt()}$b$g)")
                 }
             }
         }
@@ -100,8 +175,12 @@ object DjRequestEngine {
                 prompt = originalPrompt.trim(),
                 label = o.optString("label", "").trim().take(28).ifEmpty { deriveShortLabel(originalPrompt) },
                 bpmMin = bMin, bpmMax = bMax, energyMin = eMin, energyMax = eMax,
-                preferredArtists = strList("artists"), excludedArtists = strList("excludeArtists"),
-                keywords = strList("keywords"), pinnedTrackIds = pickIds,
+                preferredArtists = strList("artists"),
+                excludedArtists = strList("excludeArtists"),
+                preferredGenres = strList("genres"),
+                preferredAlbums = strList("albums"),
+                keywords = strList("keywords"),
+                pinnedTrackIds = pickIds,
                 preferLastFmTop = o.optBoolean("preferLastFmTop", false),
                 listFilter = o.optString("listFilter", "").trim().lowercase(Locale.ROOT).takeIf { it in setOf("recent", "top", "unplayed", "forgotten", "new", "favorites") } ?: "",
                 speech = o.optString("speech", "").replace(Regex("""[*_`#"]"""), "").replace("\n", " ").replace(Regex("""\s+"""), " ").trim()
@@ -111,6 +190,7 @@ object DjRequestEngine {
 
     fun parseLocalFallback(prompt: String, allTracks: List<Track>): DjMoodPlan {
         val low = prompt.lowercase(Locale.ROOT).trim()
+        val genreMap = GenreStore.artistGenres.value
         var bMin: Float? = null; var bMax: Float? = null; var eMin: Float? = null; var eMax: Float? = null
         val rngM = Regex("""(\d{2,3})\s*[-–..]+\s*(\d{2,3})""").find(low)
         val plusM = Regex("""(\d{2,3})\s*\+""").find(low)
@@ -141,9 +221,14 @@ object DjRequestEngine {
             else -> ""
         }
         val tokens = low.split(Regex("""[^\p{L}\p{N}]+""")).filter { it.length >= 3 }
-        val artists = allTracks.map { it.artist }.distinct().filter { a -> val al = a.lowercase(Locale.ROOT); al.length >= 2 && (low.contains(al) || tokens.any { it.length >= 4 && al.contains(it) }) }.take(12)
-        val pinned = if (tokens.isNotEmpty()) allTracks.mapNotNull { t -> val h = tokens.count { "${t.artist} ${t.title}".lowercase(Locale.ROOT).contains(it) }; if (h > 0) h to t.id else null }.sortedByDescending { it.first }.take(6).map { it.second } else emptyList()
-        return DjMoodPlan(prompt.trim(), deriveShortLabel(prompt), bMin, bMax, eMin, eMax, artists, emptyList(), tokens.take(6), pinned, preferLfm, listFilter)
+        val allArtists = allTracks.flatMap { splitTrackArtists(it.artist) }.distinctBy { it.lowercase(Locale.ROOT) }
+        val artists = allArtists.filter { a -> val al = a.lowercase(Locale.ROOT); al.length >= 2 && (low.contains(al) || tokens.any { it.length >= 4 && al.contains(it) }) }.take(12)
+        val allGenres = allTracks.mapNotNull { GenreStore.genreFor(it, genreMap).takeIf { g -> g.isNotEmpty() } }.distinct()
+        val genres = allGenres.filter { g -> val gl = g.lowercase(Locale.ROOT); low.contains(gl) || tokens.any { it.length >= 3 && gl.contains(it) } }.take(6)
+        val albums = allTracks.map { it.album.trim() }.filter { it.length >= 3 }.distinctBy { it.lowercase(Locale.ROOT) }
+            .filter { alb -> val al = alb.lowercase(Locale.ROOT); low.contains(al) }.take(6)
+        val pinned = if (tokens.isNotEmpty()) allTracks.mapNotNull { t -> val h = tokens.count { "${t.artist} ${t.title} ${t.album}".lowercase(Locale.ROOT).contains(it) }; if (h > 0) h to t.id else null }.sortedByDescending { it.first }.take(6).map { it.second } else emptyList()
+        return DjMoodPlan(prompt.trim(), deriveShortLabel(prompt), bMin, bMax, eMin, eMax, artists, emptyList(), genres, albums, tokens.take(6), pinned, preferLfm, listFilter)
     }
 
     private fun deriveShortLabel(prompt: String): String {
@@ -151,16 +236,41 @@ object DjRequestEngine {
         return (if (c.length <= 22) c else c.split(' ').take(3).joinToString(" ").take(24)).replaceFirstChar { it.uppercase() }
     }
 
-    fun scoreTrack(t: Track, plan: DjMoodPlan, lfmArtists: Set<String>, lfmTracks: Set<String>): Float {
+    fun scoreTrack(
+        t: Track,
+        plan: DjMoodPlan,
+        lfmArtists: Set<String>,
+        lfmTracks: Set<String>,
+        genreMap: Map<String, String> = GenreStore.artistGenres.value
+    ): Float {
         var score = 0f
-        val artLow = t.artist.lowercase(Locale.ROOT); val titLow = t.title.lowercase(Locale.ROOT)
-        val hay = "$artLow $titLow ${t.album.lowercase(Locale.ROOT)} ${t.folderPath.lowercase(Locale.ROOT)}"
+        val artLow = t.artist.lowercase(Locale.ROOT)
+        val splitArts = splitTrackArtists(t.artist).map { it.lowercase(Locale.ROOT) }
+        val titLow = t.title.lowercase(Locale.ROOT)
+        val albLow = t.album.trim().lowercase(Locale.ROOT)
+        val trGenre = GenreStore.genreFor(t, genreMap).lowercase(Locale.ROOT)
+        val hay = "$artLow $titLow $albLow ${t.folderPath.lowercase(Locale.ROOT)} $trGenre"
+
         val pinIdx = plan.pinnedTrackIds.indexOf(t.id)
         if (pinIdx >= 0) score += (160f - pinIdx * 10f).coerceAtLeast(100f)
-        if (plan.excludedArtists.any { artLow.contains(it.lowercase(Locale.ROOT)) }) return -500f
+        if (plan.excludedArtists.any { ex -> val el = ex.lowercase(Locale.ROOT); artLow.contains(el) || splitArts.any { it == el } }) return -500f
+
         if (plan.preferredArtists.isNotEmpty()) {
-            val aIdx = plan.preferredArtists.indexOfFirst { pa -> val pl = pa.lowercase(Locale.ROOT); artLow == pl || artLow.contains(pl) || pl.contains(artLow) }
+            val aIdx = plan.preferredArtists.indexOfFirst { pa ->
+                val pl = pa.lowercase(Locale.ROOT)
+                artLow == pl || splitArts.any { it == pl || it.contains(pl) || pl.contains(it) }
+            }
             if (aIdx >= 0) score += if (aIdx == 0) 95f else (78f - aIdx * 1.5f).coerceAtLeast(52f)
+        }
+        if (plan.preferredAlbums.isNotEmpty() && albLow.isNotEmpty()) {
+            if (plan.preferredAlbums.any { pa -> val pl = pa.lowercase(Locale.ROOT); albLow == pl || albLow.contains(pl) || pl.contains(albLow) }) {
+                score += 88f
+            }
+        }
+        if (plan.preferredGenres.isNotEmpty() && trGenre.isNotEmpty()) {
+            if (plan.preferredGenres.any { pg -> val pl = pg.lowercase(Locale.ROOT); trGenre == pl || trGenre.contains(pl) || pl.contains(trGenre) }) {
+                score += 72f
+            }
         }
         if (plan.keywords.isNotEmpty()) score += (plan.keywords.count { it.length >= 3 && hay.contains(it.lowercase(Locale.ROOT)) } * 28f).coerceAtMost(70f)
         if ((plan.bpmMin != null || plan.bpmMax != null) && t.bpm > 0f) {
@@ -175,7 +285,7 @@ object DjRequestEngine {
             score += if (d <= 0.001f) 32f else (32f - d * 130f).coerceAtLeast(-30f)
         }
         if (plan.preferLastFmTop) {
-            if (artLow in lfmArtists) score += 48f
+            if (artLow in lfmArtists || splitArts.any { it in lfmArtists }) score += 48f
             if ("$artLow::$titLow" in lfmTracks) score += 62f
         }
         return score
@@ -190,6 +300,7 @@ object DjRequestEngine {
             lfm?.topTracksMonth?.forEach { add("${it.artist.lowercase(Locale.ROOT)}::${it.title.lowercase(Locale.ROOT)}") }
             lfm?.lovedTracks?.forEach { add("${it.artist.lowercase(Locale.ROOT)}::${it.title.lowercase(Locale.ROOT)}") }
         }
+        val genreMap = GenreStore.artistGenres.value
         val stMap = PlaybackStatsStore.stats.value
         val favIds = FavoritesStore.ids.value
         val nowMs = System.currentTimeMillis()
@@ -213,12 +324,12 @@ object DjRequestEngine {
             filtered.ifEmpty { allTracks }
         } else allTracks
 
-        val scored = basePool.filter { it.id != excludeTrackId }.map { it to scoreTrack(it, plan, lfmArt, lfmTrk) }.filter { it.second > -200f }.sortedByDescending { it.second }
+        val scored = basePool.filter { it.id != excludeTrackId }.map { it to scoreTrack(it, plan, lfmArt, lfmTrk, genreMap) }.filter { it.second > -200f }.sortedByDescending { it.second }
         if (scored.isEmpty()) return basePool
         val best = scored.first().second
         val cut = when { best >= 90f -> (best * 0.42f).coerceAtLeast(25f); best >= 40f -> (best * 0.50f).coerceAtLeast(15f); else -> best - 12f }
         val strong = scored.filter { it.second >= cut }.map { it.first }
-        val minKeep = if (plan.listFilter.isNotEmpty()) 1 else minOf(16, scored.size)
+        val minKeep = if (plan.listFilter.isNotEmpty() || plan.preferredAlbums.isNotEmpty() || plan.preferredGenres.isNotEmpty()) 1 else minOf(16, scored.size)
         return if (strong.size >= minKeep) strong else scored.take(minOf(16, scored.size)).map { it.first }
     }
 
@@ -229,7 +340,10 @@ object DjRequestEngine {
         plan.pinnedTrackIds.firstOrNull { id -> id != currentTrackId && ranked.any { it.id == id } }?.let { pid -> return ranked.first { it.id == pid } }
         val lead = plan.preferredArtists.firstOrNull()?.lowercase(Locale.ROOT)
         if (!lead.isNullOrEmpty()) {
-            val hits = ranked.filter { t -> val al = t.artist.lowercase(Locale.ROOT); al == lead || al.contains(lead) || lead.contains(al) }
+            val hits = ranked.filter { t ->
+                val al = t.artist.lowercase(Locale.ROOT)
+                al == lead || splitTrackArtists(t.artist).any { it.equals(lead, true) } || al.contains(lead)
+            }
             if (hits.isNotEmpty()) return hits.take(minOf(5, hits.size)).random()
         }
         return ranked.take(minOf(4, ranked.size)).random()

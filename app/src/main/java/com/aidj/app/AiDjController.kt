@@ -477,7 +477,8 @@ object AiDjController {
             "Spotlight one of the user's top or recent Last.fm/local artists from the library with 4-10 matching artists.",
             "Take a smooth contrast from the current track — pick a distinct artist lane from the catalog.",
             "Build a tight 4-10 track mini-set around a standout artist or energy pocket in the library.",
-            "Dig up fresh unplayed or forgotten tracks from the local library stats (you may set listFilter to unplayed or forgotten if relevant)."
+            "Dig up fresh unplayed or forgotten tracks from the local library stats (you may set listFilter to unplayed or forgotten if relevant).",
+            "Spotlight a distinct genre or standout album from the library catalog (you may fill 'genres' or 'albums')."
         )
         val angle = angles[kotlin.random.Random.nextInt(angles.size)]
         val personaLine = when (cfg.persona) {
@@ -489,7 +490,7 @@ object AiDjController {
         val sysText = buildString {
             appendLine("You are an autonomous Spotify DJ X curator and voice host ($personaLine).")
             appendLine("Return ONLY a valid raw JSON object (no markdown fences):")
-            appendLine("""{"label":"2-3 word vibe badge in ${if (uiRu) "Russian" else "English"}","speech":"10-18 word natural DJ pivot in ${if (isRu) "Russian" else "English"} announcing the vibe shift and naming the lead artist first (no emojis, no quotes, no BPM numbers)","bpmMin":null,"bpmMax":null,"energyMin":null,"energyMax":null,"artists":["4 to 14 exact artist names from catalog, lead artist FIRST"],"excludeArtists":[],"keywords":[],"pickIds":[],"preferLastFmTop":false,"listFilter":""}""")
+            appendLine("""{"label":"2-3 word vibe badge in ${if (uiRu) "Russian" else "English"}","speech":"10-18 word natural DJ pivot in ${if (isRu) "Russian" else "English"} announcing the vibe shift and naming the lead artist first (no emojis, no quotes, no BPM numbers)","bpmMin":null,"bpmMax":null,"energyMin":null,"energyMax":null,"artists":["4 to 14 exact artist names from catalog, lead artist FIRST"],"excludeArtists":[],"genres":[],"albums":[],"keywords":[],"pickIds":[],"preferLastFmTop":false,"listFilter":""}""")
             appendLine("""Optional listFilter: "", "recent", "top", "unplayed", "forgotten", "new", "favorites".""")
             appendLine("Pick a genuinely fresh mood/artist set — do not repeat the previous vibe or recent lines.")
         }
@@ -556,7 +557,7 @@ object AiDjController {
         val sysText = buildString {
             appendLine("You are a music curator for the user's local library AND their voice DJ ($personaLine).")
             appendLine("Return ONLY a valid raw JSON object (no markdown fences) with keys:")
-            appendLine("""{"label":"2-3 word badge in ${if (uiRu) "Russian" else "English"}","speech":"10-18 word spoken DJ intro in ${if (isRu) "natural Russian" else "natural English"} acknowledging the request and naming the lead artist or vibe (no emojis, no quotes, no BPM numbers)","bpmMin":null,"bpmMax":null,"energyMin":null,"energyMax":null,"artists":["exact artist names from catalog, best FIRST"],"excludeArtists":[],"keywords":[],"pickIds":[],"preferLastFmTop":false,"listFilter":""}""")
+            appendLine("""{"label":"2-3 word badge in ${if (uiRu) "Russian" else "English"}","speech":"10-18 word spoken DJ intro in ${if (isRu) "natural Russian" else "natural English"} acknowledging the request and naming the lead artist or vibe (no emojis, no quotes, no BPM numbers)","bpmMin":null,"bpmMax":null,"energyMin":null,"energyMax":null,"artists":["exact artist names from catalog, best FIRST"],"excludeArtists":[],"genres":["exact genre names from catalog if requested"],"albums":["exact album names from catalog if requested"],"keywords":[],"pickIds":[],"preferLastFmTop":false,"listFilter":""}""")
             appendLine("""If user asks for recent, top/most-played, unplayed/not-yet-played, forgotten, newly added, or favorited tracks, set listFilter to: "recent", "top", "unplayed", "forgotten", "new", or "favorites" (otherwise "").""")
             appendLine("Pick 3 to 20 matching artists from Library artists whenever possible, best opening artist FIRST.")
         }
@@ -890,6 +891,8 @@ object AiDjController {
     }
 
     private fun fmtTrackMeta(t: Track): String = buildList {
+        GenreStore.genreFor(t).takeIf { it.isNotEmpty() }?.let { add("жанр $it") }
+        if (t.album.isNotBlank()) add("альбом ${t.album.trim()}")
         if (t.bpm > 0f) add("${t.bpm.toInt()} BPM")
         if (t.key.isNotEmpty()) add("ключ ${t.key}")
         add("энергия ${(t.energy * 100).toInt()}%")

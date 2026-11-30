@@ -588,12 +588,49 @@ internal fun SliderRow(title: String, valueText: String, value: Float, range: Cl
 @Composable
 fun TrackInfoSheet(track: Track, spec: String, accent: Color, onOpenLyrics: () -> Unit = {}, onAddToPlaylist: (() -> Unit)? = null, onDismiss: () -> Unit) {
     val s = LocalStrings.current
+    val playStats by PlaybackStatsStore.stats.collectAsState()
+    val genreMap by GenreStore.artistGenres.collectAsState()
+    val stat = playStats[track.id]
+    val plays = stat?.playCount ?: 0
+    val lastStr = remember(stat?.lastPlayedMs) {
+        stat?.lastPlayedMs?.takeIf { it > 0L }?.let {
+            SimpleDateFormat("dd.MM HH:mm", Locale.getDefault()).format(Date(it))
+        }
+    }
+    val genre = remember(track.id, genreMap) { GenreStore.genreFor(track, genreMap) }
+
     ModalBottomSheet(onDismissRequest = onDismiss, containerColor = Color(0xFF11141D), contentColor = Color.White) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 22.dp).padding(bottom = 28.dp)) {
             Text(track.title, fontSize = 18.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            Text(track.artist, fontSize = 14.sp, color = Color.White.copy(alpha = 0.65f))
+            Text(
+                buildString {
+                    append(track.artist)
+                    if (track.album.isNotBlank()) append(" · ${track.album}")
+                },
+                fontSize = 14.sp, color = Color.White.copy(alpha = 0.65f), maxLines = 2, overflow = TextOverflow.Ellipsis
+            )
             Spacer(Modifier.height(10.dp))
-            Text(spec.ifEmpty { track.fileName }, fontSize = 12.sp, color = accent, fontWeight = FontWeight.SemiBold)
+            Text(
+                buildString {
+                    append(spec.ifEmpty { track.fileName })
+                    if (genre.isNotEmpty()) append(" · $genre")
+                },
+                fontSize = 12.sp, color = accent, fontWeight = FontWeight.SemiBold
+            )
+            if (!track.isRadio) {
+                Spacer(Modifier.height(4.dp))
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    IconPlay(accent, 11.dp)
+                    Text(
+                        buildString {
+                            append(if (s.isEn) "Plays: $plays" else "Прослушиваний: $plays")
+                            if (lastStr != null) append(if (s.isEn) " · last $lastStr" else " · посл. $lastStr")
+                        },
+                        fontSize = 12.sp, color = Color.White.copy(alpha = 0.80f), fontWeight = FontWeight.Medium
+                    )
+                }
+            }
+            Spacer(Modifier.height(3.dp))
             Text("${s.fileLabel}${track.fileName}", fontSize = 11.sp, color = Color.White.copy(alpha = 0.45f), maxLines = 2, overflow = TextOverflow.Ellipsis)
             Spacer(Modifier.height(16.dp))
             if (onAddToPlaylist != null) {

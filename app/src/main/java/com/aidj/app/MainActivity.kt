@@ -16,6 +16,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.*
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.*
@@ -897,12 +898,17 @@ private fun DjScreen(
                 }
             }
 
+            val toastBottomPad by animateDpAsState(
+                targetValue = if (activeScreen != ActiveScreen.PLAYER && st.current != null) 136.dp else 72.dp,
+                animationSpec = tween(220, easing = FastOutSlowInEasing),
+                label = "toastBottomPad"
+            )
             AppToastHost(
                 accent = accent,
                 modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .statusBarsPadding()
-                    .padding(top = 10.dp, start = 20.dp, end = 20.dp)
+                    .align(Alignment.BottomCenter)
+                    .navigationBarsPadding()
+                    .padding(bottom = toastBottomPad, start = 20.dp, end = 20.dp)
             )
         }
 

@@ -10,8 +10,8 @@ android {
         applicationId = "com.aidj.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 83
-        versionName = "4.27"
+        versionCode = 84
+        versionName = "4.28"
         ndk {
             abiFilters += listOf("arm64-v8a", "armeabi-v7a")
         }
@@ -46,6 +46,14 @@ android {
     externalNativeBuild {
         cmake {
             path = file("src/main/cpp/CMakeLists.txt")
+        }
+    }
+    applicationVariants.all {
+        val vName = versionName
+        val bt = buildType.name
+        outputs.configureEach {
+            (this as? com.android.build.gradle.internal.api.BaseVariantOutputImpl)?.outputFileName =
+                if (bt == "release") "Resona-v${vName}.apk" else "Resona-v${vName}-${bt}.apk"
         }
     }
 }

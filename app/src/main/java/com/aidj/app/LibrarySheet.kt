@@ -312,9 +312,11 @@ fun LibraryScreenContent(
                     }
                 }
             } else {
+                val isTop100 = curDrill is LibDrillDown.TracksHubView && curDrill.kind == TracksSmartKind.TOP_100
                 LazyColumn(Modifier.fillMaxWidth().weight(1f), state = rememberSessionLazyListState("lib_drill_$curDrill"), contentPadding = PaddingValues(bottom = 10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     itemsIndexed(list, key = { _, tr -> tr.id }, contentType = { _, _ -> "track" }) { idx, tr ->
-                        TrackListRow(tr, st.current?.id == tr.id, tr.id in favIds, accent, { openTrack(list, idx, tr, drillCtxLabel) }, { FavoritesStore.toggle(tr.id) }, { menuTrack = tr })
+                        val plays = if (isTop100) (playStats[tr.id]?.playCount ?: 0) else 0
+                        TrackListRow(tr, st.current?.id == tr.id, tr.id in favIds, accent, { openTrack(list, idx, tr, drillCtxLabel) }, { FavoritesStore.toggle(tr.id) }, { menuTrack = tr }, playCount = plays)
                     }
                 }
             }
@@ -482,7 +484,9 @@ fun LibraryScreenContent(
             Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(tr.title, fontSize = 17.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 val gTag = GenreStore.genreFor(tr, genreMap)
-                Text(tr.artist + (if (gTag.isNotEmpty()) " · $gTag" else "") + (if (tr.bpm > 0f) " · ${tr.bpm.toInt()} BPM" else ""), fontSize = 12.sp, color = Color.White.copy(alpha = 0.6f))
+                val pCnt = playStats[tr.id]?.playCount ?: 0
+                val pStr = if (en) "Plays: $pCnt" else "Прослушиваний: $pCnt"
+                Text(tr.artist + (if (gTag.isNotEmpty()) " · $gTag" else "") + (if (tr.bpm > 0f) " · ${tr.bpm.toInt()} BPM" else "") + " · $pStr", fontSize = 12.sp, color = Color.White.copy(alpha = 0.62f))
                 Spacer(Modifier.height(6.dp))
                 SheetActionItem(if (en) "Play next" else "Играть следующим", accent) { onEnqueueNext(tr); menuTrack = null }
                 SheetActionItem(if (en) "Add to playlist" else "Добавить в плейлист", accent) { addToPlaylistTrack = tr; menuTrack = null }
@@ -836,13 +840,28 @@ private fun GroupList(groups: List<GroupCardInfo>, accent: Color, stateKey: Stri
 }
 
 @Composable
-private fun TrackListRow(tr: Track, isCur: Boolean, isFav: Boolean, accent: Color, onPlay: () -> Unit, onToggleFav: () -> Unit, onMore: () -> Unit) {
+private fun TrackListRow(tr: Track, isCur: Boolean, isFav: Boolean, accent: Color, onPlay: () -> Unit, onToggleFav: () -> Unit, onMore: () -> Unit, playCount: Int = 0) {
     Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(if (isCur) accent.copy(alpha = 0.18f) else Color.White.copy(alpha = 0.04f)).clickable { onPlay() }.padding(start = 10.dp, end = 4.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         TrackThumb(tr, accent, 44.dp)
         Spacer(Modifier.width(10.dp))
         Column(Modifier.weight(1f).padding(end = 4.dp)) {
             Text(tr.title, color = if (isCur) accent else Color.White, fontSize = 14.sp, fontWeight = if (isCur) FontWeight.Bold else FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(trackSubLine(tr), color = Color.White.copy(alpha = 0.58f), fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        if (playCount > 0) {
+            Row(
+                modifier = Modifier
+                    .padding(end = 4.dp)
+                    .clip(RoundedCornerShape(50))
+                    .background(accent.copy(alpha = 0.14f))
+                    .border(0.6.dp, accent.copy(alpha = 0.34f), RoundedCornerShape(50))
+                    .padding(horizontal = 7.dp, vertical = 3.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(3.dp)
+            ) {
+                IconPlay(accent, 9.dp)
+                Text("$playCount", color = accent, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+            }
         }
         Box(Modifier.size(34.dp).clip(CircleShape).clickable { onToggleFav() }, contentAlignment = Alignment.Center) { IconHeart(if (isFav) Color(0xFFF43F5E) else Color.White.copy(alpha = 0.55f), filled = isFav, size = 17.dp) }
         Box(Modifier.size(34.dp).clip(CircleShape).clickable { onMore() }, contentAlignment = Alignment.Center) { IconMoreVert(Color.White.copy(alpha = 0.72f), 17.dp) }

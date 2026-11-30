@@ -2,6 +2,8 @@ package com.aidj.app
 
 import androidx.compose.animation.*
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -70,16 +72,22 @@ fun AppToastHost(accent: Color, modifier: Modifier = Modifier) {
     AnimatedVisibility(
         visible = toast != null,
         enter = fadeIn(tween(180, easing = FastOutSlowInEasing)) +
-            slideInVertically(tween(220, easing = FastOutSlowInEasing)) { -it / 2 } +
-            scaleIn(tween(200, easing = FastOutSlowInEasing), initialScale = 0.94f),
-        exit = fadeOut(tween(160)) +
-            slideOutVertically(tween(180)) { -it / 2 } +
-            scaleOut(tween(160), targetScale = 0.95f),
+            slideInVertically(tween(240, easing = FastOutSlowInEasing)) { it / 2 } +
+            scaleIn(spring(dampingRatio = 0.78f, stiffness = 420f), initialScale = 0.90f),
+        exit = fadeOut(tween(170)) +
+            slideOutVertically(tween(200, easing = FastOutSlowInEasing)) { it / 2 } +
+            scaleOut(tween(170), targetScale = 0.92f),
         modifier = modifier
     ) {
         val data = toast ?: lastShown ?: return@AnimatedVisibility
-        val dotColor = if (data.isError) Color(0xFFF87171) else accent
-        val borderColor = if (data.isError) Color(0xFFF87171).copy(alpha = 0.55f) else accent.copy(alpha = 0.48f)
+        val dotColor by animateColorAsState(
+            if (data.isError) Color(0xFFF87171) else accent,
+            tween(180), label = "toastDot"
+        )
+        val borderColor by animateColorAsState(
+            if (data.isError) Color(0xFFF87171).copy(alpha = 0.55f) else accent.copy(alpha = 0.48f),
+            tween(180), label = "toastBorder"
+        )
         Row(
             modifier = Modifier
                 .widthIn(max = 340.dp)
@@ -88,19 +96,35 @@ fun AppToastHost(accent: Color, modifier: Modifier = Modifier) {
                 .background(Color(0xFF141824).copy(alpha = 0.95f))
                 .border(0.8.dp, borderColor, RoundedCornerShape(50))
                 .clickable { AppToast.dismiss() }
+                .animateContentSize(spring(dampingRatio = 0.80f, stiffness = 480f))
                 .padding(horizontal = 16.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(9.dp)
         ) {
             Box(Modifier.size(7.dp).clip(CircleShape).background(dotColor))
-            Text(
-                text = data.message,
-                color = Color.White,
-                fontSize = 12.5.sp,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis
-            )
+            AnimatedContent(
+                targetState = data,
+                contentKey = { it.id },
+                transitionSpec = {
+                    (fadeIn(tween(160, easing = FastOutSlowInEasing)) +
+                        slideInVertically(tween(190, easing = FastOutSlowInEasing)) { it / 2 }) togetherWith
+                        (fadeOut(tween(110)) +
+                            slideOutVertically(tween(140)) { -it / 2 }) using
+                        SizeTransform(clip = false) { _, _ ->
+                            spring(dampingRatio = 0.82f, stiffness = 500f)
+                        }
+                },
+                label = "toastText"
+            ) { item ->
+                Text(
+                    text = item.message,
+                    color = Color.White,
+                    fontSize = 12.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
         }
     }
 }
