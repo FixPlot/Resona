@@ -20,7 +20,7 @@ enum class OutputSampleRate(val hz: Int) { AUTO(0), SR_48K(48000), SR_96K(96000)
 enum class AAudioBufferPreset(val ms: Int, val burstMult: Int) { FAST_120(120, 5), STANDARD_240(240, 8), SAFE_400(400, 12) }
 enum class LimiterCeiling(val linear: Double, val dbLabel: String) { CLEAN(0.94406, "-0.5 dB"), LOUD(0.98288, "-0.15 dB") }
 enum class DvcHeadroomMode(val fixedDb: Float, val ru: String, val en: String) { AUTO(0f, "Авто", "Auto"), DB_6(6f, "+6 дБ", "+6 dB"), DB_9(9f, "+9 дБ", "+9 dB"), DB_12(12f, "+12 дБ", "+12 dB") }
-enum class DvcBoostMode(val boostDb: Float, val ru: String, val en: String) { PURE(0f, "0 дБ", "0 dB"), PLUS_6(6f, "+6 дБ", "+6 dB"), POWERAMP(9f, "+9 дБ (PA)", "+9 dB (PA)") }
+enum class DvcBoostMode(val boostDb: Float, val ru: String, val en: String) { PURE(0f, "0 дБ", "0 dB"), PLUS_3(3f, "+3 дБ", "+3 dB"), PLUS_6(6f, "+6 дБ", "+6 dB") }
 
 enum class EqFilterType(val shortLabel: String) {
     PEAKING("PK"),
@@ -146,7 +146,7 @@ data class EqConfig(
     val balance: Float = 0.0f,
     val dvcEnabled: Boolean = false,
     val dvcHeadroomMode: DvcHeadroomMode = DvcHeadroomMode.AUTO,
-    val dvcBoostMode: DvcBoostMode = DvcBoostMode.POWERAMP,
+    val dvcBoostMode: DvcBoostMode = DvcBoostMode.PLUS_6,
     val dvcNoBtAbsVol: Boolean = true,
     val allowExternalEq: Boolean = false,
     val ditherEnabled: Boolean = true,
@@ -253,7 +253,7 @@ object EqStore {
             balance = p.getFloat("balance", 0f).coerceIn(-1f, 1f),
             dvcEnabled = p.getBoolean("dvcEnabled", false),
             dvcHeadroomMode = runCatching { DvcHeadroomMode.valueOf(p.getString("dvcHeadroomMode", "AUTO")!!) }.getOrDefault(DvcHeadroomMode.AUTO),
-            dvcBoostMode = runCatching { DvcBoostMode.valueOf(p.getString("dvcBoostMode", "POWERAMP")!!) }.getOrDefault(DvcBoostMode.POWERAMP),
+            dvcBoostMode = runCatching { DvcBoostMode.valueOf(p.getString("dvcBoostMode", "PLUS_6")!!) }.getOrDefault(DvcBoostMode.PLUS_6),
             dvcNoBtAbsVol = p.getBoolean("dvcNoBtAbsVol", true),
             allowExternalEq = p.getBoolean("allowExternalEq", false),
             ditherEnabled = p.getBoolean("ditherEnabled", true),

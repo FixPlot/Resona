@@ -1444,8 +1444,13 @@ private fun CompressorOutputPage(
                     DvcStatus.NOT_FLOAT_SHARED -> if (en) "Needs 32-bit Float Shared stream" else "Нужен 32-bit Float Shared поток"
                     DvcStatus.OFF -> "OFF"
                 }
-                val freeDb = (-dvcTel.sysVolDb - 1.2f).coerceAtLeast(0f)
+                val freeDb = (-dvcTel.effVolDb - 1.8f).coerceAtLeast(0f)
                 val drvTag = (if (dvcTel.usingAAudio) "AAudio" else "AudioTrack") + (if (dvcTel.isFloat) " Float" else " 16b")
+                val volTag = if (dvcTel.maxVolDb < -0.5f) {
+                    String.format(Locale.US, "Rel %.1f (%.0f/%.0f)", dvcTel.effVolDb, dvcTel.sysVolDb, dvcTel.maxVolDb)
+                } else {
+                    String.format(Locale.US, "Rel %.1f dB", dvcTel.effVolDb)
+                }
                 Column(
                     Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
                         .background(stCol.copy(alpha = 0.08f))
@@ -1459,8 +1464,8 @@ private fun CompressorOutputPage(
                             Text(stText, color = stCol, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1)
                         }
                         Text(
-                            String.format(Locale.US, "Sys %.1f dB", dvcTel.sysVolDb),
-                            color = Color.White.copy(alpha = 0.72f), fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold
+                            volTag,
+                            color = Color.White.copy(alpha = 0.72f), fontSize = 10.sp, fontWeight = FontWeight.SemiBold
                         )
                     }
                     Text(
