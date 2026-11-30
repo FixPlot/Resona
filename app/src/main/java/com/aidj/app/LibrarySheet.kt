@@ -58,6 +58,25 @@ fun TrackThumb(track: Track, accent: Color, size: Dp = 44.dp) {
     }
 }
 
+private val artistSplitRx = Regex(
+    """\s*(?:,(?!\s*(?:The\s+Creator|Jr\.?)\b)|;|\s/\s|\s×\s|[\(\[]?\b(?:feat\.?|ft\.?|featuring)\b)\s*""",
+    RegexOption.IGNORE_CASE
+)
+
+internal fun splitTrackArtists(raw: String): List<String> {
+    val clean = raw.trim()
+    if (clean.isEmpty()) return listOf("Unknown")
+    val seen = HashSet<String>()
+    return artistSplitRx.split(clean).mapNotNull { seg ->
+        var s = seg.trim()
+        if (s.endsWith(")") && !s.contains("(")) s = s.dropLast(1).trim()
+        if (s.endsWith("]") && !s.contains("[")) s = s.dropLast(1).trim()
+        if (s.startsWith("(") && !s.contains(")")) s = s.drop(1).trim()
+        if (s.startsWith("[") && !s.contains("]")) s = s.drop(1).trim()
+        s.takeIf { it.isNotEmpty() && seen.add(it.lowercase()) }
+    }.ifEmpty { listOf(clean) }
+}
+
 private fun trackSubLine(tr: Track): String = buildString {
     append(tr.artist); append(" · "); append(fmtTime(tr.durationMs))
     if (tr.bpm > 0f) append(" · ${tr.bpm.toInt()} BPM")
@@ -99,8 +118,8 @@ fun LibraryScreenContent(
         val curDrill = drill
         if (curDrill != null) {
             val (hdrTitle, hdrSub, list) = when (curDrill) {
-                is LibDrillDown.ArtistView -> st.allTracks.filter { it.artist.equals(curDrill.name, true) }.let { Triple(curDrill.name, "${it.size} ${if (en) "tracks" else "треков"}", it) }
-                is LibDrillDown.AlbumView -> st.allTracks.filter { it.album == curDrill.title && (curDrill.artist.isEmpty() || it.artist == curDrill.artist) }.let { Triple(curDrill.title.ifBlank { if (en) "Single" else "Без альбома" }, curDrill.artist.ifBlank { "${it.size} ${if (en) "tracks" else "треков"}" }, it) }
+                is LibDrillDown.ArtistView -> st.allTracks.filter { tr -> splitTrackArtists(tr.artist).any { it.equals(curDrill.name, true) } }.let { Triple(curDrill.name, "${it.size} ${if (en) "tracks" else "треков"}", it) }
+                is LibDrillDown.AlbumView -> st.allTracks.filter { it.album.trim().equals(curDrill.title, true) }.let { Triple(curDrill.title.ifBlank { if (en) "Single" else "Без альбома" }, curDrill.artist.ifBlank { "${it.size} ${if (en) "tracks" else "треков"}" }, it) }
                 is LibDrillDown.FolderView -> st.allTracks.filter { it.folderPath == curDrill.path }.let { Triple(curDrill.path.substringAfterLast('/'), "${it.size} ${if (en) "tracks" else "треков"}", it) }
             }
             Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -125,7 +144,7 @@ fun LibraryScreenContent(
                     val sortedTracks = remember(st.allTracks, sortBy, sortAsc) {
                         val base = when (sortBy) {
                             TrackSort.TITLE -> st.allTracks.sortedBy { it.title.lowercase() }
-                            TrackSort.ARTIST -> st.allTracks.sortedWith(compareBy({ it.artist.lowercase() }, { it.title.lowercase() }))
+                            TrackSort.ARTIST -> st.allTracks.sortedWith(compareBy({ splitTrackArtists(it.artist).first().lowercase() }, { it.title.lowercase() }))
                             TrackSort.BPM -> if (sortAsc) st.allTracks.sortedWith(compareBy<Track> { it.bpm <= 0f }.thenBy { it.bpm }) else st.allTracks.sortedByDescending { it.bpm }
                             TrackSort.ENERGY -> st.allTracks.sortedBy { it.energy }
                             TrackSort.DURATION -> st.allTracks.sortedBy { it.durationMs }
@@ -147,8 +166,30 @@ fun LibraryScreenContent(
                         }
                     }
                 }
-                LibCategory.ARTISTS -> GroupList(remember(st.allTracks) { st.allTracks.groupBy { it.artist.trim().ifBlank { "Unknown" } }.map { (a, l) -> GroupCardInfo(a, a, "${l.size} ${if (en) "tracks" else "треков"}", l) }.sortedByDescending { it.tracks.size } }, accent, "lib_artists") { drill = LibDrillDown.ArtistView(it.key) }
-                LibCategory.ALBUMS -> GroupList(remember(st.allTracks) { st.allTracks.groupBy { (it.album.trim().ifBlank { if (en) "Single" else "Без альбома" }) to it.artist.trim() }.map { (p, l) -> GroupCardInfo("${p.first}::${p.second}", p.first, p.second.ifBlank { "${l.size} ${if (en) "tracks" else "треков"}" }, l) }.sortedBy { it.title.lowercase() } }, accent, "lib_albums") { g -> val p = g.key.split("::", limit = 2); drill = LibDrillDown.AlbumView(p.firstOrNull().orEmpty(), p.getOrNull(1).orEmpty()) }
+                LibCategory.ARTISTS -> GroupList(remember(st.allTracks, en) {
+                    val byKey = LinkedHashMap<String, MutableList<Track>>(); val names = HashMap<String, String>()
+                    for (tr in st.allTracks) for (art in splitTrackArtists(tr.artist)) {
+                        val k = art.lowercase(); names.putIfAbsent(k, art); byKey.getOrPut(k) { ArrayList() }.add(tr)
+                    }
+                    byKey.map { (k, l) -> val n = names[k] ?: k; GroupCardInfo(n, n, "${l.size} ${if (en) "tracks" else "треков"}", l) }
+                        .sortedWith(compareByDescending<GroupCardInfo> { it.tracks.size }.thenBy { it.title.lowercase() })
+                }, accent, "lib_artists") { drill = LibDrillDown.ArtistView(it.key) }
+                LibCategory.ALBUMS -> GroupList(remember(st.allTracks, en) {
+                    val noAlb = if (en) "Single" else "Без альбома"
+                    val byKey = LinkedHashMap<String, MutableList<Track>>(); val names = HashMap<String, String>()
+                    for (tr in st.allTracks) {
+                        val raw = tr.album.trim(); val k = raw.lowercase()
+                        if (raw.isNotEmpty()) names.putIfAbsent(k, raw)
+                        byKey.getOrPut(k) { ArrayList() }.add(tr)
+                    }
+                    byKey.map { (k, l) ->
+                        val title = if (k.isEmpty()) noAlb else (names[k] ?: k)
+                        val arts = l.flatMap { splitTrackArtists(it.artist) }.distinctBy { it.lowercase() }
+                        val artStr = if (arts.size <= 3) arts.joinToString(", ") else arts.take(2).joinToString(", ") + " +${arts.size - 2}"
+                        val sub = if (k.isEmpty()) "${l.size} ${if (en) "tracks" else "треков"}" else "$artStr · ${l.size} ${if (en) "tracks" else "треков"}"
+                        GroupCardInfo(if (k.isEmpty()) "" else title, title, sub, l)
+                    }.sortedBy { it.title.lowercase() }
+                }, accent, "lib_albums") { g -> drill = LibDrillDown.AlbumView(g.key, g.subtitle) }
                 LibCategory.FOLDERS -> GroupList(remember(st.allTracks) { st.allTracks.groupBy { it.folderPath.ifBlank { s.internalStorage } }.map { (p, l) -> GroupCardInfo(p, p.substringAfterLast('/'), "${l.size} ${if (en) "tracks" else "треков"} · $p", l) }.sortedByDescending { it.tracks.size } }, accent, "lib_folders") { drill = LibDrillDown.FolderView(it.key) }
                 LibCategory.FAVORITES -> {
                     val favList = remember(st.allTracks, favIds) { st.allTracks.filter { it.id in favIds } }
@@ -172,8 +213,10 @@ fun LibraryScreenContent(
                 Spacer(Modifier.height(6.dp))
                 SheetActionItem(if (en) "Play next" else "Играть следующим", accent) { onEnqueueNext(tr); menuTrack = null }
                 SheetActionItem(if (tr.id in favIds) (if (en) "Remove from Favorites" else "Убрать из избранного") else (if (en) "Add to Favorites" else "В избранное"), Color(0xFFF43F5E)) { FavoritesStore.toggle(tr.id); menuTrack = null }
-                if (tr.artist.isNotBlank()) SheetActionItem(if (en) "Go to artist: ${tr.artist}" else "К артисту: ${tr.artist}", Color.White) { cat = LibCategory.ARTISTS; drill = LibDrillDown.ArtistView(tr.artist); menuTrack = null }
-                if (tr.album.isNotBlank()) SheetActionItem(if (en) "Go to album: ${tr.album}" else "К альбому: ${tr.album}", Color.White) { cat = LibCategory.ALBUMS; drill = LibDrillDown.AlbumView(tr.album, tr.artist); menuTrack = null }
+                splitTrackArtists(tr.artist).filterNot { it.equals("Unknown", true) }.forEach { artName ->
+                    SheetActionItem(if (en) "Go to artist: $artName" else "К артисту: $artName", Color.White) { cat = LibCategory.ARTISTS; drill = LibDrillDown.ArtistView(artName); menuTrack = null }
+                }
+                if (tr.album.isNotBlank()) SheetActionItem(if (en) "Go to album: ${tr.album}" else "К альбому: ${tr.album}", Color.White) { cat = LibCategory.ALBUMS; drill = LibDrillDown.AlbumView(tr.album.trim(), ""); menuTrack = null }
             }
         }
     }
@@ -241,7 +284,14 @@ fun SearchScreenContent(
             matchChip && matchQ
         }
     }
-    val matchedArtists = remember(q, allTracks) { if (q.length < 2) emptyList() else allTracks.filter { it.artist.contains(q, true) }.groupBy { it.artist }.entries.take(8).map { it.key to it.value.first() } }
+    val matchedArtists = remember(q, allTracks) {
+        if (q.length < 2) emptyList()
+        else {
+            val map = LinkedHashMap<String, Pair<String, Track>>()
+            for (t in allTracks) for (art in splitTrackArtists(t.artist)) if (art.contains(q, true)) map.putIfAbsent(art.lowercase(), art to t)
+            map.values.take(8)
+        }
+    }
     val matchedAlbums = remember(q, allTracks) { if (q.length < 2) emptyList() else allTracks.filter { it.album.isNotBlank() && it.album.contains(q, true) }.groupBy { it.album }.entries.take(8).map { it.key to it.value.first() } }
 
     Column(Modifier.fillMaxSize().background(Color(0xFF0A0D14).copy(alpha = if (th.bottomGradStrength > 0 && th.bottomGradForLists) 0.46f else 0.74f)).statusBarsPadding().padding(horizontal = 16.dp).padding(top = 12.dp, bottom = 6.dp)) {
