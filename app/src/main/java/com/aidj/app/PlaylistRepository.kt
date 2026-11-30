@@ -364,11 +364,7 @@ object PlaylistStore {
             val usedIds = HashSet<Long>()
             var entries = 0
             var pendingExtInf: String? = null
-            val lines = rp.text.removePrefix("﻿").replace("
-", "
-").replace('', '
-').split('
-')
+            val lines = rp.text.removePrefix("\uFEFF").replace("\r\n", "\n").replace('\r', '\n').split('\n')
             for (rawLine in lines) {
                 val line = rawLine.trim()
                 if (line.isEmpty()) continue
@@ -380,7 +376,7 @@ object PlaylistStore {
                     continue
                 }
                 entries++
-                val cleanPath = line.removePrefix("file:///").removePrefix("file://").replace('\', '/')
+                val cleanPath = line.removePrefix("file:///").removePrefix("file://").replace('\\', '/')
                 val decoded = runCatching { URLDecoder.decode(cleanPath, "UTF-8") }.getOrDefault(cleanPath)
                 val fnRaw = cleanPath.substringAfterLast('/').lowercase(Locale.ROOT)
                 val fnDec = decoded.substringAfterLast('/').lowercase(Locale.ROOT)
