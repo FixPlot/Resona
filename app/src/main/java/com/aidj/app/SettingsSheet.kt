@@ -10,10 +10,8 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -901,42 +899,6 @@ private fun SliderRow(title: String, valueText: String, value: Float, range: Clo
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun QueueModalSheet(st: DjUiState, accent: Color, onJump: (Int) -> Unit, onVibe: () -> Unit, onDismiss: () -> Unit) {
-    val s = LocalStrings.current
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = Color(0xFF11141D), contentColor = Color.White) {
-        Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = 24.dp)) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                Text("${s.mixQueueTitle} (${st.queue.size})", fontSize = 18.sp, fontWeight = FontWeight.Bold)
-                TextButton(onClick = { onVibe(); onDismiss() }) { IconSparkle(accent, 15.dp); Spacer(Modifier.width(5.dp)); Text(s.newVibeBtn, color = accent, fontWeight = FontWeight.Bold) }
-            }
-            Spacer(Modifier.height(8.dp))
-            val start = (st.queueIndex - 2).coerceAtLeast(0)
-            val slice = if (st.queue.isNotEmpty()) st.queue.subList(start, st.queue.size) else emptyList()
-            LazyColumn(Modifier.fillMaxWidth().heightIn(max = 420.dp)) {
-                itemsIndexed(slice) { offset, tr ->
-                    val realIdx = start + offset
-                    val isCur = realIdx == st.queueIndex
-                    Row(
-                        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
-                            .background(if (isCur) accent.copy(alpha = 0.16f) else Color.Transparent)
-                            .clickable { onJump(realIdx); onDismiss() }.padding(horizontal = 12.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text("${realIdx + 1}", color = if (isCur) accent else Color.White.copy(alpha = 0.4f), fontSize = 12.sp, fontWeight = FontWeight.Bold, modifier = Modifier.width(30.dp))
-                        Column(Modifier.weight(1f)) {
-                            Text(tr.title, color = if (isCur) accent else Color.White, fontSize = 14.sp, fontWeight = if (isCur) FontWeight.Bold else FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text(tr.artist, color = Color.White.copy(alpha = 0.6f), fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        }
-                        if (tr.bpm > 0f) Text("${tr.bpm.toInt()} BPM", color = Color.White.copy(alpha = 0.55f), fontSize = 11.sp)
-                    }
-                }
-            }
-        }
-    }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
 fun TrackInfoSheet(track: Track, spec: String, accent: Color, onOpenLyrics: () -> Unit = {}, onDismiss: () -> Unit) {
     val s = LocalStrings.current
     ModalBottomSheet(onDismissRequest = onDismiss, containerColor = Color(0xFF11141D), contentColor = Color.White) {
@@ -965,7 +927,8 @@ private fun AudioAnalyzerCard(st: DjUiState, accent: Color) {
     val en = LocalStrings.current.isEn
     val ctx = LocalContext.current
     val ana by TrackAnalyzer.state.collectAsState()
-    val missing = (st.tracksCount - st.indexedCount).coerceAtLeast(0)
+    val failedInLib = remember(st.allTracks, ana.failedCount) { st.allTracks.count { TrackAnalyzer.isFailed(it.id) } }
+    val missing = (st.tracksCount - st.indexedCount - failedInLib).coerceAtLeast(0)
 
     Column(
         modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
@@ -991,9 +954,10 @@ private fun AudioAnalyzerCard(st: DjUiState, accent: Color) {
                         }
                         ana.isRunning ->
                             (if (en) "Background: " else "В фоне: ") + ana.currentTitle
-                        missing == 0 && st.tracksCount > 0 ->
-                            if (en) "All ${st.tracksCount} tracks analyzed (BPM, key, LUFS, peaks)"
-                            else "Все ${st.tracksCount} треков готовы (BPM, ключ, LUFS, волна)"
+                        missing == 0 && st.tracksCount > 0 -> {
+                            val skipTag = if (failedInLib > 0) (if (en) " · $failedInLib skipped" else " · $failedInLib проп.") else ""
+                            (if (en) "Analyzed ${st.indexedCount}/${st.tracksCount} (BPM, key, LUFS)" else "Готово ${st.indexedCount}/${st.tracksCount} (BPM, ключ, LUFS)") + skipTag
+                        }
                         else ->
                             if (en) "Analyzed ${st.indexedCount} / ${st.tracksCount} · background auto-scan"
                             else "Готово ${st.indexedCount} / ${st.tracksCount} · авто-анализ в фоне"

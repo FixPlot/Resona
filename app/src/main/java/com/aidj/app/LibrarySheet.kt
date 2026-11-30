@@ -248,7 +248,8 @@ fun SearchScreenContent(
         if (q.isEmpty()) allTracks.take(80)
         else allTracks.filter { t ->
             t.title.contains(q, ignoreCase = true) || t.artist.contains(q, ignoreCase = true) ||
-                t.fileName.contains(q, ignoreCase = true) || (t.key.isNotEmpty() && t.key.contains(q, ignoreCase = true)) ||
+                t.album.contains(q, ignoreCase = true) || t.fileName.contains(q, ignoreCase = true) ||
+                (t.key.isNotEmpty() && t.key.contains(q, ignoreCase = true)) ||
                 (t.bpm > 0f && t.bpm.toInt().toString().contains(q))
         }
     }

@@ -881,7 +881,7 @@ private fun SpicyLyricsLinesView(
                     clearBlur = clearAllBlur,
                     posState = smoothPos,
                     onClick = {
-                        if (lyrics.isSynced && line.startMs >= 0L) {
+                        if (lyrics.isSynced && line.startMs >= 0L && !DjEngine.state.value.isMixing) {
                             Haptics.tick(ctx, view)
                             userBrowsing = false
                             resumeAutoScrollAt = 0L

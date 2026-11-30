@@ -176,6 +176,8 @@ fun PcRemotePlayerView(
     val pc = conn.pcState
     var livePosMs by remember(pc.trackId) { mutableLongStateOf(pc.posMs) }
     var draggingPos by remember { mutableStateOf<Long?>(null) }
+    var draggingVol by remember { mutableStateOf<Float?>(null) }
+    var lastVolSentMs by remember { mutableLongStateOf(0L) }
 
     LaunchedEffect(pc.posMs, pc.syncedAtMs, pc.isPlaying, pc.durMs) {
         livePosMs = pc.posMs
@@ -292,15 +294,27 @@ fun PcRemotePlayerView(
         }
 
         // Громкость ПК
+        val shownVol = draggingVol ?: (if (pc.muted) 0f else pc.volume)
         Row(Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(if (en) "PC Vol" else "Громк.", color = Color.White.copy(alpha = 0.65f), fontSize = 11.5.sp)
             Slider(
-                value = if (pc.muted) 0f else pc.volume,
-                onValueChange = { PhoneConnectManager.sendPcCommand("volume", it.toDouble()) },
+                value = shownVol,
+                onValueChange = { v ->
+                    draggingVol = v
+                    val now = System.currentTimeMillis()
+                    if (now - lastVolSentMs >= 120L) {
+                        lastVolSentMs = now
+                        PhoneConnectManager.sendPcCommand("volume", v.toDouble())
+                    }
+                },
+                onValueChangeFinished = {
+                    draggingVol?.let { PhoneConnectManager.sendPcCommand("volume", it.toDouble()) }
+                    draggingVol = null
+                },
                 colors = SliderDefaults.colors(thumbColor = accent, activeTrackColor = accent, inactiveTrackColor = Color.White.copy(alpha = 0.16f)),
                 modifier = Modifier.weight(1f).height(26.dp)
             )
-            Text("${if (pc.muted) 0 else (pc.volume * 100).toInt()}%", color = accent, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+            Text("${(shownVol * 100).toInt()}%", color = accent, fontSize = 11.sp, fontWeight = FontWeight.Bold)
         }
 
         // Очередь ПК

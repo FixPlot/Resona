@@ -120,8 +120,8 @@ object DvcManager {
     fun releaseAllSessions() {
         synchronized(lock) {
             updateParamsLocked(active = false, gainDb = 0f, headroomDb = 0f)
+            _telemetry.value = _telemetry.value.copy(status = DvcStatus.OFF, activeGainDb = 0f, activeHeadroomDb = 0f)
         }
-        recompute()
     }
 
     private fun readBtDisableAbsVolProp(): Boolean? {

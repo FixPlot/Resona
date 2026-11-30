@@ -27,12 +27,12 @@ import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
-import java.net.HttpURLConnection
-import java.net.URL
 import java.util.Calendar
 import java.util.Locale
 import java.util.UUID
@@ -98,9 +98,17 @@ object AiDjController {
     private var liveJob: Job? = null
     private val recentScripts = ArrayDeque<String>()
 
-    private var androidTts: TextToSpeech? = null
-    private var ttsReadyDeferred: CompletableDeferred<Boolean>? = null
+    private val ttsInitMutex = Mutex()
+    @Volatile private var androidTts: TextToSpeech? = null
+    @Volatile private var ttsReadyDeferred: CompletableDeferred<Boolean>? = null
     private val ttsWaiters = ConcurrentHashMap<String, CompletableDeferred<Boolean>>()
+
+    private fun pruneSpeechCache(ctx: Context) {
+        runCatching {
+            ctx.cacheDir.listFiles { f -> f.name.startsWith("dj_speech_") }
+                ?.sortedByDescending { it.lastModified() }?.drop(2)?.forEach { it.delete() }
+        }
+    }
 
     fun init(ctx: Context) {
         if (appCtx == null) appCtx = ctx.applicationContext
@@ -382,12 +390,7 @@ object AiDjController {
             while (recentScripts.size > 5) recentScripts.removeFirst()
         }
 
-        runCatching {
-            ctx.cacheDir.listFiles { f -> f.name.startsWith("dj_speech_") }
-                ?.sortedByDescending { it.lastModified() }
-                ?.drop(2)
-                ?.forEach { it.delete() }
-        }
+        pruneSpeechCache(ctx)
 
         val targetId = next?.id ?: current?.id ?: 0L
         val (outFile, usedEngine) = synthesizeSpeechFile(ctx, cfg, script, System.currentTimeMillis())
@@ -444,7 +447,7 @@ object AiDjController {
                     val opener = DjRequestEngine.pickOpeningTrack(allTracks, plan, cur.id) ?: return@withContext null
                     val script = plan.speech.trim(); if (script.isBlank()) return@withContext null
                     synchronized(recentScripts) { recentScripts.addLast(script); while (recentScripts.size > 5) recentScripts.removeFirst() }
-                    runCatching { ctx.cacheDir.listFiles { f -> f.name.startsWith("dj_speech_") }?.sortedByDescending { it.lastModified() }?.drop(2)?.forEach { it.delete() } }
+                    pruneSpeechCache(ctx)
                     val (file, eng) = synthesizeSpeechFile(ctx, cfg, script, System.currentTimeMillis())
                     PreparedAutoVibe(cur.id, plan, opener, script, file, eng)
                 }
@@ -530,6 +533,7 @@ object AiDjController {
         var speechFile: File? = null; var usedEngine = ""; val script = finalPlan.speech.trim()
         if (cfg.enabled && script.isNotBlank()) {
             synchronized(recentScripts) { recentScripts.addLast(script); while (recentScripts.size > 5) recentScripts.removeFirst() }
+            pruneSpeechCache(ctx)
             val tr = runCatching { synthesizeSpeechFile(ctx, cfg, script, System.currentTimeMillis()) }
             tr.getOrNull()?.let { (f, e) -> speechFile = f; usedEngine = e }
                 ?: tr.exceptionOrNull()?.message?.take(160)?.takeIf { it.isNotBlank() }?.let { m -> _uiState.update { it.copy(lastError = m) } }
@@ -832,7 +836,7 @@ object AiDjController {
         return if (ok && outFile.exists() && outFile.length() > 100) outFile else null
     }
 
-    private suspend fun ensureAndroidTts(ctx: Context): Boolean {
+    private suspend fun ensureAndroidTts(ctx: Context): Boolean = ttsInitMutex.withLock {
         val existing = ttsReadyDeferred
         if (existing != null) {
             val ok = withTimeoutOrNull(5_000L) { existing.await() } ?: false
@@ -870,7 +874,7 @@ object AiDjController {
             runCatching { androidTts?.shutdown() }
             androidTts = null
         }
-        return ok
+        ok
     }
 
     private fun fmtTrackMeta(t: Track): String = buildList {

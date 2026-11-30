@@ -277,10 +277,15 @@ object EqStore {
     fun update(block: (EqConfig) -> EqConfig) {
         val next = block(_config.value)
         _config.value = next
+        persistMainPrefs(next)
         AudioSpectrumBus.userDelayOffsetMs = next.spectrumDelayMs.toLong()
         version++
         DvcManager.onEqConfigChanged(next)
         if (_deviceProfilesEnabled.value) saveRouteProfile(_activeRoute.value, next)
+        persistMainPrefs(next)
+    }
+
+    private fun persistMainPrefs(next: EqConfig) {
         prefs?.edit()
             ?.putBoolean("eqEnabled", next.eqEnabled)
             ?.putBoolean("toneEnabled", next.toneEnabled)
@@ -485,8 +490,7 @@ object EqStore {
         val bandsArr = obj.optJSONArray("bands") ?: return null
         val name = obj.optString("name", fallbackName).trim().ifEmpty { fallbackName }.take(32)
         val preamp = obj.optDouble("preamp", 0.0).toFloat().coerceIn(-15f, 12f)
-        var importedBass = 0f
-        var importedTreble = 0f
+
         val out = ArrayList<EqBand>()
 
         for (i in 0 until bandsArr.length()) {
@@ -521,8 +525,8 @@ object EqStore {
             name = name,
             mode = EqMode.PARAMETRIC,
             preampDb = preamp,
-            bassDb = importedBass,
-            trebleDb = importedTreble,
+            bassDb = 0f,
+            trebleDb = 0f,
             stereoWidth = _config.value.stereoWidth,
             graphicBands = _config.value.bands,
             parametricBands = out

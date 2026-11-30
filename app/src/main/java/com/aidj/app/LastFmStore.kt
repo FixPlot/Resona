@@ -88,7 +88,7 @@ object LastFmStore {
     private val pendingQueue = ArrayList<PendingScrobble>()
 
     // Active track scrobble session (accessed from Main ticker / callbacks)
-    private var activeTrackId: Long = -1L
+    @Volatile private var activeTrackId: Long = -1L
     private var activeStartedSec: Long = 0L
     private var listenedMs: Long = 0L
     private var lastTickRealtimeMs: Long = 0L
@@ -272,11 +272,12 @@ object LastFmStore {
             scrobbledThisPlay = false
             scheduleNowPlaying(track)
         }
+        val posDelta = posMs - lastTrackPosMs
         lastTrackPosMs = posMs
 
-        if (lastTickRealtimeMs > 0L) {
+        if (lastTickRealtimeMs > 0L && posDelta in 1L..2500L) {
             val delta = (nowRt - lastTickRealtimeMs).coerceIn(0L, 1500L)
-            listenedMs += delta
+            listenedMs += minOf(delta, posDelta + 150L)
         }
         lastTickRealtimeMs = nowRt
 
@@ -806,7 +807,7 @@ object LastFmStore {
         }.filter { it.artist.isNotBlank() && it.title.isNotBlank() }
     }.getOrDefault(emptyList())
 
-    private fun saveCache(ctx: Context, p: LastFmProfile) {
+    private fun saveCache(ctx: Context, p: LastFmProfile) { runCatching {
         val j = JSONObject().apply {
             put("username", p.username)
             put("avatarUrl", p.avatarUrl)
@@ -822,8 +823,11 @@ object LastFmStore {
             put("topTracksMonth", tracksToJson(p.topTracksMonth))
             put("lovedTracks", tracksToJson(p.lovedTracks))
         }
-        File(ctx.filesDir, "lastfm_profile.json").writeText(j.toString())
-    }
+        val target = File(ctx.filesDir, "lastfm_profile.json")
+        val tmp = File(ctx.filesDir, "lastfm_profile.json.tmp")
+        tmp.writeText(j.toString())
+        if (!tmp.renameTo(target)) { tmp.copyTo(target, overwrite = true); tmp.delete() }
+    } }
 
     private fun loadCache(ctx: Context): LastFmProfile? = runCatching {
         val f = File(ctx.filesDir, "lastfm_profile.json")

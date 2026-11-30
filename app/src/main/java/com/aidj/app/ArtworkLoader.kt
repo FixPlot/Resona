@@ -165,8 +165,6 @@ object ArtworkLoader {
         if (br != null && br > 0) parts.add("${br / 1000} KBPS")
         val ext = track.fileName.substringAfterLast('.', "").uppercase(Locale.US)
         if (ext.length in 2..5) parts.add(ext)
-        if (track.bpm > 0f) parts.add("${track.bpm.toInt()} BPM")
-        if (track.key.isNotEmpty()) parts.add(track.key)
 
         val (top, mid, acc) = extractPalette(bmp)
         val bgSmall = bmp?.let {

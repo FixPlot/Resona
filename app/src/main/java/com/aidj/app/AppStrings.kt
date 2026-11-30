@@ -14,8 +14,6 @@ data class Strings(
     val aiDjPrepping: String,
     val summoningDj: String,
     val upNextPrefix: String,
-    val modeMixerToast: String,
-    val modePowerampToast: String,
     val eqNotFound: String,
     val indexLoadedFmt: String,
     val indexReadError: String,
@@ -25,8 +23,6 @@ data class Strings(
     val tabAiDj: String,
     val tabLastFm: String,
     // Mixer tab
-    val audioOutput: String,
-    val builtinMixer: String,
     val autoMixTitle: String,
     val autoMixSub: String,
     val autoMixOnToast: String,
@@ -60,7 +56,6 @@ data class Strings(
     val bgBlur: String,
     val bgGradient: String,
     val bgSolid: String,
-    val blurStrength: String,
     val gradientTint: String,
     val scrimDarkness: String,
     val angledGradTitle: String,
@@ -89,7 +84,6 @@ data class Strings(
     val economyTitle: String,
     val economySub: String,
     val geminiVoice: String,
-    val speakEvery: String,
     val speakVibeTitle: String,
     val speakVibeSub: String,
     val subtitlesTitle: String,
@@ -131,11 +125,7 @@ data class Strings(
     val searchPlaceholder: String,
     val quickPickTotal: String,
     val foundCount: String,
-    val mixQueueTitle: String,
-    val newVibeBtn: String,
     val fileLabel: String,
-    val mixNowBtn: String,
-    val shiftVibeBtn: String,
     // Folders sheet
     val scanningAllFolders: String,
     val selectedFoldersCount: String,
@@ -157,8 +147,6 @@ data class Strings(
     val statusOnAir: String,
     val statusMixing: String,
     val statusVibeShift: String,
-    val statusPowerampVibe: String,
-    val statusPowerampNotFound: String,
     // AI DJ errors & labels
     val errNeedDjKey: String,
     val errGeminiGeneric: String,
@@ -170,8 +158,7 @@ data class Strings(
     val errTimeout: String,
     val errNetwork: String,
     val engineEconomy: String,
-    val engineFallback: String,
-    val engineTtsErr: String
+    val engineFallback: String
 ) {
     fun personaLabel(p: DjPersona): String = if (isEn) when (p) {
         DjPersona.NIGHT_FM -> "Night FM"
@@ -190,12 +177,6 @@ data class Strings(
         GeminiVoice.ENCELADUS -> "Velvet"
         GeminiVoice.SULAFAT -> "Warm"
     } else v.hint
-
-    fun everyNTracksValue(n: Int): String = if (isEn) {
-        "$n tracks"
-    } else {
-        "$n трек" + if (n in 2..4) "а" else "ов"
-    }
 }
 
 val RuStrings = Strings(
@@ -205,8 +186,6 @@ val RuStrings = Strings(
     aiDjPrepping = "AI DJ готовит фразу...",
     summoningDj = "Зову AI DJ в эфир...",
     upNextPrefix = "Далее: ",
-    modeMixerToast = "Режим: Микшер",
-    modePowerampToast = "Режим: Poweramp",
     eqNotFound = "Poweramp Equalizer не найден",
     indexLoadedFmt = "Загружен индекс: %d треков",
     indexReadError = "Не удалось прочитать JSON",
@@ -214,8 +193,6 @@ val RuStrings = Strings(
     tabTheme = "Тема",
     tabAiDj = "AI DJ",
     tabLastFm = "Last.fm",
-    audioOutput = "Вывод звука",
-    builtinMixer = "Встроенный микшер",
     autoMixTitle = "Умные переходы (Auto-Mix)",
     autoMixSub = "Сам подбирает такты, фильтры, EQ и эхо под пару",
     autoMixOnToast = "Auto-Mix: Вкл (долгий тап — свести)",
@@ -248,7 +225,6 @@ val RuStrings = Strings(
     bgBlur = "Размытие",
     bgGradient = "Градиент",
     bgSolid = "Тёмный",
-    blurStrength = "Сила размытия фона",
     gradientTint = "Насыщенность градиента",
     scrimDarkness = "Затемнение (читаемость)",
     angledGradTitle = "Диагональный градиент",
@@ -276,7 +252,6 @@ val RuStrings = Strings(
     economyTitle = "Экономный режим (бесплатный TTS)",
     economySub = "Без квоты Gemini TTS: Edge Neural или локальный Android TTS",
     geminiVoice = "Голос Gemini TTS",
-    speakEvery = "Выходить в эфир каждые",
     speakVibeTitle = "Комментировать смену вайба",
     speakVibeSub = "Включается по кнопке вайба (долгий тап — запрос диджею)",
     subtitlesTitle = "Субтитры на обложке",
@@ -316,11 +291,7 @@ val RuStrings = Strings(
     searchPlaceholder = "Трек, артист, BPM или ключ...",
     quickPickTotal = "Быстрый выбор · всего %d",
     foundCount = "Найдено: %d",
-    mixQueueTitle = "Очередь микса",
-    newVibeBtn = "Новый вайб",
     fileLabel = "Файл: ",
-    mixNowBtn = "Свести сейчас",
-    shiftVibeBtn = "Сменить вайб",
     scanningAllFolders = "Сканируются все папки устройства",
     selectedFoldersCount = "Выбрано папок: %d",
     deselectAll = "Снять все",
@@ -340,8 +311,6 @@ val RuStrings = Strings(
     statusOnAir = "В эфире",
     statusMixing = "Сведение",
     statusVibeShift = "Меняю вайб",
-    statusPowerampVibe = "Poweramp: новый вайб",
-    statusPowerampNotFound = "Poweramp не найден",
     errNeedDjKey = "Вставь Gemini API Key для мозгов (DJ)",
     errGeminiGeneric = "Ошибка Gemini API",
     errSpeechFailed = "Не удалось озвучить фразу (проверь ключ TTS и VPN)",
@@ -352,8 +321,7 @@ val RuStrings = Strings(
     errTimeout = "Таймаут (%s) — проверь интернет или VPN",
     errNetwork = "Сеть (%s): %s",
     engineEconomy = "Android TTS (Эконом)",
-    engineFallback = "Android TTS (Резерв)",
-    engineTtsErr = "Android TTS (ошибка Gemini TTS: %s)"
+    engineFallback = "Android TTS (Резерв)"
 )
 
 val EnStrings = Strings(
@@ -363,8 +331,6 @@ val EnStrings = Strings(
     aiDjPrepping = "AI DJ is prepping...",
     summoningDj = "Calling AI DJ on air...",
     upNextPrefix = "Up next: ",
-    modeMixerToast = "Mode: Mixer",
-    modePowerampToast = "Mode: Poweramp",
     eqNotFound = "Poweramp Equalizer not found",
     indexLoadedFmt = "Index loaded: %d tracks",
     indexReadError = "Failed to read JSON",
@@ -372,8 +338,6 @@ val EnStrings = Strings(
     tabTheme = "Theme",
     tabAiDj = "AI DJ",
     tabLastFm = "Last.fm",
-    audioOutput = "Audio output",
-    builtinMixer = "Built-in mixer",
     autoMixTitle = "Smart Transitions (Auto-Mix)",
     autoMixSub = "Auto-picks bars, filters, EQ & echo wash per pair",
     autoMixOnToast = "Auto-Mix: On (long-press to mix now)",
@@ -406,7 +370,6 @@ val EnStrings = Strings(
     bgBlur = "Blur",
     bgGradient = "Gradient",
     bgSolid = "Dark",
-    blurStrength = "Background blur",
     gradientTint = "Gradient intensity",
     scrimDarkness = "Dimming (readability)",
     angledGradTitle = "Angled gradient",
@@ -434,7 +397,6 @@ val EnStrings = Strings(
     economyTitle = "Economy mode (Free TTS)",
     economySub = "No Gemini TTS quota: Edge Neural or local Android TTS",
     geminiVoice = "Gemini TTS voice",
-    speakEvery = "Come on air every",
     speakVibeTitle = "Comment on vibe shift",
     speakVibeSub = "Triggers on vibe tap (long-press to ask AI DJ)",
     subtitlesTitle = "Cover subtitles",
@@ -474,11 +436,7 @@ val EnStrings = Strings(
     searchPlaceholder = "Track, artist, BPM or key...",
     quickPickTotal = "Quick pick · total %d",
     foundCount = "Found: %d",
-    mixQueueTitle = "Mix queue",
-    newVibeBtn = "New vibe",
     fileLabel = "File: ",
-    mixNowBtn = "Mix now",
-    shiftVibeBtn = "Shift vibe",
     scanningAllFolders = "Scanning all folders on device",
     selectedFoldersCount = "Selected folders: %d",
     deselectAll = "Clear all",
@@ -498,8 +456,6 @@ val EnStrings = Strings(
     statusOnAir = "On air",
     statusMixing = "Mixing",
     statusVibeShift = "Shifting vibe",
-    statusPowerampVibe = "Poweramp: new vibe",
-    statusPowerampNotFound = "Poweramp not found",
     errNeedDjKey = "Enter a Gemini API Key for the DJ brain",
     errGeminiGeneric = "Gemini API error",
     errSpeechFailed = "Failed to synthesize speech (check TTS key & VPN)",
@@ -510,8 +466,7 @@ val EnStrings = Strings(
     errTimeout = "Timeout (%s) — check internet or VPN",
     errNetwork = "Network (%s): %s",
     engineEconomy = "Android TTS (Economy)",
-    engineFallback = "Android TTS (Fallback)",
-    engineTtsErr = "Android TTS (Gemini TTS error: %s)"
+    engineFallback = "Android TTS (Fallback)"
 )
 
 fun stringsFor(lang: AppLanguage): Strings = if (lang == AppLanguage.EN) EnStrings else RuStrings

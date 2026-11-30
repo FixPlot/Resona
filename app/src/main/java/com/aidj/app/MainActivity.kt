@@ -55,23 +55,27 @@ private enum class ActiveScreen { PLAYER, LIBRARY, EQUALIZER, SEARCH, LYRICS }
 class MainActivity : ComponentActivity() {
     private val indexPicker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
-            val cnt = runCatching { TrackRepository.importIndexFromUri(this, uri) }.getOrDefault(0)
-            val s = AppStrings.current()
-            Toast.makeText(this, if (cnt > 0) String.format(s.indexLoadedFmt, cnt) else s.indexReadError, Toast.LENGTH_SHORT).show()
-            if (cnt > 0) DjEngine.loadLibrary(this)
+            lifecycleScope.launch {
+                val cnt = withContext(Dispatchers.IO) { runCatching { TrackRepository.importIndexFromUri(this@MainActivity, uri) }.getOrDefault(0) }
+                val s = AppStrings.current()
+                Toast.makeText(this@MainActivity, if (cnt > 0) String.format(s.indexLoadedFmt, cnt) else s.indexReadError, Toast.LENGTH_SHORT).show()
+                if (cnt > 0) DjEngine.loadLibrary(this@MainActivity)
+            }
         }
     }
 
     private val eqPresetPicker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
-            val imported = EqStore.importPresetFromUri(this, uri, "Imported")
-            val en = AppStrings.current().isEn
-            Toast.makeText(
-                this,
-                if (imported != null) (if (en) "Preset imported: ${imported.name}" else "Импортирован пресет: ${imported.name}")
-                else (if (en) "Unsupported preset file" else "Не удалось прочитать пресет"),
-                Toast.LENGTH_SHORT
-            ).show()
+            lifecycleScope.launch {
+                val imported = withContext(Dispatchers.IO) { EqStore.importPresetFromUri(this@MainActivity, uri, "Imported") }
+                val en = AppStrings.current().isEn
+                Toast.makeText(
+                    this@MainActivity,
+                    if (imported != null) (if (en) "Preset imported: ${imported.name}" else "Импортирован пресет: ${imported.name}")
+                    else (if (en) "Unsupported preset file" else "Не удалось прочитать пресет"),
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
         }
     }
 
@@ -122,19 +126,20 @@ class MainActivity : ComponentActivity() {
         RadioEngine.init(this)
         DjEngine.init(this)
         PhoneConnectManager.init(this)
-        val perms = buildList {
-            if (Build.VERSION.SDK_INT >= 33) {
-                add(Manifest.permission.READ_MEDIA_AUDIO); add(Manifest.permission.POST_NOTIFICATIONS)
-            } else add(Manifest.permission.READ_EXTERNAL_STORAGE)
+        val audioPerm = if (Build.VERSION.SDK_INT >= 33) Manifest.permission.READ_MEDIA_AUDIO else Manifest.permission.READ_EXTERNAL_STORAGE
+        val hasAudio = androidx.core.content.ContextCompat.checkSelfPermission(this, audioPerm) == android.content.pm.PackageManager.PERMISSION_GRANTED
+        val permPr = getSharedPreferences("ai_dj_mixer", Context.MODE_PRIVATE)
+        val toAsk = buildList {
+            if (!hasAudio) add(audioPerm)
+            if (Build.VERSION.SDK_INT >= 33 && !permPr.getBoolean("notif_asked", false) &&
+                androidx.core.content.ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED
+            ) {
+                permPr.edit().putBoolean("notif_asked", true).apply()
+                add(Manifest.permission.POST_NOTIFICATIONS)
+            }
         }
-        val missing = perms.filter {
-            androidx.core.content.ContextCompat.checkSelfPermission(this, it) != android.content.pm.PackageManager.PERMISSION_GRANTED
-        }
-        if (missing.isNotEmpty()) {
-            permLauncher.launch(missing.toTypedArray())
-        } else if (DjEngine.state.value.allTracks.isEmpty()) {
-            DjEngine.loadLibrary(this)
-        }
+        if (hasAudio && DjEngine.state.value.allTracks.isEmpty()) DjEngine.loadLibrary(this)
+        if (toAsk.isNotEmpty()) permLauncher.launch(toAsk.toTypedArray())
 
         setContent {
             MaterialTheme(colorScheme = darkColorScheme(background = Color(0xFF0A0B0F), surface = Color(0xFF141720))) {
@@ -394,9 +399,13 @@ private fun DjScreen(
     LaunchedEffect(shownTrack?.id, lyricsRev, theme.lyricsOnlineRich) {
         if (shownTrack != null) {
             val visDef = async { ArtworkLoader.load(ctx, shownTrack) }
-            val lyrDef = async { LyricsLoader.load(ctx, shownTrack, allowOnline = theme.lyricsOnlineRich) }
+            val localLyr = LyricsLoader.load(ctx, shownTrack, allowOnline = false)
             visuals = visDef.await()
-            lyrics = lyrDef.await()
+            lyrics = localLyr
+            if (theme.lyricsOnlineRich && !localLyr.isRichSynced) {
+                if (shownTrack.id != st.current?.id) kotlinx.coroutines.delay(450L)
+                lyrics = LyricsLoader.load(ctx, shownTrack, allowOnline = true)
+            }
         } else {
             lyrics = TrackLyrics()
             if (activeScreen == ActiveScreen.LYRICS) activeScreen = ActiveScreen.PLAYER
@@ -633,12 +642,19 @@ private fun DjScreen(
                                             }
                                         }
 
+                                        val liveTrackSpec = buildString {
+                                            if (visuals.audioSpec.isNotEmpty()) append(visuals.audioSpec)
+                                            val b = shownTrack?.bpm ?: 0f
+                                            if (b > 0f) { if (isNotEmpty()) append(" · "); append("${b.toInt()} BPM") }
+                                            val k = shownTrack?.key.orEmpty()
+                                            if (k.isNotEmpty()) { if (isNotEmpty()) append(" · "); append(k) }
+                                        }
                                         val specLine = buildString {
                                             if (st.activeOutputSpec.isNotBlank()) {
                                                 append(st.activeOutputSpec)
-                                                if (visuals.audioSpec.isNotEmpty()) append(" · ")
+                                                if (liveTrackSpec.isNotEmpty()) append(" · ")
                                             }
-                                            if (visuals.audioSpec.isNotEmpty()) append(visuals.audioSpec)
+                                            if (liveTrackSpec.isNotEmpty()) append(liveTrackSpec)
                                             else if (st.activeOutputSpec.isBlank()) append("AAUDIO · 32-BIT FLOAT")
                                             if (st.autoMix) append(" · AUTO-MIX") else if (st.bassSwap) append(" · BASS SWAP")
                                             if ((eqCfg.eqEnabled || eqCfg.toneEnabled)) append(" · 64-BIT EQ")
@@ -812,7 +828,12 @@ private fun DjScreen(
             )
         }
         if (showTrackInfo && shownTrack != null) {
-            TrackInfoSheet(shownTrack, visuals.audioSpec, accent, onOpenLyrics = { showTrackInfo = false; activeScreen = ActiveScreen.LYRICS }) { showTrackInfo = false }
+            val infoSpec = buildString {
+                if (visuals.audioSpec.isNotEmpty()) append(visuals.audioSpec)
+                if (shownTrack.bpm > 0f) { if (isNotEmpty()) append(" · "); append("${shownTrack.bpm.toInt()} BPM") }
+                if (shownTrack.key.isNotEmpty()) { if (isNotEmpty()) append(" · "); append(shownTrack.key) }
+            }
+            TrackInfoSheet(shownTrack, infoSpec, accent, onOpenLyrics = { showTrackInfo = false; activeScreen = ActiveScreen.LYRICS }) { showTrackInfo = false }
         }
     }
 }

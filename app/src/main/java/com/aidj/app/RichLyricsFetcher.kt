@@ -539,6 +539,7 @@ object RichLyricsFetcher {
 
     fun fetchRichOnly(track: Track, spotifyIdHint: String? = null): TrackLyrics? {
         val log = ArrayList<String>(8)
+        val deadline = System.currentTimeMillis() + 10_000L
         val hasSpicyKey = ThemeStore.config.value.spicyLyricsKey.isNotBlank()
         var cachedMeta: AppleMeta? = null
         var metaResolved = false
@@ -561,13 +562,13 @@ object RichLyricsFetcher {
             lastDiagnostic = "${it.syncType.name} · ${it.source}"
             return it
         }
-        queryUnison(track, meta, richOnly = true, log = log)?.let {
+        if (System.currentTimeMillis() < deadline) queryUnison(track, meta, richOnly = true, log = log)?.let {
             lastDiagnostic = "${it.syncType.name} · ${it.source}"
             return it
         }
 
         // 3. KPoe (Apple / LyricsPlus / Musixmatch-word)
-        if (anyKpoeAlive()) {
+        if (System.currentTimeMillis() < deadline && anyKpoeAlive()) {
             queryKpoe(track, meta, "apple,lyricsplus,musixmatch-word", richOnly = true, maxQueries = 3, log = log, tag = "KPoe")?.let {
                 lastDiagnostic = "${it.syncType.name} · ${it.source}"
                 return it
@@ -575,7 +576,7 @@ object RichLyricsFetcher {
         }
 
         // 4. Paxsenix Apple Music
-        queryPaxsenixApple(track, meta, richOnly = true, log = log)?.let {
+        if (System.currentTimeMillis() < deadline) queryPaxsenixApple(track, meta, richOnly = true, log = log)?.let {
             lastDiagnostic = "${it.syncType.name} · ${it.source}"
             return it
         }
@@ -587,6 +588,7 @@ object RichLyricsFetcher {
 
     fun fetchBestOnline(track: Track, spotifyIdHint: String? = null): TrackLyrics? {
         val log = ArrayList<String>(8)
+        val deadline = System.currentTimeMillis() + 11_000L
         var bestLine: TrackLyrics? = null
         var bestPlain: TrackLyrics? = null
 
@@ -617,18 +619,18 @@ object RichLyricsFetcher {
         val appleMeta = getApple()
         // 2. Better Lyrics & Unison (free keyless syllable/community TTML)
         consider(queryBetterLyrics(track, appleMeta, richOnly = false, log = log))?.let { return it }
-        consider(queryUnison(track, appleMeta, richOnly = false, log = log))?.let { return it }
+        if (System.currentTimeMillis() < deadline) consider(queryUnison(track, appleMeta, richOnly = false, log = log))?.let { return it }
 
         // 3. KPoe rich providers
-        if (anyKpoeAlive()) {
+        if (System.currentTimeMillis() < deadline && anyKpoeAlive()) {
             consider(queryKpoe(track, appleMeta, "apple,lyricsplus,musixmatch-word", richOnly = false, maxQueries = 3, log = log, tag = "KPoe"))?.let { return it }
         }
 
         // 4. Paxsenix Apple Music
-        consider(queryPaxsenixApple(track, appleMeta, richOnly = false, log = log))?.let { return it }
+        if (System.currentTimeMillis() < deadline) consider(queryPaxsenixApple(track, appleMeta, richOnly = false, log = log))?.let { return it }
 
         // 5. KPoe line-sync fallback
-        if (bestLine == null && anyKpoeAlive()) {
+        if (bestLine == null && System.currentTimeMillis() < deadline && anyKpoeAlive()) {
             consider(queryKpoe(track, appleMeta, "musixmatch,spotify", richOnly = false, maxQueries = 2, log = log, tag = "MXLine"))?.let { return it }
         }
 

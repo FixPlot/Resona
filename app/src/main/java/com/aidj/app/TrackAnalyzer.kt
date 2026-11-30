@@ -25,7 +25,8 @@ data class AnalyzerUiState(
     val currentTitle: String = "",
     val done: Int = 0,
     val total: Int = 0,
-    val tracksPerSec: Float = 0f
+    val tracksPerSec: Float = 0f,
+    val failedCount: Int = 0
 )
 
 private class FloatBuf(initialCap: Int = 256) {
@@ -92,6 +93,8 @@ object TrackAnalyzer {
     private val majorCamelot = arrayOf("8B", "3B", "10B", "5B", "12B", "7B", "2B", "9B", "4B", "11B", "6B", "1B")
     private val minorCamelot = arrayOf("5A", "12A", "7A", "2A", "9A", "4A", "11A", "6A", "1A", "8A", "3A", "10A")
 
+    fun isFailed(trackId: Long): Boolean = trackId in failedIds
+
     fun needsAnalysis(t: Track): Boolean =
         !t.isRadio && (t.bpm <= 0f || t.waveform.length < 16 || t.beatMs < 0L || t.peak <= 0f || t.wfVer < WAVE_VER) && t.id !in failedIds
 
@@ -127,7 +130,7 @@ object TrackAnalyzer {
             } finally {
                 withContext(NonCancellable) {
                     if (saved.isNotEmpty()) TrackRepository.mergeIndexEntries(app, saved)
-                    if (batchJob?.isActive != true) _state.value = AnalyzerUiState()
+                    if (batchJob?.isActive != true) _state.value = AnalyzerUiState(failedCount = failedIds.size)
                 }
             }
         }
@@ -259,7 +262,7 @@ object TrackAnalyzer {
 
                                 _state.value = AnalyzerUiState(
                                     isRunning = true, isBatch = true,
-                                    currentTitle = t.title, done = d, total = tot, tracksPerSec = speed
+                                    currentTitle = t.title, done = d, total = tot, tracksPerSec = speed, failedCount = failedIds.size
                                 )
                             }
                         }
@@ -275,7 +278,7 @@ object TrackAnalyzer {
                     }
                     remUi?.let { DjEngine.applyAnalyzedTracks(it) }
                     remDisk?.let { TrackRepository.mergeIndexEntries(app, it) }
-                    _state.value = AnalyzerUiState()
+                    _state.value = AnalyzerUiState(failedCount = failedIds.size)
                     DjEngine.onBatchAnalysisFinished()
                 }
             }

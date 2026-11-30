@@ -69,7 +69,6 @@ data class AiDjConfig(
     val language: DjLanguage = DjLanguage.RU,
     val persona: DjPersona = DjPersona.SPOTIFY_DJ,
     val customPrompt: String = "",
-    val everyNTracks: Int = 4,
     val speakOnVibe: Boolean = true,
     val showSubtitles: Boolean = true,
     val radioVoiceFx: Boolean = true
@@ -104,7 +103,6 @@ object AiDjStore {
             language = runCatching { DjLanguage.valueOf(p.getString("language", "RU")!!) }.getOrDefault(DjLanguage.RU),
             persona = runCatching { DjPersona.valueOf(p.getString("persona", "SPOTIFY_DJ")!!) }.getOrDefault(DjPersona.SPOTIFY_DJ),
             customPrompt = p.getString("customPrompt", "") ?: "",
-            everyNTracks = p.getInt("everyNTracks", 4).coerceIn(2, 10),
             speakOnVibe = p.getBoolean("speakOnVibe", true),
             showSubtitles = p.getBoolean("showSubtitles", true),
             radioVoiceFx = p.getBoolean("radioVoiceFx", true)
@@ -128,7 +126,6 @@ object AiDjStore {
             ?.putString("language", next.language.name)
             ?.putString("persona", next.persona.name)
             ?.putString("customPrompt", next.customPrompt)
-            ?.putInt("everyNTracks", next.everyNTracks)
             ?.putBoolean("speakOnVibe", next.speakOnVibe)
             ?.putBoolean("showSubtitles", next.showSubtitles)
             ?.putBoolean("radioVoiceFx", next.radioVoiceFx)

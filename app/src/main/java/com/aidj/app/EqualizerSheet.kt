@@ -1006,8 +1006,8 @@ private fun CompressorOutputPage(
 
     LaunchedEffect(isPlaying, cfg.compEnabled) {
         while (isActive) {
-            val sysNorm = am.getStreamVolume(AudioManager.STREAM_MUSIC).toFloat() / maxVol
-            if (abs(sysNorm - volNorm) > 0.04f) volNorm = sysNorm
+            val sysStep = am.getStreamVolume(AudioManager.STREAM_MUSIC)
+            if (sysStep != (volNorm * maxVol).roundToInt()) volNorm = sysStep.toFloat() / maxVol
             val targetGr = if (isPlaying && cfg.compEnabled) AudioSpectrumBus.compGrDb else 0f
             grDb = if (targetGr > grDb) grDb + (targetGr - grDb) * 0.55f else grDb * 0.82f
             if (grDb < 0.05f) grDb = 0f

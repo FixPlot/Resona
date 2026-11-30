@@ -182,6 +182,7 @@ fun PowerampTapeWaveform(
 
     val curDur by rememberUpdatedState(durationMs)
     val curSeek by rememberUpdatedState(onSeek)
+    val curMixing by rememberUpdatedState(isMixing)
 
     val ovAlpha by animateFloatAsState(if (isScrubbing) 0f else 1f, tween(150), label = "oa")
     val ovScale by animateFloatAsState(if (isScrubbing) 0.86f else 1f, tween(150), label = "os")
@@ -192,10 +193,10 @@ fun PowerampTapeWaveform(
         Canvas(
             modifier = Modifier.fillMaxSize().pointerInput(Unit) {
                 detectHorizontalDragGestures(
-                    onDragStart = { if (curDur > 0L) dragState.value = smoothPosState.longValue },
+                    onDragStart = { if (!curMixing && curDur > 0L) dragState.value = smoothPosState.longValue },
                     onHorizontalDrag = { ch, dx ->
                         ch.consume()
-                        val d = curDur; if (d > 0L) {
+                        val d = curDur; if (!curMixing && d > 0L) {
                             val totalW = 220 * 6.2.dp.toPx()
                             val base = dragState.value ?: smoothPosState.longValue
                             dragState.value = (base - (dx / totalW) * d).toLong().coerceIn(0L, d)
@@ -319,14 +320,14 @@ fun StaticWaveformControls(
     var widthPx by remember { mutableFloatStateOf(1f) }
     val dragMsState = remember(trackId) { mutableStateOf<Long?>(null) }
     val smoothPosState = rememberSmoothPosMs(trackId, durationMs, isPlaying, dragMsState.value != null)
-    val curDur by rememberUpdatedState(durationMs); val curSeek by rememberUpdatedState(onSeek)
+    val curDur by rememberUpdatedState(durationMs); val curSeek by rememberUpdatedState(onSeek); val curMixing by rememberUpdatedState(isMixing)
 
     Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp)) {
         Canvas(
             modifier = Modifier.fillMaxWidth().height(50.dp).onSizeChanged { widthPx = it.width.toFloat().coerceAtLeast(1f) }
                 .pointerInput(Unit) {
                     detectTapGestures { off ->
-                        if (curDur > 0L) {
+                        if (!curMixing && curDur > 0L) {
                             val target = ((off.x / widthPx).coerceIn(0f, 1f) * curDur).toLong()
                             smoothPosState.longValue = target; curSeek(target)
                         }
@@ -334,8 +335,8 @@ fun StaticWaveformControls(
                 }
                 .pointerInput(Unit) {
                     detectHorizontalDragGestures(
-                        onDragStart = { off -> if (curDur > 0L) dragMsState.value = ((off.x / widthPx).coerceIn(0f, 1f) * curDur).toLong() },
-                        onHorizontalDrag = { ch, _ -> ch.consume(); if (curDur > 0L) dragMsState.value = ((ch.position.x / widthPx).coerceIn(0f, 1f) * curDur).toLong() },
+                        onDragStart = { off -> if (!curMixing && curDur > 0L) dragMsState.value = ((off.x / widthPx).coerceIn(0f, 1f) * curDur).toLong() },
+                        onHorizontalDrag = { ch, _ -> ch.consume(); if (!curMixing && curDur > 0L) dragMsState.value = ((ch.position.x / widthPx).coerceIn(0f, 1f) * curDur).toLong() },
                         onDragEnd = {
                             dragMsState.value?.let { smoothPosState.longValue = it; curSeek(it) }
                             dragMsState.value = null
