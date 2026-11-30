@@ -28,7 +28,7 @@ object LyricsLoader {
 
     private fun richDir(ctx: Context): File = File(ctx.filesDir, "lyrics_rich").apply { mkdirs() }
     private fun richFile(ctx: Context, trackId: Long): File = File(richDir(ctx), "$trackId.json")
-    private fun missFile(ctx: Context, trackId: Long): File = File(richDir(ctx), "$trackId.miss_v5")
+    private fun missFile(ctx: Context, trackId: Long): File = File(richDir(ctx), "$trackId.miss_v6")
 
     private fun qualityRank(l: TrackLyrics?): Int = when {
         l == null || !l.hasLyrics -> 0
@@ -87,7 +87,7 @@ object LyricsLoader {
         if (!force) {
             getCached(track.id)?.let { existing ->
                 if (allowOnline && !existing.isRichSynced) {
-                    scheduleBackgroundRichUpgrade(app, track)
+                    scheduleBackgroundRichUpgrade(app, track, existing.hasLyrics)
                 }
                 return existing
             }
@@ -169,21 +169,24 @@ object LyricsLoader {
                 }
             }
 
-            emptyIds.add(track.id)
+            if (allowOnline) emptyIds.add(track.id)
             TrackLyrics()
         }
     }
 
-    private fun scheduleBackgroundRichUpgrade(app: Context, track: Track) {
+    private fun scheduleBackgroundRichUpgrade(app: Context, track: Track, hasAnyLyrics: Boolean = true) {
         if (isFreshMiss(app, track.id) || !upgradingIds.add(track.id)) return
         bgScope.launch {
             try {
                 val spHint = readEmbeddedSpotifyId(app, track)
-                val rich = runCatching { RichLyricsFetcher.fetchRichOnly(track, spHint) }.getOrNull()
-                if (rich != null && rich.hasLyrics && rich.isRichSynced) {
-                    saveRichCache(app, track.id, rich)
+                val fetched = runCatching {
+                    if (hasAnyLyrics) RichLyricsFetcher.fetchRichOnly(track, spHint)
+                    else RichLyricsFetcher.fetchBestOnline(track, spHint)
+                }.getOrNull()
+                if (fetched != null && fetched.hasLyrics && (fetched.isRichSynced || !hasAnyLyrics)) {
+                    saveRichCache(app, track.id, fetched)
                     emptyIds.remove(track.id)
-                    cache.put(track.id, rich)
+                    cache.put(track.id, fetched)
                     _revision.value += 1
                 } else {
                     markMiss(app, track.id)

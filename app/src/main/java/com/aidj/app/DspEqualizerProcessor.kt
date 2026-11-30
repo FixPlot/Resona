@@ -343,17 +343,28 @@ class DspEqualizerProcessor(
     private var z1: Array<DoubleArray> = Array(2) { DoubleArray(MAX_FILTERS) }
     private var z2: Array<DoubleArray> = Array(2) { DoubleArray(MAX_FILTERS) }
 
-    private var limGain = 1.0; private var limGrSlow = 0.0
-    private var limAttack = 0.04; private var limRelFast = 0.0006; private var limRelSlow = 0.0001
-    private var limSustainAlpha = 0.0002; private var limHoldSamples = 96; private var limHoldCnt = 0
-    private var limDelayLen = 240
-    private var limDelayL = DoubleArray(240); private var limDelayR = DoubleArray(240)
+    private var swAlpha = 0.02; private var swSideLp = 0.0
+    private var xoCoeff = 0.014
+    private var xoL1 = 0.0; private var xoL2 = 0.0; private var xoH2L = 0.0
+    private var xoR1 = 0.0; private var xoR2 = 0.0; private var xoH2R = 0.0
+
+    private var limGain = 1.0; private var limGrSlow = 0.0; private var limHoldCnt = 0
+    private var limGainL = 1.0; private var limGrSlowL = 0.0; private var limHoldCntL = 0
+    private var limAttHi = 0.04; private var limRelHiF = 0.0012; private var limRelHiS = 0.0006
+    private var limAttLo = 0.025; private var limRelLoF = 0.0006; private var limRelLoS = 0.0003
+    private var limSustainAlpha = 0.0003; private var limHoldHi = 20; private var limHoldLo = 40
+    private var limDelayLen = 96
+    private var limDelayLL = DoubleArray(96); private var limDelayLR = DoubleArray(96)
+    private var limDelayHL = DoubleArray(96); private var limDelayHR = DoubleArray(96)
     private var limDelayPos = 0; private var limSampleCounter = 0L
     private var tpL1 = 0.0; private var tpL2 = 0.0; private var tpL3 = 0.0
     private var tpR1 = 0.0; private var tpR2 = 0.0; private var tpR3 = 0.0
-    private var mqMask = 511
-    private var mqIdx = LongArray(512); private var mqVal = DoubleArray(512)
+    private var osL1 = 0.0; private var osL2 = 0.0; private var osR1 = 0.0; private var osR2 = 0.0
+    private var mqMask = 255
+    private var mqIdx = LongArray(256); private var mqVal = DoubleArray(256)
     private var mqHead = 0; private var mqTail = 0
+    private var mqLIdx = LongArray(256); private var mqLVal = DoubleArray(256)
+    private var mqLHead = 0; private var mqLTail = 0
     private val specChunk = FloatArray(256)
     private var multiChTmp = DoubleArray(2)
 
@@ -371,21 +382,32 @@ class DspEqualizerProcessor(
         multiChTmp = DoubleArray(channels)
         dcR = exp(-2.0 * PI * 5.0 / sampleRate)
 
-        limDelayLen = (0.005 * sampleRate).roundToInt().coerceIn(40, 1024)
-        limDelayL = DoubleArray(limDelayLen); limDelayR = DoubleArray(limDelayLen)
+        swAlpha = 1.0 - exp(-2.0 * PI * 150.0 / sampleRate)
+        val xoG = tan(PI * 220.0 / sampleRate)
+        xoCoeff = xoG / (1.0 + xoG)
+
+        limDelayLen = (0.002 * sampleRate).roundToInt().coerceIn(24, 512)
+        limDelayLL = DoubleArray(limDelayLen); limDelayLR = DoubleArray(limDelayLen)
+        limDelayHL = DoubleArray(limDelayLen); limDelayHR = DoubleArray(limDelayLen)
         var cap = 64
         while (cap <= limDelayLen + 8) cap = cap shl 1
-        mqMask = cap - 1; mqIdx = LongArray(cap); mqVal = DoubleArray(cap)
+        mqMask = cap - 1
+        mqIdx = LongArray(cap); mqVal = DoubleArray(cap)
+        mqLIdx = LongArray(cap); mqLVal = DoubleArray(cap)
         resetLimiter()
 
         paramSmooth = 1.0 - exp(-1.0 / (0.012 * sampleRate))
         coeffSmooth = 1.0 - exp(-1.0 / (0.0025 * sampleRate))
         compRmsAlpha = 1.0 - exp(-1.0 / (0.010 * sampleRate))
-        limAttack = 1.0 - exp(-1.0 / (0.0012 * sampleRate))
-        limRelFast = 1.0 - exp(-1.0 / (0.028 * sampleRate))
-        limRelSlow = 1.0 - exp(-1.0 / (0.095 * sampleRate))
-        limSustainAlpha = 1.0 - exp(-1.0 / (0.080 * sampleRate))
-        limHoldSamples = (0.0015 * sampleRate).roundToInt().coerceAtLeast(12)
+        limAttHi = 1.0 - exp(-1.0 / (0.0005 * sampleRate))
+        limRelHiF = 1.0 - exp(-1.0 / (0.016 * sampleRate))
+        limRelHiS = 1.0 - exp(-1.0 / (0.036 * sampleRate))
+        limAttLo = 1.0 - exp(-1.0 / (0.0009 * sampleRate))
+        limRelLoF = 1.0 - exp(-1.0 / (0.030 * sampleRate))
+        limRelLoS = 1.0 - exp(-1.0 / (0.068 * sampleRate))
+        limSustainAlpha = 1.0 - exp(-1.0 / (0.055 * sampleRate))
+        limHoldHi = (0.0004 * sampleRate).roundToInt().coerceAtLeast(6)
+        limHoldLo = (0.0009 * sampleRate).roundToInt().coerceAtLeast(12)
         compEnvDb = 0.0; compRmsSq = 0.0; compScL = 0.0; compScR = 0.0
         curInputGain = inputGain.toDouble().coerceIn(0.1, 2.0)
         appliedVersion = -1L
@@ -561,18 +583,27 @@ class DspEqualizerProcessor(
         val doLim = limiterEnabled
         val ceil = limCeiling
         val doDither = is16 && ditherEnabled
-        val att = limAttack; val relF = limRelFast; val relS = limRelSlow; val susA = limSustainAlpha; val holdMax = limHoldSamples
-        val dcr = dcR
+        val att = limAttHi; val relF = limRelHiF; val relS = limRelHiS; val susA = limSustainAlpha; val holdMax = limHoldHi
+        val attLo = limAttLo; val relLoF = limRelLoF; val relLoS = limRelLoS; val holdLo = limHoldLo
+        val dcr = dcR; val swA = swAlpha; val xoC = xoCoeff
+        val lowCeil = ceil * 0.96; val hiCeil = ceil * 0.98
+        val clipKnee = if (doLim) ceil * 0.90 else 0.93
+        val clipLim = if (doLim) (ceil + (0.996 - ceil) * 0.65).coerceAtMost(0.996) else 0.996
         var minLimGain = 1.0
 
         if (channels == 2) {
             val z1L = z1[0]; val z2L = z2[0]; val z1R = z1[1]; val z2R = z2[1]
             val lCnt = curLCount; val rCnt = curRCount
-            val dL = limDelayL; val dR = limDelayR; val dLen = limDelayLen
-            val mIdx = mqIdx; val mVal = mqVal; val mask = mqMask
+            val dLL = limDelayLL; val dLR = limDelayLR; val dHL = limDelayHL; val dHR = limDelayHR; val dLen = limDelayLen
+            val mIdx = mqIdx; val mVal = mqVal; val mLIdx = mqLIdx; val mLVal = mqLVal; val mask = mqMask
             var dPos = limDelayPos; var sCnt = limSampleCounter
-            var qH = mqHead; var qT = mqTail
-            var lg = limGain; var grS = limGrSlow; var hCnt = limHoldCnt
+            var qH = mqHead; var qT = mqTail; var qLH = mqLHead; var qLT = mqLTail
+            var lgHi = limGain; var grSHi = limGrSlow; var hCntHi = limHoldCnt
+            var lgLo = limGainL; var grSLo = limGrSlowL; var hCntLo = limHoldCntL
+            var sLp = swSideLp
+            var xL1 = xoL1; var xL2 = xoL2; var xH2L = xoH2L
+            var xR1 = xoR1; var xR2 = xoR2; var xH2R = xoH2R
+            var oL1 = osL1; var oL2 = osL2; var oR1 = osR1; var oR2 = osR2
             var cEnv = compEnvDb; var cRms = compRmsSq; var scL = compScL; var scR = compScR
             var dxL = dcX[0]; var dyL = dcY[0]; var dxR = dcX[1]; var dyR = dcY[1]
             var tL1 = tpL1; var tL2 = tpL2; var tL3 = tpL3
@@ -631,54 +662,82 @@ class DspEqualizerProcessor(
                 }
 
                 if (abs(cWid - 1.0) > 0.003) {
-                    val mid = 0.5 * (l + r); val side = 0.5 * (l - r) * cWid
-                    l = mid + side; r = mid - side
+                    val mid = 0.5 * (l + r); val side = 0.5 * (l - r)
+                    sLp += swA * (side - sLp)
+                    val sideOut = if (cWid > 1.0) sLp + (side - sLp) * cWid else side * cWid
+                    l = mid + sideOut; r = mid - sideOut
                 }
                 l *= (cBalL * cBoost); r *= (cBalR * cBoost)
 
+                val sumL: Double; val sumR: Double
                 if (doLim) {
-                    val midL = 0.5625 * (tL1 + tL2) - 0.0625 * (l + tL3)
-                    val midR = 0.5625 * (tR1 + tR2) - 0.0625 * (r + tR3)
-                    val inPeak = maxOf(abs(l), abs(r), abs(midL), abs(midR))
-                    tL3 = tL2; tL2 = tL1; tL1 = l
-                    tR3 = tR2; tR2 = tR1; tR1 = r
+                    // LR2 220 Hz phase-coherent split (low + high = unity allpass)
+                    val v1L = (l - xL1) * xoC; val lp1L = v1L + xL1; xL1 = lp1L + v1L; val hp1L = l - lp1L
+                    val v2L = (lp1L - xL2) * xoC; val lowL = v2L + xL2; xL2 = lowL + v2L
+                    val v3L = (hp1L - xH2L) * xoC; val lpHL = v3L + xH2L; xH2L = lpHL + v3L; val highL = -(hp1L - lpHL)
 
-                    val delL = dL[dPos]; val delR = dR[dPos]
-                    dL[dPos] = l; dR[dPos] = r
+                    val v1R = (r - xR1) * xoC; val lp1R = v1R + xR1; xR1 = lp1R + v1R; val hp1R = r - lp1R
+                    val v2R = (lp1R - xR2) * xoC; val lowR = v2R + xR2; xR2 = lowR + v2R
+                    val v3R = (hp1R - xH2R) * xoC; val lpHR = v3R + xH2R; xH2R = lpHR + v3R; val highR = -(hp1R - lpHR)
+
+                    val midHL = 0.5625 * (tL1 + tL2) - 0.0625 * (highL + tL3)
+                    val midHR = 0.5625 * (tR1 + tR2) - 0.0625 * (highR + tR3)
+                    val hiPeak = maxOf(abs(highL), abs(highR), abs(midHL), abs(midHR))
+                    val loPeak = max(abs(lowL), abs(lowR))
+                    tL3 = tL2; tL2 = tL1; tL1 = highL
+                    tR3 = tR2; tR2 = tR1; tR1 = highR
+
+                    val delLL = dLL[dPos]; val delLR = dLR[dPos]; val delHL = dHL[dPos]; val delHR = dHR[dPos]
+                    dLL[dPos] = lowL; dLR[dPos] = lowR; dHL[dPos] = highL; dHR[dPos] = highR
                     dPos++; if (dPos >= dLen) dPos = 0
 
                     val idx = sCnt++; val expire = idx - dLen
                     while (qH != qT && mIdx[qH] < expire) qH = (qH + 1) and mask
-                    while (qH != qT && mVal[(qT - 1) and mask] <= inPeak) qT = (qT - 1) and mask
-                    mIdx[qT] = idx; mVal[qT] = inPeak; qT = (qT + 1) and mask
+                    while (qH != qT && mVal[(qT - 1) and mask] <= hiPeak) qT = (qT - 1) and mask
+                    mIdx[qT] = idx; mVal[qT] = hiPeak; qT = (qT + 1) and mask
 
-                    val winPeak = mVal[qH]
-                    val targetG = if (winPeak > ceil) ceil / winPeak else 1.0
-                    grS += susA * ((1.0 - targetG) - grS)
-                    if (targetG < lg) {
-                        lg += att * (targetG - lg); hCnt = holdMax
-                    } else if (hCnt > 0) {
-                        hCnt--
-                    } else {
-                        val sustain = (grS / 0.14).coerceIn(0.0, 1.0)
-                        lg += (relF + sustain * (relS - relF)) * (targetG - lg)
-                    }
-                    if (lg < minLimGain) minLimGain = lg
+                    while (qLH != qLT && mLIdx[qLH] < expire) qLH = (qLH + 1) and mask
+                    while (qLH != qLT && mLVal[(qLT - 1) and mask] <= loPeak) qLT = (qLT - 1) and mask
+                    mLIdx[qLT] = idx; mLVal[qLT] = loPeak; qLT = (qLT + 1) and mask
 
-                    // Click-free prime: no 5ms silence hole when enabling EQ/limiter live
-                    val outL: Double; val outR: Double
+                    val tgtHi = if (mVal[qH] > hiCeil) hiCeil / mVal[qH] else 1.0
+                    grSHi += susA * ((1.0 - tgtHi) - grSHi)
+                    if (tgtHi < lgHi) { lgHi += att * (tgtHi - lgHi); hCntHi = holdMax }
+                    else if (hCntHi > 0) hCntHi--
+                    else lgHi += (relF + (grSHi / 0.14).coerceIn(0.0, 1.0) * (relS - relF)) * (tgtHi - lgHi)
+
+                    val tgtLo = if (mLVal[qLH] > lowCeil) lowCeil / mLVal[qLH] else 1.0
+                    grSLo += susA * ((1.0 - tgtLo) - grSLo)
+                    if (tgtLo < lgLo) { lgLo += attLo * (tgtLo - lgLo); hCntLo = holdLo }
+                    else if (hCntLo > 0) hCntLo--
+                    else lgLo += (relLoF + (grSLo / 0.16).coerceIn(0.0, 1.0) * (relLoS - relLoF)) * (tgtLo - lgLo)
+
+                    val gMin = min(lgHi, lgLo); if (gMin < minLimGain) minLimGain = gMin
+
+                    val oLowL: Double; val oLowR: Double; val oHiL: Double; val oHiR: Double
                     if (idx < dLen) {
-                        outL = l; outR = r
-                    } else if (idx < dLen + 96) {
-                        val a = (idx - dLen) / 96.0
-                        outL = l + (delL - l) * a; outR = r + (delR - r) * a
+                        oLowL = lowL; oLowR = lowR; oHiL = highL; oHiR = highR
+                    } else if (idx < dLen + 64) {
+                        val a = (idx - dLen) / 64.0
+                        oLowL = lowL + (delLL - lowL) * a; oLowR = lowR + (delLR - lowR) * a
+                        oHiL = highL + (delHL - highL) * a; oHiR = highR + (delHR - highR) * a
                     } else {
-                        outL = delL; outR = delR
+                        oLowL = delLL; oLowR = delLR; oHiL = delHL; oHiR = delHR
                     }
-                    l = softGuard(outL * lg); r = softGuard(outR * lg)
+                    sumL = oLowL * lgLo + oHiL * lgHi
+                    sumR = oLowR * lgLo + oHiR * lgHi
                 } else {
-                    l = softGuard(l); r = softGuard(r)
+                    sumL = l; sumR = r
                 }
+
+                // 2x-oversampled residual soft clipper (zero HF loss below knee)
+                val m0L = 0.5 * (oL2 + oL1); val m1L = 0.5 * (oL1 + sumL)
+                val cdL = 0.25 * softClipDelta(m0L, clipKnee, clipLim) + 0.50 * softClipDelta(oL1, clipKnee, clipLim) + 0.25 * softClipDelta(m1L, clipKnee, clipLim)
+                l = (oL1 + cdL).coerceIn(-0.998, 0.998); oL2 = oL1; oL1 = sumL
+
+                val m0R = 0.5 * (oR2 + oR1); val m1R = 0.5 * (oR1 + sumR)
+                val cdR = 0.25 * softClipDelta(m0R, clipKnee, clipLim) + 0.50 * softClipDelta(oR1, clipKnee, clipLim) + 0.25 * softClipDelta(m1R, clipKnee, clipLim)
+                r = (oR1 + cdR).coerceIn(-0.998, 0.998); oR2 = oR1; oR1 = sumR
 
                 if (feedSpec) {
                     specChunk[scIdx++] = ((l + r) * 0.5 * sg).toFloat()
@@ -694,8 +753,11 @@ class DspEqualizerProcessor(
                 }
             }
             if (feedSpec && scIdx > 0) AudioSpectrumBus.pushBlock(specChunk, scIdx, deckLane)
-            limDelayPos = dPos; limSampleCounter = sCnt; mqHead = qH; mqTail = qT
-            limGain = lg; limGrSlow = grS; limHoldCnt = hCnt
+            limDelayPos = dPos; limSampleCounter = sCnt; mqHead = qH; mqTail = qT; mqLHead = qLH; mqLTail = qLT
+            limGain = lgHi; limGrSlow = grSHi; limHoldCnt = hCntHi
+            limGainL = lgLo; limGrSlowL = grSLo; limHoldCntL = hCntLo
+            swSideLp = sLp; xoL1 = xL1; xoL2 = xL2; xoH2L = xH2L; xoR1 = xR1; xoR2 = xR2; xoH2R = xH2R
+            osL1 = oL1; osL2 = oL2; osR1 = oR1; osR2 = oR2
             tpL1 = tL1; tpL2 = tL2; tpL3 = tL3; tpR1 = tR1; tpR2 = tR2; tpR3 = tR3
             dcX[0] = dxL; dcY[0] = dyL; dcX[1] = dxR; dcY[1] = dyR
             compEnvDb = cEnv; compRmsSq = cRms; compScL = scL; compScR = scR
@@ -774,6 +836,13 @@ class DspEqualizerProcessor(
         out.flip()
     }
 
+    private fun softClipDelta(x: Double, knee: Double, limit: Double): Double {
+        val ax = abs(x)
+        if (ax <= knee) return 0.0
+        val span = (limit - knee).coerceAtLeast(0.01)
+        return sign(x) * (knee + span * tanh((ax - knee) / span)) - x
+    }
+
     private fun softGuard(x: Double): Double {
         val ax = abs(x); val sk = softKnee
         if (ax <= sk) return x
@@ -803,13 +872,19 @@ class DspEqualizerProcessor(
         if (abs(compScL) < 1e-24) compScL = 0.0
         if (abs(compScR) < 1e-24) compScR = 0.0
         if (compRmsSq < 1e-24) compRmsSq = 0.0
+        if (abs(swSideLp) < 1e-24) swSideLp = 0.0
+        if (abs(xoL1) < 1e-24) xoL1 = 0.0; if (abs(xoL2) < 1e-24) xoL2 = 0.0; if (abs(xoH2L) < 1e-24) xoH2L = 0.0
+        if (abs(xoR1) < 1e-24) xoR1 = 0.0; if (abs(xoR2) < 1e-24) xoR2 = 0.0; if (abs(xoH2R) < 1e-24) xoH2R = 0.0
     }
 
     private fun resetLimiter() {
         limGain = 1.0; limGrSlow = 0.0; limHoldCnt = 0
-        limDelayL.fill(0.0); limDelayR.fill(0.0)
+        limGainL = 1.0; limGrSlowL = 0.0; limHoldCntL = 0
+        swSideLp = 0.0; xoL1 = 0.0; xoL2 = 0.0; xoH2L = 0.0; xoR1 = 0.0; xoR2 = 0.0; xoH2R = 0.0
+        osL1 = 0.0; osL2 = 0.0; osR1 = 0.0; osR2 = 0.0
+        limDelayLL.fill(0.0); limDelayLR.fill(0.0); limDelayHL.fill(0.0); limDelayHR.fill(0.0)
         tpL1 = 0.0; tpL2 = 0.0; tpL3 = 0.0; tpR1 = 0.0; tpR2 = 0.0; tpR3 = 0.0
-        limDelayPos = 0; limSampleCounter = 0L; mqHead = 0; mqTail = 0
+        limDelayPos = 0; limSampleCounter = 0L; mqHead = 0; mqTail = 0; mqLHead = 0; mqLTail = 0
     }
 
     private fun clearStates() {

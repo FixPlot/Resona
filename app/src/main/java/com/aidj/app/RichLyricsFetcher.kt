@@ -307,47 +307,26 @@ object RichLyricsFetcher {
 
     private fun querySpicyLyricsV1(
         track: Track,
-        appleMeta: AppleMeta?,
+        getAppleMeta: () -> AppleMeta?,
         spotifyIdHint: String?,
         richOnly: Boolean,
         log: MutableList<String>
     ): TrackLyrics? {
         val apiKey = ThemeStore.config.value.spicyLyricsKey.trim()
-        if (apiKey.isEmpty()) {
-            log.add("Spicy:nokey")
-            return null
-        }
-
-        val candidateIds = LinkedHashSet<String>()
-        spotifyIdHint?.trim()?.takeIf { it.length >= 16 }?.let { candidateIds.add(it) }
-
-        val searchIds = searchSpicyTrackIds(track, appleMeta, apiKey)
-        if (searchIds.firstOrNull()?.startsWith("__AUTH_") == true) {
-            val code = searchIds.first().removePrefix("__AUTH_").removeSuffix("__")
-            log.add("Spicy:key$code")
-            return null
-        }
-        candidateIds.addAll(searchIds)
-        appleMeta?.trackId?.takeIf { it.isNotBlank() }?.let { candidateIds.add(it) }
-
-        if (candidateIds.isEmpty()) {
-            log.add("Spicy:noid")
-            return null
-        }
+        if (apiKey.isEmpty()) { log.add("Spicy:nokey"); return null }
 
         val headers = mapOf("Authorization" to "Bearer $apiKey")
         var bestLine: TrackLyrics? = null
         var bestPlain: TrackLyrics? = null
         var lastCode = 0
+        val tried = HashSet<String>()
 
-        for (id in candidateIds.take(3)) {
+        fun tryId(id: String): TrackLyrics? {
+            if (id.isBlank() || !tried.add(id)) return null
             val res = httpGet(SPICY_HOST, "/v1/lyrics/" + enc(id), extraHeaders = headers, banOnAuthError = false)
             lastCode = res.code
-            if (res.code == 401 || res.code == 403) {
-                log.add("Spicy:key${res.code}")
-                return null
-            }
-            val body = res.body?.trim() ?: continue
+            if (res.code == 401 || res.code == 403) return TrackLyrics(source = "__AUTH_${res.code}__")
+            val body = res.body?.trim() ?: return null
             val parsed = LyricsParsers.parseSpicyLyricsJson(body, "Spicy Lyrics")
             if (parsed.hasLyrics) {
                 if (parsed.isRichSynced) return parsed
@@ -356,8 +335,30 @@ object RichLyricsFetcher {
                     else if (!parsed.isSynced && bestPlain == null) bestPlain = parsed
                 }
             }
+            return null
         }
-        log.add(if (bestLine != null) "Spicy:line" else if (bestPlain != null) "Spicy:plain" else "Spicy:$lastCode")
+
+        val fastIds = LinkedHashSet<String>()
+        spotifyIdHint?.trim()?.takeIf { it.length >= 16 }?.let { fastIds.add(it) }
+        val searchIds = searchSpicyTrackIds(track, null, apiKey)
+        if (searchIds.firstOrNull()?.startsWith("__AUTH_") == true) {
+            log.add("Spicy:key" + searchIds.first().removePrefix("__AUTH_").removeSuffix("__"))
+            return null
+        }
+        fastIds.addAll(searchIds)
+        for (id in fastIds.take(2)) {
+            val r = tryId(id) ?: continue
+            if (r.source.startsWith("__AUTH_")) { log.add("Spicy:key" + r.source.removePrefix("__AUTH_").removeSuffix("__")); return null }
+            return r
+        }
+        getAppleMeta()?.trackId?.let { aid ->
+            val r = tryId(aid)
+            if (r != null) {
+                if (r.source.startsWith("__AUTH_")) { log.add("Spicy:key" + r.source.removePrefix("__AUTH_").removeSuffix("__")); return null }
+                return r
+            }
+        }
+        log.add(if (bestLine != null) "Spicy:line" else if (bestPlain != null) "Spicy:plain" else if (tried.isEmpty()) "Spicy:noid" else "Spicy:$lastCode")
         return if (richOnly) null else (bestLine ?: bestPlain)
     }
 
@@ -539,18 +540,23 @@ object RichLyricsFetcher {
     fun fetchRichOnly(track: Track, spotifyIdHint: String? = null): TrackLyrics? {
         val log = ArrayList<String>(8)
         val hasSpicyKey = ThemeStore.config.value.spicyLyricsKey.isNotBlank()
-        val appleMeta = if (hasSpicyKey) resolveAppleMeta(track) else null
+        var cachedMeta: AppleMeta? = null
+        var metaResolved = false
+        fun getApple(): AppleMeta? {
+            if (!metaResolved) { metaResolved = true; cachedMeta = resolveAppleMeta(track) }
+            return cachedMeta
+        }
 
         // 1. Official Spicy Lyrics API v1 (Community -> Apple -> Spotify hierarchy)
         if (hasSpicyKey) {
-            querySpicyLyricsV1(track, appleMeta, spotifyIdHint, richOnly = true, log = log)?.let {
+            querySpicyLyricsV1(track, ::getApple, spotifyIdHint, richOnly = true, log = log)?.let {
                 lastDiagnostic = "${it.syncType.name} · ${it.source}"
                 return it
             }
         }
 
         // 2. Better Lyrics & Unison (free keyless syllable/community TTML)
-        val meta = appleMeta ?: resolveAppleMeta(track)
+        val meta = getApple()
         queryBetterLyrics(track, meta, richOnly = true, log = log)?.let {
             lastDiagnostic = "${it.syncType.name} · ${it.source}"
             return it
@@ -596,13 +602,19 @@ object RichLyricsFetcher {
         }
 
         val hasSpicyKey = ThemeStore.config.value.spicyLyricsKey.isNotBlank()
-        val appleMeta = resolveAppleMeta(track)
+        var cachedMeta: AppleMeta? = null
+        var metaResolved = false
+        fun getApple(): AppleMeta? {
+            if (!metaResolved) { metaResolved = true; cachedMeta = resolveAppleMeta(track) }
+            return cachedMeta
+        }
 
         // 1. Official Spicy Lyrics API v1 (Community -> Apple -> Spotify)
         if (hasSpicyKey) {
-            consider(querySpicyLyricsV1(track, appleMeta, spotifyIdHint, richOnly = false, log = log))?.let { return it }
+            consider(querySpicyLyricsV1(track, ::getApple, spotifyIdHint, richOnly = false, log = log))?.let { return it }
         }
 
+        val appleMeta = getApple()
         // 2. Better Lyrics & Unison (free keyless syllable/community TTML)
         consider(queryBetterLyrics(track, appleMeta, richOnly = false, log = log))?.let { return it }
         consider(queryUnison(track, appleMeta, richOnly = false, log = log))?.let { return it }

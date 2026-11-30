@@ -143,7 +143,7 @@ struct MasterAAudio {
     static void errorCallback(
         AAudioStream* /*s*/, void* userData, aaudio_result_t error
     ) {
-        if (error == AAUDIO_ERROR_DISCONNECTED) {
+        if (error != AAUDIO_OK) {
             static_cast<MasterAAudio*>(userData)->disconnected.store(true, std::memory_order_release);
         }
     }

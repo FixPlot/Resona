@@ -487,20 +487,7 @@ object EqStore {
                 2 -> EqChannel.RIGHT
                 else -> EqChannel.STEREO
             }
-            if (typeInt == 0) {
-                if (abs(gain) < 0.04f) continue
-                if (freq in 70f..115f && ch == EqChannel.STEREO) {
-                    importedBass = gain.coerceIn(-10f, 10f)
-                    continue
-                }
-            }
-            if (typeInt == 1) {
-                if (abs(gain) < 0.04f) continue
-                if (freq in 7000f..13000f && ch == EqChannel.STEREO) {
-                    importedTreble = gain.coerceIn(-10f, 10f)
-                    continue
-                }
-            }
+            if ((typeInt == 0 || typeInt == 1) && abs(gain) < 0.04f) continue
             val fType = when (typeInt) {
                 0 -> EqFilterType.LOW_SHELF
                 1 -> EqFilterType.HIGH_SHELF

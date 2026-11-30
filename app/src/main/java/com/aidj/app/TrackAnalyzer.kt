@@ -320,7 +320,7 @@ object TrackAnalyzer {
                                         kwPow += hp * hp
                                     }
                                 }
-                                mono *= invCh; lufsSqSum += kwPow
+                                mono *= invCh; lufsSqSum += if (channels == 1) kwPow * 2.0 else kwPow
 
                                 val sq = (mono * mono).toDouble()
                                 val am = abs(mono)

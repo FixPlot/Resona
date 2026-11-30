@@ -644,8 +644,9 @@ object LastFmStore {
         }
         return try {
             val code = conn.responseCode
-            val stream = if (code in 200..299) conn.inputStream else (conn.errorStream ?: conn.inputStream)
-            checkLastFmJson(code, stream.bufferedReader().use { it.readText() })
+            val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+            val respBody = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
+            checkLastFmJson(code, respBody)
         } finally {
             conn.disconnect()
         }
@@ -670,8 +671,9 @@ object LastFmStore {
         return try {
             conn.outputStream.use { it.write(form.toByteArray(Charsets.UTF_8)) }
             val code = conn.responseCode
-            val stream = if (code in 200..299) conn.inputStream else (conn.errorStream ?: conn.inputStream)
-            checkLastFmJson(code, stream.bufferedReader().use { it.readText() })
+            val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+            val respBody = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
+            checkLastFmJson(code, respBody)
         } finally {
             conn.disconnect()
         }
@@ -727,8 +729,9 @@ object LastFmStore {
         }
         return try {
             val code = conn.responseCode
-            val stream = if (code in 200..299) conn.inputStream else (conn.errorStream ?: conn.inputStream)
-            checkLastFmJson(code, stream.bufferedReader().use { it.readText() }, userHint = user)
+            val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+            val respBody = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
+            checkLastFmJson(code, respBody, userHint = user)
         } finally {
             conn.disconnect()
         }

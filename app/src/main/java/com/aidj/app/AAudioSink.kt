@@ -282,7 +282,7 @@ class AAudioSink(
         // 2. Run BassSwap -> 64-bit DSP
         if (AudioSpectrumBus.isActive()) {
             val cfg = EqStore.config.value
-            val limMs = if (cfg.limiter && cfg.anyDspActive) 5L else 0L
+            val limMs = if (cfg.limiter && cfg.anyDspActive) 2L else 0L
             AudioSpectrumBus.setPipelineLeadMs(deckLane, NativeAAudio.getOutputLatencyMs(h) + limMs)
         }
         bassProc.queueInput(floatInput)

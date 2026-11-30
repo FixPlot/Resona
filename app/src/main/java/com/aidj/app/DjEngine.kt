@@ -233,6 +233,7 @@ object DjEngine {
         deckA?.release(); deckB?.release()
         deckA = buildDeck(ctx, procA, eqProcA, true).apply { repeatMode = rm }
         deckB = buildDeck(ctx, procB, eqProcB, false).apply { repeatMode = rm }
+        duckJob?.cancel(); duckJob = null; duckMultiplier = 1f; rawVolA = 1f; rawVolB = 0f
         activeIsA = true
         procA.resetTransition(); procB.resetTransition()
 
@@ -374,6 +375,7 @@ object DjEngine {
             }
             if (changed) {
                 val cur = queue.getOrNull(queueIndex)
+                if (cur != null && cur.fileName == fileName && !_state.value.isMixing) activeEqProc().inputGain = lufsGain(cur)
                 val nxt = queue.getOrNull(queueIndex + 1)
                 val idxCnt = tracks.count { it.bpm > 0f && it.beatMs >= 0L && it.peak > 0f && it.wfVer >= 2 }
                 _state.update {
@@ -1091,7 +1093,7 @@ object DjEngine {
         AudioSpectrumBus.clear()
         TrackAnalyzer.stopBatch()
         AiDjController.release()
-        requestJob?.cancel(); duckJob?.cancel(); mixJob?.cancel(); tailJob?.cancel(); tickerJob?.cancel(); tickerJob = null
+        queueFillJob?.cancel(); queueFillJob = null; requestJob?.cancel(); duckJob?.cancel(); mixJob?.cancel(); tailJob?.cancel(); tickerJob?.cancel(); tickerJob = null
         appCtx?.let { ctx ->
             openSessions.forEach { sid ->
                 ctx.sendBroadcast(Intent(AudioEffect.ACTION_CLOSE_AUDIO_EFFECT_CONTROL_SESSION).apply {

@@ -226,7 +226,7 @@ fun LyricsOverlay(
     }
 
     DisposableEffect(Unit) {
-        onDispose { activeToast?.cancel() }
+        onDispose { trJob?.cancel(); activeToast?.cancel() }
     }
 
     LaunchedEffect(track.id) {
