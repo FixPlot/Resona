@@ -16,7 +16,7 @@ data class TrackPlayStat(
 )
 
 object PlaybackStatsStore {
-    private val _stats = MutableStateFlow>(emptyMap())
+    private val _stats = MutableStateFlow(emptyMap<Long, TrackPlayStat>())
     val stats = _stats.asStateFlow()
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)

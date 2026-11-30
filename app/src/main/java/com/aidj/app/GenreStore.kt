@@ -25,7 +25,7 @@ data class GenreScanState(
 )
 
 object GenreStore {
-    private val _artistGenres = MutableStateFlow>(emptyMap())
+    private val _artistGenres = MutableStateFlow(emptyMap<String, String>())
     val artistGenres = _artistGenres.asStateFlow()
 
     private val _scanState = MutableStateFlow(GenreScanState())
