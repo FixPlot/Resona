@@ -33,7 +33,7 @@ object NativeAAudio {
     external fun flush(handle: Long)
     external fun setVolume(handle: Long, volume: Float)
     external fun setSpeed(handle: Long, speed: Float)
-    external fun setDvcCeilingLinear(maxLin: Float)
+    external fun setDvcParams(gainLin: Float, maxLin: Float)
     external fun getFreeInputFrames(handle: Long): Int
     external fun writeFloats(handle: Long, data: FloatArray, offsetFloats: Int, frames: Int): Int
     external fun writeFloatBuffer(handle: Long, directBuf: ByteBuffer, byteOffset: Int, frames: Int): Int

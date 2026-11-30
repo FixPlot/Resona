@@ -260,14 +260,14 @@ class DspEqualizerProcessor(
 
         fun computeAutoPreampCutDb(cfg: EqConfig, sampleRate: Int = 48000): Float {
             val eqOrTone = cfg.eqEnabled || cfg.toneEnabled
+            if (!eqOrTone || (cfg.dvcEnabled && DvcManager.isDvcActive)) return 0f
             val mult = when (cfg.autoPreampMode) {
                 AutoPreampMode.OFF -> 0.0
                 AutoPreampMode.HALF -> 0.5
                 AutoPreampMode.FULL -> 1.0
             }
-            if (!eqOrTone || mult <= 0.0) return 0f
-            val dvcDb = if (cfg.dvcEnabled) DvcManager.activeHeadroomDb.toDouble().coerceIn(0.0, 15.0) else 0.0
-            val over = cfg.preampDb.toDouble() + computePeakBoostDb(buildStereoBank(cfg, sampleRate), sampleRate) + cfg.outputBoostDb.toDouble().coerceAtLeast(0.0) - dvcDb
+            if (mult <= 0.0) return 0f
+            val over = cfg.preampDb.toDouble() + computePeakBoostDb(buildStereoBank(cfg, sampleRate), sampleRate) + cfg.outputBoostDb.toDouble().coerceAtLeast(0.0)
             return if (over > 0.0) (over * mult).toFloat() else 0f
         }
 
@@ -446,18 +446,19 @@ class DspEqualizerProcessor(
     private fun recalcPreamp(cfg: EqConfig, inGain: Double) {
         val eqOrTone = cfg.eqEnabled || cfg.toneEnabled
         val rawPreDb = if (eqOrTone) cfg.preampDb.toDouble() else 0.0
-        val dvcDb = if (cfg.dvcEnabled && encoding == C.ENCODING_PCM_FLOAT) {
-            DvcManager.activeHeadroomDb.toDouble().coerceIn(0.0, 15.0)
-        } else 0.0
-        dvcHeadroomDb = dvcDb
-        targetDvcLin = 10.0.pow(dvcDb / 20.0)
-        val mult = when (cfg.autoPreampMode) {
+        val dvcOn = cfg.dvcEnabled && DvcManager.isDvcActive && encoding == C.ENCODING_PCM_FLOAT
+        val dvcHead = if (dvcOn) DvcManager.activeHeadroomDb.toDouble().coerceIn(0.0, 15.0) else 0.0
+        val atBoostDb = if (dvcOn && !DvcManager.usingAAudioFlag) DvcManager.activeGainDb.toDouble().coerceIn(0.0, 12.0) else 0.0
+        dvcHeadroomDb = dvcHead
+        targetDvcLin = 10.0.pow((dvcHead + atBoostDb) / 20.0)
+        targetOutBoost = 10.0.pow((cfg.outputBoostDb.toDouble().coerceIn(-6.0, 6.0) + atBoostDb) / 20.0)
+        val mult = if (dvcOn) 0.0 else when (cfg.autoPreampMode) {
             AutoPreampMode.OFF -> 0.0
             AutoPreampMode.HALF -> 0.5
             AutoPreampMode.FULL -> 1.0
         }
         val inHeadroomDb = if (inGain < 0.995) (-20.0 * log10(inGain.coerceAtLeast(0.1))) else 0.0
-        val overDb = rawPreDb + cachedPeakBoostDb + cfg.outputBoostDb.toDouble().coerceAtLeast(0.0) - inHeadroomDb - dvcDb
+        val overDb = rawPreDb + cachedPeakBoostDb + cfg.outputBoostDb.toDouble().coerceAtLeast(0.0) - inHeadroomDb
         val autoCutDb = if (eqOrTone && mult > 0.0 && overDb > 0.0) -(overDb * mult) else 0.0
         val effPreDb = (rawPreDb + autoCutDb).coerceIn(-24.0, 12.0)
         if (isPrimaryDeck()) AudioSpectrumBus.autoPreampCutDb = (-autoCutDb).toFloat().coerceAtLeast(0f)
@@ -477,12 +478,11 @@ class DspEqualizerProcessor(
         hasAnyEffect = (nextBank.left.count > 0 || nextBank.right.count > 0) ||
             (eqOrTone && abs(targetPreampGain - 1.0) > 0.004) ||
             (eqOrTone && abs(cfg.stereoWidth - 1f) > 0.005f) ||
-            cfg.compEnabled || abs(cfg.balance) > 0.01f || abs(cfg.outputBoostDb) > 0.04f
+            cfg.compEnabled || abs(cfg.balance) > 0.01f || abs(cfg.outputBoostDb) > 0.04f || abs(targetOutBoost - 1.0) > 0.004
 
         limiterEnabled = cfg.limiter
         limCeiling = cfg.limiterCeiling.linear
         softKnee = if (limiterEnabled) (limCeiling + 0.020).coerceAtMost(0.992) else 0.988
-        targetOutBoost = 10.0.pow(cfg.outputBoostDb.toDouble().coerceIn(-6.0, 6.0) / 20.0)
         targetStereoWidth = if (eqOrTone) cfg.stereoWidth.toDouble().coerceIn(0.0, 1.5) else 1.0
         val bal = cfg.balance.toDouble().coerceIn(-1.0, 1.0)
         targetBalanceL = if (bal > 0.0) 1.0 - bal else 1.0
@@ -523,6 +523,7 @@ class DspEqualizerProcessor(
             appliedDvcVersion = dv
         } else if (dv != appliedDvcVersion) {
             recalcPreamp(lastCfg, tgtInGain)
+            if (abs(targetOutBoost - 1.0) > 0.004) hasAnyEffect = true
             appliedDvcVersion = dv
         } else if (lastCfg.autoPreampMode != AutoPreampMode.OFF && abs(tgtInGain - lastAutoPreInGain) > 0.02) {
             recalcPreamp(lastCfg, tgtInGain)

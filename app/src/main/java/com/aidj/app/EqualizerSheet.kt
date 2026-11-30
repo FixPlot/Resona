@@ -861,20 +861,20 @@ private fun EqualizerMainPage(
             verticalArrangement = Arrangement.spacedBy(7.dp)
         ) {
             val dvcTel by DvcManager.telemetry.collectAsState()
-            val cut = remember(cfg, srForCurve, dvcTel.activeHeadroomDb) { DspEqualizerProcessor.computeAutoPreampCutDb(cfg, srForCurve) }
+            val cut = remember(cfg, srForCurve, dvcTel.status) { DspEqualizerProcessor.computeAutoPreampCutDb(cfg, srForCurve) }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 Text(if (en) "Auto-Preamp (Headroom)" else "Авто-преамп (запас)", color = Color.White, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
                 Text(
                     when {
-                        dvcTel.status == DvcStatus.ACTIVE && dvcTel.activeHeadroomDb > 0.1f && cut <= 0.05f ->
-                            String.format(Locale.US, "DVC +%.1f dB", dvcTel.activeHeadroomDb)
+                        dvcTel.status == DvcStatus.ACTIVE ->
+                            if (dvcTel.activeGainDb > 0.1f) String.format(Locale.US, "DVC +%.1f dB", dvcTel.activeGainDb) else "DVC"
                         cfg.autoPreampMode != AutoPreampMode.OFF && cut > 0.05f ->
                             String.format(Locale.US, "-%.1f dB", cut)
                         cfg.autoPreampMode == AutoPreampMode.OFF ->
                             if (en) "Max Loudness" else "Макс. громкость"
                         else -> "0.0 dB"
                     },
-                    color = if (dvcTel.status == DvcStatus.ACTIVE && dvcTel.activeHeadroomDb > 0.1f && cut <= 0.05f) Color(0xFF34D399)
+                    color = if (dvcTel.status == DvcStatus.ACTIVE) Color(0xFF34D399)
                     else if (cut > 0.05f) accent else Color.White.copy(alpha = 0.55f),
                     fontSize = 11.sp, fontWeight = FontWeight.Bold
                 )
@@ -1433,14 +1433,18 @@ private fun CompressorOutputPage(
                     else -> Color(0xFFF87171)
                 }
                 val stText = when (dvcTel.status) {
-                    DvcStatus.ACTIVE -> if (dvcTel.activeHeadroomDb > 0.05f)
-                        String.format(Locale.US, "Float DVC · +%.1f dB", dvcTel.activeHeadroomDb)
-                    else (if (en) "Float DVC · 100% Vol (LR2)" else "Float DVC · 100% громк. (LR2)")
+                    DvcStatus.ACTIVE -> when {
+                        dvcTel.activeGainDb > 0.05f ->
+                            String.format(Locale.US, "Float DVC · +%.1f dB · EQ +%.1f", dvcTel.activeGainDb, dvcTel.activeHeadroomDb)
+                        dvcTel.activeHeadroomDb > 0.05f ->
+                            String.format(Locale.US, "Float DVC · EQ +%.1f dB", dvcTel.activeHeadroomDb)
+                        else -> if (en) "Float DVC · 100% Vol (LR2)" else "Float DVC · 100% громк. (LR2)"
+                    }
                     DvcStatus.BT_ABSVOL_BLOCKED -> if (en) "Paused · BT AbsVol is ON" else "Пауза · включена Абс. громкость BT"
                     DvcStatus.NOT_FLOAT_SHARED -> if (en) "Needs 32-bit Float Shared stream" else "Нужен 32-bit Float Shared поток"
                     DvcStatus.OFF -> "OFF"
                 }
-                val freeDb = (-dvcTel.sysVolDb - 1.5f).coerceAtLeast(0f)
+                val freeDb = (-dvcTel.sysVolDb - 1.2f).coerceAtLeast(0f)
                 val drvTag = (if (dvcTel.usingAAudio) "AAudio" else "AudioTrack") + (if (dvcTel.isFloat) " Float" else " 16b")
                 Column(
                     Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
@@ -1469,9 +1473,9 @@ private fun CompressorOutputPage(
                         color = Color.White.copy(alpha = 0.58f), fontSize = 10.sp
                     )
                     SegmentedChoice(
-                        DvcHeadroomMode.entries.map { it to (if (en) it.en else it.ru) },
-                        cfg.dvcHeadroomMode, accent
-                    ) { m -> Haptics.tick(ctx, view); EqStore.update { it.copy(dvcHeadroomMode = m) } }
+                        DvcBoostMode.entries.map { it to (if (en) it.en else it.ru) },
+                        cfg.dvcBoostMode, accent
+                    ) { m -> Haptics.tick(ctx, view); EqStore.update { it.copy(dvcBoostMode = m) } }
                     DspSwitchRow(
                         title = if (en) "No DVC for BT Absolute Volume" else "Пауза при Абс. громкости BT",
                         sub = if (en) "Auto-pauses DVC if Android reports Absolute Volume is enabled"

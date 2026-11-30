@@ -130,7 +130,9 @@ struct MasterAAudio {
     bool isExclusive = false;
     bool dvcBypass = false;
     bool wantExclusive = true;
+    std::atomic<float> dvcGainLinear{1.0f};
     std::atomic<float> dvcMaxLinear{1.0f};
+    float curDvcGain = 1.0f;
     float curOutCeil = 1.0f;
     std::atomic<bool> disconnected{false};
 
@@ -265,19 +267,19 @@ struct MasterAAudio {
             if (renderLane(lanes[0], mix, n)) activeCount++;
             if (renderLane(lanes[1], mix, n)) activeCount++;
 
-            const float tgtCeil = (isFloat && !isExclusive && dvcBypass)
-                ? std::clamp(dvcMaxLinear.load(std::memory_order_relaxed), 1.0f, 6.0f)
-                : 1.0f;
-            const float cStep = 0.0018f;
+            const bool dvcOn = (isFloat && !isExclusive && dvcBypass);
+            const float tgtGain = dvcOn ? std::clamp(dvcGainLinear.load(std::memory_order_relaxed), 1.0f, 6.0f) : 1.0f;
+            const float tgtCeil = dvcOn ? std::clamp(dvcMaxLinear.load(std::memory_order_relaxed), 1.0f, 16.0f) : 1.0f;
             const bool softMixGuard = (activeCount > 1);
             for (int32_t f = 0; f < n; ++f) {
-                if (std::abs(tgtCeil - curOutCeil) <= cStep) curOutCeil = tgtCeil;
-                else curOutCeil += (tgtCeil > curOutCeil ? cStep : -cStep);
+                curDvcGain += 0.008f * (tgtGain - curDvcGain);
+                const float kCeil = (tgtCeil < curOutCeil) ? 0.020f : 0.008f;
+                curOutCeil += kCeil * (tgtCeil - curOutCeil);
                 const float knee = curOutCeil * (softMixGuard ? 0.975f : 0.985f);
                 const float span = std::max(0.008f, curOutCeil - knee);
                 for (int ch = 0; ch < 2; ++ch) {
                     const int32_t i = f * 2 + ch;
-                    float v = mix[i];
+                    float v = mix[i] * curDvcGain;
                     const float av = std::abs(v);
                     if (av > knee) {
                         v = std::copysign(knee + span * std::tanh((av - knee) / span), v);
@@ -345,7 +347,9 @@ struct MasterAAudio {
                 const int32_t targetBuf = std::min(cap, burst * mult);
                 if (targetBuf > 0) AAudioStream_setBufferSizeInFrames(s, targetBuf);
             }
-            curOutCeil = (isFloat && !isExclusive && dvcBypass) ? std::clamp(dvcMaxLinear.load(std::memory_order_relaxed), 1.0f, 6.0f) : 1.0f;
+            const bool dvcOn = (isFloat && !isExclusive && dvcBypass);
+            curDvcGain = dvcOn ? std::clamp(dvcGainLinear.load(std::memory_order_relaxed), 1.0f, 6.0f) : 1.0f;
+            curOutCeil = dvcOn ? std::clamp(dvcMaxLinear.load(std::memory_order_relaxed), 1.0f, 16.0f) : 1.0f;
             disconnected.store(false, std::memory_order_release);
             return true;
         };
@@ -701,8 +705,10 @@ JNIEXPORT jboolean JNICALL Java_com_aidj_app_NativeAAudio_reopenIfDisconnected(J
     return master().reopenIfDisconnected(idx) ? JNI_TRUE : JNI_FALSE;
 }
 
-JNIEXPORT void JNICALL Java_com_aidj_app_NativeAAudio_setDvcCeilingLinear(JNIEnv*, jclass, jfloat maxLin) {
-    master().dvcMaxLinear.store(std::clamp(maxLin, 1.0f, 6.0f), std::memory_order_relaxed);
+JNIEXPORT void JNICALL Java_com_aidj_app_NativeAAudio_setDvcParams(JNIEnv*, jclass, jfloat gainLin, jfloat maxLin) {
+    auto& m = master();
+    m.dvcGainLinear.store(std::clamp(gainLin, 1.0f, 6.0f), std::memory_order_relaxed);
+    m.dvcMaxLinear.store(std::clamp(maxLin, 1.0f, 16.0f), std::memory_order_relaxed);
 }
 
 JNIEXPORT void JNICALL Java_com_aidj_app_NativeAAudio_destroy(JNIEnv*, jclass, jlong handle) {
