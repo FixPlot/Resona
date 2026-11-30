@@ -428,3 +428,167 @@ private fun SettingsCard(content: @Composable ColumnScope.() -> Unit) {
         content = content
     )
 }
+
+@Composable
+private fun AudioOutputSettingsContent(st: DjUiState, accent: Color) {
+    val en = LocalStrings.current.isEn
+    val ctx = LocalContext.current
+    val view = LocalView.current
+    val cfg by EqStore.config.collectAsState()
+    val dvcTel by DvcManager.telemetry.collectAsState()
+    val activeRoute by EqStore.activeRoute.collectAsState()
+    val activeDev by EqStore.activeDeviceName.collectAsState()
+    val profilesOn by EqStore.deviceProfilesEnabled.collectAsState()
+
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        if (st.activeOutputSpec.isNotBlank()) {
+            Row(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
+                    .background(accent.copy(alpha = 0.12f))
+                    .border(0.7.dp, accent.copy(alpha = 0.36f), RoundedCornerShape(12.dp))
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Box(Modifier.size(8.dp).clip(CircleShape).background(accent))
+                Text(st.activeOutputSpec + if (cfg.dvcEnabled) " · DVC" else "", color = accent, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+            }
+        }
+
+        SettingsCard {
+            SectionLabel(if (en) "Audio Output Driver" else "Драйвер вывода звука")
+            SegmentedChoice(listOf(AudioDriver.AAUDIO to "AAudio (32-bit)", AudioDriver.AUDIOTRACK to "AudioTrack"), cfg.driver, accent) { drv ->
+                if (drv != cfg.driver) { Haptics.snap(ctx, view); EqStore.update { it.copy(driver = drv) }; DjEngine.recreateDecksForAudioConfig() }
+            }
+            if (cfg.driver == AudioDriver.AAUDIO) {
+                Spacer(Modifier.height(6.dp))
+                ToggleRow(if (en) "AAudio Exclusive (Direct)" else "AAudio Exclusive (Прямой)", if (en) "Bypasses Android mixer on wired/DAC" else "Обходит системный микшер Android (авто-откат для BT)", cfg.aaudioExclusive, accent) { on ->
+                    Haptics.snap(ctx, view); EqStore.update { it.copy(aaudioExclusive = on) }; DjEngine.recreateDecksForAudioConfig()
+                }
+                Spacer(Modifier.height(4.dp))
+                SectionLabel(if (en) "Resampler (Kaiser-Sinc)" else "Ресемплер (Kaiser-Sinc)")
+                SegmentedChoice(listOf(ResamplerQuality.STANDARD to "Standard (32t)", ResamplerQuality.SOX_HIGH to "SoX High (64t)"), cfg.resamplerQuality, accent) { q ->
+                    if (q != cfg.resamplerQuality) { Haptics.snap(ctx, view); EqStore.update { it.copy(resamplerQuality = q) }; DjEngine.recreateDecksForAudioConfig() }
+                }
+                Spacer(Modifier.height(8.dp))
+                SectionLabel(if (en) "Output Sample Rate" else "Частота вывода")
+                SegmentedChoice(listOf(OutputSampleRate.AUTO to (if (en) "Auto (Native)" else "Авто (Натив)"), OutputSampleRate.SR_48K to "48 kHz", OutputSampleRate.SR_96K to "96 kHz"), cfg.outputSampleRate, accent) { sr ->
+                    if (sr != cfg.outputSampleRate) { Haptics.snap(ctx, view); EqStore.update { it.copy(outputSampleRate = sr) }; DjEngine.recreateDecksForAudioConfig() }
+                }
+                Spacer(Modifier.height(8.dp))
+                SectionLabel(if (en) "AAudio Buffer Size" else "Буфер AAudio")
+                SegmentedChoice(listOf(AAudioBufferPreset.FAST_120 to "120 ms", AAudioBufferPreset.STANDARD_240 to "240 ms", AAudioBufferPreset.SAFE_400 to "400 ms"), cfg.aaudioBuffer, accent) { b ->
+                    if (b != cfg.aaudioBuffer) { Haptics.snap(ctx, view); EqStore.update { it.copy(aaudioBuffer = b) }; DjEngine.recreateDecksForAudioConfig() }
+                }
+            }
+        }
+
+        SettingsCard {
+            ToggleRow("Direct Float DVC", if (en) "32-bit float headroom without volume loss" else "32-bit float запас без потери громкости", cfg.dvcEnabled, accent) { on ->
+                Haptics.snap(ctx, view); EqStore.update { it.copy(dvcEnabled = on) }; DjEngine.recreateDecksForAudioConfig()
+            }
+            AnimatedVisibility(visible = cfg.dvcEnabled) {
+                val stCol = when (dvcTel.status) { DvcStatus.ACTIVE -> Color(0xFF34D399); DvcStatus.BT_ABSVOL_BLOCKED -> Color(0xFFF59E0B); else -> Color(0xFFF87171) }
+                val stText = when (dvcTel.status) {
+                    DvcStatus.ACTIVE -> if (dvcTel.activeGainDb > 0.05f) String.format(Locale.US, "Float DVC · +%.1f dB · EQ +%.1f", dvcTel.activeGainDb, dvcTel.activeHeadroomDb) else if (dvcTel.activeHeadroomDb > 0.05f) String.format(Locale.US, "Float DVC · EQ +%.1f dB", dvcTel.activeHeadroomDb) else "Float DVC · 100%"
+                    DvcStatus.BT_ABSVOL_BLOCKED -> if (en) "Paused · BT AbsVol is ON" else "Пауза · Абс. громкость BT"
+                    DvcStatus.NOT_FLOAT_SHARED -> if (en) "Needs 32-bit Float Shared" else "Нужен 32-bit Float Shared"
+                    DvcStatus.OFF -> "OFF"
+                }
+                Column(Modifier.fillMaxWidth().padding(top = 6.dp).clip(RoundedCornerShape(10.dp)).background(stCol.copy(alpha = 0.08f)).border(0.6.dp, stCol.copy(alpha = 0.34f), RoundedCornerShape(10.dp)).padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text(stText, color = stCol, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+                        Text(String.format(Locale.US, "Vol %d/%d", dvcTel.volStep, dvcTel.volMax), color = Color.White.copy(alpha = 0.65f), fontSize = 10.5.sp)
+                    }
+                    SegmentedChoice(DvcBoostMode.entries.map { it to (if (en) it.en else it.ru) }, cfg.dvcBoostMode, accent) { m -> Haptics.tick(ctx, view); EqStore.update { it.copy(dvcBoostMode = m) } }
+                    ToggleRow(if (en) "No DVC for BT Absolute Volume" else "Пауза при Абс. громкости BT", if (en) "Auto-pauses DVC if Absolute Volume is on" else "Отключает DVC при активной Абс. громкости BT", cfg.dvcNoBtAbsVol, accent) { on -> Haptics.tick(ctx, view); EqStore.update { it.copy(dvcNoBtAbsVol = on) } }
+                }
+            }
+            ToggleRow(if (en) "External EQ Session" else "Сессия внешнего EQ", if (en) "Broadcasts audio session to Poweramp EQ / Dolby" else "Передаёт сессию во внешний EQ / Dolby", !cfg.dvcEnabled && cfg.allowExternalEq, accent) { on ->
+                Haptics.tick(ctx, view); EqStore.update { it.copy(allowExternalEq = on, dvcEnabled = if (on) false else it.dvcEnabled) }; DjEngine.applyDvcSessionMode(); if (on) DjEngine.recreateDecksForAudioConfig()
+            }
+        }
+
+        SettingsCard {
+            SectionLabel(if (en) "Limiter Ceiling" else "Потолок лимитера")
+            SegmentedChoice(listOf(LimiterCeiling.CLEAN to (if (en) "Clean (-0.5 dB)" else "Чистый (-0.5 дБ)"), LimiterCeiling.LOUD to (if (en) "Loud (-0.15 dB)" else "Громкий (-0.15 дБ)")), cfg.limiterCeiling, accent) { c -> Haptics.tick(ctx, view); EqStore.update { it.copy(limiterCeiling = c) } }
+            Spacer(Modifier.height(6.dp))
+            ToggleRow(if (en) "TPDF Dithering (16-bit)" else "TPDF-дизеринг (16-бит)", if (en) "Cleaner quiet tails & Bluetooth" else "Чище хвосты и Bluetooth", cfg.ditherEnabled, accent) { on -> Haptics.tick(ctx, view); EqStore.update { it.copy(ditherEnabled = on) } }
+            ToggleRow(if (en) "Device Audio Profiles" else "Профили устройств", if (profilesOn) (if (en) "Active: " else "Активен: ") + settingsRouteLabel(activeRoute, activeDev, en) else (if (en) "Separate EQ, DVC & delay per output" else "Отдельные EQ, DVC и задержка по выходу"), profilesOn, accent) { on -> Haptics.snap(ctx, view); EqStore.setDeviceProfilesEnabled(on) }
+            SliderRow(if (en) "Spectrum Delay (BT Sync)" else "Задержка спектра (BT)", if (cfg.spectrumDelayMs == 0) "0 ms" else String.format(Locale.US, "%+d ms", cfg.spectrumDelayMs), cfg.spectrumDelayMs.toFloat(), -300f..500f, accent) { v ->
+                val snapped = if (abs(v) < 12f) 0 else (v / 5f).roundToInt() * 5
+                EqStore.update { it.copy(spectrumDelayMs = snapped.coerceIn(-300, 500)) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MixerSettingsContent(st: DjUiState, accent: Color) {
+    val s = LocalStrings.current
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        SettingsCard {
+            ToggleRow(s.autoMixTitle, s.autoMixSub, st.autoMix, accent) { DjEngine.setAutoMix(it) }
+            ToggleRow(s.bassSwapTitle, s.bassSwapSub, st.bassSwap, accent) { DjEngine.setBassSwap(it) }
+            ToggleRow(s.smartDjTitle, s.smartDjSub, st.smartDj, accent) { DjEngine.toggleSmartDj() }
+            ToggleRow(s.tempoMatchTitle, s.tempoMatchSub, st.tempoMatch, accent) { DjEngine.setTempoMatch(it) }
+            AnimatedVisibility(visible = !st.autoMix) {
+                SliderRow(s.autoCrossfade, "${st.crossfadeSec.toInt()} ${s.secShort}", st.crossfadeSec, 4f..14f, accent) { DjEngine.setCrossfade(it) }
+            }
+        }
+        SettingsCard {
+            ToggleRow(s.lufsNormTitle, s.lufsNormSub, st.lufsNorm, accent) { DjEngine.setLufsNorm(it) }
+            AnimatedVisibility(visible = st.lufsNorm) {
+                val tgtKey = when { st.lufsTarget >= -10f -> -9; st.lufsTarget >= -11.5f -> -11; st.lufsTarget >= -13f -> -12; else -> -14 }
+                Column(Modifier.fillMaxWidth().padding(bottom = 6.dp)) {
+                    SegmentedChoice(listOf(-14 to "-14", -12 to "-12", -11 to "-11", -9 to "-9 LUFS"), tgtKey, accent) { DjEngine.setLufsTarget(it.toFloat()) }
+                }
+            }
+            ToggleRow(s.prevRewindTitle, s.prevRewindSub, st.prevRewinds, accent) { DjEngine.setPrevRewinds(it) }
+            SliderRow(s.quickSkip, if (st.quickFadeMs <= 20) s.instant else "${st.quickFadeMs} ${s.msShort}", st.quickFadeMs.toFloat(), 0f..500f, accent) { DjEngine.setQuickFade(it.toInt()) }
+        }
+    }
+}
+
+@Composable
+private fun LibrarySettingsContent(
+    st: DjUiState,
+    theme: ThemeConfig,
+    accent: Color,
+    onOpenFolders: () -> Unit,
+    onImportIndex: () -> Unit,
+    onRescan: () -> Unit
+) {
+    val s = LocalStrings.current
+    val ctx = LocalContext.current
+    val folderLabel = remember(st.tracksCount, theme.appLanguage) { TrackRepository.folderSummary(ctx) }
+
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
+                .background(Color.White.copy(alpha = 0.05f))
+                .border(0.6.dp, Color.White.copy(alpha = 0.10f), RoundedCornerShape(14.dp))
+                .clickable { onOpenFolders() }
+                .padding(horizontal = 14.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text(s.musicFolders, color = Color.White, fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold)
+                Text(folderLabel, color = accent, fontSize = 11.5.sp, fontWeight = FontWeight.Medium)
+            }
+            Text(s.selectArrow, color = Color.White.copy(alpha = 0.72f), fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+        }
+
+        AudioAnalyzerCard(st, accent)
+
+        SettingsCard {
+            Text("BPM: ${st.indexedCount} / ${st.tracksCount} · EQ: ${if (st.eqSessionCount > 0) s.eqActive else s.eqWaiting}", color = Color.White.copy(alpha = 0.65f), fontSize = 12.sp)
+            Spacer(Modifier.height(8.dp))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedButton(onClick = onImportIndex, modifier = Modifier.weight(1f)) { Text(s.indexJsonBtn, color = Color.White, fontSize = 12.5.sp) }
+                Button(onClick = onRescan, modifier = Modifier.weight(1f), colors = ButtonDefaults.buttonColors(containerColor = accent)) { Text(s.refreshBtn, color = Color(0xFF0A0B0F), fontWeight = FontWeight.Bold, fontSize = 12.5.sp) }
+            }
+        }
+    }
+}
