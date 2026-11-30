@@ -344,7 +344,7 @@ private fun DjScreen(
 
     var activeScreen by remember { mutableStateOf(ActiveScreen.PLAYER) }
     var libraryTab by remember { mutableIntStateOf(1) }
-    var settingsSection by remember { mutableStateOf<SettingsSection?>(null) }
+    var settingsSection by UiSessionState.settingsSectionState
     var showTrackInfo by remember { mutableStateOf(false) }
     var showFolders by remember { mutableStateOf(false) }
     var showDjRequest by remember { mutableStateOf(false) }
@@ -357,8 +357,11 @@ private fun DjScreen(
     }
 
     BackHandler(enabled = activeScreen != ActiveScreen.PLAYER) {
-        if (activeScreen == ActiveScreen.SETTINGS && settingsSection != null) settingsSection = null
-        else activeScreen = ActiveScreen.PLAYER
+        when {
+            activeScreen == ActiveScreen.SETTINGS && settingsSection != null -> settingsSection = null
+            activeScreen == ActiveScreen.LIBRARY && UiSessionState.libDrillState.value != null -> UiSessionState.libDrillState.value = null
+            else -> activeScreen = ActiveScreen.PLAYER
+        }
     }
 
     val pageCount = st.queue.size.coerceAtLeast(1)
@@ -877,10 +880,7 @@ private fun DjScreen(
                             accent = accent,
                             modifier = Modifier.weight(1f),
                             onClick = {
-                                if (activeScreen == ActiveScreen.SETTINGS) {
-                                    if (settingsSection != null) settingsSection = null
-                                    else activeScreen = ActiveScreen.PLAYER
-                                } else openSettings(null)
+                                activeScreen = if (activeScreen == ActiveScreen.SETTINGS) ActiveScreen.PLAYER else ActiveScreen.SETTINGS
                             },
                             onLongClick = { openSettings(SettingsSection.APPEARANCE) }
                         ) { tint -> IconMenu(tint, 22.dp) }

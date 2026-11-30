@@ -140,7 +140,8 @@ fun EqualizerScreenContent(
     val view = LocalView.current
     val cfg by EqStore.config.collectAsState()
     val th by ThemeStore.config.collectAsState()
-    val pagerState = rememberPagerState(initialPage = 0, pageCount = { 2 })
+    val pagerState = rememberPagerState(initialPage = UiSessionState.eqPage, pageCount = { 2 })
+    LaunchedEffect(pagerState.currentPage) { UiSessionState.eqPage = pagerState.currentPage }
     val scope = rememberCoroutineScope()
     var editRequest by remember { mutableStateOf<NumericEditRequest?>(null) }
 
@@ -378,7 +379,7 @@ private fun EqualizerMainPage(
     val profilesOn by EqStore.deviceProfilesEnabled.collectAsState()
 
     var activeGraphicBand by remember { mutableIntStateOf(-1) }
-    var selectedBandId by remember { mutableLongStateOf(cfg.parametricBands.firstOrNull()?.id ?: -1L) }
+    var selectedBandId by remember { mutableLongStateOf(UiSessionState.eqSelectedBandId.takeIf { it != -1L } ?: cfg.parametricBands.firstOrNull()?.id ?: -1L) }
     var showSaveDialog by remember { mutableStateOf(false) }
     var presetToDelete by remember { mutableStateOf<String?>(null) }
     var toneTuneIsBass by remember { mutableStateOf<Boolean?>(null) }
@@ -387,7 +388,7 @@ private fun EqualizerMainPage(
         cfg.parametricBands.firstOrNull { it.id == selectedBandId } ?: cfg.parametricBands.firstOrNull()
     }
     LaunchedEffect(selectedBand?.id) {
-        selectedBand?.id?.let { if (selectedBandId != it) selectedBandId = it }
+        selectedBand?.id?.let { if (selectedBandId != it) selectedBandId = it; UiSessionState.eqSelectedBandId = it }
     }
 
     val srForCurve = AudioSpectrumBus.sampleRate
@@ -452,7 +453,7 @@ private fun EqualizerMainPage(
     Column(
         Modifier
             .fillMaxSize()
-            .verticalScroll(rememberScrollState())
+            .verticalScroll(rememberSessionScrollState("eq_p0"))
             .padding(horizontal = 18.dp, vertical = 10.dp)
     ) {
         Row(
@@ -1021,7 +1022,7 @@ private fun CompressorOutputPage(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .verticalScroll(rememberScrollState())
+            .verticalScroll(rememberSessionScrollState("eq_p1"))
             .padding(horizontal = 18.dp, vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {

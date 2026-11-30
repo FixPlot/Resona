@@ -26,18 +26,18 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
 
-private enum class TrackSort {
+internal enum class TrackSort {
     TITLE, ARTIST, BPM, ENERGY, DURATION;
     fun label(s: Strings): String = when (this) {
         TITLE -> s.sortTitle; ARTIST -> s.sortArtist; BPM -> "BPM"; ENERGY -> s.sortEnergy; DURATION -> s.sortDuration
     }
 }
 
-private enum class LibCategory(val ru: String, val en: String) {
+internal enum class LibCategory(val ru: String, val en: String) {
     TRACKS("Треки", "Tracks"), ARTISTS("Артисты", "Artists"), ALBUMS("Альбомы", "Albums"), FOLDERS("Папки", "Folders"), FAVORITES("Избранное", "Favorites")
 }
 
-private sealed class LibDrillDown {
+internal sealed class LibDrillDown {
     data class ArtistView(val name: String) : LibDrillDown()
     data class AlbumView(val title: String, val artist: String) : LibDrillDown()
     data class FolderView(val path: String) : LibDrillDown()
@@ -74,10 +74,10 @@ fun LibraryScreenContent(
     val s = LocalStrings.current; val en = s.isEn
     val th by ThemeStore.config.collectAsState()
     val favIds by FavoritesStore.ids.collectAsState()
-    var cat by remember { mutableStateOf(LibCategory.TRACKS) }
-    var drill by remember { mutableStateOf<LibDrillDown?>(null) }
-    var sortBy by remember { mutableStateOf(TrackSort.TITLE) }
-    var sortAsc by remember { mutableStateOf(true) }
+    var cat by UiSessionState.libCategoryState
+    var drill by UiSessionState.libDrillState
+    var sortBy by UiSessionState.libSortByState
+    var sortAsc by UiSessionState.libSortAscState
     var menuTrack by remember { mutableStateOf<Track?>(null) }
 
     Column(
@@ -114,7 +114,7 @@ fun LibraryScreenContent(
                 Button(onClick = { DjEngine.playCollection(list, shuffle = false); onOpenPlayer() }, enabled = list.isNotEmpty(), modifier = Modifier.weight(1f), colors = ButtonDefaults.buttonColors(containerColor = accent)) { Text(if (en) "Play" else "Играть", color = Color(0xFF0A0B0F), fontWeight = FontWeight.Bold) }
                 OutlinedButton(onClick = { DjEngine.playCollection(list, shuffle = true); onOpenPlayer() }, enabled = list.isNotEmpty(), modifier = Modifier.weight(1f)) { IconShuffle(Color.White, 15.dp); Spacer(Modifier.width(6.dp)); Text(if (en) "Shuffle" else "Микс", color = Color.White, fontWeight = FontWeight.SemiBold) }
             }
-            LazyColumn(Modifier.fillMaxWidth().weight(1f), contentPadding = PaddingValues(bottom = 10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            LazyColumn(Modifier.fillMaxWidth().weight(1f), state = rememberSessionLazyListState("lib_drill_$curDrill"), contentPadding = PaddingValues(bottom = 10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 items(list, key = { it.id }, contentType = { "track" }) { tr ->
                     TrackListRow(tr, st.current?.id == tr.id, tr.id in favIds, accent, { if (st.current?.id == tr.id) onOpenPlayer() else onPlayTrack(tr) }, { FavoritesStore.toggle(tr.id) }, { menuTrack = tr })
                 }
@@ -140,20 +140,20 @@ fun LibraryScreenContent(
                             }
                         }
                     }
-                    LazyColumn(Modifier.fillMaxWidth().weight(1f), contentPadding = PaddingValues(bottom = 10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    LazyColumn(Modifier.fillMaxWidth().weight(1f), state = rememberSessionLazyListState("lib_tracks"), contentPadding = PaddingValues(bottom = 10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         items(sortedTracks, key = { it.id }, contentType = { "track" }) { tr ->
                             val isCur = st.current?.id == tr.id
                             TrackListRow(tr, isCur, tr.id in favIds, accent, { if (isCur) onOpenPlayer() else onPlayTrack(tr) }, { FavoritesStore.toggle(tr.id) }, { menuTrack = tr })
                         }
                     }
                 }
-                LibCategory.ARTISTS -> GroupList(remember(st.allTracks) { st.allTracks.groupBy { it.artist.trim().ifBlank { "Unknown" } }.map { (a, l) -> GroupCardInfo(a, a, "${l.size} ${if (en) "tracks" else "треков"}", l) }.sortedByDescending { it.tracks.size } }, accent) { drill = LibDrillDown.ArtistView(it.key) }
-                LibCategory.ALBUMS -> GroupList(remember(st.allTracks) { st.allTracks.groupBy { (it.album.trim().ifBlank { if (en) "Single" else "Без альбома" }) to it.artist.trim() }.map { (p, l) -> GroupCardInfo("${p.first}::${p.second}", p.first, p.second.ifBlank { "${l.size} ${if (en) "tracks" else "треков"}" }, l) }.sortedBy { it.title.lowercase() } }, accent) { g -> val p = g.key.split("::", limit = 2); drill = LibDrillDown.AlbumView(p.firstOrNull().orEmpty(), p.getOrNull(1).orEmpty()) }
-                LibCategory.FOLDERS -> GroupList(remember(st.allTracks) { st.allTracks.groupBy { it.folderPath.ifBlank { s.internalStorage } }.map { (p, l) -> GroupCardInfo(p, p.substringAfterLast('/'), "${l.size} ${if (en) "tracks" else "треков"} · $p", l) }.sortedByDescending { it.tracks.size } }, accent) { drill = LibDrillDown.FolderView(it.key) }
+                LibCategory.ARTISTS -> GroupList(remember(st.allTracks) { st.allTracks.groupBy { it.artist.trim().ifBlank { "Unknown" } }.map { (a, l) -> GroupCardInfo(a, a, "${l.size} ${if (en) "tracks" else "треков"}", l) }.sortedByDescending { it.tracks.size } }, accent, "lib_artists") { drill = LibDrillDown.ArtistView(it.key) }
+                LibCategory.ALBUMS -> GroupList(remember(st.allTracks) { st.allTracks.groupBy { (it.album.trim().ifBlank { if (en) "Single" else "Без альбома" }) to it.artist.trim() }.map { (p, l) -> GroupCardInfo("${p.first}::${p.second}", p.first, p.second.ifBlank { "${l.size} ${if (en) "tracks" else "треков"}" }, l) }.sortedBy { it.title.lowercase() } }, accent, "lib_albums") { g -> val p = g.key.split("::", limit = 2); drill = LibDrillDown.AlbumView(p.firstOrNull().orEmpty(), p.getOrNull(1).orEmpty()) }
+                LibCategory.FOLDERS -> GroupList(remember(st.allTracks) { st.allTracks.groupBy { it.folderPath.ifBlank { s.internalStorage } }.map { (p, l) -> GroupCardInfo(p, p.substringAfterLast('/'), "${l.size} ${if (en) "tracks" else "треков"} · $p", l) }.sortedByDescending { it.tracks.size } }, accent, "lib_folders") { drill = LibDrillDown.FolderView(it.key) }
                 LibCategory.FAVORITES -> {
                     val favList = remember(st.allTracks, favIds) { st.allTracks.filter { it.id in favIds } }
                     if (favList.isEmpty()) Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Text(if (en) "Tap the heart on any track to save it here" else "Нажми сердечко на треке, чтобы добавить сюда", color = Color.White.copy(alpha = 0.55f), fontSize = 13.sp) }
-                    else LazyColumn(Modifier.fillMaxWidth().weight(1f), contentPadding = PaddingValues(bottom = 10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    else LazyColumn(Modifier.fillMaxWidth().weight(1f), state = rememberSessionLazyListState("lib_favs"), contentPadding = PaddingValues(bottom = 10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         items(favList, key = { it.id }, contentType = { "track" }) { tr ->
                             val isCur = st.current?.id == tr.id
                             TrackListRow(tr, isCur, true, accent, { if (isCur) onOpenPlayer() else onPlayTrack(tr) }, { FavoritesStore.toggle(tr.id) }, { menuTrack = tr })
@@ -187,8 +187,8 @@ private fun SheetActionItem(label: String, tint: Color, onClick: () -> Unit) {
 }
 
 @Composable
-private fun GroupList(groups: List<GroupCardInfo>, accent: Color, onClick: (GroupCardInfo) -> Unit) {
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 10.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+private fun GroupList(groups: List<GroupCardInfo>, accent: Color, stateKey: String, onClick: (GroupCardInfo) -> Unit) {
+    LazyColumn(Modifier.fillMaxSize(), state = rememberSessionLazyListState(stateKey), contentPadding = PaddingValues(bottom = 10.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
         items(groups, key = { it.key }) { g ->
             Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Color.White.copy(alpha = 0.045f)).clickable { onClick(g) }.padding(horizontal = 10.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 TrackThumb(g.tracks.first(), accent, 44.dp)
@@ -228,10 +228,10 @@ fun SearchScreenContent(
     val s = LocalStrings.current; val en = s.isEn
     val th by ThemeStore.config.collectAsState()
     val favIds by FavoritesStore.ids.collectAsState()
-    var query by remember { mutableStateOf("") }
-    var smartFilter by remember { mutableStateOf<String?>(null) }
+    var query by UiSessionState.searchQueryState
+    var smartFilter by UiSessionState.searchFilterState
     val focusReq = remember { FocusRequester() }
-    LaunchedEffect(Unit) { delay(140); runCatching { focusReq.requestFocus() } }
+    LaunchedEffect(Unit) { if (query.isEmpty()) { delay(140); runCatching { focusReq.requestFocus() } } }
 
     val q = query.trim()
     val filteredTracks = remember(q, smartFilter, allTracks, favIds) {
@@ -263,7 +263,7 @@ fun SearchScreenContent(
                 }
             }
         }
-        LazyColumn(Modifier.fillMaxWidth().weight(1f).imePadding(), contentPadding = PaddingValues(bottom = 10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        LazyColumn(Modifier.fillMaxWidth().weight(1f).imePadding(), state = rememberSessionLazyListState("search_list"), contentPadding = PaddingValues(bottom = 10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             if (matchedArtists.isNotEmpty()) {
                 item(key = "hdr_art") { Text(if (en) "Artists" else "Артисты", color = Color.White.copy(alpha = 0.55f), fontSize = 11.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(vertical = 4.dp)) }
                 item(key = "row_art") {

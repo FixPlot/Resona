@@ -156,7 +156,7 @@ private fun LiveTimeText(
     color: Color = Color.White,
     fontWeight: FontWeight = FontWeight.Bold
 ) {
-    val text by remember(durationMs, isRight, showRemaining) {
+    val text by remember(posState, dragState, durationMs, isRight, showRemaining) {
         derivedStateOf {
             val ms = dragState.value ?: posState.longValue
             val secMs = (ms / 1000L).coerceAtLeast(0L) * 1000L
@@ -176,7 +176,8 @@ fun PowerampTapeWaveform(
     onToggle: () -> Unit, onPrev: () -> Unit, onNext: () -> Unit, onSeek: (Long) -> Unit
 ) {
     val bars = remember(trackId, peaks) { decodeBars(trackId, peaks, 220) }
-    val dragState = remember(trackId) { mutableStateOf<Long?>(null) }
+    val dragState = remember { mutableStateOf<Long?>(null) }
+    LaunchedEffect(trackId) { dragState.value = null }
     val isScrubbing = dragState.value != null
     val smoothPosState = rememberSmoothPosMs(trackId, durationMs, isPlaying, isScrubbing)
 
@@ -318,7 +319,8 @@ fun StaticWaveformControls(
 ) {
     val bars = remember(trackId, peaks) { decodeBars(trackId, peaks, 64) }
     var widthPx by remember { mutableFloatStateOf(1f) }
-    val dragMsState = remember(trackId) { mutableStateOf<Long?>(null) }
+    val dragMsState = remember { mutableStateOf<Long?>(null) }
+    LaunchedEffect(trackId) { dragMsState.value = null }
     val smoothPosState = rememberSmoothPosMs(trackId, durationMs, isPlaying, dragMsState.value != null)
     val curDur by rememberUpdatedState(durationMs); val curSeek by rememberUpdatedState(onSeek); val curMixing by rememberUpdatedState(isMixing)
 

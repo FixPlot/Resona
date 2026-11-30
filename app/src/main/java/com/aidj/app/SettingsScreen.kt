@@ -111,7 +111,7 @@ fun SettingsScreenContent(
                     Column(
                         Modifier
                             .fillMaxSize()
-                            .verticalScroll(rememberScrollState())
+                            .verticalScroll(rememberSessionScrollState("settings_${cur.name}"))
                             .imePadding()
                             .padding(horizontal = 18.dp, vertical = 14.dp)
                     ) {
@@ -203,7 +203,7 @@ private fun SettingsRootMenu(
     Column(
         Modifier
             .fillMaxSize()
-            .verticalScroll(rememberScrollState())
+            .verticalScroll(rememberSessionScrollState("settings_root"))
             .padding(horizontal = 18.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
