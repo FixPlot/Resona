@@ -236,6 +236,8 @@ object DjEngine {
         val c = ctx.applicationContext
         appCtx = c
         FavoritesStore.init(c)
+        PlaybackStatsStore.init(c)
+        GenreStore.init(c)
         EqStore.init(c)
         LastFmStore.init(c)
         AiDjStore.init(c)
@@ -571,6 +573,7 @@ object DjEngine {
             )
         }
         LastFmStore.onTrackStateChanged(cur, isPlaying)
+        PlaybackStatsStore.onTrackStateChanged(cur, isPlaying)
         savePlaybackCheckpoint(posMs)
         maybeScheduleRadioPrefetch()
         val cb = onStateChanged
@@ -1369,6 +1372,7 @@ object DjEngine {
                     _playbackPosMs.value = pos
                     if (System.currentTimeMillis() - lastCheckpointAtMs > 5000L) savePlaybackCheckpoint(pos)
                     LastFmStore.onPlaybackTick(st.current, pos, dur)
+                    PlaybackStatsStore.onPlaybackTick(st.current, pos, dur)
                     if (dur != st.durationMs) _state.update { it.copy(durationMs = dur) }
                     val cueOut = st.current?.cueOutMs?.takeIf { it > 15000L && it < dur } ?: dur
                     val leadMs = if (st.autoMix && st.orderMode == DjOrderMode.SMART_SHUFFLE && st.current != null && st.next != null) AutoMixPlanner.estimateTriggerLeadMs(st.current, st.next) else (st.crossfadeSec * 1000L).toLong()

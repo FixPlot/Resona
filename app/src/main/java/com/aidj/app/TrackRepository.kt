@@ -44,6 +44,8 @@ data class Track(
     val wfVer: Int = 0,
     val isRadio: Boolean = false,
     val artworkUrl: String = "",
+    val genre: String = "",
+    val dateAddedSec: Long = 0L,
 )
 
 object TrackRepository {
@@ -237,15 +239,17 @@ object TrackRepository {
     ): List<Track> {
         val list = ArrayList<Track>()
         val pathCol = if (Build.VERSION.SDK_INT >= 29) MediaStore.Audio.Media.RELATIVE_PATH else @Suppress("DEPRECATION") MediaStore.Audio.Media.DATA
-        val proj = arrayOf(
-            MediaStore.Audio.Media._ID,
-            MediaStore.Audio.Media.TITLE,
-            MediaStore.Audio.Media.ARTIST,
-            MediaStore.Audio.Media.DURATION,
-            MediaStore.Audio.Media.DISPLAY_NAME,
-            MediaStore.Audio.Media.ALBUM,
-            pathCol
-        )
+        val proj = buildList {
+            add(MediaStore.Audio.Media._ID)
+            add(MediaStore.Audio.Media.TITLE)
+            add(MediaStore.Audio.Media.ARTIST)
+            add(MediaStore.Audio.Media.DURATION)
+            add(MediaStore.Audio.Media.DISPLAY_NAME)
+            add(MediaStore.Audio.Media.ALBUM)
+            add(MediaStore.Audio.Media.DATE_ADDED)
+            if (Build.VERSION.SDK_INT >= 30) add(MediaStore.Audio.Media.GENRE)
+            add(pathCol)
+        }.toTypedArray()
 
         val sel = if (onlySpotifyFlac) "$pathCol LIKE ? AND ${MediaStore.Audio.Media.DURATION} > 15000"
         else "${MediaStore.Audio.Media.DURATION} > 15000"
@@ -261,6 +265,8 @@ object TrackRepository {
             val fnI = c.getColumnIndexOrThrow(MediaStore.Audio.Media.DISPLAY_NAME)
             val pathI = c.getColumnIndex(pathCol)
             val albI = c.getColumnIndex(MediaStore.Audio.Media.ALBUM)
+            val addI = c.getColumnIndex(MediaStore.Audio.Media.DATE_ADDED)
+            val genI = if (Build.VERSION.SDK_INT >= 30) c.getColumnIndex(MediaStore.Audio.Media.GENRE) else -1
             while (c.moveToNext()) {
                 val folder = if (pathI >= 0) extractFolder(c.getString(pathI)) else ""
                 if (allowedFolders != null && folder !in allowedFolders) continue
@@ -292,6 +298,8 @@ object TrackRepository {
                         outroBass = meta?.optDouble("outro_bass", 0.5)?.toFloat() ?: 0.5f,
                         peak = meta?.optDouble("peak", 0.0)?.toFloat() ?: 0f,
                         wfVer = meta?.optInt("wf_v", 0) ?: 0,
+                        genre = if (genI >= 0) c.getString(genI)?.takeUnless { it.isBlank() || it == "<unknown>" } ?: "" else "",
+                        dateAddedSec = if (addI >= 0) c.getLong(addI) else 0L,
                     )
                 )
             }

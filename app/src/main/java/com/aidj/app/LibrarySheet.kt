@@ -21,6 +21,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -29,22 +30,42 @@ import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
 
 internal enum class TrackSort {
-    TITLE, ARTIST, BPM, ENERGY, DURATION;
+    TITLE, ARTIST, BPM, ENERGY, DURATION, DATE_ADDED;
     fun label(s: Strings): String = when (this) {
-        TITLE -> s.sortTitle; ARTIST -> s.sortArtist; BPM -> "BPM"; ENERGY -> s.sortEnergy; DURATION -> s.sortDuration
+        TITLE -> s.sortTitle
+        ARTIST -> s.sortArtist
+        BPM -> "BPM"
+        ENERGY -> s.sortEnergy
+        DURATION -> s.sortDuration
+        DATE_ADDED -> if (s.isEn) "Added" else "Новые"
     }
 }
 
 internal enum class LibCategory(val ru: String, val en: String) {
-    TRACKS("Треки", "Tracks"), PLAYLISTS("Плейлисты", "Playlists"),
-    ARTISTS("Артисты", "Artists"), ALBUMS("Альбомы", "Albums"),
-    FOLDERS("Папки", "Folders"), FAVORITES("Избранное", "Favorites")
+    TRACKS("Треки", "Tracks"),
+    PLAYLISTS("Плейлисты", "Playlists"),
+    ARTISTS("Артисты", "Artists"),
+    ALBUMS("Альбомы", "Albums"),
+    GENRES("Жанры", "Genres"),
+    FOLDERS("Папки", "Folders"),
+    FAVORITES("Избранное", "Favorites")
+}
+
+internal enum class TracksSmartKind(val ru: String, val en: String) {
+    ALL("Все треки", "Tracks"),
+    NEW("Новые треки", "New tracks"),
+    RECENTLY_PLAYED("Недавно прослушанные", "Recently played"),
+    NOT_PLAYED("Ещё не слушал", "Not yet played"),
+    FORGOTTEN("Забытые треки", "Forgotten tracks"),
+    TOP_100("Топ 100", "Top 100")
 }
 
 internal sealed class LibDrillDown {
+    data class TracksHubView(val kind: TracksSmartKind) : LibDrillDown()
     data class PlaylistView(val id: String) : LibDrillDown()
     data class ArtistView(val name: String) : LibDrillDown()
     data class AlbumView(val title: String, val artist: String) : LibDrillDown()
+    data class GenreView(val name: String) : LibDrillDown()
     data class FolderView(val path: String) : LibDrillDown()
 }
 
@@ -98,6 +119,48 @@ private fun trackSubLine(tr: Track): String = buildString {
     if (tr.key.isNotEmpty()) append(" · ${tr.key}")
 }
 
+private fun smartTracksList(
+    kind: TracksSmartKind,
+    allTracks: List<Track>,
+    stats: Map<Long, TrackPlayStat>,
+    sortBy: TrackSort,
+    sortAsc: Boolean
+): List<Track> {
+    val nowMs = System.currentTimeMillis()
+    val thirtyDaysAgoSec = (nowMs / 1000L) - 30L * 86400L
+    val sevenDaysAgoMs = nowMs - 7L * 86400_000L
+    return when (kind) {
+        TracksSmartKind.ALL -> {
+            val base = when (sortBy) {
+                TrackSort.TITLE -> allTracks.sortedBy { it.title.lowercase() }
+                TrackSort.ARTIST -> allTracks.sortedWith(compareBy({ splitTrackArtists(it.artist).first().lowercase() }, { it.title.lowercase() }))
+                TrackSort.BPM -> if (sortAsc) allTracks.sortedWith(compareBy<Track> { it.bpm <= 0f }.thenBy { it.bpm }) else allTracks.sortedByDescending { it.bpm }
+                TrackSort.ENERGY -> allTracks.sortedBy { it.energy }
+                TrackSort.DURATION -> allTracks.sortedBy { it.durationMs }
+                TrackSort.DATE_ADDED -> allTracks.sortedBy { it.dateAddedSec }
+            }
+            if (sortBy == TrackSort.BPM || sortAsc) base else base.reversed()
+        }
+        TracksSmartKind.NEW -> {
+            val recent = allTracks.filter { it.dateAddedSec >= thirtyDaysAgoSec }.sortedByDescending { it.dateAddedSec }
+            if (recent.isNotEmpty()) recent else allTracks.sortedByDescending { it.dateAddedSec }.take(100)
+        }
+        TracksSmartKind.RECENTLY_PLAYED ->
+            allTracks.filter { (stats[it.id]?.lastPlayedMs ?: 0L) > 0L }
+                .sortedByDescending { stats[it.id]?.lastPlayedMs ?: 0L }
+        TracksSmartKind.NOT_PLAYED ->
+            allTracks.filter { (stats[it.id]?.playCount ?: 0) == 0 && (stats[it.id]?.lastPlayedMs ?: 0L) == 0L }
+                .sortedBy { it.title.lowercase() }
+        TracksSmartKind.FORGOTTEN ->
+            allTracks.filter { val lp = stats[it.id]?.lastPlayedMs ?: 0L; lp in 1L..sevenDaysAgoMs }
+                .sortedBy { stats[it.id]?.lastPlayedMs ?: Long.MAX_VALUE }
+        TracksSmartKind.TOP_100 ->
+            allTracks.filter { (stats[it.id]?.playCount ?: 0) > 0 }
+                .sortedWith(compareByDescending<Track> { stats[it.id]?.playCount ?: 0 }.thenByDescending { stats[it.id]?.lastPlayedMs ?: 0L })
+                .take(100)
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun LibraryScreenContent(
@@ -107,11 +170,14 @@ fun LibraryScreenContent(
     onEnqueueNext: (Track) -> Unit, onVibe: () -> Unit, onRegenQueue: () -> Unit,
     onAddPlaylistFolder: () -> Unit, onAddPlaylistFile: () -> Unit, onOpenPlayer: () -> Unit
 ) {
-    val s = LocalStrings.current; val en = s.isEn; val ctx = LocalContext.current
+    val s = LocalStrings.current; val en = s.isEn; val ctx = LocalContext.current; val view = LocalView.current
     val th by ThemeStore.config.collectAsState()
     val favIds by FavoritesStore.ids.collectAsState()
     val playlists by PlaylistStore.playlists.collectAsState()
     val customPlCnt by PlaylistStore.customCount.collectAsState()
+    val playStats by PlaybackStatsStore.stats.collectAsState()
+    val genreMap by GenreStore.artistGenres.collectAsState()
+    val genreScan by GenreStore.scanState.collectAsState()
     var cat by UiSessionState.libCategoryState
     var drill by UiSessionState.libDrillState
     var sortBy by UiSessionState.libSortByState
@@ -123,11 +189,17 @@ fun LibraryScreenContent(
         else onPlayFromList(list, idx)
     }
 
+    val tracksWord = if (en) "tracks" else "треков"
+
     Column(Modifier.fillMaxSize().background(Color(0xFF0A0D14).copy(alpha = if (th.bottomGradStrength > 0 && th.bottomGradForLists) 0.44f else 0.72f)).statusBarsPadding().padding(horizontal = 16.dp).padding(top = 12.dp, bottom = 6.dp)) {
         LazyRow(horizontalArrangement = Arrangement.spacedBy(7.dp), modifier = Modifier.fillMaxWidth()) {
             items(LibCategory.entries) { c ->
                 val sel = drill == null && cat == c
-                val suf = when (c) { LibCategory.FAVORITES -> if (favIds.isNotEmpty()) " (${favIds.size})" else ""; LibCategory.PLAYLISTS -> if (playlists.isNotEmpty()) " (${playlists.size})" else ""; else -> "" }
+                val suf = when (c) {
+                    LibCategory.FAVORITES -> if (favIds.isNotEmpty()) " (${favIds.size})" else ""
+                    LibCategory.PLAYLISTS -> if (playlists.isNotEmpty()) " (${playlists.size})" else ""
+                    else -> ""
+                }
                 Box(Modifier.clip(RoundedCornerShape(50)).background(if (sel) accent else Color.White.copy(alpha = 0.08f)).clickable { drill = null; cat = c }.padding(horizontal = 13.dp, vertical = 7.dp)) {
                     Text((if (en) c.en else c.ru) + suf, color = if (sel) Color(0xFF0A0B0F) else Color.White.copy(alpha = 0.86f), fontSize = 12.sp, fontWeight = FontWeight.Bold)
                 }
@@ -138,14 +210,28 @@ fun LibraryScreenContent(
         val curDrill = drill
         if (curDrill != null) {
             val (hdrTitle, hdrSub, list) = when (curDrill) {
+                is LibDrillDown.TracksHubView -> {
+                    val items = remember(curDrill.kind, st.allTracks, playStats, sortBy, sortAsc) {
+                        smartTracksList(curDrill.kind, st.allTracks, playStats, sortBy, sortAsc)
+                    }
+                    Triple(if (en) curDrill.kind.en else curDrill.kind.ru, "${items.size} $tracksWord", items)
+                }
                 is LibDrillDown.PlaylistView -> {
                     val pl = playlists.firstOrNull { it.id == curDrill.id }; val items = pl?.tracks ?: emptyList()
-                    val sub = if (pl != null && pl.totalEntries > items.size) "${items.size} / ${pl.totalEntries}${if (en) "tracks" else "треков"}" else "${items.size}${if (en) "tracks" else "треков"}"
+                    val sub = if (pl != null && pl.totalEntries > items.size) "${items.size} / ${pl.totalEntries} $tracksWord" else "${items.size} $tracksWord"
                     Triple(pl?.name ?: "Playlist", sub, items)
                 }
-                is LibDrillDown.ArtistView -> st.allTracks.filter { tr -> splitTrackArtists(tr.artist).any { it.equals(curDrill.name, true) } }.let { Triple(curDrill.name, "${it.size}${if (en) "tracks" else "треков"}", it) }
-                is LibDrillDown.AlbumView -> st.allTracks.filter { it.album.trim().equals(curDrill.title, true) }.let { Triple(curDrill.title.ifBlank { if (en) "Single" else "Без альбома" }, curDrill.artist.ifBlank { "${it.size}${if (en) "tracks" else "треков"}" }, it) }
-                is LibDrillDown.FolderView -> st.allTracks.filter { it.folderPath == curDrill.path }.let { Triple(curDrill.path.substringAfterLast('/'), "${it.size}${if (en) "tracks" else "треков"}", it) }
+                is LibDrillDown.ArtistView -> st.allTracks.filter { tr -> splitTrackArtists(tr.artist).any { it.equals(curDrill.name, true) } }.let { Triple(curDrill.name, "${it.size} $tracksWord", it) }
+                is LibDrillDown.AlbumView -> st.allTracks.filter { it.album.trim().equals(curDrill.title, true) }.let { Triple(curDrill.title.ifBlank { if (en) "Single" else "Без альбома" }, curDrill.artist.ifBlank { "${it.size} $tracksWord" }, it) }
+                is LibDrillDown.GenreView -> {
+                    val untagged = if (en) "Untagged" else "Без жанра"
+                    val items = st.allTracks.filter { tr ->
+                        val g = GenreStore.genreFor(tr, genreMap)
+                        if (curDrill.name.isEmpty()) g.isEmpty() else g.equals(curDrill.name, true)
+                    }
+                    Triple(curDrill.name.ifBlank { untagged }, "${items.size} $tracksWord", items)
+                }
+                is LibDrillDown.FolderView -> st.allTracks.filter { it.folderPath == curDrill.path }.let { Triple(curDrill.path.substringAfterLast('/'), "${it.size} $tracksWord", it) }
             }
             Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Box(Modifier.size(34.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.08f)).clickable { drill = null }, contentAlignment = Alignment.Center) { IconBack(Color.White, 18.dp) }
@@ -155,39 +241,79 @@ fun LibraryScreenContent(
                     Text(hdrSub, color = Color.White.copy(alpha = 0.56f), fontSize = 11.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
+            if (curDrill is LibDrillDown.TracksHubView && curDrill.kind == TracksSmartKind.ALL) {
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp)) {
+                    items(TrackSort.entries) { opt ->
+                        val sel = sortBy == opt
+                        Box(Modifier.clip(RoundedCornerShape(50)).background(if (sel) accent else Color.White.copy(alpha = 0.09f)).clickable {
+                            if (sortBy == opt) sortAsc = !sortAsc
+                            else { sortBy = opt; sortAsc = opt != TrackSort.BPM && opt != TrackSort.ENERGY && opt != TrackSort.DATE_ADDED }
+                        }.padding(horizontal = 12.dp, vertical = 6.dp)) {
+                            Text("${opt.label(s)}${if (sel) (if (sortAsc) " ↑" else " ↓") else ""}", color = if (sel) Color(0xFF0A0B0F) else Color.White.copy(alpha = 0.84f), fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+            }
             Row(Modifier.fillMaxWidth().padding(bottom = 10.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Button(onClick = { DjEngine.playCollection(list, shuffle = false); onOpenPlayer() }, enabled = list.isNotEmpty(), modifier = Modifier.weight(1f), colors = ButtonDefaults.buttonColors(containerColor = accent)) { Text(if (en) "Play" else "Играть", color = Color(0xFF0A0B0F), fontWeight = FontWeight.Bold) }
                 OutlinedButton(onClick = { DjEngine.playCollection(list, shuffle = true); onOpenPlayer() }, enabled = list.isNotEmpty(), modifier = Modifier.weight(1f)) { IconShuffle(Color.White, 15.dp); Spacer(Modifier.width(6.dp)); Text(if (en) "Shuffle" else "Микс", color = Color.White, fontWeight = FontWeight.SemiBold) }
             }
-            LazyColumn(Modifier.fillMaxWidth().weight(1f), state = rememberSessionLazyListState("lib_drill_$curDrill"), contentPadding = PaddingValues(bottom = 10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                itemsIndexed(list, key = { _, tr -> tr.id }, contentType = { _, _ -> "track" }) { idx, tr ->
-                    TrackListRow(tr, st.current?.id == tr.id, tr.id in favIds, accent, { openTrack(list, idx, tr) }, { FavoritesStore.toggle(tr.id) }, { menuTrack = tr })
+            if (list.isEmpty()) {
+                Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
+                    Text(if (en) "No tracks in this list yet" else "В этом разделе пока пусто", color = Color.White.copy(alpha = 0.52f), fontSize = 13.sp)
+                }
+            } else {
+                LazyColumn(Modifier.fillMaxWidth().weight(1f), state = rememberSessionLazyListState("lib_drill_$curDrill"), contentPadding = PaddingValues(bottom = 10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    itemsIndexed(list, key = { _, tr -> tr.id }, contentType = { _, _ -> "track" }) { idx, tr ->
+                        TrackListRow(tr, st.current?.id == tr.id, tr.id in favIds, accent, { openTrack(list, idx, tr) }, { FavoritesStore.toggle(tr.id) }, { menuTrack = tr })
+                    }
                 }
             }
         } else {
             when (cat) {
                 LibCategory.TRACKS -> {
-                    val sortedTracks = remember(st.allTracks, sortBy, sortAsc) {
-                        val base = when (sortBy) {
-                            TrackSort.TITLE -> st.allTracks.sortedBy { it.title.lowercase() }
-                            TrackSort.ARTIST -> st.allTracks.sortedWith(compareBy({ splitTrackArtists(it.artist).first().lowercase() }, { it.title.lowercase() }))
-                            TrackSort.BPM -> if (sortAsc) st.allTracks.sortedWith(compareBy<Track> { it.bpm <= 0f }.thenBy { it.bpm }) else st.allTracks.sortedByDescending { it.bpm }
-                            TrackSort.ENERGY -> st.allTracks.sortedBy { it.energy }
-                            TrackSort.DURATION -> st.allTracks.sortedBy { it.durationMs }
+                    val hubRows = remember(st.allTracks, playStats) {
+                        TracksSmartKind.entries.map { kind ->
+                            val items = smartTracksList(kind, st.allTracks, playStats, TrackSort.TITLE, true)
+                            kind to items
                         }
-                        if (sortBy == TrackSort.BPM || sortAsc) base else base.reversed()
                     }
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp)) {
-                        items(TrackSort.entries) { opt ->
-                            val sel = sortBy == opt
-                            Box(Modifier.clip(RoundedCornerShape(50)).background(if (sel) accent else Color.White.copy(alpha = 0.09f)).clickable { if (sortBy == opt) sortAsc = !sortAsc else { sortBy = opt; sortAsc = opt != TrackSort.BPM && opt != TrackSort.ENERGY } }.padding(horizontal = 12.dp, vertical = 6.dp)) {
-                                Text("${opt.label(s)}${if (sel) (if (sortAsc) " ↑" else " ↓") else ""}", color = if (sel) Color(0xFF0A0B0F) else Color.White.copy(alpha = 0.84f), fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                    LazyColumn(Modifier.fillMaxSize(), state = rememberSessionLazyListState("lib_tracks_hub"), contentPadding = PaddingValues(bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        items(hubRows, key = { it.first.name }) { (kind, list) ->
+                            var rowMenu by remember { mutableStateOf(false) }
+                            Row(
+                                Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
+                                    .background(Color.White.copy(alpha = 0.048f))
+                                    .border(0.5.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(14.dp))
+                                    .clickable { Haptics.tick(ctx, view); drill = LibDrillDown.TracksHubView(kind) }
+                                    .padding(start = 12.dp, end = 6.dp, top = 12.dp, bottom = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Box(Modifier.size(38.dp).clip(RoundedCornerShape(10.dp)).background(accent.copy(alpha = 0.14f)), contentAlignment = Alignment.Center) {
+                                    when (kind) {
+                                        TracksSmartKind.ALL -> IconMusicNote(accent, 18.dp)
+                                        TracksSmartKind.NEW -> IconSparkle(accent, 18.dp)
+                                        TracksSmartKind.RECENTLY_PLAYED -> IconClock(accent, 18.dp)
+                                        TracksSmartKind.NOT_PLAYED -> IconPlayOutline(accent, 17.dp)
+                                        TracksSmartKind.FORGOTTEN -> IconRefresh(accent, 17.dp)
+                                        TracksSmartKind.TOP_100 -> IconStar(accent, filled = true, size = 17.dp)
+                                    }
+                                }
+                                Spacer(Modifier.width(12.dp))
+                                Column(Modifier.weight(1f)) {
+                                    Text(if (en) kind.en else kind.ru, color = Color.White, fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text((if (en) "Tracks: " else "Треков: ") + list.size, color = Color.White.copy(alpha = 0.56f), fontSize = 11.5.sp)
+                                }
+                                Box {
+                                    Box(Modifier.size(34.dp).clip(CircleShape).clickable(enabled = list.isNotEmpty()) { Haptics.tick(ctx, view); rowMenu = true }, contentAlignment = Alignment.Center) {
+                                        IconMoreVert(Color.White.copy(alpha = if (list.isNotEmpty()) 0.72f else 0.24f), 18.dp)
+                                    }
+                                    DropdownMenu(expanded = rowMenu, onDismissRequest = { rowMenu = false }, containerColor = Color(0xFF151924), shape = RoundedCornerShape(14.dp)) {
+                                        DropdownMenuItem(text = { Text(if (en) "Play in order" else "Играть по порядку", color = Color.White, fontSize = 13.sp) }, onClick = { rowMenu = false; DjEngine.playCollection(list, shuffle = false); onOpenPlayer() })
+                                        DropdownMenuItem(text = { Text(if (en) "Shuffle" else "Перемешать", color = accent, fontSize = 13.sp, fontWeight = FontWeight.SemiBold) }, onClick = { rowMenu = false; DjEngine.playCollection(list, shuffle = true); onOpenPlayer() })
+                                    }
+                                }
                             }
-                        }
-                    }
-                    LazyColumn(Modifier.fillMaxWidth().weight(1f), state = rememberSessionLazyListState("lib_tracks"), contentPadding = PaddingValues(bottom = 10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        itemsIndexed(sortedTracks, key = { _, tr -> tr.id }, contentType = { _, _ -> "track" }) { idx, tr ->
-                            TrackListRow(tr, st.current?.id == tr.id, tr.id in favIds, accent, { openTrack(sortedTracks, idx, tr) }, { FavoritesStore.toggle(tr.id) }, { menuTrack = tr })
                         }
                     }
                 }
@@ -195,14 +321,14 @@ fun LibraryScreenContent(
                     Row(Modifier.fillMaxWidth().padding(bottom = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                         Button(onClick = onAddPlaylistFolder, colors = ButtonDefaults.buttonColors(containerColor = accent), contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp), modifier = Modifier.weight(1f).height(36.dp)) { Text(if (en) "+ .m3u8 Folder" else "+ Папка .m3u8", color = Color(0xFF0A0B0F), fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1) }
                         OutlinedButton(onClick = onAddPlaylistFile, contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp), modifier = Modifier.height(36.dp)) { Text(if (en) "+ File" else "+ Файл", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold) }
-                        Box(Modifier.size(36.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.08f)).clickable { PlaylistStore.refresh(ctx, st.allTracks) }, contentAlignment = Alignment.Center) { IconRefresh(Color.White.copy(alpha = 0.85f), 16.dp) }
+                        Box(Modifier.size(36.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.08f)).clickable { Haptics.tick(ctx, view); PlaylistStore.refresh(ctx, st.allTracks) }, contentAlignment = Alignment.Center) { IconRefresh(Color.White.copy(alpha = 0.88f), 18.dp) }
                     }
                     if (playlists.isEmpty()) {
                         Box(Modifier.fillMaxSize().padding(horizontal = 16.dp), contentAlignment = Alignment.Center) {
                             Text(if (en) "Pick your .m3u8 folder to load Spotify playlists in their exact track order" else "Выбери папку с .m3u8, чтобы загрузить плейлисты (например, «Любимые песни») в точном порядке треков", color = Color.White.copy(alpha = 0.56f), fontSize = 13.sp)
                         }
                     } else {
-                        val groups = playlists.map { pl -> GroupCardInfo(pl.id, pl.name, (if (pl.totalEntries > pl.tracks.size) "${pl.tracks.size}/${pl.totalEntries}" else "${pl.tracks.size}") + " ${if (en) "tracks" else "треков"} · ${pl.sourceLabel}", pl.tracks) }
+                        val groups = playlists.map { pl -> GroupCardInfo(pl.id, pl.name, (if (pl.totalEntries > pl.tracks.size) "${pl.tracks.size}/${pl.totalEntries}" else "${pl.tracks.size}") + " $tracksWord · ${pl.sourceLabel}", pl.tracks) }
                         Column(Modifier.fillMaxSize()) {
                             Box(Modifier.weight(1f)) { GroupList(groups, accent, "lib_playlists") { drill = LibDrillDown.PlaylistView(it.key) } }
                             if (customPlCnt > 0) TextButton(onClick = { PlaylistStore.clearCustomSources(ctx, st.allTracks) }, modifier = Modifier.align(Alignment.End)) { Text(if (en) "Reset linked .m3u8 folders" else "Сбросить привязанные .m3u8", color = Color.White.copy(alpha = 0.55f), fontSize = 11.sp) }
@@ -212,7 +338,7 @@ fun LibraryScreenContent(
                 LibCategory.ARTISTS -> GroupList(remember(st.allTracks, en) {
                     val byKey = LinkedHashMap<String, MutableList<Track>>(); val names = HashMap<String, String>()
                     for (tr in st.allTracks) for (art in splitTrackArtists(tr.artist)) { val k = art.lowercase(); names.putIfAbsent(k, art); byKey.getOrPut(k) { ArrayList() }.add(tr) }
-                    byKey.map { (k, l) -> val n = names[k] ?: k; GroupCardInfo(n, n, "${l.size}${if (en) "tracks" else "треков"}", l) }.sortedWith(compareByDescending<GroupCardInfo> { it.tracks.size }.thenBy { it.title.lowercase() })
+                    byKey.map { (k, l) -> val n = names[k] ?: k; GroupCardInfo(n, n, "${l.size} $tracksWord", l) }.sortedWith(compareByDescending<GroupCardInfo> { it.tracks.size }.thenBy { it.title.lowercase() })
                 }, accent, "lib_artists", isArtist = true) { drill = LibDrillDown.ArtistView(it.key) }
                 LibCategory.ALBUMS -> GroupList(remember(st.allTracks, en) {
                     val noAlb = if (en) "Single" else "Без альбома"; val byKey = LinkedHashMap<String, MutableList<Track>>(); val names = HashMap<String, String>()
@@ -221,10 +347,39 @@ fun LibraryScreenContent(
                         val title = if (k.isEmpty()) noAlb else (names[k] ?: k)
                         val arts = l.flatMap { splitTrackArtists(it.artist) }.distinctBy { it.lowercase() }
                         val artStr = if (arts.size <= 3) arts.joinToString(", ") else arts.take(2).joinToString(", ") + " +${arts.size - 2}"
-                        GroupCardInfo(if (k.isEmpty()) "" else title, title, if (k.isEmpty()) "${l.size} ${if (en) "tracks" else "треков"}" else "$artStr · ${l.size}${if (en) "tracks" else "треков"}", l)
+                        GroupCardInfo(if (k.isEmpty()) "" else title, title, if (k.isEmpty()) "${l.size} $tracksWord" else "$artStr · ${l.size} $tracksWord", l)
                     }.sortedBy { it.title.lowercase() }
                 }, accent, "lib_albums") { g -> drill = LibDrillDown.AlbumView(g.key, g.subtitle) }
-                LibCategory.FOLDERS -> GroupList(remember(st.allTracks) { st.allTracks.groupBy { it.folderPath.ifBlank { s.internalStorage } }.map { (p, l) -> GroupCardInfo(p, p.substringAfterLast('/'), "${l.size} ${if (en) "tracks" else "треков"} · $p", l) }.sortedByDescending { it.tracks.size } }, accent, "lib_folders") { drill = LibDrillDown.FolderView(it.key) }
+                LibCategory.GENRES -> {
+                    LaunchedEffect(st.allTracks) { if (st.allTracks.isNotEmpty()) GenreStore.ensureResolved(ctx, st.allTracks) }
+                    val untagged = if (en) "Untagged" else "Без жанра"
+                    val groups = remember(st.allTracks, genreMap, en) {
+                        val map = LinkedHashMap<String, MutableList<Track>>()
+                        for (tr in st.allTracks) {
+                            val g = GenreStore.genreFor(tr, genreMap)
+                            map.getOrPut(g) { ArrayList() }.add(tr)
+                        }
+                        map.entries.map { (g, l) ->
+                            GroupCardInfo(g, g.ifBlank { untagged }, "${l.size} $tracksWord", l)
+                        }.sortedWith(compareBy<GroupCardInfo> { it.key.isEmpty() }.thenByDescending { it.tracks.size }.thenBy { it.title.lowercase() })
+                    }
+                    Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.weight(1f)) {
+                            if (genreScan.isScanning) {
+                                CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp, color = accent)
+                                Text(if (en) "Fetching real genres: ${genreScan.done}/${genreScan.total}" else "Определяю жанры: ${genreScan.done}/${genreScan.total}", color = accent, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                            } else {
+                                IconGenreTag(accent, 15.dp)
+                                Text(if (en) "${groups.count { it.key.isNotEmpty() }} genres · Tags & Last.fm/iTunes" else "${groups.count { it.key.isNotEmpty() }} жанров · Теги и Last.fm/iTunes", color = Color.White.copy(alpha = 0.62f), fontSize = 11.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+                        Box(Modifier.size(34.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.08f)).clickable { Haptics.tick(ctx, view); GenreStore.ensureResolved(ctx, st.allTracks, force = true) }, contentAlignment = Alignment.Center) {
+                            IconRefresh(Color.White.copy(alpha = 0.88f), 17.dp)
+                        }
+                    }
+                    GroupList(groups, accent, "lib_genres") { drill = LibDrillDown.GenreView(it.key) }
+                }
+                LibCategory.FOLDERS -> GroupList(remember(st.allTracks) { st.allTracks.groupBy { it.folderPath.ifBlank { s.internalStorage } }.map { (p, l) -> GroupCardInfo(p, p.substringAfterLast('/'), "${l.size} $tracksWord · $p", l) }.sortedByDescending { it.tracks.size } }, accent, "lib_folders") { drill = LibDrillDown.FolderView(it.key) }
                 LibCategory.FAVORITES -> {
                     val favList = remember(st.allTracks, favIds) { st.allTracks.filter { it.id in favIds } }
                     if (favList.isEmpty()) Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Text(if (en) "Tap the heart on any track to save it here" else "Нажми сердечко на треке, чтобы добавить сюда", color = Color.White.copy(alpha = 0.55f), fontSize = 13.sp) }
@@ -242,7 +397,8 @@ fun LibraryScreenContent(
         ModalBottomSheet(onDismissRequest = { menuTrack = null }, containerColor = Color(0xFF141824), contentColor = Color.White) {
             Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(tr.title, fontSize = 17.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(tr.artist + if (tr.bpm > 0f) " · ${tr.bpm.toInt()} BPM" else "", fontSize = 12.sp, color = Color.White.copy(alpha = 0.6f))
+                val gTag = GenreStore.genreFor(tr, genreMap)
+                Text(tr.artist + (if (gTag.isNotEmpty()) " · $gTag" else "") + (if (tr.bpm > 0f) " · ${tr.bpm.toInt()} BPM" else ""), fontSize = 12.sp, color = Color.White.copy(alpha = 0.6f))
                 Spacer(Modifier.height(6.dp))
                 SheetActionItem(if (en) "Play next" else "Играть следующим", accent) { onEnqueueNext(tr); menuTrack = null }
                 SheetActionItem(if (tr.id in favIds) (if (en) "Remove from Favorites" else "Убрать из избранного") else (if (en) "Add to Favorites" else "В избранное"), Color(0xFFF43F5E)) { FavoritesStore.toggle(tr.id); menuTrack = null }
@@ -250,6 +406,7 @@ fun LibraryScreenContent(
                     SheetActionItem(if (en) "Go to artist: $artName" else "К артисту: $artName", Color.White) { cat = LibCategory.ARTISTS; drill = LibDrillDown.ArtistView(artName); menuTrack = null }
                 }
                 if (tr.album.isNotBlank()) SheetActionItem(if (en) "Go to album: ${tr.album}" else "К альбому: ${tr.album}", Color.White) { cat = LibCategory.ALBUMS; drill = LibDrillDown.AlbumView(tr.album.trim(), ""); menuTrack = null }
+                if (gTag.isNotEmpty()) SheetActionItem(if (en) "Go to genre: $gTag" else "К жанру: $gTag", Color.White) { cat = LibCategory.GENRES; drill = LibDrillDown.GenreView(gTag); menuTrack = null }
             }
         }
     }
@@ -304,16 +461,18 @@ fun SearchScreenContent(
     val s = LocalStrings.current; val en = s.isEn
     val th by ThemeStore.config.collectAsState()
     val favIds by FavoritesStore.ids.collectAsState()
+    val genreMap by GenreStore.artistGenres.collectAsState()
     var query by UiSessionState.searchQueryState
     var smartFilter by UiSessionState.searchFilterState
     val focusReq = remember { FocusRequester() }
     LaunchedEffect(Unit) { if (query.isEmpty()) { delay(140); runCatching { focusReq.requestFocus() } } }
 
     val q = query.trim()
-    val filteredTracks = remember(q, smartFilter, allTracks, favIds) {
+    val filteredTracks = remember(q, smartFilter, allTracks, favIds, genreMap) {
         allTracks.filter { t ->
             val matchChip = when (smartFilter) { "fav" -> t.id in favIds; "dnb" -> t.bpm >= 160f; "chill" -> t.energy < 0.45f; "drive" -> t.energy >= 0.68f; else -> true }
-            val matchQ = q.isEmpty() || t.title.contains(q, true) || t.artist.contains(q, true) || t.album.contains(q, true) || t.fileName.contains(q, true) || (t.key.isNotEmpty() && t.key.contains(q, true)) || (t.bpm > 0f && t.bpm.toInt().toString().contains(q))
+            val g = GenreStore.genreFor(t, genreMap)
+            val matchQ = q.isEmpty() || t.title.contains(q, true) || t.artist.contains(q, true) || t.album.contains(q, true) || t.fileName.contains(q, true) || (g.isNotEmpty() && g.contains(q, true)) || (t.key.isNotEmpty() && t.key.contains(q, true)) || (t.bpm > 0f && t.bpm.toInt().toString().contains(q))
             matchChip && matchQ
         }
     }

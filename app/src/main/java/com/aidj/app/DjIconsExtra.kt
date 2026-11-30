@@ -260,23 +260,47 @@ fun IconCheck(tint: Color, size: Dp = 14.dp) {
 fun IconRefresh(tint: Color, size: Dp = 17.dp) {
     Canvas(Modifier.size(size)) {
         val w = this.size.width; val h = this.size.height
-        val sw = w * 0.11f
-        val st = Stroke(sw, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        val sw = w * 0.095f
         drawArc(
             color = tint,
-            startAngle = -55f,
-            sweepAngle = 295f,
+            startAngle = 22f,
+            sweepAngle = 293f,
             useCenter = false,
-            topLeft = Offset(w * 0.16f, h * 0.16f),
-            size = Size(w * 0.68f, h * 0.68f),
-            style = st
+            topLeft = Offset(w * 0.19f, h * 0.19f),
+            size = Size(w * 0.62f, h * 0.62f),
+            style = Stroke(sw, cap = StrokeCap.Round)
         )
-        val arrow = Path().apply {
-            moveTo(w * 0.66f, h * 0.11f)
-            lineTo(w * 0.83f, h * 0.27f)
-            lineTo(w * 0.63f, h * 0.34f)
+        val head = Path().apply {
+            moveTo(w * 0.85f, h * 0.14f)
+            lineTo(w * 0.85f, h * 0.43f)
+            lineTo(w * 0.56f, h * 0.43f)
+            close()
         }
-        drawPath(arrow, tint, style = st)
+        drawPath(head, tint)
+    }
+}
+
+@Composable
+fun IconClock(tint: Color, size: Dp = 18.dp) {
+    Canvas(Modifier.size(size)) {
+        val w = this.size.width; val h = this.size.height; val sw = w * 0.095f
+        drawCircle(tint, w * 0.36f, Offset(w * 0.5f, h * 0.5f), style = Stroke(sw))
+        drawLine(tint, Offset(w * 0.5f, h * 0.5f), Offset(w * 0.5f, h * 0.28f), sw, StrokeCap.Round)
+        drawLine(tint, Offset(w * 0.5f, h * 0.5f), Offset(w * 0.68f, h * 0.58f), sw, StrokeCap.Round)
+    }
+}
+
+@Composable
+fun IconGenreTag(tint: Color, size: Dp = 18.dp) {
+    Canvas(Modifier.size(size)) {
+        val w = this.size.width; val h = this.size.height; val sw = w * 0.095f
+        val p = Path().apply {
+            moveTo(w * 0.16f, h * 0.16f); lineTo(w * 0.50f, h * 0.16f)
+            lineTo(w * 0.86f, h * 0.52f); lineTo(w * 0.52f, h * 0.86f)
+            lineTo(w * 0.16f, h * 0.50f); close()
+        }
+        drawPath(p, tint, style = Stroke(sw, cap = StrokeCap.Round, join = StrokeJoin.Round))
+        drawCircle(tint, w * 0.06f, Offset(w * 0.34f, h * 0.34f))
     }
 }
 

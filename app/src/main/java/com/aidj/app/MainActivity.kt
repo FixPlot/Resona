@@ -138,6 +138,8 @@ class MainActivity : ComponentActivity() {
         ThemeStore.init(this)
         FavoritesStore.init(this)
         PlaylistStore.init(this)
+        PlaybackStatsStore.init(this)
+        GenreStore.init(this)
         EqStore.init(this)
         LastFmStore.init(this)
         AiDjStore.init(this)
@@ -389,7 +391,7 @@ private fun DjScreen(
     val pageCount = st.queue.size.coerceAtLeast(1)
     val pagerState = rememberPagerState(initialPage = st.queueIndex.coerceIn(0, pageCount - 1), pageCount = { pageCount })
     var syncing by remember { mutableStateOf(false) }
-    LaunchedEffect(st.allTracks) { if (st.allTracks.isNotEmpty()) PlaylistStore.refresh(ctx, st.allTracks) }
+    LaunchedEffect(st.allTracks) { if (st.allTracks.isNotEmpty()) { PlaylistStore.refresh(ctx, st.allTracks); GenreStore.ensureResolved(ctx, st.allTracks) } }
     val hasQueue = st.queue.isNotEmpty()
     val curScreenState by rememberUpdatedState(activeScreen)
 
@@ -549,7 +551,7 @@ private fun DjScreen(
                                                     val img = pageVis.imageBitmap
                                                     if (img != null) Image(img, "Cover", contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
                                                     else Box(Modifier.fillMaxSize().background(Brush.linearGradient(listOf(bgTop, Color(0xFF10131C)))), contentAlignment = Alignment.Center) {
-                                                        Text("AI DJ", color = Color.White.copy(alpha = 0.25f), fontSize = 36.sp, fontWeight = FontWeight.Black, letterSpacing = 4.sp)
+                                                        Text("RESONA", color = Color.White.copy(alpha = 0.25f), fontSize = 34.sp, fontWeight = FontWeight.Black, letterSpacing = 5.sp)
                                                     }
 
                                                     if (page == st.queueIndex) {

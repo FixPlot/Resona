@@ -111,8 +111,8 @@ fun LastFmScrobbleSection(accent: Color) {
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Text(
-                            if (en) "Disable AI DJ in Pano Scrobbler to avoid duplicates"
-                            else "Отключи AI DJ в Pano Scrobbler, чтобы не было дублей",
+                            if (en) "Disable Resona in Pano Scrobbler to avoid duplicates"
+                            else "Отключи Resona в Pano Scrobbler, чтобы не было дублей",
                             color = Color.White.copy(alpha = 0.46f), fontSize = 10.sp, lineHeight = 14.sp,
                             modifier = Modifier.weight(1f).padding(end = 8.dp)
                         )

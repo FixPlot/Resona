@@ -241,12 +241,12 @@ fun PcRemotePlayerView(
             val art = pc.art
             if (art != null) Image(art, "PC Cover", contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
             else Box(Modifier.fillMaxSize().background(Brush.linearGradient(listOf(accent.copy(alpha = 0.25f), Color(0xFF10131C)))), contentAlignment = Alignment.Center) {
-                Text("AI DJ PC", color = Color.White.copy(alpha = 0.35f), fontSize = 26.sp, fontWeight = FontWeight.Black)
+                Text("RESONA PC", color = Color.White.copy(alpha = 0.35f), fontSize = 26.sp, fontWeight = FontWeight.Black)
             }
         }
 
         Spacer(Modifier.height(14.dp))
-        Text(pc.title.ifBlank { "AI DJ Desktop" }, color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(pc.title.ifBlank { "Resona Desktop" }, color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
         Text(
             buildString {
                 append(pc.artist.ifBlank { if (en) "Connected" else "Подключено" })

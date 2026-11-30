@@ -52,7 +52,7 @@ class DjService : Service() {
         super.onCreate()
         DjEngine.init(this)
         val nm = getSystemService(NotificationManager::class.java)
-        nm.createNotificationChannel(NotificationChannel(CH_ID, "AI DJ Playback", NotificationManager.IMPORTANCE_LOW))
+        nm.createNotificationChannel(NotificationChannel(CH_ID, "Resona Playback", NotificationManager.IMPORTANCE_LOW))
 
         val noisyFilter = IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY)
         if (Build.VERSION.SDK_INT >= 33) {
@@ -170,7 +170,7 @@ class DjService : Service() {
         }
         val b = Notification.Builder(this, CH_ID)
             .setSmallIcon(R.drawable.ic_notif_dj)
-            .setContentTitle(st.current?.title ?: "AI DJ")
+            .setContentTitle(st.current?.title ?: "Resona")
             .setContentText(subtitle)
             .setContentIntent(openPi)
             .setOngoing(st.isPlaying || conn.serverRunning)
