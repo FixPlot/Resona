@@ -118,6 +118,85 @@ object PlaybackStatsStore {
         }
     }
 
+    fun buildAiContextPrompt(allTracks: List<Track>, current: Track?, next: Track?): String {
+        if (allTracks.isEmpty()) return ""
+        val stMap = _stats.value
+        val favIds = FavoritesStore.ids.value
+        val nowMs = System.currentTimeMillis()
+        val sevenDaysAgoMs = nowMs - 7L * 86400_000L
+        val sb = StringBuilder()
+
+        val recent = allTracks.filter { it.id != current?.id && (stMap[it.id]?.lastPlayedMs ?: 0L) > 0L }
+            .sortedByDescending { stMap[it.id]?.lastPlayedMs ?: 0L }
+            .take(8)
+        if (recent.isNotEmpty()) {
+            sb.append("Недавно слушали в этом плеере: ")
+            sb.appendLine(recent.joinToString("; ") { "${it.artist} — ${it.title}" })
+        }
+
+        val topPlayed = allTracks.filter { (stMap[it.id]?.playCount ?: 0) > 0 }
+            .sortedWith(compareByDescending<Track> { stMap[it.id]?.playCount ?: 0 }.thenByDescending { stMap[it.id]?.lastPlayedMs ?: 0L })
+            .take(8)
+        if (topPlayed.isNotEmpty()) {
+            sb.append("Локальный топ в плеере: ")
+            sb.appendLine(topPlayed.joinToString("; ") { "${it.artist} — ${it.title} (${stMap[it.id]?.playCount ?: 0}x)" })
+        }
+
+        val favs = allTracks.filter { it.id in favIds }.take(8)
+        if (favs.isNotEmpty()) {
+            sb.append("Избранное в плеере (сердечко): ")
+            sb.appendLine(favs.joinToString("; ") { "${it.artist} — ${it.title}" })
+        }
+
+        val forgotten = allTracks.filter { val lp = stMap[it.id]?.lastPlayedMs ?: 0L; lp in 1L..sevenDaysAgoMs }
+            .sortedBy { stMap[it.id]?.lastPlayedMs ?: Long.MAX_VALUE }
+            .take(6)
+        if (forgotten.isNotEmpty()) {
+            sb.append("Забытые треки (>7 дн. не включались): ")
+            sb.appendLine(forgotten.joinToString("; ") { "${it.artist} — ${it.title}" })
+        }
+
+        val dates = allTracks.mapNotNull { it.dateAddedSec.takeIf { d -> d > 0L } }
+        val hasDateSpread = dates.size >= 2 && ((dates.maxOrNull() ?: 0L) - (dates.minOrNull() ?: 0L) > 86400L)
+        if (hasDateSpread) {
+            val newest = allTracks.filter { it.dateAddedSec > 0L }
+                .sortedByDescending { it.dateAddedSec }
+                .take(6)
+            if (newest.isNotEmpty()) {
+                sb.append("Свежедобавленные в библиотеку: ")
+                sb.appendLine(newest.joinToString("; ") { "${it.artist} — ${it.title}" })
+            }
+        }
+
+        val unplayed = allTracks.filter { (stMap[it.id]?.playCount ?: 0) == 0 && (stMap[it.id]?.lastPlayedMs ?: 0L) == 0L }
+        if (unplayed.isNotEmpty()) {
+            sb.appendLine("Ещё не прослушано в плеере: ${unplayed.size} из ${allTracks.size} треков.")
+        }
+
+        val newestIds = if (hasDateSpread) {
+            allTracks.filter { it.dateAddedSec > 0L }.sortedByDescending { it.dateAddedSec }.take(25).mapTo(HashSet()) { it.id }
+        } else emptySet()
+
+        listOf("Текущий трек" to current, "Следующий трек" to next).forEach { (label, tr) ->
+            if (tr != null && !tr.isRadio) {
+                val ps = stMap[tr.id]
+                val notes = ArrayList<String>()
+                if (tr.id in favIds) notes.add("в избранном в плеере")
+                when {
+                    ps == null || (ps.playCount == 0 && ps.lastPlayedMs == 0L) -> notes.add("ещё ни разу не играл в этом плеере")
+                    ps.lastPlayedMs in 1L..sevenDaysAgoMs -> {
+                        val days = ((nowMs - ps.lastPlayedMs) / 86400_000L).coerceAtLeast(7L)
+                        notes.add("забытый трек — не включался $days дн.")
+                    }
+                    ps.playCount >= 3 -> notes.add("в локальном топе (${ps.playCount} просл.)")
+                }
+                if (tr.id in newestIds) notes.add("недавно добавлен в библиотеку")
+                if (notes.isNotEmpty()) sb.appendLine("Плеер ($label — ${tr.artist} — ${tr.title}): ${notes.joinToString(", ")}.")
+            }
+        }
+        return sb.toString().trim()
+    }
+
     private fun loadFile(ctx: Context): Map<Long, TrackPlayStat> = runCatching {
         val f = File(ctx.filesDir, "playback_stats.json")
         if (!f.exists() || f.length() < 4L) return emptyMap()

@@ -17,6 +17,7 @@ data class DjMoodPlan(
     val keywords: List<String> = emptyList(),
     val pinnedTrackIds: List<Long> = emptyList(),
     val preferLastFmTop: Boolean = false,
+    val listFilter: String = "",
     val speech: String = ""
 )
 
@@ -102,6 +103,7 @@ object DjRequestEngine {
                 preferredArtists = strList("artists"), excludedArtists = strList("excludeArtists"),
                 keywords = strList("keywords"), pinnedTrackIds = pickIds,
                 preferLastFmTop = o.optBoolean("preferLastFmTop", false),
+                listFilter = o.optString("listFilter", "").trim().lowercase(Locale.ROOT).takeIf { it in setOf("recent", "top", "unplayed", "forgotten", "new", "favorites") } ?: "",
                 speech = o.optString("speech", "").replace(Regex("""[*_`#"]"""), "").replace("\n", " ").replace(Regex("""\s+"""), " ").trim()
             )
         }.getOrNull()
@@ -128,11 +130,20 @@ object DjRequestEngine {
             listOf("драйв", "бодр", "быстр", "кач", "энерг", "рейв", "спорт", "мощн", "hype", "fast", "drive", "gym", "hard", "energy", "banger").any { low.contains(it) } -> { eMin = eMin ?: 0.65f; bMin = bMin ?: 130f }
             listOf("фокус", "учеб", "работ", "код", "фон", "focus", "study", "work", "coding", "flow").any { low.contains(it) } -> { eMin = eMin ?: 0.25f; eMax = eMax ?: 0.74f }
         }
-        val preferLfm = listOf("топ", "любим", "last.fm", "ласт", "избран", "хит", "top", "fav", "loved", "best").any { low.contains(it) }
+        val preferLfm = listOf("last.fm", "ласт", "топ", "хит", "top", "best").any { low.contains(it) }
+        val listFilter = when {
+            listOf("не слушал", "непрослуш", "не играл", "ни разу", "unplayed", "not played", "never played").any { low.contains(it) } -> "unplayed"
+            listOf("забыт", "давно не", "пылит", "forgotten", "dusty").any { low.contains(it) } -> "forgotten"
+            listOf("недавн", "последн", "недавно слушал", "recent").any { low.contains(it) } -> "recent"
+            listOf("новые трек", "новинк", "свежедобав", "new tracks", "recently added", "freshly added").any { low.contains(it) } -> "new"
+            listOf("избран", "сердечк", "favorites", "favourites", "liked").any { low.contains(it) } -> "favorites"
+            listOf("топ 100", "локальный топ", "чаще всего", "most played", "top 100").any { low.contains(it) } -> "top"
+            else -> ""
+        }
         val tokens = low.split(Regex("""[^\p{L}\p{N}]+""")).filter { it.length >= 3 }
         val artists = allTracks.map { it.artist }.distinct().filter { a -> val al = a.lowercase(Locale.ROOT); al.length >= 2 && (low.contains(al) || tokens.any { it.length >= 4 && al.contains(it) }) }.take(12)
         val pinned = if (tokens.isNotEmpty()) allTracks.mapNotNull { t -> val h = tokens.count { "${t.artist} ${t.title}".lowercase(Locale.ROOT).contains(it) }; if (h > 0) h to t.id else null }.sortedByDescending { it.first }.take(6).map { it.second } else emptyList()
-        return DjMoodPlan(prompt.trim(), deriveShortLabel(prompt), bMin, bMax, eMin, eMax, artists, emptyList(), tokens.take(6), pinned, preferLfm)
+        return DjMoodPlan(prompt.trim(), deriveShortLabel(prompt), bMin, bMax, eMin, eMax, artists, emptyList(), tokens.take(6), pinned, preferLfm, listFilter)
     }
 
     private fun deriveShortLabel(prompt: String): String {
@@ -179,12 +190,36 @@ object DjRequestEngine {
             lfm?.topTracksMonth?.forEach { add("${it.artist.lowercase(Locale.ROOT)}::${it.title.lowercase(Locale.ROOT)}") }
             lfm?.lovedTracks?.forEach { add("${it.artist.lowercase(Locale.ROOT)}::${it.title.lowercase(Locale.ROOT)}") }
         }
-        val scored = allTracks.filter { it.id != excludeTrackId }.map { it to scoreTrack(it, plan, lfmArt, lfmTrk) }.filter { it.second > -200f }.sortedByDescending { it.second }
-        if (scored.isEmpty()) return allTracks
+        val stMap = PlaybackStatsStore.stats.value
+        val favIds = FavoritesStore.ids.value
+        val nowMs = System.currentTimeMillis()
+        val sevenDaysAgoMs = nowMs - 7L * 86400_000L
+        val thirtyDaysAgoSec = (nowMs / 1000L) - 30L * 86400L
+
+        val basePool = if (plan.listFilter.isNotEmpty()) {
+            val filtered = when (plan.listFilter) {
+                "unplayed" -> allTracks.filter { (stMap[it.id]?.playCount ?: 0) == 0 && (stMap[it.id]?.lastPlayedMs ?: 0L) == 0L }
+                "forgotten" -> allTracks.filter { val lp = stMap[it.id]?.lastPlayedMs ?: 0L; lp in 1L..sevenDaysAgoMs }
+                "recent" -> allTracks.filter { (stMap[it.id]?.lastPlayedMs ?: 0L) > 0L }.sortedByDescending { stMap[it.id]?.lastPlayedMs ?: 0L }.take(60)
+                "top" -> allTracks.filter { (stMap[it.id]?.playCount ?: 0) > 0 }.sortedByDescending { stMap[it.id]?.playCount ?: 0 }.take(100)
+                "favorites" -> allTracks.filter { it.id in favIds }
+                "new" -> {
+                    val last30 = allTracks.filter { it.dateAddedSec >= thirtyDaysAgoSec }.sortedByDescending { it.dateAddedSec }
+                    if (last30.isNotEmpty() && last30.size < (allTracks.size * 0.6f).toInt().coerceAtLeast(30)) last30
+                    else allTracks.sortedByDescending { it.dateAddedSec }.take(minOf(60, allTracks.size))
+                }
+                else -> emptyList()
+            }
+            filtered.ifEmpty { allTracks }
+        } else allTracks
+
+        val scored = basePool.filter { it.id != excludeTrackId }.map { it to scoreTrack(it, plan, lfmArt, lfmTrk) }.filter { it.second > -200f }.sortedByDescending { it.second }
+        if (scored.isEmpty()) return basePool
         val best = scored.first().second
         val cut = when { best >= 90f -> (best * 0.42f).coerceAtLeast(25f); best >= 40f -> (best * 0.50f).coerceAtLeast(15f); else -> best - 12f }
         val strong = scored.filter { it.second >= cut }.map { it.first }
-        return if (strong.size >= minOf(16, scored.size)) strong else scored.take(minOf(16, scored.size)).map { it.first }
+        val minKeep = if (plan.listFilter.isNotEmpty()) 1 else minOf(16, scored.size)
+        return if (strong.size >= minKeep) strong else scored.take(minOf(16, scored.size)).map { it.first }
     }
 
     fun pickOpeningTrack(allTracks: List<Track>, plan: DjMoodPlan, currentTrackId: Long?): Track? {

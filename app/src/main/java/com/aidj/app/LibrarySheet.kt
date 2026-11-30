@@ -97,7 +97,7 @@ fun ArtistAvatarThumb(artistName: String, fallbackTrack: Track?, accent: Color, 
     }
 }
 
-private val artistSplitRx = Regex("""\s*(?:,(?!\s*(?:The\s+Creator|Jr\.?))|;|\s/\s|\s×\s|[\(\[]?(?:feat\.?|ft\.?|featuring))\s*""", RegexOption.IGNORE_CASE)
+private val artistSplitRx = Regex("""\s*(?:,(?!\s*(?:The\s+Creator|Jr\.?)\b)|;|\s/\s|\s×\s|[\(\[]?\b(?:feat\.?|ft\.?|featuring)\b)\s*""", RegexOption.IGNORE_CASE)
 
 internal fun splitTrackArtists(raw: String): List<String> {
     val clean = raw.trim()

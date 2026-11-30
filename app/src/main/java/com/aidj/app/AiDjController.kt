@@ -474,9 +474,10 @@ object AiDjController {
         val cal = Calendar.getInstance(); val hr = cal.get(Calendar.HOUR_OF_DAY)
         val angles = arrayOf(
             "Shift to a fresh tempo/energy mood fitting this time of day ($hr:00).",
-            "Spotlight one of the user's top or recent Last.fm artists from the library with 4-10 matching artists.",
+            "Spotlight one of the user's top or recent Last.fm/local artists from the library with 4-10 matching artists.",
             "Take a smooth contrast from the current track — pick a distinct artist lane from the catalog.",
-            "Build a tight 4-10 track mini-set around a standout artist or energy pocket in the library."
+            "Build a tight 4-10 track mini-set around a standout artist or energy pocket in the library.",
+            "Dig up fresh unplayed or forgotten tracks from the local library stats (you may set listFilter to unplayed or forgotten if relevant)."
         )
         val angle = angles[kotlin.random.Random.nextInt(angles.size)]
         val personaLine = when (cfg.persona) {
@@ -488,16 +489,19 @@ object AiDjController {
         val sysText = buildString {
             appendLine("You are an autonomous Spotify DJ X curator and voice host ($personaLine).")
             appendLine("Return ONLY a valid raw JSON object (no markdown fences):")
-            appendLine("""{"label":"2-3 word vibe badge in ${if (uiRu) "Russian" else "English"}","speech":"10-18 word natural DJ pivot in ${if (isRu) "Russian" else "English"} announcing the vibe shift and naming the lead artist first (no emojis, no quotes, no BPM numbers)","bpmMin":null,"bpmMax":null,"energyMin":null,"energyMax":null,"artists":["4 to 14 exact artist names from catalog, lead artist FIRST"],"excludeArtists":[],"keywords":[],"pickIds":[],"preferLastFmTop":false}""")
+            appendLine("""{"label":"2-3 word vibe badge in ${if (uiRu) "Russian" else "English"}","speech":"10-18 word natural DJ pivot in ${if (isRu) "Russian" else "English"} announcing the vibe shift and naming the lead artist first (no emojis, no quotes, no BPM numbers)","bpmMin":null,"bpmMax":null,"energyMin":null,"energyMax":null,"artists":["4 to 14 exact artist names from catalog, lead artist FIRST"],"excludeArtists":[],"keywords":[],"pickIds":[],"preferLastFmTop":false,"listFilter":""}""")
+            appendLine("""Optional listFilter: "", "recent", "top", "unplayed", "forgotten", "new", "favorites".""")
             appendLine("Pick a genuinely fresh mood/artist set — do not repeat the previous vibe or recent lines.")
         }
         val catalog = DjRequestEngine.buildLibraryPromptContext(allTracks, "")
         val lfmCtx = LastFmStore.buildAiContextPrompt(current, null)
+        val localCtx = PlaybackStatsStore.buildAiContextPrompt(allTracks, current, null)
         val userText = buildString {
             appendLine("Direction: $angle")
             appendLine("Current track finishing: ${current.artist} — ${current.title} (${fmtTrackMeta(current)}).")
             if (prevMoodLabel.isNotBlank()) appendLine("Previous wave to move away from: $prevMoodLabel.")
             if (catalog.isNotEmpty()) appendLine(catalog)
+            if (localCtx.isNotEmpty()) appendLine(localCtx.take(900))
             if (lfmCtx.isNotEmpty()) appendLine(lfmCtx.take(900))
             val prev = synchronized(recentScripts) { recentScripts.toList() }
             if (prev.isNotEmpty()) appendLine("Avoid repeating: ${prev.joinToString(" | ")}")
@@ -552,15 +556,18 @@ object AiDjController {
         val sysText = buildString {
             appendLine("You are a music curator for the user's local library AND their voice DJ ($personaLine).")
             appendLine("Return ONLY a valid raw JSON object (no markdown fences) with keys:")
-            appendLine("""{"label":"2-3 word badge in ${if (uiRu) "Russian" else "English"}","speech":"10-18 word spoken DJ intro in ${if (isRu) "natural Russian" else "natural English"} acknowledging the request and naming the lead artist or vibe (no emojis, no quotes, no BPM numbers)","bpmMin":null,"bpmMax":null,"energyMin":null,"energyMax":null,"artists":["exact artist names from catalog, best FIRST"],"excludeArtists":[],"keywords":[],"pickIds":[],"preferLastFmTop":false}""")
+            appendLine("""{"label":"2-3 word badge in ${if (uiRu) "Russian" else "English"}","speech":"10-18 word spoken DJ intro in ${if (isRu) "natural Russian" else "natural English"} acknowledging the request and naming the lead artist or vibe (no emojis, no quotes, no BPM numbers)","bpmMin":null,"bpmMax":null,"energyMin":null,"energyMax":null,"artists":["exact artist names from catalog, best FIRST"],"excludeArtists":[],"keywords":[],"pickIds":[],"preferLastFmTop":false,"listFilter":""}""")
+            appendLine("""If user asks for recent, top/most-played, unplayed/not-yet-played, forgotten, newly added, or favorited tracks, set listFilter to: "recent", "top", "unplayed", "forgotten", "new", or "favorites" (otherwise "").""")
             appendLine("Pick 3 to 20 matching artists from Library artists whenever possible, best opening artist FIRST.")
         }
         val catalog = DjRequestEngine.buildLibraryPromptContext(allTracks, prompt)
         val lfmCtx = LastFmStore.buildAiContextPrompt(current, null)
+        val localCtx = PlaybackStatsStore.buildAiContextPrompt(allTracks, current, null)
         val userText = buildString {
             appendLine("User request: $prompt")
             current?.let { appendLine("Currently playing: ${it.artist} — ${it.title}") }
             if (catalog.isNotEmpty()) appendLine(catalog)
+            if (localCtx.isNotEmpty()) appendLine(localCtx.take(900))
             if (lfmCtx.isNotEmpty()) appendLine(lfmCtx.take(900))
         }
         val payload = JSONObject()
@@ -645,6 +652,7 @@ object AiDjController {
         }
 
         val lastFmCtx = LastFmStore.buildAiContextPrompt(current, next)
+        val localCtx = PlaybackStatsStore.buildAiContextPrompt(DjEngine.state.value.allTracks, current, next)
         val activeMood = DjEngine.activeMoodPrompt()
         val userText = buildString {
             if (activeMood.isNotEmpty()) appendLine(if (isRu) "Текущая волна слушателя: $activeMood." else "Active listener vibe wave: $activeMood.")
@@ -664,6 +672,10 @@ object AiDjController {
             val radioTarget = if (isStandalone) current else next
             if (radioTarget?.isRadio == true) {
                 appendLine(if (isRu) "ВАЖНО: Этот трек — свежая находка из Радио (его ещё нет в библиотеке слушателя). Представь его естественно как новинку." else "NOTE: This track is a fresh Radio discovery not in the library yet. Introduce it casually as a new find.")
+            }
+            if (localCtx.isNotEmpty()) {
+                appendLine()
+                appendLine(localCtx)
             }
             if (lastFmCtx.isNotEmpty()) {
                 appendLine()
