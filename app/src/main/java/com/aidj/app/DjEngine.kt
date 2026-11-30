@@ -2,7 +2,11 @@ package com.aidj.app
 
 import android.content.Context
 import android.content.Intent
+import android.database.ContentObserver
 import android.media.audiofx.AudioEffect
+import android.os.Handler
+import android.os.Looper
+import android.provider.MediaStore
 import androidx.annotation.OptIn
 import androidx.compose.runtime.Immutable
 import androidx.media3.common.*
@@ -43,6 +47,7 @@ data class DjUiState(
     val lufsNorm: Boolean = true,
     val lufsTarget: Float = -11f,
     val prevRewinds: Boolean = true,
+    val autoAnalyze: Boolean = true,
     val eqSessionCount: Int = 0,
     val tracksSinceLastDj: Int = 0,
     val nextDjTarget: Int = 6,
@@ -98,6 +103,10 @@ object DjEngine {
     @Volatile private var activeMood: DjMoodPlan? = null
     @Volatile private var isManualMood = false
     private var queueGen = 0L
+    private var mediaObserverRegistered = false
+    private var mediaRescanJob: Job? = null
+    private var lastResumeCheckMs = 0L
+    private var queueBuiltWithoutBpm = false
     var onStateChanged: (() -> Unit)? = null
 
     private fun activeDeck() = if (activeIsA) deckA else deckB
@@ -197,10 +206,26 @@ object DjEngine {
                     lufsNorm = pr.getBoolean("ln", true),
                     lufsTarget = pr.getFloat("lufs_t", -11f).coerceIn(-16f, -8f),
                     prevRewinds = pr.getBoolean("pr", true),
+                    autoAnalyze = pr.getBoolean("auto_ana", true),
                     status = AppStrings.current().statusReadyPrompt
                 )
             }
             deckA = buildDeck(c, procA, eqProcA, true); deckB = buildDeck(c, procB, eqProcB, false)
+        }
+        if (!mediaObserverRegistered) {
+            mediaObserverRegistered = true
+            val obs = object : ContentObserver(Handler(Looper.getMainLooper())) {
+                override fun onChange(selfChange: Boolean) {
+                    mediaRescanJob?.cancel()
+                    mediaRescanJob = scope.launch {
+                        delay(2500L)
+                        appCtx?.let { syncLibrarySilently(it) }
+                    }
+                }
+            }
+            runCatching {
+                c.contentResolver.registerContentObserver(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, true, obs)
+            }
         }
         if (tickerJob == null) startTicker()
     }
@@ -362,23 +387,57 @@ object DjEngine {
         if (anaFrom <= anaTo) TrackAnalyzer.analyzeUpcoming(ctx, queue.subList(anaFrom, anaTo + 1).toList())
     }
 
-    fun applyAnalyzedTrack(fileName: String, meta: org.json.JSONObject) {
+    fun priorityAnalyzeList(): List<Track> {
+        if (queue.isEmpty()) return emptyList()
+        val from = queueIndex.coerceAtLeast(0)
+        val to = (queueIndex + 6).coerceAtMost(queue.lastIndex)
+        return if (from <= to) queue.subList(from, to + 1).toList() else emptyList()
+    }
+
+    private fun startAutoAnalysisIfNeeded(ctx: Context, force: Boolean = false) {
+        if (!_state.value.autoAnalyze) return
+        if (tracks.any { TrackAnalyzer.needsAnalysis(it) }) {
+            TrackAnalyzer.startBatchAnalysis(ctx, tracks, priorityAnalyzeList(), isAuto = !force)
+        }
+    }
+
+    private fun rebuildQueueTailForSmartDj() {
+        if (tracks.isEmpty() || !_state.value.smartDj || isManualMood) return
+        val keepUntil = (queueIndex + 2).coerceAtMost(queue.size)
+        while (queue.size > keepUntil) queue.removeAt(queue.lastIndex)
+        ensureQueueAhead()
+        appCtx?.let { preloadAround(it) }
+    }
+
+    fun applyAnalyzedTrack(fileName: String, meta: org.json.JSONObject) =
+        applyAnalyzedTracks(mapOf(fileName to meta))
+
+    fun applyAnalyzedTracks(entries: Map<String, org.json.JSONObject>) {
+        if (entries.isEmpty()) return
         scope.launch {
             var changed = false
             tracks = tracks.map { t ->
-                if (t.fileName == fileName) { changed = true; TrackRepository.applyMeta(t, meta) } else t
+                val m = entries[t.fileName]
+                if (m != null) { changed = true; TrackRepository.applyMeta(t, m) } else t
             }
             for (i in queue.indices) {
-                if (queue[i].fileName == fileName) {
-                    queue[i] = TrackRepository.applyMeta(queue[i], meta)
+                val m = entries[queue[i].fileName]
+                if (m != null) {
+                    queue[i] = TrackRepository.applyMeta(queue[i], m)
                     changed = true
                 }
             }
             if (changed) {
                 val cur = queue.getOrNull(queueIndex)
-                if (cur != null && cur.fileName == fileName && !_state.value.isMixing) activeEqProc().inputGain = lufsGain(cur)
-                val nxt = queue.getOrNull(queueIndex + 1)
+                if (cur != null && entries.containsKey(cur.fileName) && !_state.value.isMixing) {
+                    activeEqProc().inputGain = lufsGain(cur)
+                }
                 val idxCnt = tracks.count { it.bpm > 0f && it.beatMs >= 0L && it.peak > 0f && it.wfVer >= 2 }
+                if (queueBuiltWithoutBpm && idxCnt >= minOf(24, tracks.size)) {
+                    queueBuiltWithoutBpm = false
+                    rebuildQueueTailForSmartDj()
+                }
+                val nxt = queue.getOrNull(queueIndex + 1)
                 _state.update {
                     it.copy(
                         allTracks = tracks,
@@ -386,6 +445,23 @@ object DjEngine {
                         queue = queue.toList(),
                         current = cur ?: it.current,
                         next = nxt
+                    )
+                }
+            }
+        }
+    }
+
+    fun onBatchAnalysisFinished() {
+        scope.launch {
+            val idxCnt = tracks.count { it.bpm > 0f && it.beatMs >= 0L && it.peak > 0f && it.wfVer >= 2 }
+            if (queueBuiltWithoutBpm && idxCnt >= 4) {
+                queueBuiltWithoutBpm = false
+                rebuildQueueTailForSmartDj()
+                _state.update {
+                    it.copy(
+                        indexedCount = idxCnt,
+                        queue = queue.toList(),
+                        next = queue.getOrNull(queueIndex + 1)
                     )
                 }
             }
@@ -471,6 +547,55 @@ object DjEngine {
                 )
             }
             onStateChanged?.invoke()
+            queueBuiltWithoutBpm = idxCnt < minOf(15, list.size)
+            startAutoAnalysisIfNeeded(ctx)
+        }
+    }
+
+    fun checkLibraryUpdates(ctx: Context) {
+        if (tracks.isEmpty()) return
+        val now = System.currentTimeMillis()
+        if (now - lastResumeCheckMs < 20_000L) return
+        lastResumeCheckMs = now
+        syncLibrarySilently(ctx)
+    }
+
+    fun syncLibrarySilently(ctx: Context) {
+        scope.launch {
+            val list = withContext(Dispatchers.IO) { TrackRepository.scanTracks(ctx) }
+            val oldIds = tracks.mapTo(HashSet()) { it.id }
+            val newIds = list.mapTo(HashSet()) { it.id }
+            if (oldIds == newIds) return@launch
+
+            val added = list.filter { it.id !in oldIds }
+            tracks = list
+            val idxCnt = list.count { it.bpm > 0f && it.beatMs >= 0L && it.peak > 0f && it.wfVer >= 2 }
+            if (queue.isNotEmpty()) {
+                var i = queue.lastIndex
+                while (i > queueIndex) {
+                    if (!queue[i].isRadio && queue[i].id !in newIds) queue.removeAt(i)
+                    i--
+                }
+                ensureQueueAhead()
+            } else if (list.isNotEmpty()) {
+                ensureQueueAhead()
+                preloadAround(ctx)
+            }
+            val cur = queue.getOrNull(queueIndex)
+            _state.update {
+                it.copy(
+                    tracksCount = list.size,
+                    indexedCount = idxCnt,
+                    allTracks = list,
+                    queue = queue.toList(),
+                    current = it.current ?: cur,
+                    next = queue.getOrNull(queueIndex + 1)
+                )
+            }
+            if (_state.value.autoAnalyze) {
+                if (added.isNotEmpty()) TrackAnalyzer.enqueueNewTracks(ctx, added)
+                else startAutoAnalysisIfNeeded(ctx)
+            }
         }
     }
 
@@ -497,7 +622,7 @@ object DjEngine {
         appCtx?.getSharedPreferences("ai_dj_mixer", Context.MODE_PRIVATE)?.edit()
             ?.putFloat("cf", st.crossfadeSec)?.putInt("qf", st.quickFadeMs)
             ?.putBoolean("amix", st.autoMix)?.putBoolean("bs", st.bassSwap)?.putBoolean("sdj", st.smartDj)?.putBoolean("tm", st.tempoMatch)
-            ?.putBoolean("ln", st.lufsNorm)?.putFloat("lufs_t", st.lufsTarget)?.putBoolean("pr", st.prevRewinds)?.apply()
+            ?.putBoolean("ln", st.lufsNorm)?.putFloat("lufs_t", st.lufsTarget)?.putBoolean("pr", st.prevRewinds)?.putBoolean("auto_ana", st.autoAnalyze)?.apply()
     }
     fun setCrossfade(sec: Float) { _state.update { it.copy(crossfadeSec = sec.coerceIn(4f, 14f)) }; saveMixer() }
     fun setQuickFade(ms: Int) { _state.update { it.copy(quickFadeMs = ms.coerceIn(0, 500)) }; saveMixer() }
@@ -515,6 +640,12 @@ object DjEngine {
     fun setLufsNorm(v: Boolean) { _state.update { it.copy(lufsNorm = v) }; saveMixer(); queue.getOrNull(queueIndex)?.let { activeEqProc().inputGain = lufsGain(it) } }
     fun setLufsTarget(target: Float) { _state.update { it.copy(lufsTarget = target.coerceIn(-16f, -8f)) }; saveMixer(); queue.getOrNull(queueIndex)?.let { activeEqProc().inputGain = lufsGain(it) } }
     fun setPrevRewinds(v: Boolean) { _state.update { it.copy(prevRewinds = v) }; saveMixer() }
+    fun setAutoAnalyze(v: Boolean) {
+        _state.update { it.copy(autoAnalyze = v) }
+        saveMixer()
+        if (v) appCtx?.let { startAutoAnalysisIfNeeded(it, force = true) }
+        else TrackAnalyzer.stopBatch(userInitiated = true)
+    }
 
     fun playTrackFromLibrary(track: Track) {
         val ctx = appCtx ?: return
