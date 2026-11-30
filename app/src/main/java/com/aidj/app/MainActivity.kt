@@ -97,6 +97,24 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private val playlistFolderPicker = registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+        if (uri != null) {
+            runCatching { contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+            PlaylistStore.addFolderUri(this, uri, DjEngine.state.value.allTracks)
+            val en = AppStrings.current().isEn
+            Toast.makeText(this, if (en) "Playlist folder added" else "Папка .m3u8 подключена", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private val playlistFilePicker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            runCatching { contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+            PlaylistStore.addFileUri(this, uri, DjEngine.state.value.allTracks)
+            val en = AppStrings.current().isEn
+            Toast.makeText(this, if (en) "Playlist added" else "Плейлист .m3u8 добавлен", Toast.LENGTH_SHORT).show()
+        }
+    }
+
     private val permLauncher = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
         if (DjEngine.state.value.allTracks.isEmpty()) DjEngine.loadLibrary(this)
     }
@@ -119,6 +137,7 @@ class MainActivity : ComponentActivity() {
         )
         ThemeStore.init(this)
         FavoritesStore.init(this)
+        PlaylistStore.init(this)
         EqStore.init(this)
         LastFmStore.init(this)
         AiDjStore.init(this)
@@ -154,7 +173,9 @@ class MainActivity : ComponentActivity() {
                     onRescan = { DjEngine.loadLibrary(this) },
                     onImportIndex = { indexPicker.launch(arrayOf("application/json", "*/*")) },
                     onImportLrc = { tr -> lrcTargetTrackId = tr.id; lrcPicker.launch(arrayOf("text/*", "application/octet-stream", "*/*")) },
-                    onImportEqPreset = { eqPresetPicker.launch(arrayOf("application/json", "text/*", "*/*")) }
+                    onImportEqPreset = { eqPresetPicker.launch(arrayOf("application/json", "text/*", "*/*")) },
+                    onAddPlaylistFolder = { playlistFolderPicker.launch(null) },
+                    onAddPlaylistFile = { playlistFilePicker.launch(arrayOf("audio/x-mpegurl", "application/vnd.apple.mpegurl", "text/*", "*/*")) }
                 )
             }
         }
@@ -330,7 +351,8 @@ private fun MixBadge(accent: Color, modifier: Modifier = Modifier) {
 private fun DjScreen(
     onToggle: () -> Unit, onPrev: () -> Unit, onNextQuick: () -> Unit,
     onMix: () -> Unit, onVibe: () -> Unit, onSeek: (Long) -> Unit,
-    onRescan: () -> Unit, onImportIndex: () -> Unit, onImportLrc: (Track) -> Unit, onImportEqPreset: () -> Unit
+    onRescan: () -> Unit, onImportIndex: () -> Unit, onImportLrc: (Track) -> Unit, onImportEqPreset: () -> Unit,
+    onAddPlaylistFolder: () -> Unit, onAddPlaylistFile: () -> Unit
 ) {
     val st by DjEngine.state.collectAsState()
     val theme by ThemeStore.config.collectAsState()
@@ -367,6 +389,7 @@ private fun DjScreen(
     val pageCount = st.queue.size.coerceAtLeast(1)
     val pagerState = rememberPagerState(initialPage = st.queueIndex.coerceIn(0, pageCount - 1), pageCount = { pageCount })
     var syncing by remember { mutableStateOf(false) }
+    LaunchedEffect(st.allTracks) { if (st.allTracks.isNotEmpty()) PlaylistStore.refresh(ctx, st.allTracks) }
     val hasQueue = st.queue.isNotEmpty()
     val curScreenState by rememberUpdatedState(activeScreen)
 
@@ -744,12 +767,15 @@ private fun DjScreen(
                                     onJumpQueue = { DjEngine.skipToIndex(it, autoPlayIfPaused = true) },
                                     onRemoveQueue = { DjEngine.removeFromQueue(it) },
                                     onPlayTrack = { DjEngine.playTrackFromLibrary(it) },
+                                    onPlayFromList = { list, idx -> DjEngine.playTrackInContext(list, idx) },
                                     onEnqueueNext = { tr ->
                                         DjEngine.enqueueNext(tr)
                                         Toast.makeText(ctx, "${s.upNextPrefix}${tr.title}", Toast.LENGTH_SHORT).show()
                                     },
                                     onVibe = onVibe,
                                     onRegenQueue = { DjEngine.regenerateQueue() },
+                                    onAddPlaylistFolder = onAddPlaylistFolder,
+                                    onAddPlaylistFile = onAddPlaylistFile,
                                     onOpenPlayer = { activeScreen = ActiveScreen.PLAYER }
                                 )
                             }

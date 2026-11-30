@@ -118,6 +118,7 @@ object DjEngine {
     private var mediaRescanJob: Job? = null
     private var lastResumeCheckMs = 0L
     private var queueBuiltWithoutBpm = false
+    private var sequentialSource: List<Track>? = null
     var onStateChanged: (() -> Unit)? = null
 
     private fun activeDeck() = if (activeIsA) deckA else deckB
@@ -396,7 +397,7 @@ object DjEngine {
         DjOrderMode.SMART_SHUFFLE -> TrackRepository.pickNext(last, pool, recentIds, false)
         DjOrderMode.SHUFFLE -> pool.filter { it.id !in recentIds }.ifEmpty { pool }.randomOrNull()
         DjOrderMode.SEQUENTIAL -> {
-            val ord = ordered ?: pool.sortedWith(compareBy<Track>({ it.folderPath.lowercase() }, { it.fileName.lowercase() }))
+            val ord = ordered ?: pool.sortedWith(compareBy<Track>({ it.folderPath.lowercase() }, { it.title.lowercase() }))
             if (ord.isEmpty()) null
             else if (last == null) ord.first()
             else {
@@ -430,7 +431,12 @@ object DjEngine {
         val mode = _state.value.orderMode
         val mood = activeMood
         val activePool = if (mood != null) DjRequestEngine.filterAndRankPool(tracks, mood).ifEmpty { tracks } else tracks
-        val orderedPool = if (mode == DjOrderMode.SEQUENTIAL) activePool.sortedWith(compareBy<Track>({ it.folderPath.lowercase() }, { it.fileName.lowercase() })) else null
+        val orderedPool = if (mode == DjOrderMode.SEQUENTIAL) {
+            val seq = sequentialSource
+            val lastId = queue.lastOrNull()?.id
+            if (mood == null && !seq.isNullOrEmpty() && (lastId == null || seq.any { it.id == lastId })) seq
+            else activePool.sortedWith(compareBy<Track>({ it.folderPath.lowercase() }, { it.title.lowercase() }))
+        } else null
         val recentIds = queue.takeLast(45).mapTo(HashSet()) { it.id }
         while (queue.size - queueIndex < 4) {
             val nxt = pickPoolTrack(queue.lastOrNull(), activePool, recentIds, mode, orderedPool) ?: break
@@ -788,10 +794,46 @@ object DjEngine {
         syncQueueState(_state.value.isPlaying, _state.value.isMixing)
     }
 
+    fun syncSequentialContext(list: List<Track>) {
+        if (list.isEmpty()) return
+        sequentialSource = list
+        if (_state.value.orderMode == DjOrderMode.SEQUENTIAL) regenerateQueue()
+    }
+
+    fun playTrackInContext(list: List<Track>, index: Int) {
+        val ctx = appCtx ?: return
+        if (index !in list.indices) return
+        val track = list[index]
+        sequentialSource = list
+        if (_state.value.orderMode != DjOrderMode.SEQUENTIAL) {
+            playTrackFromLibrary(track)
+            return
+        }
+        mixJob?.cancel(); mixJob = null; tailJob?.cancel(); tailJob = null
+        pendingVibeTrackId = -1L
+        activeMood = null; isManualMood = false
+        _state.update { it.copy(activeMoodLabel = "", isRequestBusy = false) }
+        val from = (index - 12).coerceAtLeast(0)
+        val to = (index + 24).coerceAtMost(list.size)
+        queue.clear()
+        for (i in from until to) queue.add(list[i])
+        queueIndex = index - from
+        ensureQueueAhead()
+        preloadAround(ctx)
+        startDirect(track)
+    }
+
     fun playCollection(list: List<Track>, shuffle: Boolean = false) {
         val ctx = appCtx ?: return
         if (list.isEmpty()) return
-        val ordered = if (shuffle) list.shuffled() else list
+        sequentialSource = list
+        if (!shuffle) {
+            _state.update { it.copy(orderMode = DjOrderMode.SEQUENTIAL, smartDj = false) }
+            saveMixer()
+            playTrackInContext(list, 0)
+            return
+        }
+        val ordered = list.shuffled()
         mixJob?.cancel(); mixJob = null; tailJob?.cancel(); tailJob = null
         pendingVibeTrackId = -1L
         queue.clear()
