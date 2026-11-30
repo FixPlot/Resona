@@ -983,16 +983,20 @@ private fun AudioAnalyzerCard(st: DjUiState, accent: Color) {
                     if (missing == 0 && st.tracksCount > 0 && !ana.isRunning) IconCheck(accent, 12.dp)
                     Text(
                     when {
-                        ana.isRunning && ana.isBatch ->
-                            (if (en) "Analyzing ${ana.done} / ${ana.total}: " else "Анализ ${ana.done} / ${ana.total}: ") + ana.currentTitle
+                        ana.isRunning && ana.isBatch -> {
+                            val spd = if (ana.tracksPerSec >= 0.2f) {
+                                String.format(Locale.US, if (en) " (%.1f/s)" else " (%.1f/с)", ana.tracksPerSec)
+                            } else ""
+                            (if (en) "Analyzing ${ana.done}/${ana.total}$spd: " else "Анализ ${ana.done}/${ana.total}$spd: ") + ana.currentTitle
+                        }
                         ana.isRunning ->
                             (if (en) "Background: " else "В фоне: ") + ana.currentTitle
                         missing == 0 && st.tracksCount > 0 ->
                             if (en) "All ${st.tracksCount} tracks analyzed (BPM, key, LUFS, peaks)"
                             else "Все ${st.tracksCount} треков готовы (BPM, ключ, LUFS, волна)"
                         else ->
-                            if (en) "Analyzed ${st.indexedCount} / ${st.tracksCount} · auto-scans upcoming"
-                            else "Готово ${st.indexedCount} / ${st.tracksCount} · ближайшие считаются сами"
+                            if (en) "Analyzed ${st.indexedCount} / ${st.tracksCount} · background auto-scan"
+                            else "Готово ${st.indexedCount} / ${st.tracksCount} · авто-анализ в фоне"
                     },
                     color = if (missing == 0 && st.tracksCount > 0 && !ana.isRunning) accent else Color.White.copy(alpha = 0.62f),
                     fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis
@@ -1006,7 +1010,7 @@ private fun AudioAnalyzerCard(st: DjUiState, accent: Color) {
                 ) { Text(if (en) "Stop" else "Стоп", color = Color(0xFFF87171), fontSize = 12.sp, fontWeight = FontWeight.Bold) }
             } else if (missing > 0) {
                 Button(
-                    onClick = { TrackAnalyzer.startBatchAnalysis(ctx, st.allTracks) },
+                    onClick = { TrackAnalyzer.startBatchAnalysis(ctx, st.allTracks, DjEngine.priorityAnalyzeList(), isAuto = false) },
                     shape = RoundedCornerShape(50),
                     colors = ButtonDefaults.buttonColors(containerColor = accent.copy(alpha = 0.22f)),
                     contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
@@ -1026,6 +1030,18 @@ private fun AudioAnalyzerCard(st: DjUiState, accent: Color) {
                 color = accent,
                 trackColor = Color.White.copy(alpha = 0.12f),
                 modifier = Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(50))
+            )
+        }
+        Spacer(Modifier.height(8.dp))
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+            Text(
+                if (en) "Auto-analyze new tracks" else "Авто-анализ новых треков",
+                color = Color.White.copy(alpha = 0.72f), fontSize = 11.5.sp, fontWeight = FontWeight.Medium
+            )
+            Switch(
+                checked = st.autoAnalyze,
+                onCheckedChange = { DjEngine.setAutoAnalyze(it) },
+                colors = SwitchDefaults.colors(checkedTrackColor = accent, checkedThumbColor = Color(0xFF0A0B0F))
             )
         }
     }

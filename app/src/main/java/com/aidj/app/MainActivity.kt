@@ -97,6 +97,11 @@ class MainActivity : ComponentActivity() {
         if (DjEngine.state.value.allTracks.isEmpty()) DjEngine.loadLibrary(this)
     }
 
+    override fun onStart() {
+        super.onStart()
+        DjEngine.checkLibraryUpdates(this)
+    }
+
     override fun onStop() {
         super.onStop()
         DjEngine.savePlaybackCheckpoint()

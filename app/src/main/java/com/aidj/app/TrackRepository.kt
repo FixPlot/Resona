@@ -49,6 +49,18 @@ data class Track(
 object TrackRepository {
     private const val PREF_FOLDERS = "ai_dj_folders"
     private val indexLock = Any()
+    private var cachedIndexRoot: JSONObject? = null
+    private val JUNK_SEGMENTS = setOf(
+        "alarms", "notifications", "ringtones", "callrecordings", "call recordings",
+        "sound_recorder", "voicerecorder", "voice recorder", "whatsapp voice notes", "dcim"
+    )
+
+    private fun isJunkAutoFolder(folder: String): Boolean {
+        val low = folder.lowercase()
+        if (low.startsWith("android/data") || low.startsWith("android/obb")) return true
+        if (low.contains("miui/sound_recorder") || low.contains("recordings/call")) return true
+        return low.split('/').any { it in JUNK_SEGMENTS }
+    }
 
     fun getFolderMode(ctx: Context): FolderMode {
         val p = ctx.applicationContext.getSharedPreferences(PREF_FOLDERS, Context.MODE_PRIVATE)
@@ -88,6 +100,7 @@ object TrackRepository {
         val text = context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() } ?: return 0
         val root = JSONObject(text)
         synchronized(indexLock) {
+            cachedIndexRoot = root
             writeIndexAtomically(context, root)
         }
         return root.length()
@@ -128,6 +141,7 @@ object TrackRepository {
     }
 
     private fun loadRawIndexJson(context: Context): JSONObject {
+        cachedIndexRoot?.let { return it }
         val musicDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MUSIC)
         val candidates = listOf(
             File(context.filesDir, "dj_index.json"),
@@ -137,11 +151,11 @@ object TrackRepository {
         for (f in candidates) {
             try {
                 if (f.exists() && f.canRead() && f.length() > 2) {
-                    return JSONObject(f.readText())
+                    return JSONObject(f.readText()).also { cachedIndexRoot = it }
                 }
             } catch (_: Exception) {}
         }
-        return JSONObject()
+        return JSONObject().also { cachedIndexRoot = it }
     }
 
     fun scanTracks(context: Context): List<Track> {
@@ -156,7 +170,11 @@ object TrackRepository {
             }
             else -> {
                 val spotify = queryAudio(context, onlySpotifyFlac = true, allowedFolders = null, indexMap = indexMap)
-                spotify.ifEmpty { queryAudio(context, onlySpotifyFlac = false, allowedFolders = null, indexMap = indexMap) }
+                if (spotify.isNotEmpty()) spotify
+                else {
+                    val clean = queryAudio(context, onlySpotifyFlac = false, allowedFolders = null, indexMap = indexMap, excludeJunk = true)
+                    clean.ifEmpty { queryAudio(context, onlySpotifyFlac = false, allowedFolders = null, indexMap = indexMap) }
+                }
             }
         }
     }
@@ -211,7 +229,8 @@ object TrackRepository {
         ctx: Context,
         onlySpotifyFlac: Boolean,
         allowedFolders: Set<String>?,
-        indexMap: Map<String, JSONObject>
+        indexMap: Map<String, JSONObject>,
+        excludeJunk: Boolean = false
     ): List<Track> {
         val list = ArrayList<Track>()
         val pathCol = if (Build.VERSION.SDK_INT >= 29) MediaStore.Audio.Media.RELATIVE_PATH else @Suppress("DEPRECATION") MediaStore.Audio.Media.DATA
@@ -242,6 +261,7 @@ object TrackRepository {
             while (c.moveToNext()) {
                 val folder = if (pathI >= 0) extractFolder(c.getString(pathI)) else ""
                 if (allowedFolders != null && folder !in allowedFolders) continue
+                if (excludeJunk && isJunkAutoFolder(folder)) continue
                 val id = c.getLong(idI)
                 val fn = c.getString(fnI) ?: ""
                 val dur = c.getLong(durI)
