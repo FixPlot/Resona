@@ -10,8 +10,6 @@ import android.os.Build
 import androidx.compose.runtime.Immutable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlin.math.abs
-import kotlin.math.min
 import kotlin.math.pow
 
 enum class DvcStatus {
@@ -122,26 +120,13 @@ object DvcManager {
 
     fun releaseAllSessions() {
         synchronized(lock) {
-            updateParamsLocked(active = false, gainDb = 0f, headroomDb = 0f, totalCeilDb = 0f)
+            updateParamsLocked(active = false)
             _telemetry.value = _telemetry.value.copy(
                 status = DvcStatus.OFF,
                 activeGainDb = 0f,
                 activeHeadroomDb = 0f,
                 activeTotalCeilDb = 0f
             )
-        }
-    }
-
-    private fun readBtDisableAbsVolProp(): Boolean? {
-        val raw = runCatching {
-            val cls = Class.forName("android.os.SystemProperties")
-            val m = cls.getMethod("get", String::class.java, String::class.java)
-            (m.invoke(null, "persist.bluetooth.disableabsvol", "") as? String)?.trim().orEmpty()
-        }.getOrDefault("")
-        return when (raw.lowercase()) {
-            "true", "1" -> true
-            "false", "0" -> false
-            else -> null
         }
     }
 
@@ -154,7 +139,6 @@ object DvcManager {
     private fun computeVolDbLocked(am: AudioManager?, step: Int, maxStep: Int): VolQuery {
         val safeMax = maxStep.coerceAtLeast(1)
         val frac = (step.toFloat() / safeMax).coerceIn(0f, 1f)
-        // Realistic AOSP-like logarithmic fallback curve ONLY if getStreamVolumeDb is unavailable
         val fallbackDb = if (step <= 0) -60f else (-42f * (1f - frac).pow(1.45f)).coerceIn(-60f, 0f)
         if (step <= 0) return VolQuery(-60f, 0f, -60f, false)
 
@@ -182,88 +166,49 @@ object DvcManager {
         return VolQuery(rawDb, maxDb, relSysDb, gotReal)
     }
 
-    private fun updateParamsLocked(active: Boolean, gainDb: Float, headroomDb: Float, totalCeilDb: Float) {
-        // DVC boost now runs inside 64-bit DspEqualizerProcessor; C++ keeps unity gain + passive safe float ceiling
-        val totalLin = if (active) 10.0.pow(totalCeilDb.toDouble() / 20.0).toFloat().coerceIn(1.0f, 12.0f) else 1.0f
-        if (NativeAAudio.loaded) runCatching { NativeAAudio.setDvcParams(1.0f, totalLin) }
-        val changed = (active != isDvcActive) ||
-            abs(gainDb - activeGainDb) >= 0.05f ||
-            abs(headroomDb - activeHeadroomDb) >= 0.05f ||
-            abs(totalCeilDb - activeTotalCeilDb) >= 0.05f
+    private fun updateParamsLocked(active: Boolean) {
+        // Strict 0 dBFS ceiling in C++ (never overdrive AAudio/BT above ±1.0)
+        if (NativeAAudio.loaded) runCatching { NativeAAudio.setDvcParams(1.0f, 1.0f) }
+        val changed = (active != isDvcActive)
         isDvcActive = active
-        activeGainDb = gainDb
-        activeHeadroomDb = headroomDb
-        activeTotalCeilDb = totalCeilDb
+        activeGainDb = 0f
+        activeHeadroomDb = 0f
+        activeTotalCeilDb = 0f
         if (changed) version++
     }
 
     fun recompute() {
         val cfg = EqStore.config.value
-        val sr = AudioSpectrumBus.sampleRate.coerceAtLeast(8000)
-        val needH = if (cfg.dvcEnabled) DspEqualizerProcessor.computeNeededDvcHeadroomDb(cfg, sr) else 0f
-
         synchronized(lock) {
             val am = audioManager
             val maxVol = am?.let { runCatching { it.getStreamMaxVolume(AudioManager.STREAM_MUSIC) }.getOrDefault(15) }?.coerceAtLeast(1) ?: 15
             val curVol = am?.let { runCatching { it.getStreamVolume(AudioManager.STREAM_MUSIC) }.getOrDefault(maxVol) }?.coerceIn(0, maxVol) ?: maxVol
             lastVolStep = curVol
             val vq = computeVolDbLocked(am, curVol, maxVol)
-            val btProp = if (route == AudioOutputRoute.BLUETOOTH) readBtDisableAbsVolProp() else null
 
             if (!cfg.dvcEnabled) {
-                updateParamsLocked(false, 0f, 0f, 0f)
+                updateParamsLocked(false)
                 _telemetry.value = DvcTelemetry(
                     DvcStatus.OFF, 0f, 0f, 0f, 0f, vq.rawDb, vq.maxDb, vq.effRelDb, vq.usedReal,
-                    curVol, maxVol, btProp, usingAAudio, outputIsFloat, outputIsExclusive
+                    curVol, maxVol, null, usingAAudio, outputIsFloat, outputIsExclusive
                 )
                 return
             }
 
-            if (!outputIsFloat || outputIsExclusive) {
-                updateParamsLocked(false, 0f, 0f, 0f)
-                _telemetry.value = DvcTelemetry(
-                    DvcStatus.NOT_FLOAT_SHARED, 0f, 0f, 0f, needH, vq.rawDb, vq.maxDb, vq.effRelDb, vq.usedReal,
-                    curVol, maxVol, btProp, usingAAudio, outputIsFloat, outputIsExclusive
-                )
-                return
-            }
-
-            if (route == AudioOutputRoute.BLUETOOTH && cfg.dvcNoBtAbsVol && btProp == false) {
-                updateParamsLocked(false, 0f, 0f, 0f)
-                _telemetry.value = DvcTelemetry(
-                    DvcStatus.BT_ABSVOL_BLOCKED, 0f, 0f, 0f, needH, vq.rawDb, vq.maxDb, vq.effRelDb, vq.usedReal,
-                    curVol, maxVol, btProp, usingAAudio, outputIsFloat, outputIsExclusive
-                )
-                return
-            }
-
-            // Full safe float ceiling before AudioFlinger attenuates by effRelDb and converts to 16-bit
-            val availDb = (-vq.effRelDb - 0.6f).coerceIn(0f, 18f)
-            val frac = curVol.toFloat() / maxVol.coerceAtLeast(1)
-            // Priority #1: reserve headroom for EQ peaks so bass/highs never clip
-            val eqReserve = min(needH, availDb)
-            val spareForBoost = (availDb - eqReserve).coerceAtLeast(0f)
-            // Priority #2: clean loudness boost up to user's target (tapers naturally near 100% via spareForBoost)
-            val lowRamp = if (curVol <= 0) 0f else (frac / 0.15f).coerceIn(0.40f, 1.0f)
-            val rawGain = min(cfg.dvcBoostMode.boostDb * lowRamp, spareForBoost).coerceIn(0f, 6f)
-            val gainDb = (rawGain * 4f).toInt() / 4f
-            val remHeadroom = (availDb - gainDb).coerceIn(0f, 16f)
-            val headroomDb = (remHeadroom * 4f).toInt() / 4f
-
-            updateParamsLocked(true, gainDb, headroomDb, availDb)
+            updateParamsLocked(true)
             _telemetry.value = DvcTelemetry(
                 status = DvcStatus.ACTIVE,
-                activeGainDb = gainDb,
-                activeHeadroomDb = headroomDb,
-                activeTotalCeilDb = availDb,
-                targetHeadroomDb = needH,
+                activeGainDb = 0f,
+                activeHeadroomDb = 0f,
+                activeTotalCeilDb = 0f,
+                targetHeadroomDb = 0f,
                 sysVolDb = vq.rawDb,
                 maxVolDb = vq.maxDb,
                 effVolDb = vq.effRelDb,
                 usedRealVolDb = vq.usedReal,
                 volStep = curVol,
                 volMax = maxVol,
-                btAbsVolDisabledProp = btProp,
+                btAbsVolDisabledProp = null,
                 usingAAudio = usingAAudio,
                 isFloat = outputIsFloat,
                 isExclusive = outputIsExclusive

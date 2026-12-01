@@ -484,25 +484,32 @@ private fun AudioOutputSettingsContent(st: DjUiState, accent: Color) {
         }
 
         SettingsCard {
-            ToggleRow("Direct Float DVC", if (en) "32-bit float headroom without volume loss" else "32-bit float запас без потери громкости", cfg.dvcEnabled, accent) { on ->
+            ToggleRow(
+                if (en) "Direct Output (DVC / FX Bypass)" else "Прямой вывод (DVC / Обход FX)",
+                if (en) "Bypasses Android system FX & Dolby at clean 0 dBFS" else "Обходит системные эффекты Android и Dolby без перегруза",
+                cfg.dvcEnabled, accent
+            ) { on ->
                 Haptics.snap(ctx, view); EqStore.update { it.copy(dvcEnabled = on) }; DjEngine.recreateDecksForAudioConfig()
             }
             AnimatedVisibility(visible = cfg.dvcEnabled) {
-                val stCol = when (dvcTel.status) { DvcStatus.ACTIVE -> Color(0xFF34D399); DvcStatus.BT_ABSVOL_BLOCKED -> Color(0xFFF59E0B); else -> Color(0xFFF87171) }
-                val stText = when (dvcTel.status) {
-                    DvcStatus.ACTIVE -> if (dvcTel.activeGainDb > 0.05f) String.format(Locale.US, "Float DVC · +%.1f dB · EQ +%.1f", dvcTel.activeGainDb, dvcTel.activeHeadroomDb) else if (dvcTel.activeHeadroomDb > 0.05f) String.format(Locale.US, "Float DVC · EQ +%.1f dB", dvcTel.activeHeadroomDb) else "Float DVC · 100%"
-                    DvcStatus.BT_ABSVOL_BLOCKED -> if (en) "Paused · BT AbsVol is ON" else "Пауза · Абс. громкость BT"
-                    DvcStatus.NOT_FLOAT_SHARED -> if (en) "Needs 32-bit Float Shared" else "Нужен 32-bit Float Shared"
-                    DvcStatus.OFF -> "OFF"
+                val stCol = Color(0xFF34D399)
+                val modeTag = when {
+                    dvcTel.isExclusive -> "AAudio Exclusive · Direct"
+                    dvcTel.usingAAudio && dvcTel.isFloat -> "AAudio Float · FX Bypass"
+                    dvcTel.usingAAudio -> "AAudio · FX Bypass"
+                    else -> "AudioTrack · FX Bypass"
                 }
-                Column(Modifier.fillMaxWidth().padding(top = 6.dp).clip(RoundedCornerShape(10.dp)).background(stCol.copy(alpha = 0.08f)).border(0.6.dp, stCol.copy(alpha = 0.34f), RoundedCornerShape(10.dp)).padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text(stText, color = stCol, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
-                        val sysTag = if (dvcTel.effVolDb < -0.05f) String.format(Locale.US, "Sys %.1fdB · ", dvcTel.effVolDb) else ""
-                        Text(String.format(Locale.US, "%s%d/%d", sysTag, dvcTel.volStep, dvcTel.volMax), color = Color.White.copy(alpha = 0.65f), fontSize = 10.5.sp)
-                    }
-                    SegmentedChoice(DvcBoostMode.entries.map { it to (if (en) it.en else it.ru) }, cfg.dvcBoostMode, accent) { m -> Haptics.tick(ctx, view); EqStore.update { it.copy(dvcBoostMode = m) } }
-                    ToggleRow(if (en) "No DVC for BT Absolute Volume" else "Пауза при Абс. громкости BT", if (en) "Auto-pauses DVC if Absolute Volume is on" else "Отключает DVC при активной Абс. громкости BT", cfg.dvcNoBtAbsVol, accent) { on -> Haptics.tick(ctx, view); EqStore.update { it.copy(dvcNoBtAbsVol = on) } }
+                Row(
+                    Modifier.fillMaxWidth().padding(top = 6.dp).clip(RoundedCornerShape(10.dp))
+                        .background(stCol.copy(alpha = 0.08f))
+                        .border(0.6.dp, stCol.copy(alpha = 0.34f), RoundedCornerShape(10.dp))
+                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(modeTag, color = stCol, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+                    val sysTag = if (dvcTel.effVolDb < -0.05f) String.format(Locale.US, "Sys %.1fdB · ", dvcTel.effVolDb) else ""
+                    Text(String.format(Locale.US, "%s%d/%d", sysTag, dvcTel.volStep, dvcTel.volMax), color = Color.White.copy(alpha = 0.65f), fontSize = 10.5.sp)
                 }
             }
             ToggleRow(if (en) "External EQ Session" else "Сессия внешнего EQ", if (en) "Broadcasts audio session to Poweramp EQ / Dolby" else "Передаёт сессию во внешний EQ / Dolby", !cfg.dvcEnabled && cfg.allowExternalEq, accent) { on ->

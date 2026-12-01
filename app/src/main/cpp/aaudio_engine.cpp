@@ -267,24 +267,18 @@ struct MasterAAudio {
             if (renderLane(lanes[0], mix, n)) activeCount++;
             if (renderLane(lanes[1], mix, n)) activeCount++;
 
-            const bool dvcOn = (isFloat.load(std::memory_order_relaxed) && !isExclusive.load(std::memory_order_relaxed) && dvcBypass.load(std::memory_order_relaxed));
-            const float tgtGain = dvcOn ? std::clamp(dvcGainLinear.load(std::memory_order_relaxed), 1.0f, 6.0f) : 1.0f;
-            const float tgtCeil = dvcOn ? std::clamp(dvcMaxLinear.load(std::memory_order_relaxed), 1.0f, 16.0f) : 1.0f;
             const bool softMixGuard = (activeCount > 1);
+            const float knee = softMixGuard ? 0.965f : 0.996f;
+            const float span = std::max(0.003f, 0.9995f - knee);
             for (int32_t f = 0; f < n; ++f) {
-                curDvcGain += 0.008f * (tgtGain - curDvcGain);
-                const float kCeil = (tgtCeil < curOutCeil) ? 0.020f : 0.008f;
-                curOutCeil += kCeil * (tgtCeil - curOutCeil);
-                const float knee = curOutCeil * (softMixGuard ? 0.975f : 0.994f);
-                const float span = std::max(0.004f, curOutCeil - knee);
                 for (int ch = 0; ch < 2; ++ch) {
                     const int32_t i = f * 2 + ch;
-                    float v = mix[i] * curDvcGain;
+                    float v = mix[i];
                     const float av = std::abs(v);
                     if (av > knee) {
                         v = std::copysign(knee + span * std::tanh((av - knee) / span), v);
                     }
-                    writeOutSample(audioData, offset * 2 + i, v, curOutCeil);
+                    writeOutSample(audioData, offset * 2 + i, v, 1.0f);
                 }
             }
             offset += n;
@@ -349,14 +343,13 @@ struct MasterAAudio {
                 const int32_t targetBuf = std::min(cap, burst * mult);
                 if (targetBuf > 0) AAudioStream_setBufferSizeInFrames(s, targetBuf);
             }
-            const bool dvcOn = (isFloat.load(std::memory_order_relaxed) && !gotExcl && dvcBypass.load(std::memory_order_relaxed));
-            curDvcGain = dvcOn ? std::clamp(dvcGainLinear.load(std::memory_order_relaxed), 1.0f, 6.0f) : 1.0f;
-            curOutCeil = dvcOn ? std::clamp(dvcMaxLinear.load(std::memory_order_relaxed), 1.0f, 16.0f) : 1.0f;
+            curDvcGain = 1.0f;
+            curOutCeil = 1.0f;
             disconnected.store(false, std::memory_order_release);
             return true;
         };
 
-        const bool allowExcl = wantExclusive && !dvcBypass.load(std::memory_order_relaxed);
+        const bool allowExcl = wantExclusive;
         bool ok = false;
         if (reqOutRate > 0) {
             if (allowExcl) {

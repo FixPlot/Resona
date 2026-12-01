@@ -863,22 +863,18 @@ private fun EqualizerMainPage(
                 .padding(horizontal = 12.dp, vertical = 9.dp),
             verticalArrangement = Arrangement.spacedBy(7.dp)
         ) {
-            val dvcTel by DvcManager.telemetry.collectAsState()
-            val cut = remember(cfg, srForCurve, dvcTel.status) { DspEqualizerProcessor.computeAutoPreampCutDb(cfg, srForCurve) }
+            val cut = remember(cfg, srForCurve) { DspEqualizerProcessor.computeAutoPreampCutDb(cfg, srForCurve) }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 Text(if (en) "Auto-Preamp (Headroom)" else "Авто-преамп (запас)", color = Color.White, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
                 Text(
                     when {
-                        dvcTel.status == DvcStatus.ACTIVE ->
-                            if (dvcTel.activeGainDb > 0.1f) String.format(Locale.US, "DVC +%.1f dB", dvcTel.activeGainDb) else "DVC"
                         cfg.autoPreampMode != AutoPreampMode.OFF && cut > 0.05f ->
                             String.format(Locale.US, "-%.1f dB", cut)
                         cfg.autoPreampMode == AutoPreampMode.OFF ->
                             if (en) "Max Loudness" else "Макс. громкость"
                         else -> "0.0 dB"
                     },
-                    color = if (dvcTel.status == DvcStatus.ACTIVE) Color(0xFF34D399)
-                    else if (cut > 0.05f) accent else Color.White.copy(alpha = 0.55f),
+                    color = if (cut > 0.05f) accent else Color.White.copy(alpha = 0.55f),
                     fontSize = 11.sp, fontWeight = FontWeight.Bold
                 )
             }
@@ -1342,7 +1338,7 @@ private fun CompressorOutputPage(
             }
 
             ParamSliderRow(
-                label = if (en) "DVC / Output Boost" else "Усиление выхода (DVC Boost)",
+                label = if (en) "Output Gain" else "Усиление выхода",
                 valueText = fmtDb(cfg.outputBoostDb), value = cfg.outputBoostDb, range = -6f..6f, snapTarget = 0f, color = accent, enabled = true,
                 onValueClick = {
                     Haptics.tick(ctx, view)
@@ -1413,7 +1409,7 @@ private fun CompressorOutputPage(
                     )
                     Text(
                         buildString {
-                            if (cfg.dvcEnabled && dvcTel.status == DvcStatus.ACTIVE) append(String.format(Locale.US, "DVC +%.1f dB · ", dvcTel.activeGainDb))
+                            if (cfg.dvcEnabled && dvcTel.status == DvcStatus.ACTIVE) append("FX Bypass · ")
                             if (profilesOn) append(routeLabel(activeRoute, activeDev, en) + " · ")
                             append(if (en) "Driver, DVC, Buffer & Resampler" else "Драйвер, DVC, буфер и ресемплер")
                         },

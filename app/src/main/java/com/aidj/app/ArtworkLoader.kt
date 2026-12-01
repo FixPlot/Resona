@@ -13,6 +13,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import kotlinx.coroutines.*
+import java.io.InputStream
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.*
@@ -41,10 +42,79 @@ object ArtworkLoader {
     fun extractRawArtworkBytes(ctx: Context, track: Track): ByteArray? {
         if (track.isRadio) { val f = RadioEngine.artFileFor(ctx, track.id); if (f.exists() && f.length() > 64L) return runCatching { f.readBytes() }.getOrNull() }
         val mmr = MediaMetadataRetriever()
-        return try {
+        val pic = try {
             mmr.setDataSource(ctx, track.uri)
             mmr.embeddedPicture
         } catch (_: Exception) { null } finally { runCatching { mmr.release() } }
+        return pic ?: readFlacPictureBytes(ctx, track)
+    }
+
+    private fun readFully(ins: InputStream, buf: ByteArray): Boolean {
+        var off = 0
+        while (off < buf.size) {
+            val n = ins.read(buf, off, buf.size - off)
+            if (n <= 0) return false
+            off += n
+        }
+        return true
+    }
+
+    private fun skipFully(ins: InputStream, count: Long): Boolean {
+        var rem = count
+        val trash = ByteArray(4096)
+        while (rem > 0L) {
+            val sk = ins.skip(rem)
+            if (sk > 0L) rem -= sk
+            else {
+                val n = ins.read(trash, 0, minOf(rem, trash.size.toLong()).toInt())
+                if (n <= 0) return false
+                rem -= n
+            }
+        }
+        return true
+    }
+
+    private fun readFlacPictureBytes(ctx: Context, track: Track): ByteArray? {
+        if (track.isRadio) return null
+        return runCatching {
+            ctx.contentResolver.openInputStream(track.uri)?.use { ins ->
+                val magic = ByteArray(4)
+                if (!readFully(ins, magic)) return@use null
+                if (magic[0] != 0x66.toByte() || magic[1] != 0x4C.toByte() || magic[2] != 0x61.toByte() || magic[3] != 0x43.toByte()) return@use null
+                val hdr = ByteArray(4)
+                var fallback: ByteArray? = null
+                while (readFully(ins, hdr)) {
+                    val isLast = (hdr[0].toInt() and 0x80) != 0
+                    val type = hdr[0].toInt() and 0x7F
+                    val len = ((hdr[1].toInt() and 0xFF) shl 16) or ((hdr[2].toInt() and 0xFF) shl 8) or (hdr[3].toInt() and 0xFF)
+                    if (type == 6 && len in 32..16_000_000) {
+                        val buf = ByteArray(len)
+                        if (!readFully(ins, buf)) break
+                        fun beInt(p: Int): Int =
+                            ((buf[p].toInt() and 0xFF) shl 24) or ((buf[p + 1].toInt() and 0xFF) shl 16) or
+                                ((buf[p + 2].toInt() and 0xFF) shl 8) or (buf[p + 3].toInt() and 0xFF)
+                        var pos = 0
+                        val picType = beInt(pos); pos += 4
+                        val mimeLen = beInt(pos); pos += 4
+                        if (mimeLen < 0 || pos + mimeLen + 4 > buf.size) { if (isLast) break; continue }
+                        pos += mimeLen
+                        val descLen = beInt(pos); pos += 4
+                        if (descLen < 0 || pos + descLen + 20 > buf.size) { if (isLast) break; continue }
+                        pos += descLen + 16
+                        val dataLen = beInt(pos); pos += 4
+                        if (dataLen in 64..15_000_000 && pos + dataLen <= buf.size) {
+                            val img = buf.copyOfRange(pos, pos + dataLen)
+                            if (picType == 3) return@use img
+                            if (fallback == null) fallback = img
+                        }
+                    } else if (!skipFully(ins, len.toLong())) {
+                        break
+                    }
+                    if (isLast) break
+                }
+                fallback
+            }
+        }.getOrNull()
     }
     fun getCachedThumb(trackId: Long): ImageBitmap? = thumbCache.get(trackId) ?: cache.get(trackId)?.imageBitmap
     fun getCachedBlur(trackId: Long, blurLevel: Int, detailsLevel: Int): ImageBitmap? =
@@ -110,6 +180,7 @@ object ArtworkLoader {
                     mmr.embeddedPicture?.let { bmp = decodeSampled(it, 144) }
                 } catch (_: Exception) {} finally { runCatching { mmr.release() } }
             }
+            if (bmp == null) readFlacPictureBytes(ctx, track)?.let { bmp = decodeSampled(it, 144) }
             val img = bmp?.asImageBitmap()
             if (img != null) thumbCache.put(track.id, img) else noThumb.add(track.id)
             img
@@ -156,6 +227,7 @@ object ArtworkLoader {
         } catch (_: Exception) {
         } finally { runCatching { mmr.release() } }
 
+        if (bmp == null) readFlacPictureBytes(ctx, track)?.let { bmp = decodeSampled(it, 720) }
         if (bmp == null && Build.VERSION.SDK_INT >= 29) {
             bmp = runCatching { ctx.contentResolver.loadThumbnail(track.uri, Size(640, 640), null) }.getOrNull()
         }
