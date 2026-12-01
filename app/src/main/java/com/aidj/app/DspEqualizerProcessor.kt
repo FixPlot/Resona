@@ -121,15 +121,23 @@ class DspEqualizerProcessor(
             return BiquadCoeffs(b0, b1, b2, a1, a2)
         }
 
-        fun calcBiquad(type: EqFilterType, freqHz: Double, gainDb: Double, q: Double, fs: Double): BiquadCoeffs? {
+        fun calcBiquad(
+            type: EqFilterType,
+            freqHz: Double,
+            gainDb: Double,
+            q: Double,
+            fs: Double,
+            filterMode: EqFilterMode = EqFilterMode.CLASSIC_RBJ
+        ): BiquadCoeffs? {
             val fc = freqHz.coerceIn(20.0, fs * 0.485)
             val qSafe = q.coerceIn(0.1, 12.0)
             val w0 = 2.0 * PI * fc.coerceAtMost(fs * 0.45) / fs
             val cs = cos(w0); val sn = sin(w0)
+            val useMatched = filterMode == EqFilterMode.MATCHED_VICANEK
             return when (type) {
                 EqFilterType.PEAKING -> {
                     if (abs(gainDb) < 0.04) return null
-                    calcMatchedPeaking(fc, gainDb, qSafe, fs) ?: run {
+                    (if (useMatched) calcMatchedPeaking(fc, gainDb, qSafe, fs) else null) ?: run {
                         val a = 10.0.pow(gainDb / 40.0); val alpha = sn / (2.0 * qSafe); val a0 = 1.0 + alpha / a
                         BiquadCoeffs((1.0 + alpha * a) / a0, (-2.0 * cs) / a0, (1.0 - alpha * a) / a0, (-2.0 * cs) / a0, (1.0 - alpha / a) / a0)
                     }
@@ -142,7 +150,7 @@ class DspEqualizerProcessor(
                 }
                 EqFilterType.HIGH_SHELF -> {
                     if (abs(gainDb) < 0.04) return null
-                    calcMatchedHighShelf(fc, gainDb, qSafe, fs) ?: run {
+                    (if (useMatched) calcMatchedHighShelf(fc, gainDb, qSafe, fs) else null) ?: run {
                         val a = 10.0.pow(gainDb / 40.0); val alpha = sn / (2.0 * qSafe); val t = 2.0 * sqrt(a) * alpha
                         val a0 = (a + 1.0) - (a - 1.0) * cs + t
                         BiquadCoeffs((a * ((a + 1.0) + (a - 1.0) * cs + t)) / a0, (-2.0 * a * ((a - 1.0) + (a + 1.0) * cs)) / a0, (a * ((a + 1.0) + (a - 1.0) * cs - t)) / a0, (2.0 * ((a - 1.0) - (a + 1.0) * cs)) / a0, ((a + 1.0) - (a - 1.0) * cs - t) / a0)
@@ -163,13 +171,20 @@ class DspEqualizerProcessor(
             }
         }
 
-        private fun buildToneShelf(isBass: Boolean, gainDb: Double, freqHz: Double, slopeQ: Double, fs: Double): BiquadCoeffs? {
+        private fun buildToneShelf(
+            isBass: Boolean,
+            gainDb: Double,
+            freqHz: Double,
+            slopeQ: Double,
+            fs: Double,
+            filterMode: EqFilterMode = EqFilterMode.CLASSIC_RBJ
+        ): BiquadCoeffs? {
             if (abs(gainDb) < 0.04) return null
             val fc = freqHz.coerceIn(25.0, fs * 0.47)
             val a = 10.0.pow(gainDb / 40.0)
             val s = slopeQ.coerceIn(0.4, 1.5)
             val qEff = 1.0 / sqrt(((a + 1.0 / a) * (1.0 / s - 1.0) + 2.0).coerceAtLeast(0.05))
-            if (!isBass) {
+            if (!isBass && filterMode == EqFilterMode.MATCHED_VICANEK) {
                 calcMatchedHighShelf(fc, gainDb, qEff, fs)?.let { return it }
             }
             val w0 = 2.0 * PI * fc.coerceAtMost(fs * 0.44) / fs
@@ -195,25 +210,26 @@ class DspEqualizerProcessor(
 
         fun buildStereoBank(cfg: EqConfig, sampleRate: Int): StereoBank {
             val fs = sampleRate.coerceAtLeast(8000).toDouble()
+            val fm = cfg.eqFilterMode
             val leftList = ArrayList<BiquadCoeffs>(16)
             val rightList = ArrayList<BiquadCoeffs>(16)
             if (cfg.eqEnabled) {
                 if (cfg.mode == EqMode.GRAPHIC) {
                     for (i in 0 until 10) {
-                        val c = calcBiquad(EqFilterType.PEAKING, EqStore.BAND_FREQS[i], cfg.bands.getOrElse(i) { 0f }.toDouble(), PEAK_Q, fs) ?: IDENTITY
+                        val c = calcBiquad(EqFilterType.PEAKING, EqStore.BAND_FREQS[i], cfg.bands.getOrElse(i) { 0f }.toDouble(), PEAK_Q, fs, fm) ?: IDENTITY
                         leftList.add(c); rightList.add(c)
                     }
                 } else {
                     for (b in cfg.parametricBands.take(EqStore.MAX_PARAMETRIC_BANDS)) {
-                        val c = calcBiquad(b.type, b.freqHz.toDouble(), b.gainDb.toDouble(), b.q.toDouble(), fs) ?: IDENTITY
+                        val c = calcBiquad(b.type, b.freqHz.toDouble(), b.gainDb.toDouble(), b.q.toDouble(), fs, fm) ?: IDENTITY
                         if (b.channel == EqChannel.STEREO || b.channel == EqChannel.LEFT) leftList.add(c)
                         if (b.channel == EqChannel.STEREO || b.channel == EqChannel.RIGHT) rightList.add(c)
                     }
                 }
             }
             if (cfg.toneEnabled) {
-                val bs = buildToneShelf(true, cfg.bassDb.toDouble(), cfg.bassFreqHz.toDouble(), cfg.bassQ.toDouble(), fs) ?: IDENTITY
-                val ts = buildToneShelf(false, cfg.trebleDb.toDouble(), cfg.trebleFreqHz.toDouble(), cfg.trebleQ.toDouble(), fs) ?: IDENTITY
+                val bs = buildToneShelf(true, cfg.bassDb.toDouble(), cfg.bassFreqHz.toDouble(), cfg.bassQ.toDouble(), fs, fm) ?: IDENTITY
+                val ts = buildToneShelf(false, cfg.trebleDb.toDouble(), cfg.trebleFreqHz.toDouble(), cfg.trebleQ.toDouble(), fs, fm) ?: IDENTITY
                 leftList.add(bs); rightList.add(bs); leftList.add(ts); rightList.add(ts)
             }
             return StereoBank(packBank(leftList), packBank(rightList))
@@ -253,27 +269,33 @@ class DspEqualizerProcessor(
             val compBoost = if (cfg.compEnabled) (cfg.compGainDb.toDouble() * 0.5).coerceAtLeast(0.0) else 0.0
             val totalNeed = peakBoost + pre + outBoost + compBoost
             return when (cfg.dvcHeadroomMode) {
-                DvcHeadroomMode.AUTO -> if (totalNeed > 0.1) (totalNeed + 0.6).coerceIn(1.0, 15.0).toFloat() else 0f
+                DvcHeadroomMode.AUTO -> if (totalNeed > 0.1) (totalNeed + 0.5).coerceIn(1.0, 16.0).toFloat() else 0f
                 else -> if (totalNeed > 0.1 || eqOrTone || cfg.compEnabled || outBoost > 0.05) cfg.dvcHeadroomMode.fixedDb else 0f
             }
         }
 
         fun computeAutoPreampCutDb(cfg: EqConfig, sampleRate: Int = 48000): Float {
             val eqOrTone = cfg.eqEnabled || cfg.toneEnabled
-            if (!eqOrTone || (cfg.dvcEnabled && DvcManager.isDvcActive)) return 0f
+            if (!eqOrTone) return 0f
             val mult = when (cfg.autoPreampMode) {
                 AutoPreampMode.OFF -> 0.0
                 AutoPreampMode.HALF -> 0.5
                 AutoPreampMode.FULL -> 1.0
             }
             if (mult <= 0.0) return 0f
-            val over = cfg.preampDb.toDouble() + computePeakBoostDb(buildStereoBank(cfg, sampleRate), sampleRate) + cfg.outputBoostDb.toDouble().coerceAtLeast(0.0)
+            val dvcHead = if (cfg.dvcEnabled && DvcManager.isDvcActive) DvcManager.activeHeadroomDb.toDouble().coerceAtLeast(0.0) else 0.0
+            val over = cfg.preampDb.toDouble() + computePeakBoostDb(buildStereoBank(cfg, sampleRate), sampleRate) + cfg.outputBoostDb.toDouble().coerceAtLeast(0.0) - dvcHead
             return if (over > 0.0) (over * mult).toFloat() else 0f
         }
 
-        fun computeBandCurve(band: EqBand, points: Int = 72): FloatArray {
-            val fs = 48000.0
-            val c = calcBiquad(band.type, band.freqHz.toDouble(), band.gainDb.toDouble(), band.q.toDouble(), fs) ?: return FloatArray(points)
+        fun computeBandCurve(
+            band: EqBand,
+            points: Int = 72,
+            filterMode: EqFilterMode = EqFilterMode.CLASSIC_RBJ,
+            sampleRate: Int = 48000
+        ): FloatArray {
+            val fs = sampleRate.coerceAtLeast(8000).toDouble()
+            val c = calcBiquad(band.type, band.freqHz.toDouble(), band.gainDb.toDouble(), band.q.toDouble(), fs, filterMode) ?: return FloatArray(points)
             return FloatArray(points) { p ->
                 val freq = 20.0 * 1000.0.pow(p.toDouble() / (points - 1).coerceAtLeast(1))
                 val w = 2.0 * PI * freq / fs
@@ -283,17 +305,18 @@ class DspEqualizerProcessor(
 
         fun computeResponseCurve(cfg: EqConfig, points: Int = 72, sampleRate: Int = 48000): FloatArray {
             val fs = sampleRate.coerceAtLeast(8000).toDouble()
+            val fm = cfg.eqFilterMode
             val list = ArrayList<BiquadCoeffs>(16)
             if (cfg.eqEnabled) {
                 if (cfg.mode == EqMode.GRAPHIC) {
-                    for (i in 0 until 10) calcBiquad(EqFilterType.PEAKING, EqStore.BAND_FREQS[i], cfg.bands.getOrElse(i) { 0f }.toDouble(), PEAK_Q, fs)?.let { list.add(it) }
+                    for (i in 0 until 10) calcBiquad(EqFilterType.PEAKING, EqStore.BAND_FREQS[i], cfg.bands.getOrElse(i) { 0f }.toDouble(), PEAK_Q, fs, fm)?.let { list.add(it) }
                 } else {
-                    for (b in cfg.parametricBands.take(EqStore.MAX_PARAMETRIC_BANDS)) calcBiquad(b.type, b.freqHz.toDouble(), b.gainDb.toDouble(), b.q.toDouble(), fs)?.let { list.add(it) }
+                    for (b in cfg.parametricBands.take(EqStore.MAX_PARAMETRIC_BANDS)) calcBiquad(b.type, b.freqHz.toDouble(), b.gainDb.toDouble(), b.q.toDouble(), fs, fm)?.let { list.add(it) }
                 }
             }
             if (cfg.toneEnabled) {
-                buildToneShelf(true, cfg.bassDb.toDouble(), cfg.bassFreqHz.toDouble(), cfg.bassQ.toDouble(), fs)?.let { list.add(it) }
-                buildToneShelf(false, cfg.trebleDb.toDouble(), cfg.trebleFreqHz.toDouble(), cfg.trebleQ.toDouble(), fs)?.let { list.add(it) }
+                buildToneShelf(true, cfg.bassDb.toDouble(), cfg.bassFreqHz.toDouble(), cfg.bassQ.toDouble(), fs, fm)?.let { list.add(it) }
+                buildToneShelf(false, cfg.trebleDb.toDouble(), cfg.trebleFreqHz.toDouble(), cfg.trebleQ.toDouble(), fs, fm)?.let { list.add(it) }
             }
             val preamp = if (cfg.eqEnabled || cfg.toneEnabled) cfg.preampDb.toDouble() else 0.0
             return FloatArray(points) { p ->
@@ -313,8 +336,10 @@ class DspEqualizerProcessor(
     private var appliedVersion = -1L
     private var appliedDvcVersion = -1L
     private var dvcHeadroomDb = 0.0
-    private var targetDvcLin = 1.0
-    private var curDvcLin = 1.0
+    private var targetDvcGain = 1.0
+    private var curDvcGain = 1.0
+    private var targetDvcCeilLin = 1.0
+    private var curDvcCeilLin = 1.0
     private var lastCfg = EqConfig()
     private var cachedPeakBoostDb = 0.0
     private var lastAutoPreInGain = 1.0
@@ -323,7 +348,7 @@ class DspEqualizerProcessor(
     private var wasProcessing = false
     private var limiterEnabled = true
     private var limCeiling = 0.94406
-    private var softKnee = 0.965
+    private var softKnee = 0.985
     private var targetPreampGain = 1.0
     private var targetOutBoost = 1.0
     private var targetStereoWidth = 1.0
@@ -368,8 +393,10 @@ class DspEqualizerProcessor(
 
     private var limGain = 1.0; private var limGrSlow = 0.0; private var limHoldCnt = 0
     private var limGainL = 1.0; private var limGrSlowL = 0.0; private var limHoldCntL = 0
+    private var limMasterGain = 1.0
     private var limAttHi = 0.04; private var limRelHiF = 0.0012; private var limRelHiS = 0.0006
     private var limAttLo = 0.025; private var limRelLoF = 0.0006; private var limRelLoS = 0.0003
+    private var limAttMaster = 0.08; private var limRelMaster = 0.0012
     private var limSustainAlpha = 0.0003; private var limHoldHi = 20; private var limHoldLo = 40
     private var limDelayLen = 96
     private var limDelayLL = DoubleArray(96); private var limDelayLR = DoubleArray(96)
@@ -423,12 +450,15 @@ class DspEqualizerProcessor(
         limAttLo = 1.0 - exp(-1.0 / (0.0009 * sampleRate))
         limRelLoF = 1.0 - exp(-1.0 / (0.030 * sampleRate))
         limRelLoS = 1.0 - exp(-1.0 / (0.068 * sampleRate))
+        limAttMaster = 1.0 - exp(-1.0 / (0.00025 * sampleRate))
+        limRelMaster = 1.0 - exp(-1.0 / (0.018 * sampleRate))
         limSustainAlpha = 1.0 - exp(-1.0 / (0.055 * sampleRate))
         limHoldHi = (0.0004 * sampleRate).roundToInt().coerceAtLeast(6)
         limHoldLo = (0.0009 * sampleRate).roundToInt().coerceAtLeast(12)
         compEnvDb = 0.0; compRmsSq = 0.0; compScL = 0.0; compScR = 0.0
         curInputGain = inputGain.toDouble().coerceIn(0.1, 2.0)
-        curDvcLin = 1.0; targetDvcLin = 1.0
+        curDvcGain = 1.0; targetDvcGain = 1.0
+        curDvcCeilLin = 1.0; targetDvcCeilLin = 1.0
         appliedVersion = -1L; appliedDvcVersion = -1L
         return input
     }
@@ -447,18 +477,22 @@ class DspEqualizerProcessor(
         val eqOrTone = cfg.eqEnabled || cfg.toneEnabled
         val rawPreDb = if (eqOrTone) cfg.preampDb.toDouble() else 0.0
         val dvcOn = cfg.dvcEnabled && DvcManager.isDvcActive && encoding == C.ENCODING_PCM_FLOAT
-        val dvcHead = if (dvcOn) DvcManager.activeHeadroomDb.toDouble().coerceIn(0.0, 15.0) else 0.0
-        val atBoostDb = if (dvcOn && !DvcManager.usingAAudioFlag) DvcManager.activeGainDb.toDouble().coerceIn(0.0, 12.0) else 0.0
+        val dvcGainDb = if (dvcOn) DvcManager.activeGainDb.toDouble().coerceIn(0.0, 6.0) else 0.0
+        val dvcHead = if (dvcOn) DvcManager.activeHeadroomDb.toDouble().coerceIn(0.0, 16.0) else 0.0
+        val dvcTotalCeilDb = if (dvcOn) DvcManager.activeTotalCeilDb.toDouble().coerceIn(0.0, 18.0) else 0.0
         dvcHeadroomDb = dvcHead
-        targetDvcLin = 10.0.pow((dvcHead + atBoostDb) / 20.0)
-        targetOutBoost = 10.0.pow((cfg.outputBoostDb.toDouble().coerceIn(-6.0, 6.0) + atBoostDb) / 20.0)
-        val mult = if (dvcOn) 0.0 else when (cfg.autoPreampMode) {
+        targetDvcGain = 10.0.pow(dvcGainDb / 20.0)
+        targetDvcCeilLin = 10.0.pow(dvcTotalCeilDb / 20.0)
+        targetOutBoost = 10.0.pow(cfg.outputBoostDb.toDouble().coerceIn(-6.0, 6.0) / 20.0)
+
+        val mult = when (cfg.autoPreampMode) {
             AutoPreampMode.OFF -> 0.0
             AutoPreampMode.HALF -> 0.5
             AutoPreampMode.FULL -> 1.0
         }
         val inHeadroomDb = if (inGain < 0.995) (-20.0 * log10(inGain.coerceAtLeast(0.1))) else 0.0
-        val overDb = rawPreDb + cachedPeakBoostDb + cfg.outputBoostDb.toDouble().coerceAtLeast(0.0) - inHeadroomDb
+        // With DVC active, only cut excess above available DVC headroom (0 dB cut at normal volumes!)
+        val overDb = rawPreDb + cachedPeakBoostDb + cfg.outputBoostDb.toDouble().coerceAtLeast(0.0) - inHeadroomDb - dvcHead
         val autoCutDb = if (eqOrTone && mult > 0.0 && overDb > 0.0) -(overDb * mult) else 0.0
         val effPreDb = (rawPreDb + autoCutDb).coerceIn(-24.0, 12.0)
         if (isPrimaryDeck()) AudioSpectrumBus.autoPreampCutDb = (-autoCutDb).toFloat().coerceAtLeast(0f)
@@ -478,11 +512,11 @@ class DspEqualizerProcessor(
         hasAnyEffect = (nextBank.left.count > 0 || nextBank.right.count > 0) ||
             (eqOrTone && abs(targetPreampGain - 1.0) > 0.004) ||
             (eqOrTone && abs(cfg.stereoWidth - 1f) > 0.005f) ||
-            cfg.compEnabled || abs(cfg.balance) > 0.01f || abs(cfg.outputBoostDb) > 0.04f || abs(targetOutBoost - 1.0) > 0.004
+            cfg.compEnabled || abs(cfg.balance) > 0.01f || abs(cfg.outputBoostDb) > 0.04f
 
         limiterEnabled = cfg.limiter
         limCeiling = cfg.limiterCeiling.linear
-        softKnee = if (limiterEnabled) (limCeiling + 0.020).coerceAtMost(0.992) else 0.988
+        softKnee = if (limiterEnabled) 0.985 else 0.992
         targetStereoWidth = if (eqOrTone) cfg.stereoWidth.toDouble().coerceIn(0.0, 1.5) else 1.0
         val bal = cfg.balance.toDouble().coerceIn(-1.0, 1.0)
         targetBalanceL = if (bal > 0.0) 1.0 - bal else 1.0
@@ -523,7 +557,6 @@ class DspEqualizerProcessor(
             appliedDvcVersion = dv
         } else if (dv != appliedDvcVersion) {
             recalcPreamp(lastCfg, tgtInGain)
-            if (abs(targetOutBoost - 1.0) > 0.004) hasAnyEffect = true
             appliedDvcVersion = dv
         } else if (lastCfg.autoPreampMode != AutoPreampMode.OFF && abs(tgtInGain - lastAutoPreInGain) > 0.02) {
             recalcPreamp(lastCfg, tgtInGain)
@@ -539,9 +572,10 @@ class DspEqualizerProcessor(
         val out = replaceOutputBuffer(rem)
 
         val needDsp = hasAnyEffect || abs(curPreampGain - 1.0) > 0.002 || abs(curOutBoost - 1.0) > 0.002
+        val dvcGainActive = abs(targetDvcGain - 1.0) > 0.003 || abs(curDvcGain - 1.0) > 0.002
 
-        // 1. True bit-perfect bypass when DSP and LUFS are neutral
-        if (!needDsp && abs(tgtInGain - 1.0) <= 0.003 && abs(curInputGain - 1.0) <= 0.002) {
+        // 1. True bit-perfect bypass when DSP, LUFS and DVC gain are neutral
+        if (!needDsp && !dvcGainActive && abs(tgtInGain - 1.0) <= 0.003 && abs(curInputGain - 1.0) <= 0.002) {
             wasProcessing = false
             if (isPrimaryDeck()) { AudioSpectrumBus.compGrDb = 0f; AudioSpectrumBus.limGrDb = 0f }
             if (feedSpec && frames > 0) {
@@ -561,23 +595,32 @@ class DspEqualizerProcessor(
             return
         }
 
-        // 2. Clean Gain-Only path when only LUFS normalization is active (no DC-blocker, no 5ms limiter!)
+        // 2. Pure 64-bit Gain-Only path when only LUFS and/or DVC loudness boost are active (zero filters, zero limiter!)
         if (!needDsp) {
             wasProcessing = false
             if (isPrimaryDeck()) { AudioSpectrumBus.compGrDb = 0f; AudioSpectrumBus.limGrDb = 0f }
             var cIn = curInputGain
+            var cDvcG = curDvcGain
+            var cCeil = curDvcCeilLin
+            val tgtDvcG = targetDvcGain
+            val tgtCeil = targetDvcCeilLin
             val pSm = paramSmooth
             val doDither = is16 && ditherEnabled
             val ch = channels
             var scIdx = 0
             for (f in 0 until frames) {
                 cIn += pSm * (tgtInGain - cIn)
+                cDvcG += pSm * (tgtDvcG - cDvcG)
+                cCeil += pSm * (tgtCeil - cCeil)
+                val g = cIn * cDvcG
+                val guardKnee = 0.994 * cCeil
+                val guardSpan = (0.005 * cCeil).coerceAtLeast(0.004)
                 var monoSum = 0.0
                 for (c in 0 until ch) {
                     val raw = if (is16) inputBuffer.short / 32768.0 else inputBuffer.float.toDouble()
-                    var y = raw * cIn
+                    var y = raw * g
                     val ay = abs(y)
-                    if (ay > 0.995) y = sign(y) * (0.995 + 0.004 * tanh((ay - 0.995) / 0.004))
+                    if (ay > guardKnee) y = sign(y) * (guardKnee + guardSpan * tanh((ay - guardKnee) / guardSpan))
                     monoSum += y
                     if (is16) {
                         val dd = if (doDither) nextTpdfLsb() else 0.0
@@ -590,19 +633,21 @@ class DspEqualizerProcessor(
                 }
             }
             if (feedSpec && scIdx > 0) AudioSpectrumBus.pushBlock(specChunk, scIdx, deckLane)
-            curInputGain = cIn
+            curInputGain = cIn; curDvcGain = cDvcG; curDvcCeilLin = cCeil
             if (inputBuffer.hasRemaining()) out.put(inputBuffer)
             out.flip()
             return
         }
 
-        // 3. Full 64-bit DSP path (EQ + Tone + Compressor + Lookahead True-Peak Limiter)
+        // 3. Full 64-bit DSP path (EQ + Tone + Compressor + DVC + Lookahead 2-Band & Master True-Peak Limiter)
         val lb = stereoBank.left; val rb = stereoBank.right
         val pSm = paramSmooth; val cSm = coeffSmooth
         val tgtPre = targetPreampGain; val tgtBoost = targetOutBoost; val tgtWid = targetStereoWidth
         val tgtBalL = targetBalanceL; val tgtBalR = targetBalanceR
+        val tgtDvcG = targetDvcGain; val tgtCeil = targetDvcCeilLin
         var cIn = curInputGain; var cPre = curPreampGain; var cBoost = curOutBoost; var cWid = curStereoWidth
         var cBalL = curBalanceL; var cBalR = curBalanceR
+        var cDvcG = curDvcGain; var cCeil = curDvcCeilLin
         var ramp = coeffRampLeft
 
         val doComp = compEnabled
@@ -615,10 +660,8 @@ class DspEqualizerProcessor(
         val doDither = is16 && ditherEnabled
         val att = limAttHi; val relF = limRelHiF; val relS = limRelHiS; val susA = limSustainAlpha; val holdMax = limHoldHi
         val attLo = limAttLo; val relLoF = limRelLoF; val relLoS = limRelLoS; val holdLo = limHoldLo
+        val attM = limAttMaster; val relM = limRelMaster
         val dcr = dcR; val swA = swAlpha; val xoC = xoCoeff
-        val tgtDvc = targetDvcLin
-        val baseKnee = if (doLim) ceil * 0.92 else 0.96
-        val baseClipLim = if (doLim) (ceil + (0.996 - ceil) * 0.65).coerceAtMost(0.996) else 0.996
         var minLimGain = 1.0
 
         if (channels == 2) {
@@ -628,9 +671,9 @@ class DspEqualizerProcessor(
             val mIdx = mqIdx; val mVal = mqVal; val mLIdx = mqLIdx; val mLVal = mqLVal; val mask = mqMask
             var dPos = limDelayPos; var sCnt = limSampleCounter
             var qH = mqHead; var qT = mqTail; var qLH = mqLHead; var qLT = mqLTail
-            var cDvc = curDvcLin
             var lgHi = limGain; var grSHi = limGrSlow; var hCntHi = limHoldCnt
             var lgLo = limGainL; var grSLo = limGrSlowL; var hCntLo = limHoldCntL
+            var lgMaster = limMasterGain
             var sLp = swSideLp
             var xL1 = xoL1; var xL2 = xoL2; var xH2L = xoH2L
             var xR1 = xoR1; var xR2 = xoR2; var xH2R = xoH2R
@@ -654,7 +697,8 @@ class DspEqualizerProcessor(
                     if (--ramp == 0) snapCoeffsToBank(stereoBank)
                 }
 
-                cIn += pSm * (tgtInGain - cIn); cPre += pSm * (tgtPre - cPre); cBoost += pSm * (tgtBoost - cBoost); cDvc += pSm * (tgtDvc - cDvc)
+                cIn += pSm * (tgtInGain - cIn); cPre += pSm * (tgtPre - cPre); cBoost += pSm * (tgtBoost - cBoost)
+                cDvcG += pSm * (tgtDvcG - cDvcG); cCeil += pSm * (tgtCeil - cCeil)
                 cWid += pSm * (tgtWid - cWid); cBalL += pSm * (tgtBalL - cBalL); cBalR += pSm * (tgtBalR - cBalR)
                 val gIn = cIn * cPre
 
@@ -698,9 +742,9 @@ class DspEqualizerProcessor(
                     val sideOut = if (cWid > 1.0) sLp + (side - sLp) * cWid else side * cWid
                     l = mid + sideOut; r = mid - sideOut
                 }
-                l *= (cBalL * cBoost); r *= (cBalR * cBoost)
+                val outG = cBoost * cDvcG
+                l *= (cBalL * outG); r *= (cBalR * outG)
 
-                val sumL: Double; val sumR: Double
                 if (doLim) {
                     // LR2 220 Hz phase-coherent split (low + high = unity allpass)
                     val v1L = (l - xL1) * xoC; val lp1L = v1L + xL1; xL1 = lp1L + v1L; val hp1L = l - lp1L
@@ -731,8 +775,9 @@ class DspEqualizerProcessor(
                     while (qLH != qLT && mLVal[(qLT - 1) and mask] <= loPeak) qLT = (qLT - 1) and mask
                     mLIdx[qLT] = idx; mLVal[qLT] = loPeak; qLT = (qLT + 1) and mask
 
-                    val hiCeil = ceil * 0.98 * cDvc
-                    val lowCeil = ceil * 0.96 * cDvc
+                    val masterCeil = ceil * cCeil
+                    val hiCeil = masterCeil * 0.98
+                    val lowCeil = masterCeil * 0.96
                     val tgtHi = if (mVal[qH] > hiCeil) hiCeil / mVal[qH] else 1.0
                     grSHi += susA * ((1.0 - tgtHi) - grSHi)
                     if (tgtHi < lgHi) { lgHi += att * (tgtHi - lgHi); hCntHi = holdMax }
@@ -745,25 +790,36 @@ class DspEqualizerProcessor(
                     else if (hCntLo > 0) hCntLo--
                     else lgLo += (relLoF + (grSLo / 0.16).coerceIn(0.0, 1.0) * (relLoS - relLoF)) * (tgtLo - lgLo)
 
-                    val gMin = min(lgHi, lgLo); if (gMin < minLimGain) minLimGain = gMin
+                    val rawSumL = delLL * lgLo + delHL * lgHi
+                    val rawSumR = delLR * lgLo + delHR * lgHi
 
-                    sumL = delLL * lgLo + delHL * lgHi
-                    sumR = delLR * lgLo + delHR * lgHi
+                    // Broadband master peak catch so (low + high) never slams into the soft guard
+                    val sumPk = max(abs(rawSumL), abs(rawSumR))
+                    val tgtMaster = if (sumPk > masterCeil) masterCeil / sumPk else 1.0
+                    lgMaster += (if (tgtMaster < lgMaster) attM else relM) * (tgtMaster - lgMaster)
+                    val sumL = rawSumL * lgMaster
+                    val sumR = rawSumR * lgMaster
+
+                    val gMin = min(min(lgHi, lgLo), lgMaster); if (gMin < minLimGain) minLimGain = gMin
+
+                    // Residual 2x-oversampled safety guard right at full float ceiling
+                    val clipKnee = 0.985 * cCeil
+                    val clipLim = 0.997 * cCeil
+                    val hardMax = 0.999 * cCeil
+                    val m0L = 0.5 * (oL2 + oL1); val m1L = 0.5 * (oL1 + sumL)
+                    val cdL = 0.25 * softClipDelta(m0L, clipKnee, clipLim) + 0.50 * softClipDelta(oL1, clipKnee, clipLim) + 0.25 * softClipDelta(m1L, clipKnee, clipLim)
+                    l = (oL1 + cdL).coerceIn(-hardMax, hardMax); oL2 = oL1; oL1 = sumL
+
+                    val m0R = 0.5 * (oR2 + oR1); val m1R = 0.5 * (oR1 + sumR)
+                    val cdR = 0.25 * softClipDelta(m0R, clipKnee, clipLim) + 0.50 * softClipDelta(oR1, clipKnee, clipLim) + 0.25 * softClipDelta(m1R, clipKnee, clipLim)
+                    r = (oR1 + cdR).coerceIn(-hardMax, hardMax); oR2 = oR1; oR1 = sumR
                 } else {
-                    sumL = l; sumR = r
+                    // Limiter OFF: 100% linear pass-through up to full AudioFlinger safe float ceiling!
+                    val guardKnee = 0.992 * cCeil
+                    val guardLim = 0.999 * cCeil
+                    if (abs(l) > guardKnee) l = (l + softClipDelta(l, guardKnee, guardLim)).coerceIn(-guardLim, guardLim)
+                    if (abs(r) > guardKnee) r = (r + softClipDelta(r, guardKnee, guardLim)).coerceIn(-guardLim, guardLim)
                 }
-
-                // 2x-oversampled residual soft clipper (scales ceiling with Float DVC headroom)
-                val clipKnee = baseKnee * cDvc
-                val clipLim = baseClipLim * cDvc
-                val hardMax = 0.998 * cDvc
-                val m0L = 0.5 * (oL2 + oL1); val m1L = 0.5 * (oL1 + sumL)
-                val cdL = 0.25 * softClipDelta(m0L, clipKnee, clipLim) + 0.50 * softClipDelta(oL1, clipKnee, clipLim) + 0.25 * softClipDelta(m1L, clipKnee, clipLim)
-                l = (oL1 + cdL).coerceIn(-hardMax, hardMax); oL2 = oL1; oL1 = sumL
-
-                val m0R = 0.5 * (oR2 + oR1); val m1R = 0.5 * (oR1 + sumR)
-                val cdR = 0.25 * softClipDelta(m0R, clipKnee, clipLim) + 0.50 * softClipDelta(oR1, clipKnee, clipLim) + 0.25 * softClipDelta(m1R, clipKnee, clipLim)
-                r = (oR1 + cdR).coerceIn(-hardMax, hardMax); oR2 = oR1; oR1 = sumR
 
                 if (feedSpec) {
                     specChunk[scIdx++] = ((l + r) * 0.5 * sg).toFloat()
@@ -779,10 +835,10 @@ class DspEqualizerProcessor(
                 }
             }
             if (feedSpec && scIdx > 0) AudioSpectrumBus.pushBlock(specChunk, scIdx, deckLane)
-            curDvcLin = cDvc
             limDelayPos = dPos; limSampleCounter = sCnt; mqHead = qH; mqTail = qT; mqLHead = qLH; mqLTail = qLT
             limGain = lgHi; limGrSlow = grSHi; limHoldCnt = hCntHi
             limGainL = lgLo; limGrSlowL = grSLo; limHoldCntL = hCntLo
+            limMasterGain = lgMaster
             swSideLp = sLp; xoL1 = xL1; xoL2 = xL2; xoH2L = xH2L; xoR1 = xR1; xoR2 = xR2; xoH2R = xH2R
             osL1 = oL1; osL2 = oL2; osR1 = oR1; osR2 = oR2
             tpL1 = tL1; tpL2 = tL2; tpL3 = tL3; tpR1 = tR1; tpR2 = tR2; tpR3 = tR3
@@ -790,7 +846,7 @@ class DspEqualizerProcessor(
             compEnvDb = cEnv; compRmsSq = cRms; compScL = scL; compScR = scR
         } else {
             val ch = channels; val lCnt = curLCount
-            var cDvc = curDvcLin; var lg = limGain; var grS = limGrSlow; var hCnt = limHoldCnt; var cEnv = compEnvDb; var cRms = compRmsSq
+            var lg = limGain; var grS = limGrSlow; var hCnt = limHoldCnt; var cEnv = compEnvDb; var cRms = compRmsSq
             val tmp = if (multiChTmp.size >= ch) multiChTmp else DoubleArray(ch).also { multiChTmp = it }; var scIdx = 0
             for (f in 0 until frames) {
                 if (ramp > 0) {
@@ -800,8 +856,9 @@ class DspEqualizerProcessor(
                     }
                     if (--ramp == 0) snapCoeffsToBank(stereoBank)
                 }
-                cIn += pSm * (tgtInGain - cIn); cPre += pSm * (tgtPre - cPre); cBoost += pSm * (tgtBoost - cBoost); cDvc += pSm * (tgtDvc - cDvc)
-                val gIn = cIn * cPre
+                cIn += pSm * (tgtInGain - cIn); cPre += pSm * (tgtPre - cPre); cBoost += pSm * (tgtBoost - cBoost)
+                cDvcG += pSm * (tgtDvcG - cDvcG); cCeil += pSm * (tgtCeil - cCeil)
+                val gIn = cIn * cPre; val outG = cBoost * cDvcG
                 var peak = 0.0
                 for (c in 0 until ch) {
                     val raw = if (is16) inputBuffer.short / 32768.0 else inputBuffer.float.toDouble()
@@ -814,7 +871,7 @@ class DspEqualizerProcessor(
                         z2c[k] = curLB2[k] * x - curLA2[k] * y
                         x = y
                     }
-                    tmp[c] = x * cBoost; val ax = abs(tmp[c]); if (ax > peak) peak = ax
+                    tmp[c] = x * outG; val ax = abs(tmp[c]); if (ax > peak) peak = ax
                 }
                 if (doComp) {
                     cRms += cRmsA * (peak * peak - cRms)
@@ -830,7 +887,7 @@ class DspEqualizerProcessor(
                     for (c in 0 until ch) { tmp[c] *= cg; val ax = abs(tmp[c]); if (ax > peak) peak = ax }
                 }
                 if (doLim) {
-                    val dynCeil = ceil * cDvc
+                    val dynCeil = ceil * cCeil
                     val targetG = if (peak > dynCeil) dynCeil / peak else 1.0
                     grS += susA * ((1.0 - targetG) - grS)
                     if (targetG < lg) { lg += att * (targetG - lg); hCnt = holdMax }
@@ -841,7 +898,7 @@ class DspEqualizerProcessor(
                 }
                 var monoSum = 0.0
                 for (c in 0 until ch) {
-                    val v = softGuard(if (doLim) tmp[c] * lg else tmp[c], cDvc)
+                    val v = softGuard(if (doLim) tmp[c] * lg else tmp[c], cCeil)
                     monoSum += v
                     if (is16) {
                         val dd = if (doDither) nextTpdfLsb() else 0.0
@@ -854,11 +911,11 @@ class DspEqualizerProcessor(
                 }
             }
             if (feedSpec && scIdx > 0) AudioSpectrumBus.pushBlock(specChunk, scIdx, deckLane)
-            curDvcLin = cDvc; limGain = lg; limGrSlow = grS; limHoldCnt = hCnt; compEnvDb = cEnv; compRmsSq = cRms
+            limGain = lg; limGrSlow = grS; limHoldCnt = hCnt; compEnvDb = cEnv; compRmsSq = cRms
         }
 
         curInputGain = cIn; curPreampGain = cPre; curOutBoost = cBoost; curStereoWidth = cWid
-        curBalanceL = cBalL; curBalanceR = cBalR; coeffRampLeft = ramp
+        curBalanceL = cBalL; curBalanceR = cBalR; curDvcGain = cDvcG; curDvcCeilLin = cCeil; coeffRampLeft = ramp
         if (isPrimaryDeck()) {
             AudioSpectrumBus.compGrDb = if (doComp) (-compEnvDb).toFloat().coerceAtLeast(0f) else 0f
             AudioSpectrumBus.limGrDb = if (doLim && minLimGain < 0.999) (-20.0 * log10(minLimGain.coerceAtLeast(0.05))).toFloat() else 0f
@@ -871,14 +928,14 @@ class DspEqualizerProcessor(
     private fun softClipDelta(x: Double, knee: Double, limit: Double): Double {
         val ax = abs(x)
         if (ax <= knee) return 0.0
-        val span = (limit - knee).coerceAtLeast(0.01)
+        val span = (limit - knee).coerceAtLeast(0.004)
         return sign(x) * (knee + span * tanh((ax - knee) / span)) - x
     }
 
     private fun softGuard(x: Double, scale: Double = 1.0): Double {
         val ax = abs(x); val sk = softKnee * scale
         if (ax <= sk) return x
-        val span = (0.997 * scale - sk).coerceAtLeast(0.008 * scale)
+        val span = (0.999 * scale - sk).coerceAtLeast(0.005 * scale)
         return sign(x) * (sk + span * tanh((ax - sk) / span))
     }
 
@@ -912,6 +969,7 @@ class DspEqualizerProcessor(
     private fun resetLimiter() {
         limGain = 1.0; limGrSlow = 0.0; limHoldCnt = 0
         limGainL = 1.0; limGrSlowL = 0.0; limHoldCntL = 0
+        limMasterGain = 1.0
         swSideLp = 0.0; xoL1 = 0.0; xoL2 = 0.0; xoH2L = 0.0; xoR1 = 0.0; xoR2 = 0.0; xoH2R = 0.0
         osL1 = 0.0; osL2 = 0.0; osR1 = 0.0; osR2 = 0.0
         limDelayLL.fill(0.0); limDelayLR.fill(0.0); limDelayHL.fill(0.0); limDelayHR.fill(0.0)
@@ -931,6 +989,7 @@ class DspEqualizerProcessor(
         z1 = Array(2) { DoubleArray(MAX_FILTERS) }; z2 = Array(2) { DoubleArray(MAX_FILTERS) }
         dcX = DoubleArray(2); dcY = DoubleArray(2)
         resetLimiter(); compEnvDb = 0.0; compRmsSq = 0.0; compScL = 0.0; compScR = 0.0
-        appliedVersion = -1L; appliedDvcVersion = -1L; dvcHeadroomDb = 0.0; targetDvcLin = 1.0; curDvcLin = 1.0
+        appliedVersion = -1L; appliedDvcVersion = -1L; dvcHeadroomDb = 0.0
+        targetDvcGain = 1.0; curDvcGain = 1.0; targetDvcCeilLin = 1.0; curDvcCeilLin = 1.0
     }
 }

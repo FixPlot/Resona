@@ -393,13 +393,13 @@ private fun EqualizerMainPage(
 
     val srForCurve = AudioSpectrumBus.sampleRate
     val responseCurve = remember(
-        cfg.mode, cfg.eqEnabled, cfg.toneEnabled, cfg.bands, cfg.parametricBands, cfg.bassDb, cfg.trebleDb, cfg.bassFreqHz, cfg.bassQ, cfg.trebleFreqHz, cfg.trebleQ, cfg.preampDb, srForCurve
+        cfg.mode, cfg.eqFilterMode, cfg.eqEnabled, cfg.toneEnabled, cfg.bands, cfg.parametricBands, cfg.bassDb, cfg.trebleDb, cfg.bassFreqHz, cfg.bassQ, cfg.trebleFreqHz, cfg.trebleQ, cfg.preampDb, srForCurve
     ) {
         DspEqualizerProcessor.computeResponseCurve(cfg, points = 72, sampleRate = srForCurve)
     }
-    val parametricLobes = remember(cfg.mode, cfg.eqEnabled, cfg.parametricBands) {
+    val parametricLobes = remember(cfg.mode, cfg.eqFilterMode, cfg.eqEnabled, cfg.parametricBands, srForCurve) {
         if (cfg.mode == EqMode.PARAMETRIC && cfg.eqEnabled) {
-            cfg.parametricBands.map { b -> b to DspEqualizerProcessor.computeBandCurve(b, points = 72) }
+            cfg.parametricBands.map { b -> b to DspEqualizerProcessor.computeBandCurve(b, points = 72, filterMode = cfg.eqFilterMode, sampleRate = srForCurve) }
         } else emptyList()
     }
 

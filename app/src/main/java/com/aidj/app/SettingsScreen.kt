@@ -498,7 +498,8 @@ private fun AudioOutputSettingsContent(st: DjUiState, accent: Color) {
                 Column(Modifier.fillMaxWidth().padding(top = 6.dp).clip(RoundedCornerShape(10.dp)).background(stCol.copy(alpha = 0.08f)).border(0.6.dp, stCol.copy(alpha = 0.34f), RoundedCornerShape(10.dp)).padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
                         Text(stText, color = stCol, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
-                        Text(String.format(Locale.US, "Vol %d/%d", dvcTel.volStep, dvcTel.volMax), color = Color.White.copy(alpha = 0.65f), fontSize = 10.5.sp)
+                        val sysTag = if (dvcTel.effVolDb < -0.05f) String.format(Locale.US, "Sys %.1fdB · ", dvcTel.effVolDb) else ""
+                        Text(String.format(Locale.US, "%s%d/%d", sysTag, dvcTel.volStep, dvcTel.volMax), color = Color.White.copy(alpha = 0.65f), fontSize = 10.5.sp)
                     }
                     SegmentedChoice(DvcBoostMode.entries.map { it to (if (en) it.en else it.ru) }, cfg.dvcBoostMode, accent) { m -> Haptics.tick(ctx, view); EqStore.update { it.copy(dvcBoostMode = m) } }
                     ToggleRow(if (en) "No DVC for BT Absolute Volume" else "Пауза при Абс. громкости BT", if (en) "Auto-pauses DVC if Absolute Volume is on" else "Отключает DVC при активной Абс. громкости BT", cfg.dvcNoBtAbsVol, accent) { on -> Haptics.tick(ctx, view); EqStore.update { it.copy(dvcNoBtAbsVol = on) } }
@@ -510,6 +511,15 @@ private fun AudioOutputSettingsContent(st: DjUiState, accent: Color) {
         }
 
         SettingsCard {
+            SectionLabel(if (en) "EQ Filter Engine" else "Кривая фильтров EQ")
+            SegmentedChoice(
+                listOf(
+                    EqFilterMode.CLASSIC_RBJ to (if (en) "Classic (Poweramp)" else "Классика (Poweramp)"),
+                    EqFilterMode.MATCHED_VICANEK to (if (en) "Analog (Vicanek)" else "Аналог (Vicanek)")
+                ),
+                cfg.eqFilterMode, accent
+            ) { m -> Haptics.tick(ctx, view); EqStore.update { it.copy(eqFilterMode = m) } }
+            Spacer(Modifier.height(8.dp))
             SectionLabel(if (en) "Limiter Ceiling" else "Потолок лимитера")
             SegmentedChoice(listOf(LimiterCeiling.CLEAN to (if (en) "Clean (-0.5 dB)" else "Чистый (-0.5 дБ)"), LimiterCeiling.LOUD to (if (en) "Loud (-0.15 dB)" else "Громкий (-0.15 дБ)")), cfg.limiterCeiling, accent) { c -> Haptics.tick(ctx, view); EqStore.update { it.copy(limiterCeiling = c) } }
             Spacer(Modifier.height(6.dp))

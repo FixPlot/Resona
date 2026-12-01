@@ -13,6 +13,7 @@ import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.abs
 
 enum class EqMode { GRAPHIC, PARAMETRIC }
+enum class EqFilterMode { CLASSIC_RBJ, MATCHED_VICANEK }
 enum class AudioDriver { AAUDIO, AUDIOTRACK }
 enum class AutoPreampMode { OFF, HALF, FULL }
 enum class ResamplerQuality { STANDARD, SOX_HIGH }
@@ -122,6 +123,7 @@ data class EqConfig(
     val autoPreampMode: AutoPreampMode = AutoPreampMode.HALF,
     val limiterCeiling: LimiterCeiling = LimiterCeiling.CLEAN,
     val mode: EqMode = EqMode.GRAPHIC,
+    val eqFilterMode: EqFilterMode = EqFilterMode.CLASSIC_RBJ,
     val preset: EqPreset = EqPreset.FLAT,
     val activeCustomPreset: String? = null,
     val preampDb: Float = 0f,
@@ -231,6 +233,7 @@ object EqStore {
             autoPreampMode = p.getString("autoPreampMode", null)?.let { runCatching { AutoPreampMode.valueOf(it) }.getOrNull() } ?: if (p.getBoolean("autoPreamp", true)) AutoPreampMode.HALF else AutoPreampMode.OFF,
             limiterCeiling = runCatching { LimiterCeiling.valueOf(p.getString("limiterCeiling", "CLEAN")!!) }.getOrDefault(LimiterCeiling.CLEAN),
             mode = runCatching { EqMode.valueOf(p.getString("mode", "GRAPHIC")!!) }.getOrDefault(EqMode.GRAPHIC),
+            eqFilterMode = runCatching { EqFilterMode.valueOf(p.getString("eqFilterMode", "CLASSIC_RBJ")!!) }.getOrDefault(EqFilterMode.CLASSIC_RBJ),
             preset = runCatching { EqPreset.valueOf(p.getString("preset", "FLAT")!!) }.getOrDefault(EqPreset.FLAT),
             activeCustomPreset = p.getString("activeCustom", null)?.takeIf { it.isNotBlank() },
             preampDb = p.getFloat("preamp", 0f).coerceIn(-15f, 12f),
@@ -294,6 +297,7 @@ object EqStore {
             ?.putString("autoPreampMode", next.autoPreampMode.name)
             ?.putString("limiterCeiling", next.limiterCeiling.name)
             ?.putString("mode", next.mode.name)
+            ?.putString("eqFilterMode", next.eqFilterMode.name)
             ?.putString("preset", next.preset.name)
             ?.putString("activeCustom", next.activeCustomPreset ?: "")
             ?.putFloat("preamp", next.preampDb)
@@ -747,7 +751,7 @@ object EqStore {
         val j = JSONObject()
             .put("eq", c.eqEnabled).put("tn", c.toneEnabled).put("lim", c.limiter)
             .put("ap", c.autoPreampMode.name).put("lc", c.limiterCeiling.name)
-            .put("m", c.mode.name).put("pr", c.preset.name).put("ac", c.activeCustomPreset ?: "")
+            .put("m", c.mode.name).put("efm", c.eqFilterMode.name).put("pr", c.preset.name).put("ac", c.activeCustomPreset ?: "")
             .put("pre", c.preampDb.toDouble()).put("b", c.bassDb.toDouble()).put("tr", c.trebleDb.toDouble())
             .put("bf", c.bassFreqHz.toDouble()).put("bq", c.bassQ.toDouble())
             .put("tf", c.trebleFreqHz.toDouble()).put("tq", c.trebleQ.toDouble())
@@ -773,6 +777,7 @@ object EqStore {
             autoPreampMode = runCatching { AutoPreampMode.valueOf(o.optString("ap", base.autoPreampMode.name)) }.getOrDefault(base.autoPreampMode),
             limiterCeiling = runCatching { LimiterCeiling.valueOf(o.optString("lc", base.limiterCeiling.name)) }.getOrDefault(base.limiterCeiling),
             mode = runCatching { EqMode.valueOf(o.optString("m", base.mode.name)) }.getOrDefault(base.mode),
+            eqFilterMode = runCatching { EqFilterMode.valueOf(o.optString("efm", base.eqFilterMode.name)) }.getOrDefault(base.eqFilterMode),
             preset = runCatching { EqPreset.valueOf(o.optString("pr", base.preset.name)) }.getOrDefault(base.preset),
             activeCustomPreset = o.optString("ac", "").takeIf { it.isNotBlank() },
             preampDb = o.optDouble("pre", base.preampDb.toDouble()).toFloat().coerceIn(-15f, 12f),

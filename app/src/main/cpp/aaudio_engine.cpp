@@ -275,8 +275,8 @@ struct MasterAAudio {
                 curDvcGain += 0.008f * (tgtGain - curDvcGain);
                 const float kCeil = (tgtCeil < curOutCeil) ? 0.020f : 0.008f;
                 curOutCeil += kCeil * (tgtCeil - curOutCeil);
-                const float knee = curOutCeil * (softMixGuard ? 0.975f : 0.985f);
-                const float span = std::max(0.008f, curOutCeil - knee);
+                const float knee = curOutCeil * (softMixGuard ? 0.975f : 0.994f);
+                const float span = std::max(0.004f, curOutCeil - knee);
                 for (int ch = 0; ch < 2; ++ch) {
                     const int32_t i = f * 2 + ch;
                     float v = mix[i] * curDvcGain;
