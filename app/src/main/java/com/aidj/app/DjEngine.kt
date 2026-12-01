@@ -1439,6 +1439,7 @@ object DjEngine {
             while (isActive) {
                 delay(200L); val st = _state.value
                 if (st.isPlaying) {
+                    AudioProfileManager.refreshDvcHeadroom()
                     val d = activeDeck() ?: continue
                     val pos = d.currentPosition.coerceAtLeast(0L)
                     val dur = d.duration.takeIf { it > 0L } ?: (st.current?.durationMs ?: 0L)

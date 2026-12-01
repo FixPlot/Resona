@@ -196,6 +196,7 @@ struct MasterAudioEngine {
     std::atomic<bool> disconnected{false};
     std::atomic<int32_t> extHwLatencyMs{45};
     std::atomic<bool> ditherEnabled{true};
+    std::atomic<float> dvcHeadroomDb{0.0f};
 
     bool wantExclusive = true;
     int32_t reqOutRate = 0;
@@ -419,6 +420,10 @@ struct MasterAudioEngine {
         float specTmp[kChunkFrames];
         const bool doSpec = specEnabled.load(std::memory_order_relaxed);
         const bool doDither = !outFloat && ditherEnabled.load(std::memory_order_relaxed);
+        const bool allowFloatHeadroom = outFloat && fxBypass.load(std::memory_order_relaxed) && !isExclusive.load(std::memory_order_relaxed);
+        const double activeDvcHeadroomDb = allowFloatHeadroom
+            ? std::clamp(static_cast<double>(dvcHeadroomDb.load(std::memory_order_relaxed)), 0.0, 18.0)
+            : 0.0;
 
         int32_t offset = 0;
         while (offset < numFrames) {
@@ -450,7 +455,7 @@ struct MasterAudioEngine {
                 if (g < 0.995) inHeadroomDb = -20.0 * std::log10(std::max(0.1, g));
             }
 
-            masterDsp.processBlock(mixL, mixR, n, activeCount, inHeadroomDb, doSpec ? specTmp : nullptr, telemetry);
+            masterDsp.processBlock(mixL, mixR, n, activeCount, inHeadroomDb, activeDvcHeadroomDb, doSpec ? specTmp : nullptr, telemetry);
 
             if (doSpec) {
                 uint32_t sw = specWrite.load(std::memory_order_relaxed);
@@ -461,12 +466,13 @@ struct MasterAudioEngine {
             }
 
             if (outFloat) {
+                const double outClamp = allowFloatHeadroom ? std::clamp(masterDsp.currentDvcScale(), 1.0, 8.0) : 1.0;
                 auto* dst = static_cast<float*>(audioData) + static_cast<size_t>(offset) * 2U;
                 for (int32_t f = 0; f < n; ++f) {
                     const double vl = std::isfinite(mixL[f]) ? mixL[f] : 0.0;
                     const double vr = std::isfinite(mixR[f]) ? mixR[f] : 0.0;
-                    dst[f * 2]     = static_cast<float>(std::clamp(vl, -1.0, 1.0));
-                    dst[f * 2 + 1] = static_cast<float>(std::clamp(vr, -1.0, 1.0));
+                    dst[f * 2]     = static_cast<float>(std::clamp(vl, -outClamp, outClamp));
+                    dst[f * 2 + 1] = static_cast<float>(std::clamp(vr, -outClamp, outClamp));
                 }
             } else {
                 auto* dst = static_cast<int16_t*>(audioData) + static_cast<size_t>(offset) * 2U;
@@ -1103,6 +1109,10 @@ JNIEXPORT jint JNICALL Java_com_aidj_app_NativeAudioEngine_readSpectrumSamples(J
     env->ReleaseFloatArrayElements(dst, out, 0);
     e.specRead.store(r + static_cast<uint32_t>(toRead), std::memory_order_release);
     return toRead;
+}
+
+JNIEXPORT void JNICALL Java_com_aidj_app_NativeAudioEngine_setDvcHeadroomDb(JNIEnv*, jclass, jfloat headroomDb) {
+    engine().dvcHeadroomDb.store(std::clamp(headroomDb, 0.0f, 18.0f), std::memory_order_relaxed);
 }
 
 JNIEXPORT void JNICALL Java_com_aidj_app_NativeAudioEngine_getTelemetry(JNIEnv* env, jclass, jfloatArray out4) {

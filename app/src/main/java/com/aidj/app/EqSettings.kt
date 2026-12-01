@@ -145,6 +145,7 @@ data class EqConfig(
     // Output & DVC
     val balance: Float = 0.0f,
     val dvcEnabled: Boolean = false,
+    val dvcFloatHeadroom: Boolean = true,
     val allowExternalEq: Boolean = false,
     val ditherEnabled: Boolean = true,
     val outputBoostDb: Float = 0f,
@@ -250,6 +251,7 @@ object EqStore {
             compGainDb = p.getFloat("compGain", 0.0f).coerceIn(0f, 24f),
             balance = p.getFloat("balance", 0f).coerceIn(-1f, 1f),
             dvcEnabled = p.getBoolean("dvcEnabled", false),
+            dvcFloatHeadroom = p.getBoolean("dvcFloatHeadroom", true),
             allowExternalEq = p.getBoolean("allowExternalEq", false),
             ditherEnabled = p.getBoolean("ditherEnabled", true),
             outputBoostDb = p.getFloat("outputBoostDb", 0f).coerceIn(-6f, 6f),
@@ -266,6 +268,7 @@ object EqStore {
         version++
         AudioProfileManager.init(app)
         ResonaAudioEngine.pushMasterDsp(_config.value)
+        AudioProfileManager.refreshDvcHeadroom()
     }
 
     fun update(block: (EqConfig) -> EqConfig) {
@@ -275,6 +278,7 @@ object EqStore {
         AudioSpectrumBus.userDelayOffsetMs = next.spectrumDelayMs.toLong()
         version++
         ResonaAudioEngine.pushMasterDsp(next)
+        AudioProfileManager.refreshDvcHeadroom()
         if (_deviceProfilesEnabled.value) saveRouteProfile(_activeRoute.value, next)
     }
 
@@ -309,6 +313,7 @@ object EqStore {
             ?.putFloat("compGain", next.compGainDb)
             ?.putFloat("balance", next.balance)
             ?.putBoolean("dvcEnabled", next.dvcEnabled)
+            ?.putBoolean("dvcFloatHeadroom", next.dvcFloatHeadroom)
             ?.putBoolean("allowExternalEq", next.allowExternalEq)
             ?.putBoolean("ditherEnabled", next.ditherEnabled)
             ?.putFloat("outputBoostDb", next.outputBoostDb)
@@ -726,6 +731,7 @@ object EqStore {
         AudioSpectrumBus.userDelayOffsetMs = next.spectrumDelayMs.toLong()
         version++
         ResonaAudioEngine.pushMasterDsp(next)
+        AudioProfileManager.refreshDvcHeadroom()
         if (needReopen) DjEngine.recreateDecksForAudioConfig()
     }
 
@@ -748,7 +754,7 @@ object EqStore {
             .put("ce", c.compEnabled).put("ca", c.compAttackMs.toDouble()).put("cr", c.compReleaseMs.toDouble())
             .put("crt", c.compRatio.toDouble()).put("cf", c.compFreqHz.toDouble())
             .put("ct", c.compThresholdDb.toDouble()).put("cg", c.compGainDb.toDouble())
-            .put("bal", c.balance.toDouble()).put("dvc", c.dvcEnabled).put("ext", c.allowExternalEq)
+            .put("bal", c.balance.toDouble()).put("dvc", c.dvcEnabled).put("dfh", c.dvcFloatHeadroom).put("ext", c.allowExternalEq)
             .put("dith", c.ditherEnabled).put("ob", c.outputBoostDb.toDouble())
             .put("rq", c.resamplerQuality.name).put("sr", c.outputSampleRate.name)
             .put("buf", c.aaudioBuffer.name).put("sd", c.spectrumDelayMs).put("excl", c.aaudioExclusive).put("drv", c.driver.name)
@@ -787,6 +793,7 @@ object EqStore {
             compGainDb = o.optDouble("cg", base.compGainDb.toDouble()).toFloat().coerceIn(0f, 24f),
             balance = o.optDouble("bal", base.balance.toDouble()).toFloat().coerceIn(-1f, 1f),
             dvcEnabled = o.optBoolean("dvc", base.dvcEnabled),
+            dvcFloatHeadroom = o.optBoolean("dfh", base.dvcFloatHeadroom),
             allowExternalEq = o.optBoolean("ext", base.allowExternalEq),
             ditherEnabled = o.optBoolean("dith", base.ditherEnabled),
             outputBoostDb = o.optDouble("ob", base.outputBoostDb.toDouble()).toFloat().coerceIn(-6f, 6f),

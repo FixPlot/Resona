@@ -188,7 +188,7 @@ object EqMath {
         }
     }
 
-    fun computeAutoPreampCutDb(cfg: EqConfig, sampleRate: Int = 48000): Float {
+    fun computeAutoPreampCutDb(cfg: EqConfig, sampleRate: Int = 48000, dvcHeadroomDb: Float = 0f): Float {
         if (!cfg.eqEnabled && !cfg.toneEnabled) return 0f
         val mult = when (cfg.autoPreampMode) { AutoPreampMode.OFF -> 0.0; AutoPreampMode.HALF -> 0.5; AutoPreampMode.FULL -> 1.0 }
         if (mult <= 0.0) return 0f
@@ -207,7 +207,7 @@ object EqMath {
                 if (db > peak) peak = db
             }
         }
-        val over = cfg.preampDb.toDouble() + peak + cfg.outputBoostDb.toDouble().coerceAtLeast(0.0)
+        val over = cfg.preampDb.toDouble() + peak + cfg.outputBoostDb.toDouble().coerceAtLeast(0.0) - dvcHeadroomDb.toDouble().coerceAtLeast(0.0)
         return if (over > 0.0) (over * mult).toFloat() else 0f
     }
 }

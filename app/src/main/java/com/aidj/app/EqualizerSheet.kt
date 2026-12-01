@@ -377,6 +377,7 @@ private fun EqualizerMainPage(
     val activeRoute by EqStore.activeRoute.collectAsState()
     val activeDev by EqStore.activeDeviceName.collectAsState()
     val profilesOn by EqStore.deviceProfilesEnabled.collectAsState()
+    val dvcHeadroom by AudioProfileManager.dvcHeadroomDb.collectAsState()
 
     var activeGraphicBand by remember { mutableIntStateOf(-1) }
     var selectedBandId by remember { mutableLongStateOf(UiSessionState.eqSelectedBandId.takeIf { it != -1L } ?: cfg.parametricBands.firstOrNull()?.id ?: -1L) }
@@ -889,18 +890,19 @@ private fun EqualizerMainPage(
                 .padding(horizontal = 12.dp, vertical = 9.dp),
             verticalArrangement = Arrangement.spacedBy(7.dp)
         ) {
-            val cut = remember(cfg, srForCurve) { EqMath.computeAutoPreampCutDb(cfg, srForCurve) }
+            val cut = remember(cfg, srForCurve, dvcHeadroom) { EqMath.computeAutoPreampCutDb(cfg, srForCurve, dvcHeadroom) }
+            val dvcTag = if (cfg.dvcEnabled && dvcHeadroom > 0.1f) String.format(Locale.US, "DVC +%.1f dB · ", dvcHeadroom) else ""
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 Text(if (en) "Auto-Preamp (Headroom)" else "Авто-преамп (запас)", color = Color.White, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
                 Text(
                     when {
                         cfg.autoPreampMode != AutoPreampMode.OFF && cut > 0.05f ->
-                            String.format(Locale.US, "-%.1f dB", cut)
+                            dvcTag + String.format(Locale.US, "-%.1f dB", cut)
                         cfg.autoPreampMode == AutoPreampMode.OFF ->
-                            if (en) "Max Loudness" else "Макс. громкость"
-                        else -> "0.0 dB"
+                            dvcTag + (if (en) "Max Loudness" else "Макс. громкость")
+                        else -> dvcTag + "0.0 dB"
                     },
-                    color = if (cut > 0.05f) accent else Color.White.copy(alpha = 0.55f),
+                    color = if (cut > 0.05f || dvcHeadroom > 0.1f) accent else Color.White.copy(alpha = 0.55f),
                     fontSize = 11.sp, fontWeight = FontWeight.Bold
                 )
             }
@@ -1384,6 +1386,7 @@ private fun CompressorOutputPage(
                 val targetStep = (volNorm * maxVol).roundToInt().coerceIn(0, maxVol)
                 if (am.getStreamVolume(AudioManager.STREAM_MUSIC) != targetStep) {
                     runCatching { am.setStreamVolume(AudioManager.STREAM_MUSIC, targetStep, 0) }
+                    AudioProfileManager.refreshDvcHeadroom()
                 }
             }
 

@@ -63,6 +63,7 @@ object NativeAudioEngine {
     )
     external fun setSpectrumEnabled(enabled: Boolean)
     external fun readSpectrumSamples(dst: FloatArray, maxCount: Int): Int
+    external fun setDvcHeadroomDb(headroomDb: Float)
     external fun getTelemetry(out4: FloatArray)
 }
 

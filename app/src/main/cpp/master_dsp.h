@@ -75,6 +75,8 @@ public:
         return (limWet_ > 0.5) ? (static_cast<double>(limDelayLen_ + 2) * 1000.0 / fs_) : 0.0;
     }
 
+    double currentDvcScale() const { return curDvcScale_; }
+
     void resetStates() {
         for (int s = 0; s < 2; ++s) {
             std::memset(eqSlots_[s].z1L, 0, sizeof(eqSlots_[s].z1L));
@@ -135,9 +137,11 @@ public:
     }
     void processBlock(
         double* bufL, double* bufR, int32_t nFrames, int32_t activeDecks,
-        double inputHeadroomDb, float* specMonoOut, DspTelemetry& tel
+        double inputHeadroomDb, double dvcHeadroomDb, float* specMonoOut, DspTelemetry& tel
     ) {
-        recalcPreamp(inputHeadroomDb);
+        const double safeDvcDb = std::clamp(dvcHeadroomDb, 0.0, 18.0);
+        const double tgtDvcScale = (safeDvcDb > 0.01) ? std::pow(10.0, safeDvcDb / 20.0) : 1.0;
+        recalcPreamp(std::max(0.0, inputHeadroomDb) + safeDvcDb);
         tel.autoPreampCutDb.store(static_cast<float>(lastAutoCutDb_), std::memory_order_relaxed);
 
         if (pendingEqValid_ && eqXfadeRem_ == 0) {
@@ -163,6 +167,7 @@ public:
             std::abs(curPreampGain_ - 1.0) > 1e-3 || std::abs(curOutBoost_ - 1.0) > 1e-3;
 
         if (!needProcess) {
+            curDvcScale_ = tgtDvcScale;
             decayClip(nFrames);
             tel.compGrDb.store(0.0f, std::memory_order_relaxed);
             tel.limGrDb.store(0.0f, std::memory_order_relaxed);
@@ -186,6 +191,7 @@ public:
             curStereoWidth_ += paramSmooth_ * (tgtStereoWidth_ - curStereoWidth_);
             curBalL_ += paramSmooth_ * (tgtBalL_ - curBalL_);
             curBalR_ += paramSmooth_ * (tgtBalR_ - curBalR_);
+            curDvcScale_ += paramSmooth_ * (tgtDvcScale - curDvcScale_);
 
             const double rawL = bufL[f], rawR = bufR[f];
             const double dcL = rawL - dcXL_ + dcR_ * dcYL_; dcXL_ = rawL; dcYL_ = dcL;
@@ -252,16 +258,17 @@ public:
 
             if (limWet_ > 0.0) {
                 double limL, limR;
-                const double gLim = processLimiterSample(l, r, ceil, limL, limR);
+                const double gLim = processLimiterSample(l, r, ceil * curDvcScale_, limL, limR);
                 if (gLim < minLimGain) minLimGain = gLim;
                 if (limWet_ >= 0.9999) { l = limL; r = limR; }
                 else { l = l + (limL - l) * limWet_; r = r + (limR - r) * limWet_; }
                 if (clipHoldLeft_ > 0) --clipHoldLeft_;
                 else clipPeakDb_ *= 0.999;
             } else {
+                const double clipRef = std::max(1.0, curDvcScale_);
                 const double pk = std::max(std::abs(l), std::abs(r));
-                if (pk > 1.0005) {
-                    const double overDb = 20.0 * std::log10(pk);
+                if (pk > clipRef * 1.0005) {
+                    const double overDb = 20.0 * std::log10(pk / clipRef);
                     if (overDb > clipPeakDb_) clipPeakDb_ = overDb;
                     clipHoldLeft_ = clipHoldMax_;
                 } else if (clipHoldLeft_ > 0) {
@@ -273,7 +280,7 @@ public:
             }
 
             bufL[f] = l; bufR[f] = r;
-            if (specMonoOut) specMonoOut[f] = static_cast<float>(std::clamp((l + r) * 0.5, -1.0, 1.0));
+            if (specMonoOut) specMonoOut[f] = static_cast<float>(std::clamp((l + r) * 0.5, -8.0, 8.0));
         }
 
         sanitizeDenormals();
@@ -439,6 +446,7 @@ private:
     double tgtOutBoost_ = 1.0, curOutBoost_ = 1.0;
     double tgtStereoWidth_ = 1.0, curStereoWidth_ = 1.0;
     double tgtBalL_ = 1.0, tgtBalR_ = 1.0, curBalL_ = 1.0, curBalR_ = 1.0;
+    double curDvcScale_ = 1.0;
 
     EqSlot eqSlots_[2];
     int32_t activeSlot_ = 0, prevSlot_ = 0;

@@ -127,6 +127,7 @@ class ResonaAudioSink(
         } else ""
         val sid = if (driverMode == 0) NativeAudioEngine.getSessionId() else AudioTrackRunner.sessionId
         onOutputInfo("$drv · ${fmtKhz(sr)} · $bits$rs", sid)
+        AudioProfileManager.refreshDvcHeadroom()
     }
 
     private fun fmtKhz(sr: Int): String =

@@ -438,6 +438,7 @@ private fun AudioOutputSettingsContent(st: DjUiState, accent: Color) {
     val activeRoute by EqStore.activeRoute.collectAsState()
     val activeDev by EqStore.activeDeviceName.collectAsState()
     val profilesOn by EqStore.deviceProfilesEnabled.collectAsState()
+    val dvcHeadroom by AudioProfileManager.dvcHeadroomDb.collectAsState()
 
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         if (st.activeOutputSpec.isNotBlank()) {
@@ -508,7 +509,19 @@ private fun AudioOutputSettingsContent(st: DjUiState, accent: Color) {
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Text(modeTag, color = stCol, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
-                        Text("0 dBFS · No System FX", color = Color.White.copy(alpha = 0.65f), fontSize = 10.5.sp)
+                        Text(
+                            if (dvcHeadroom > 0.1f) String.format(Locale.US, "+%.1f dB Headroom", dvcHeadroom) else "0 dBFS · No System FX",
+                            color = if (dvcHeadroom > 0.1f) stCol else Color.White.copy(alpha = 0.65f),
+                            fontSize = 10.5.sp, fontWeight = if (dvcHeadroom > 0.1f) FontWeight.Bold else FontWeight.Normal
+                        )
+                    }
+                    ToggleRow(
+                        if (en) "Dynamic Float Headroom" else "Динамический DVC-запас (Float)",
+                        if (en) "Uses volume headroom for EQ boost (requires BT Absolute Volume OFF)" else "Отдаёт запас громкости под буст EQ (нужен BT без абсолютной громкости)",
+                        cfg.dvcFloatHeadroom, accent
+                    ) { on ->
+                        Haptics.tick(ctx, view)
+                        EqStore.update { it.copy(dvcFloatHeadroom = on) }
                     }
                     Row(
                         Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
