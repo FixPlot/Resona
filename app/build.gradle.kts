@@ -17,19 +17,26 @@ android {
         }
     }
     signingConfigs {
-        getByName("debug") {
-            storeFile = file("aidj.p12")
-            storeType = "PKCS12"
-            storePassword = "android"
-            keyAlias = "aidj"
-            keyPassword = "android"
+        create("release") {
+            val ks = file("release.p12")
+            if (ks.exists()) {
+                storeFile = ks
+                storeType = "PKCS12"
+                storePassword = System.getenv("SIGNING_STORE_PASS")
+                keyAlias = System.getenv("SIGNING_KEY_ALIAS")
+                keyPassword = System.getenv("SIGNING_KEY_PASS")
+            }
         }
     }
     buildTypes {
         release {
             isMinifyEnabled = true
             isShrinkResources = true
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = if (file("release.p12").exists()) {
+                signingConfigs.getByName("release")
+            } else {
+                signingConfigs.getByName("debug")
+            }
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"

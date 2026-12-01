@@ -142,8 +142,8 @@ object AppUpdater {
                         val en = AppStrings.current().isEn
                         return@use Result.failure<ReleaseUpdateInfo>(
                             IllegalStateException(
-                                if (en) "No GitHub releases published yet"
-                                else "На GitHub пока нет опубликованных релизов"
+                                if (en) "No public GitHub releases found (check if repo is public)"
+                                else "Публичные релизы не найдены (возможно, репо приватный)"
                             )
                         )
                     }
@@ -151,8 +151,8 @@ object AppUpdater {
                         return@use Result.failure(IllegalStateException("GitHub HTTP $code"))
                     }
                     val o = JSONObject(body)
-                    val tag = o.optString("tag_name", "").trim()
-                    val name = o.optString("name", tag).trim().ifEmpty { tag }
+                    val rawTag = o.optString("tag_name", "").trim()
+                    val name = o.optString("name", rawTag).trim().ifEmpty { rawTag }
                     val changelog = o.optString("body", "").trim()
                     val htmlUrl = o.optString("html_url", "$REPO_URL/releases").trim()
 
@@ -164,17 +164,19 @@ object AppUpdater {
                         for (i in 0 until assets.length()) {
                             val ao = assets.optJSONObject(i) ?: continue
                             val an = ao.optString("name", "")
-                            if (an.endsWith(".apk", ignoreCase = true)) {
-                                val url = ao.optString("browser_download_url", "")
-                                val sz = ao.optLong("size", 0L)
-                                if (apkUrl.isEmpty() || an.startsWith("Resona", ignoreCase = true)) {
-                                    apkUrl = url; apkName = an; apkSize = sz
-                                    if (an.startsWith("Resona", ignoreCase = true)) break
-                                }
+                            if (!an.endsWith(".apk", ignoreCase = true)) continue
+                            val url = ao.optString("browser_download_url", "")
+                            val sz = ao.optLong("size", 0L)
+                            val isBetter = apkUrl.isEmpty() ||
+                                compareSemver(an, apkName) > 0 ||
+                                (compareSemver(an, apkName) == 0 && an.startsWith("Resona", true) && !apkName.startsWith("Resona", true))
+                            if (isBetter) {
+                                apkUrl = url; apkName = an; apkSize = sz
                             }
                         }
                     }
-                    Result.success(ReleaseUpdateInfo(tag, name, changelog, apkUrl, apkName, apkSize, htmlUrl))
+                    val resolvedTag = extractVersionTag(rawTag, apkName, name).ifEmpty { rawTag }
+                    Result.success(ReleaseUpdateInfo(resolvedTag, name, changelog, apkUrl, apkName, apkSize, htmlUrl))
                 }
 
                 val now = System.currentTimeMillis()
@@ -373,22 +375,37 @@ object AppUpdater {
         }
     }
 
-    fun isRemoteNewer(current: String, remote: String): Boolean {
-        val c = parseSemver(current)
-        val r = parseSemver(remote)
-        if (r.isEmpty()) return false
-        val n = maxOf(c.size, r.size)
-        for (i in 0 until n) {
-            val cv = c.getOrElse(i) { 0 }
-            val rv = r.getOrElse(i) { 0 }
-            if (rv != cv) return rv > cv
+    private val verRx = Regex("""v?(\d+(?:\.\d+){1,3})""", RegexOption.IGNORE_CASE)
+
+    private fun extractVersionTag(vararg candidates: String): String {
+        for (c in candidates) {
+            val m = verRx.find(c.trim())
+            if (m != null) return "v${m.groupValues[1]}"
         }
-        return false
+        return ""
     }
 
+    private fun compareSemver(a: String, b: String): Int {
+        val pa = parseSemver(a)
+        val pb = parseSemver(b)
+        if (pa.isEmpty() && pb.isEmpty()) return 0
+        if (pa.isEmpty()) return -1
+        if (pb.isEmpty()) return 1
+        val n = maxOf(pa.size, pb.size)
+        for (i in 0 until n) {
+            val va = pa.getOrElse(i) { 0 }
+            val vb = pb.getOrElse(i) { 0 }
+            if (va != vb) return va.compareTo(vb)
+        }
+        return 0
+    }
+
+    fun isRemoteNewer(current: String, remote: String): Boolean =
+        parseSemver(remote).isNotEmpty() && compareSemver(remote, current) > 0
+
     private fun parseSemver(raw: String): List<Int> {
-        val clean = raw.trim().removePrefix("v").removePrefix("V").substringBefore('-').substringBefore('+')
-        return clean.split('.').mapNotNull { it.filter(Char::isDigit).toIntOrNull() }
+        val hit = verRx.find(raw.trim())?.groupValues?.get(1) ?: return emptyList()
+        return hit.split('.').mapNotNull { it.toIntOrNull() }
     }
 }
 
