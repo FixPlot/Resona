@@ -1,6 +1,7 @@
 package com.aidj.app
 
 import android.content.Context
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.*
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.Canvas
@@ -137,14 +138,16 @@ fun OnboardingOverlay(
     val theme by ThemeStore.config.collectAsState()
     val en = theme.appLanguage == AppLanguage.EN
 
-    var step by remember { mutableIntStateOf(0) } // 0 = welcome+perm, 1 = folders
+    var step by remember { mutableIntStateOf(0) } // 0 = language, 1 = permissions, 2 = folders
     var folders by remember { mutableStateOf<List<AudioFolder>>(emptyList()) }
     var loadingFolders by remember { mutableStateOf(false) }
     var folderMode by remember { mutableStateOf(TrackRepository.getFolderMode(ctx)) }
     var selectedFolders by remember { mutableStateOf(TrackRepository.getSelectedFolders(ctx)) }
 
+    BackHandler(enabled = step > 0) { step-- }
+
     LaunchedEffect(step, hasAudioPerm) {
-        if (step == 1 && hasAudioPerm) {
+        if (step == 2 && hasAudioPerm) {
             loadingFolders = true
             val found = withContext(Dispatchers.IO) { TrackRepository.listAudioFolders(ctx) }
             folders = found
@@ -173,7 +176,6 @@ fun OnboardingOverlay(
         onFinish(startTour)
     }
 
-    // Fully blocks all touches/gestures from reaching underlying Player / Bottom Bar
     Box(
         Modifier
             .fillMaxSize()
@@ -200,7 +202,7 @@ fun OnboardingOverlay(
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    repeat(2) { i ->
+                    repeat(3) { i ->
                         val w by animateDpAsState(if (i == step) 22.dp else 7.dp, tween(220), label = "obDot")
                         Box(
                             Modifier
@@ -212,30 +214,32 @@ fun OnboardingOverlay(
                     }
                 }
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Row(
-                        Modifier
-                            .clip(RoundedCornerShape(50))
-                            .background(Color.White.copy(alpha = 0.08f))
-                            .padding(2.dp)
-                    ) {
-                        listOf(AppLanguage.RU to "RU", AppLanguage.EN to "EN").forEach { (lg, lbl) ->
-                            val sel = theme.appLanguage == lg
-                            Box(
-                                Modifier
-                                    .clip(RoundedCornerShape(50))
-                                    .background(if (sel) accent else Color.Transparent)
-                                    .clickable {
-                                        Haptics.tick(ctx, view)
-                                        ThemeStore.update { it.copy(appLanguage = lg) }
-                                    }
-                                    .padding(horizontal = 9.dp, vertical = 4.dp)
-                            ) {
-                                Text(
-                                    lbl,
-                                    color = if (sel) Color(0xFF0A0B0F) else Color.White.copy(alpha = 0.72f),
-                                    fontSize = 10.5.sp,
-                                    fontWeight = FontWeight.Bold
-                                )
+                    if (step > 0) {
+                        Row(
+                            Modifier
+                                .clip(RoundedCornerShape(50))
+                                .background(Color.White.copy(alpha = 0.08f))
+                                .padding(2.dp)
+                        ) {
+                            listOf(AppLanguage.RU to "RU", AppLanguage.EN to "EN").forEach { (lg, lbl) ->
+                                val sel = theme.appLanguage == lg
+                                Box(
+                                    Modifier
+                                        .clip(RoundedCornerShape(50))
+                                        .background(if (sel) accent else Color.Transparent)
+                                        .clickable {
+                                            Haptics.tick(ctx, view)
+                                            ThemeStore.update { it.copy(appLanguage = lg) }
+                                        }
+                                        .padding(horizontal = 9.dp, vertical = 4.dp)
+                                ) {
+                                    Text(
+                                        lbl,
+                                        color = if (sel) Color(0xFF0A0B0F) else Color.White.copy(alpha = 0.72f),
+                                        fontSize = 10.5.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
                             }
                         }
                     }
@@ -264,245 +268,388 @@ fun OnboardingOverlay(
                 modifier = Modifier.weight(1f).fillMaxWidth(),
                 label = "obStep"
             ) { curStep ->
-                if (curStep == 0) {
-                    Column(
-                        Modifier.fillMaxSize(),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.Center
-                    ) {
-                        ResonaBrandMark(86.dp)
-                        Spacer(Modifier.height(18.dp))
-                        Text(
-                            "Resona",
-                            color = Color.White,
-                            fontSize = 30.sp,
-                            fontWeight = FontWeight.Black,
-                            letterSpacing = 0.5.sp
-                        )
-                        Spacer(Modifier.height(6.dp))
-                        Text(
-                            if (en) "Hi-Res local player with C++ 64-bit DSP,\nAuto-Mix DJ engine and Spicy Lyrics"
-                            else "Локальный плеер с C++ 64-bit DSP,\nумным Auto-Mix и послоговыми текстами",
-                            color = Color.White.copy(alpha = 0.68f),
-                            fontSize = 13.5.sp,
-                            lineHeight = 20.sp,
-                            textAlign = TextAlign.Center
-                        )
-
-                        Spacer(Modifier.height(18.dp))
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                            listOf("64-bit DSP", "Auto-Mix", "Spicy Lyrics").forEach { tag ->
-                                Box(
-                                    Modifier
-                                        .clip(RoundedCornerShape(50))
-                                        .background(accent.copy(alpha = 0.12f))
-                                        .border(0.7.dp, accent.copy(alpha = 0.36f), RoundedCornerShape(50))
-                                        .padding(horizontal = 11.dp, vertical = 5.dp)
-                                ) { Text(tag, color = accent, fontSize = 11.sp, fontWeight = FontWeight.Bold) }
-                            }
-                        }
-
-                        Spacer(Modifier.height(28.dp))
-
+                when (curStep) {
+                    // STEP 0: Pure Language Picker + Localized Greeting
+                    0 -> {
                         Column(
-                            Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(16.dp))
-                                .background(Color.White.copy(alpha = 0.045f))
-                                .border(
-                                    0.8.dp,
-                                    if (hasAudioPerm) Color(0xFF34D399).copy(alpha = 0.5f) else Color.White.copy(alpha = 0.11f),
-                                    RoundedCornerShape(16.dp)
-                                )
-                                .padding(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                            Modifier.fillMaxSize(),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.Center
                         ) {
-                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                Box(
-                                    Modifier
-                                        .size(38.dp)
-                                        .clip(CircleShape)
-                                        .background(if (hasAudioPerm) Color(0xFF34D399).copy(alpha = 0.18f) else accent.copy(alpha = 0.16f)),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    if (hasAudioPerm) IconCheck(Color(0xFF34D399), 18.dp)
-                                    else IconFolder(accent, 19.dp)
-                                }
-                                Column(Modifier.weight(1f)) {
+                            ResonaBrandMark(94.dp)
+                            Spacer(Modifier.height(22.dp))
+
+                            AnimatedContent(
+                                targetState = en,
+                                transitionSpec = { fadeIn(tween(220)) togetherWith fadeOut(tween(140)) },
+                                label = "greetLang"
+                            ) { isEn ->
+                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
                                     Text(
-                                        if (hasAudioPerm) (if (en) "Audio access granted" else "Доступ к музыке выдан")
-                                        else (if (en) "Step 1 · Music access" else "Шаг 1 · Доступ к музыке"),
+                                        if (isEn) "Welcome to Resona" else "Добро пожаловать в Resona",
                                         color = Color.White,
-                                        fontSize = 14.5.sp,
-                                        fontWeight = FontWeight.Bold
+                                        fontSize = 25.sp,
+                                        fontWeight = FontWeight.Black,
+                                        textAlign = TextAlign.Center
                                     )
+                                    Spacer(Modifier.height(6.dp))
                                     Text(
-                                        if (hasAudioPerm) (if (en) "Ready to pick your music folders" else "Можно выбрать папки с библиотекой")
-                                        else (if (en) "Needed to scan local audio & show playback controls" else "Нужен для поиска треков и медиа-уведомления"),
-                                        color = Color.White.copy(alpha = 0.58f),
-                                        fontSize = 11.5.sp,
-                                        lineHeight = 16.sp
+                                        if (isEn) "Choose your language to begin"
+                                        else "Выбери язык интерфейса, чтобы начать",
+                                        color = Color.White.copy(alpha = 0.64f),
+                                        fontSize = 13.5.sp,
+                                        textAlign = TextAlign.Center
                                     )
                                 }
                             }
 
-                            if (!hasAudioPerm) {
-                                Button(
-                                    onClick = { Haptics.snap(ctx, view); onRequestAudioPerm() },
-                                    colors = ButtonDefaults.buttonColors(containerColor = accent),
-                                    shape = RoundedCornerShape(12.dp),
-                                    modifier = Modifier.fillMaxWidth().height(46.dp)
+                            Spacer(Modifier.height(28.dp))
+
+                            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                LanguageChoiceCard(
+                                    code = "RU",
+                                    title = "Русский",
+                                    subtitle = "Интерфейс на русском языке",
+                                    selected = theme.appLanguage == AppLanguage.RU,
+                                    accent = accent
                                 ) {
-                                    Text(
-                                        if (en) "Grant access" else "Выдать доступ",
-                                        color = Color(0xFF0A0B0F),
-                                        fontSize = 14.sp,
-                                        fontWeight = FontWeight.Bold
-                                    )
+                                    Haptics.tick(ctx, view)
+                                    ThemeStore.update { it.copy(appLanguage = AppLanguage.RU) }
+                                }
+                                LanguageChoiceCard(
+                                    code = "EN",
+                                    title = "English",
+                                    subtitle = "English interface",
+                                    selected = theme.appLanguage == AppLanguage.EN,
+                                    accent = accent
+                                ) {
+                                    Haptics.tick(ctx, view)
+                                    ThemeStore.update { it.copy(appLanguage = AppLanguage.EN) }
                                 }
                             }
-                        }
 
-                        Spacer(Modifier.height(18.dp))
-                        Button(
-                            onClick = { Haptics.tick(ctx, view); step = 1 },
-                            enabled = hasAudioPerm,
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = accent,
-                                disabledContainerColor = Color.White.copy(alpha = 0.10f)
-                            ),
-                            shape = RoundedCornerShape(14.dp),
-                            modifier = Modifier.fillMaxWidth().height(50.dp)
-                        ) {
-                            Text(
-                                if (en) "Choose music folders →" else "Выбрать папки с музыкой →",
-                                color = if (hasAudioPerm) Color(0xFF0A0B0F) else Color.White.copy(alpha = 0.35f),
-                                fontSize = 14.5.sp,
-                                fontWeight = FontWeight.Bold
-                            )
-                        }
-                    }
-                } else {
-                    Column(Modifier.fillMaxSize()) {
-                        Text(
-                            if (en) "Music Folders" else "Папки с музыкой",
-                            color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold
-                        )
-                        Text(
-                            if (en) "Pick where your tracks live — changeable anytime in Settings"
-                            else "Выбери папки с треками — потом можно изменить в Настройках",
-                            color = Color.White.copy(alpha = 0.58f), fontSize = 12.sp
-                        )
+                            Spacer(Modifier.height(28.dp))
 
-                        Spacer(Modifier.height(12.dp))
-
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            val allSel = folders.isNotEmpty() && selectedFolders.size == folders.size
-                            OutlinedButton(
-                                onClick = {
-                                    Haptics.tick(ctx, view)
-                                    folderMode = FolderMode.AUTO
-                                    val sp = folders.filter { it.path.contains("SpotifyFLAC", true) }.map { it.path }.toSet()
-                                    selectedFolders = sp.ifEmpty { folders.map { it.path }.toSet() }
-                                },
-                                modifier = Modifier.weight(1f),
-                                contentPadding = PaddingValues(vertical = 8.dp)
-                            ) { Text(if (en) "Auto" else "Авто", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold) }
-
-                            OutlinedButton(
-                                onClick = {
-                                    Haptics.tick(ctx, view)
-                                    if (allSel) { folderMode = FolderMode.CUSTOM; selectedFolders = emptySet() }
-                                    else { folderMode = FolderMode.ALL; selectedFolders = folders.map { it.path }.toSet() }
-                                },
-                                modifier = Modifier.weight(1f),
-                                contentPadding = PaddingValues(vertical = 8.dp)
+                            Button(
+                                onClick = { Haptics.snap(ctx, view); step = 1 },
+                                colors = ButtonDefaults.buttonColors(containerColor = accent),
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier.fillMaxWidth().height(50.dp)
                             ) {
                                 Text(
-                                    if (allSel) (if (en) "Clear all" else "Снять все") else (if (en) "Select all" else "Все папки"),
-                                    color = accent, fontSize = 12.sp, fontWeight = FontWeight.Bold
+                                    if (en) "Continue →" else "Продолжить →",
+                                    color = Color(0xFF0A0B0F),
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.Bold
                                 )
                             }
                         }
+                    }
 
-                        Spacer(Modifier.height(10.dp))
+                    // STEP 1: Features & Audio Permissions
+                    1 -> {
+                        Column(
+                            Modifier.fillMaxSize(),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.Center
+                        ) {
+                            ResonaBrandMark(84.dp)
+                            Spacer(Modifier.height(16.dp))
+                            Text(
+                                "Resona",
+                                color = Color.White,
+                                fontSize = 29.sp,
+                                fontWeight = FontWeight.Black,
+                                letterSpacing = 0.5.sp
+                            )
+                            Spacer(Modifier.height(6.dp))
+                            Text(
+                                if (en) "Hi-Res local player with C++ 64-bit DSP,\nAuto-Mix DJ engine and Spicy Lyrics"
+                                else "Локальный плеер с C++ 64-bit DSP,\nумным Auto-Mix и послоговыми текстами",
+                                color = Color.White.copy(alpha = 0.68f),
+                                fontSize = 13.5.sp,
+                                lineHeight = 20.sp,
+                                textAlign = TextAlign.Center
+                            )
 
-                        if (loadingFolders) {
-                            Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                                CircularProgressIndicator(color = accent)
+                            Spacer(Modifier.height(18.dp))
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                                listOf("64-bit DSP", "Auto-Mix", "Spicy Lyrics").forEach { tag ->
+                                    Box(
+                                        Modifier
+                                            .clip(RoundedCornerShape(50))
+                                            .background(accent.copy(alpha = 0.12f))
+                                            .border(0.7.dp, accent.copy(alpha = 0.36f), RoundedCornerShape(50))
+                                            .padding(horizontal = 11.dp, vertical = 5.dp)
+                                    ) { Text(tag, color = accent, fontSize = 11.sp, fontWeight = FontWeight.Bold) }
+                                }
                             }
-                        } else if (folders.isEmpty()) {
-                            Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                                Text(
-                                    if (en) "No audio folders found on device yet" else "Папки с аудио пока не найдены",
-                                    color = Color.White.copy(alpha = 0.56f), fontSize = 13.sp
-                                )
-                            }
-                        } else {
-                            LazyColumn(Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                items(folders, key = { it.path }) { f ->
-                                    val checked = f.path in selectedFolders
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .clip(RoundedCornerShape(12.dp))
-                                            .background(if (checked) accent.copy(alpha = 0.14f) else Color.White.copy(alpha = 0.045f))
-                                            .border(0.6.dp, if (checked) accent.copy(alpha = 0.45f) else Color.White.copy(alpha = 0.09f), RoundedCornerShape(12.dp))
-                                            .clickable {
-                                                Haptics.tick(ctx, view)
-                                                val nxt = if (checked) selectedFolders - f.path else selectedFolders + f.path
-                                                selectedFolders = nxt
-                                                folderMode = if (nxt.size == folders.size) FolderMode.ALL else FolderMode.CUSTOM
-                                            }
-                                            .padding(horizontal = 12.dp, vertical = 9.dp),
-                                        verticalAlignment = Alignment.CenterVertically
+
+                            Spacer(Modifier.height(26.dp))
+
+                            Column(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .background(Color.White.copy(alpha = 0.045f))
+                                    .border(
+                                        0.8.dp,
+                                        if (hasAudioPerm) Color(0xFF34D399).copy(alpha = 0.5f) else Color.White.copy(alpha = 0.11f),
+                                        RoundedCornerShape(16.dp)
+                                    )
+                                    .padding(16.dp),
+                                verticalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                    Box(
+                                        Modifier
+                                            .size(38.dp)
+                                            .clip(CircleShape)
+                                            .background(if (hasAudioPerm) Color(0xFF34D399).copy(alpha = 0.18f) else accent.copy(alpha = 0.16f)),
+                                        contentAlignment = Alignment.Center
                                     ) {
-                                        Checkbox(
-                                            checked = checked,
-                                            onCheckedChange = null,
-                                            colors = CheckboxDefaults.colors(checkedColor = accent, checkmarkColor = Color(0xFF0A0B0F), uncheckedColor = Color.White.copy(alpha = 0.45f))
+                                        if (hasAudioPerm) IconCheck(Color(0xFF34D399), 18.dp)
+                                        else IconFolder(accent, 19.dp)
+                                    }
+                                    Column(Modifier.weight(1f)) {
+                                        Text(
+                                            if (hasAudioPerm) (if (en) "Audio access granted" else "Доступ к музыке выдан")
+                                            else (if (en) "Music & Notifications" else "Доступ к музыке"),
+                                            color = Color.White,
+                                            fontSize = 14.5.sp,
+                                            fontWeight = FontWeight.Bold
                                         )
-                                        Spacer(Modifier.width(10.dp))
-                                        Column(Modifier.weight(1f)) {
-                                            Text(f.displayName, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                            Text(f.path, color = Color.White.copy(alpha = 0.52f), fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                        }
-                                        Spacer(Modifier.width(8.dp))
-                                        Text("${f.trackCount}", color = if (checked) accent else Color.White.copy(alpha = 0.6f), fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                        Text(
+                                            if (hasAudioPerm) (if (en) "Ready to pick your music folders" else "Можно выбрать папки с библиотекой")
+                                            else (if (en) "Needed to scan local audio & show playback controls" else "Нужен для поиска треков и медиа-уведомления"),
+                                            color = Color.White.copy(alpha = 0.58f),
+                                            fontSize = 11.5.sp,
+                                            lineHeight = 16.sp
+                                        )
+                                    }
+                                }
+
+                                if (!hasAudioPerm) {
+                                    Button(
+                                        onClick = { Haptics.snap(ctx, view); onRequestAudioPerm() },
+                                        colors = ButtonDefaults.buttonColors(containerColor = accent),
+                                        shape = RoundedCornerShape(12.dp),
+                                        modifier = Modifier.fillMaxWidth().height(46.dp)
+                                    ) {
+                                        Text(
+                                            if (en) "Grant access" else "Выдать доступ",
+                                            color = Color(0xFF0A0B0F),
+                                            fontSize = 14.sp,
+                                            fontWeight = FontWeight.Bold
+                                        )
                                     }
                                 }
                             }
-                        }
 
-                        Spacer(Modifier.height(10.dp))
-                        val totalSel = folders.filter { it.path in selectedFolders }.sumOf { it.trackCount }
-                        Button(
-                            onClick = { Haptics.snap(ctx, view); finishAll(startTour = true, saveFolderChoice = true) },
-                            enabled = !loadingFolders,
-                            colors = ButtonDefaults.buttonColors(containerColor = accent),
-                            shape = RoundedCornerShape(14.dp),
-                            modifier = Modifier.fillMaxWidth().height(48.dp)
-                        ) {
-                            Text(
-                                if (totalSel > 0) (if (en) "Quick UI Tour ($totalSel tracks) →" else "Быстрый обзор ($totalSel) →")
-                                else (if (en) "Quick UI Tour →" else "Быстрый обзор плеера →"),
-                                color = Color(0xFF0A0B0F),
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.Bold
-                            )
-                        }
-                        Spacer(Modifier.height(6.dp))
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                            TextButton(onClick = { Haptics.tick(ctx, view); step = 0 }) {
-                                Text(if (en) "← Back" else "← Назад", color = Color.White.copy(alpha = 0.72f), fontSize = 12.5.sp)
+                            Spacer(Modifier.height(18.dp))
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                OutlinedButton(
+                                    onClick = { Haptics.tick(ctx, view); step = 0 },
+                                    shape = RoundedCornerShape(14.dp),
+                                    modifier = Modifier.weight(0.68f).height(50.dp)
+                                ) { Text(if (en) "Back" else "Назад", color = Color.White) }
+
+                                Button(
+                                    onClick = { Haptics.tick(ctx, view); step = 2 },
+                                    enabled = hasAudioPerm,
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = accent,
+                                        disabledContainerColor = Color.White.copy(alpha = 0.10f)
+                                    ),
+                                    shape = RoundedCornerShape(14.dp),
+                                    modifier = Modifier.weight(1.45f).height(50.dp)
+                                ) {
+                                    Text(
+                                        if (en) "Music folders →" else "Папки с музыкой →",
+                                        color = if (hasAudioPerm) Color(0xFF0A0B0F) else Color.White.copy(alpha = 0.35f),
+                                        fontSize = 14.5.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
                             }
-                            TextButton(onClick = { Haptics.tick(ctx, view); finishAll(startTour = false, saveFolderChoice = true) }) {
-                                Text(if (en) "Go straight to Player" else "Сразу в плеер", color = Color.White.copy(alpha = 0.78f), fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+
+                    // STEP 2: Music Folders
+                    else -> {
+                        Column(Modifier.fillMaxSize()) {
+                            Text(
+                                if (en) "Music Folders" else "Папки с музыкой",
+                                color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                if (en) "Pick where your tracks live — changeable anytime in Settings"
+                                else "Выбери папки с треками — потом можно изменить в Настройках",
+                                color = Color.White.copy(alpha = 0.58f), fontSize = 12.sp
+                            )
+
+                            Spacer(Modifier.height(12.dp))
+
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                val allSel = folders.isNotEmpty() && selectedFolders.size == folders.size
+                                OutlinedButton(
+                                    onClick = {
+                                        Haptics.tick(ctx, view)
+                                        folderMode = FolderMode.AUTO
+                                        val sp = folders.filter { it.path.contains("SpotifyFLAC", true) }.map { it.path }.toSet()
+                                        selectedFolders = sp.ifEmpty { folders.map { it.path }.toSet() }
+                                    },
+                                    modifier = Modifier.weight(1f),
+                                    contentPadding = PaddingValues(vertical = 8.dp)
+                                ) { Text(if (en) "Auto" else "Авто", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold) }
+
+                                OutlinedButton(
+                                    onClick = {
+                                        Haptics.tick(ctx, view)
+                                        if (allSel) { folderMode = FolderMode.CUSTOM; selectedFolders = emptySet() }
+                                        else { folderMode = FolderMode.ALL; selectedFolders = folders.map { it.path }.toSet() }
+                                    },
+                                    modifier = Modifier.weight(1f),
+                                    contentPadding = PaddingValues(vertical = 8.dp)
+                                ) {
+                                    Text(
+                                        if (allSel) (if (en) "Clear all" else "Снять все") else (if (en) "Select all" else "Все папки"),
+                                        color = accent, fontSize = 12.sp, fontWeight = FontWeight.Bold
+                                    )
+                                }
+                            }
+
+                            Spacer(Modifier.height(10.dp))
+
+                            if (loadingFolders) {
+                                Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                                    CircularProgressIndicator(color = accent)
+                                }
+                            } else if (folders.isEmpty()) {
+                                Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                                    Text(
+                                        if (en) "No audio folders found on device yet" else "Папки с аудио пока не найдены",
+                                        color = Color.White.copy(alpha = 0.56f), fontSize = 13.sp
+                                    )
+                                }
+                            } else {
+                                LazyColumn(Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    items(folders, key = { it.path }) { f ->
+                                        val checked = f.path in selectedFolders
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clip(RoundedCornerShape(12.dp))
+                                                .background(if (checked) accent.copy(alpha = 0.14f) else Color.White.copy(alpha = 0.045f))
+                                                .border(0.6.dp, if (checked) accent.copy(alpha = 0.45f) else Color.White.copy(alpha = 0.09f), RoundedCornerShape(12.dp))
+                                                .clickable {
+                                                    Haptics.tick(ctx, view)
+                                                    val nxt = if (checked) selectedFolders - f.path else selectedFolders + f.path
+                                                    selectedFolders = nxt
+                                                    folderMode = if (nxt.size == folders.size) FolderMode.ALL else FolderMode.CUSTOM
+                                                }
+                                                .padding(horizontal = 12.dp, vertical = 9.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Checkbox(
+                                                checked = checked,
+                                                onCheckedChange = null,
+                                                colors = CheckboxDefaults.colors(checkedColor = accent, checkmarkColor = Color(0xFF0A0B0F), uncheckedColor = Color.White.copy(alpha = 0.45f))
+                                            )
+                                            Spacer(Modifier.width(10.dp))
+                                            Column(Modifier.weight(1f)) {
+                                                Text(f.displayName, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                Text(f.path, color = Color.White.copy(alpha = 0.52f), fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            }
+                                            Spacer(Modifier.width(8.dp))
+                                            Text("${f.trackCount}", color = if (checked) accent else Color.White.copy(alpha = 0.6f), fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                        }
+                                    }
+                                }
+                            }
+
+                            Spacer(Modifier.height(10.dp))
+                            val totalSel = folders.filter { it.path in selectedFolders }.sumOf { it.trackCount }
+                            Button(
+                                onClick = { Haptics.snap(ctx, view); finishAll(startTour = true, saveFolderChoice = true) },
+                                enabled = !loadingFolders,
+                                colors = ButtonDefaults.buttonColors(containerColor = accent),
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier.fillMaxWidth().height(48.dp)
+                            ) {
+                                Text(
+                                    if (totalSel > 0) (if (en) "Quick UI Tour ($totalSel tracks) →" else "Быстрый обзор ($totalSel) →")
+                                    else (if (en) "Quick UI Tour →" else "Быстрый обзор плеера →"),
+                                    color = Color(0xFF0A0B0F),
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                            Spacer(Modifier.height(6.dp))
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                TextButton(onClick = { Haptics.tick(ctx, view); step = 1 }) {
+                                    Text(if (en) "← Back" else "← Назад", color = Color.White.copy(alpha = 0.72f), fontSize = 12.5.sp)
+                                }
+                                TextButton(onClick = { Haptics.tick(ctx, view); finishAll(startTour = false, saveFolderChoice = true) }) {
+                                    Text(if (en) "Go straight to Player" else "Сразу в плеер", color = Color.White.copy(alpha = 0.78f), fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+                                }
                             }
                         }
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun LanguageChoiceCard(
+    code: String,
+    title: String,
+    subtitle: String,
+    selected: Boolean,
+    accent: Color,
+    onClick: () -> Unit
+) {
+    val bg by animateColorAsState(if (selected) accent.copy(alpha = 0.16f) else Color.White.copy(alpha = 0.045f), tween(180), label = "lcBg")
+    val brd by animateColorAsState(if (selected) accent.copy(alpha = 0.65f) else Color.White.copy(alpha = 0.10f), tween(180), label = "lcBrd")
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .background(bg)
+            .border(if (selected) 1.2.dp else 0.7.dp, brd, RoundedCornerShape(16.dp))
+            .clickable { onClick() }
+            .padding(horizontal = 16.dp, vertical = 15.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        Box(
+            Modifier
+                .size(42.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .background(if (selected) accent else Color.White.copy(alpha = 0.09f)),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                code,
+                color = if (selected) Color(0xFF0A0B0F) else Color.White.copy(alpha = 0.84f),
+                fontSize = 14.sp,
+                fontWeight = FontWeight.ExtraBold
+            )
+        }
+        Column(Modifier.weight(1f)) {
+            Text(title, color = Color.White, fontSize = 16.5.sp, fontWeight = FontWeight.Bold)
+            Text(subtitle, color = Color.White.copy(alpha = 0.58f), fontSize = 12.sp)
+        }
+        Box(
+            modifier = Modifier
+                .size(22.dp)
+                .clip(CircleShape)
+                .border(2.dp, if (selected) accent else Color.White.copy(alpha = 0.32f), CircleShape),
+            contentAlignment = Alignment.Center
+        ) {
+            if (selected) Box(Modifier.size(11.dp).clip(CircleShape).background(accent))
         }
     }
 }
@@ -524,7 +671,7 @@ private data class SpotlightStep(
 
 private val SPOTLIGHT_STEPS = listOf(
     SpotlightStep(
-        anchorKey = "cover", isEqualizer = false, cornerDp = 24f, padDp = 6f,
+        anchorKey = "cover", isEqualizer = false, cornerDp = 24f, padDp = 4f,
         sectionRu = "ПЛЕЕР", sectionEn = "PLAYER",
         titleRu = "Жесты по обложке", titleEn = "Cover Artwork Gestures",
         descRu = "Свайпай влево или вправо для смены трека. Свайп вверх или вниз мгновенно открывает Библиотеку.",
@@ -561,8 +708,8 @@ private val SPOTLIGHT_STEPS = listOf(
         anchorKey = "sleep", isEqualizer = false, cornerDp = 26f, padDp = 5f,
         sectionRu = "ПЛЕЕР", sectionEn = "PLAYER",
         titleRu = "Таймер сна", titleEn = "Sleep Timer",
-        descRu = "Пресеты 15/30/60 мин или «До конца трека». За последние 10 секунд звук плавно затухает в ноль перед паузой.",
-        descEn = "15/30/60 min presets or «End of track» with a smooth 10-second fade-out before pausing.",
+        descRu = "Гибкий таймер: в заданное время, через любые часы/минуты, до конца трека, плейлиста или очереди — с 10с плавным затуханием.",
+        descEn = "Flexible timer: at a chosen clock time, after custom hours/minutes, or at end of track, playlist or queue with 10s fade-out.",
         holdHintRu = "Зажать при активном таймере: мгновенный сброс",
         holdHintEn = "Hold while active: cancel timer immediately"
     ),
@@ -576,14 +723,14 @@ private val SPOTLIGHT_STEPS = listOf(
         holdHintEn = "Hold: Repeat Track, Auto-Mix toggle & Mix Now"
     ),
     SpotlightStep(
-        anchorKey = "wave", isEqualizer = false, cornerDp = 20f, padDp = 4f,
+        anchorKey = "wave", isEqualizer = false, cornerDp = 20f, padDp = 3f,
         sectionRu = "ПЛЕЕР", sectionEn = "PLAYER",
         titleRu = "Лента-волна Poweramp", titleEn = "Poweramp Tape Waveform",
         descRu = "Тяни волну пальцем влево или вправо для точной перемотки до секунды. По центру — Play/Pause, по краям — пред./след. трек.",
         descEn = "Drag the moving waveform left or right for exact seeking. Center pill toggles Play/Pause; side icons skip tracks."
     ),
     SpotlightStep(
-        anchorKey = "nav", isEqualizer = false, cornerDp = 18f, padDp = 4f,
+        anchorKey = "nav", isEqualizer = false, cornerDp = 16f, padDp = 2f,
         sectionRu = "НАВИГАЦИЯ", sectionEn = "NAVIGATION",
         titleRu = "Нижняя панель", titleEn = "Bottom Navigation",
         descRu = "Библиотека, 64-битный Эквалайзер, Поиск и Настройки. На всех экранах над панелью остаётся свайпаемый мини-плеер.",
@@ -592,14 +739,14 @@ private val SPOTLIGHT_STEPS = listOf(
         holdHintEn = "Hold the menu icon on the right: jump straight to Theme settings"
     ),
     SpotlightStep(
-        anchorKey = "eq_pills", isEqualizer = true, cornerDp = 22f, padDp = 6f,
+        anchorKey = "eq_pills", isEqualizer = true, cornerDp = 22f, padDp = 5f,
         sectionRu = "ЭКВАЛАЙЗЕР · C++ DSP", sectionEn = "EQUALIZER · C++ DSP",
         titleRu = "Лимитер, Тембр и EQ", titleEn = "Limiter, Tone & EQ",
         descRu = "Включай отдельно Лимитер (защита от хрипа на любом бусте), ручки Бас/Верха и сам 64-битный эквалайзер.",
         descEn = "Toggle Lookahead Limiter (zero clipping), Bass/Treble tone shelves, and the 64-bit equalizer independently."
     ),
     SpotlightStep(
-        anchorKey = "eq_bank", isEqualizer = true, cornerDp = 18f, padDp = 4f,
+        anchorKey = "eq_bank", isEqualizer = true, cornerDp = 16f, padDp = 3f,
         sectionRu = "ЭКВАЛАЙЗЕР · C++ DSP", sectionEn = "EQUALIZER · C++ DSP",
         titleRu = "Точная настройка полос", titleEn = "Precision Band Control",
         descRu = "Веди пальцем прямо по полосам, чтобы нарисовать кривую. Доступен Графический (10 полос) и Параметрик с импортом Poweramp/AutoEQ.",
@@ -608,7 +755,7 @@ private val SPOTLIGHT_STEPS = listOf(
         holdHintEn = "Double-tap a fader to reset to 0 dB · Tap any value badge to type exact numbers"
     ),
     SpotlightStep(
-        anchorKey = "eq_tabs", isEqualizer = true, cornerDp = 24f, padDp = 6f,
+        anchorKey = "eq_tabs", isEqualizer = true, cornerDp = 24f, padDp = 5f,
         sectionRu = "ЭКВАЛАЙЗЕР · C++ DSP", sectionEn = "EQUALIZER · C++ DSP",
         titleRu = "Динамика и DVC", titleEn = "Dynamics & DVC",
         descRu = "Свайпни на вторую вкладку: там Компрессор, баланс, усиление выхода и DVC — обход системных эффектов Android.",
@@ -619,6 +766,7 @@ private val SPOTLIGHT_STEPS = listOf(
 @Composable
 fun SpotlightTourOverlay(
     accent: Color,
+    coverCornerDp: Float = 22f,
     onSwitchScreen: (isEqualizer: Boolean) -> Unit,
     onClose: () -> Unit
 ) {
@@ -637,25 +785,6 @@ fun SpotlightTourOverlay(
     DisposableEffect(Unit) {
         onDispose { TourAnchors.requestedEqPage.intValue = -1 }
     }
-
-    val rawRect = TourAnchors.rects[step.anchorKey]
-    val padPx = with(density) { step.padDp.dp.toPx() }
-    val targetRect = rawRect?.let {
-        Rect(
-            left = (it.left - padPx).coerceAtLeast(4f),
-            top = (it.top - padPx).coerceAtLeast(4f),
-            right = it.right + padPx,
-            bottom = it.bottom + padPx
-        )
-    }
-
-    val animSpec = spring<Float>(dampingRatio = 0.84f, stiffness = 320f)
-    val aLeft by animateFloatAsState(targetRect?.left ?: 0f, animSpec, label = "spL")
-    val aTop by animateFloatAsState(targetRect?.top ?: 0f, animSpec, label = "spT")
-    val aRight by animateFloatAsState(targetRect?.right ?: 0f, animSpec, label = "spR")
-    val aBottom by animateFloatAsState(targetRect?.bottom ?: 0f, animSpec, label = "spB")
-    val aCorner by animateFloatAsState(with(density) { step.cornerDp.dp.toPx() }, animSpec, label = "spC")
-    val hasHole by animateFloatAsState(if (targetRect != null) 1f else 0f, tween(200), label = "spH")
 
     val inf = rememberInfiniteTransition(label = "spPulse")
     val pulse by inf.animateFloat(
@@ -676,11 +805,32 @@ fun SpotlightTourOverlay(
                 }
             }
     ) {
+        val screenW = with(density) { maxWidth.toPx() }
         val screenH = with(density) { maxHeight.toPx() }
+        val safeMargin = with(density) { 8.dp.toPx() }
+        val padPx = with(density) { step.padDp.dp.toPx() }
+
+        val rawRect = TourAnchors.rects[step.anchorKey]
+        val targetRect = rawRect?.let {
+            val l = (it.left - padPx).coerceIn(safeMargin, (screenW - safeMargin - 24f).coerceAtLeast(safeMargin))
+            val r = (it.right + padPx).coerceIn(l + 16f, (screenW - safeMargin).coerceAtLeast(l + 16f))
+            val t = (it.top - padPx).coerceIn(safeMargin, (screenH - safeMargin - 24f).coerceAtLeast(safeMargin))
+            val b = (it.bottom + padPx).coerceIn(t + 16f, (screenH - safeMargin).coerceAtLeast(t + 16f))
+            Rect(l, t, r, b)
+        }
+
+        val desiredCornerDp = if (step.anchorKey == "cover") (coverCornerDp + 2f) else step.cornerDp
+        val animSpec = spring<Float>(dampingRatio = 0.84f, stiffness = 320f)
+        val aLeft by animateFloatAsState(targetRect?.left ?: safeMargin, animSpec, label = "spL")
+        val aTop by animateFloatAsState(targetRect?.top ?: safeMargin, animSpec, label = "spT")
+        val aRight by animateFloatAsState(targetRect?.right ?: (screenW - safeMargin), animSpec, label = "spR")
+        val aBottom by animateFloatAsState(targetRect?.bottom ?: (screenH * 0.4f), animSpec, label = "spB")
+        val aCorner by animateFloatAsState(with(density) { desiredCornerDp.dp.toPx() }, animSpec, label = "spC")
+        val hasHole by animateFloatAsState(if (targetRect != null) 1f else 0f, tween(200), label = "spH")
+
         val holeCenterY = if (targetRect != null) (aTop + aBottom) * 0.5f else screenH * 0.5f
         val placeCardTop = targetRect != null && holeCenterY > screenH * 0.48f
 
-        // Smooth translucent spotlight scrim with punched-out glowing window
         Canvas(
             modifier = Modifier
                 .fillMaxSize()
@@ -689,7 +839,9 @@ fun SpotlightTourOverlay(
             drawRect(Color(0xFF060810).copy(alpha = 0.78f))
             if (hasHole > 0.02f && aRight > aLeft + 2f && aBottom > aTop + 2f) {
                 val rectSize = Size(aRight - aLeft, aBottom - aTop)
-                val cr = CornerRadius(aCorner, aCorner)
+                val maxR = minOf(rectSize.width, rectSize.height) * 0.5f
+                val effCorner = aCorner.coerceAtMost(maxR)
+                val cr = CornerRadius(effCorner, effCorner)
                 drawRoundRect(
                     color = Color.Transparent,
                     topLeft = Offset(aLeft, aTop),
@@ -697,15 +849,14 @@ fun SpotlightTourOverlay(
                     cornerRadius = cr,
                     blendMode = BlendMode.Clear
                 )
-                // Soft pulsing outer halo
+                val haloPad = 2.5.dp.toPx()
                 drawRoundRect(
                     color = accent.copy(alpha = 0.24f * pulse * hasHole),
-                    topLeft = Offset(aLeft - 3.dp.toPx(), aTop - 3.dp.toPx()),
-                    size = Size(rectSize.width + 6.dp.toPx(), rectSize.height + 6.dp.toPx()),
-                    cornerRadius = CornerRadius(aCorner + 3.dp.toPx(), aCorner + 3.dp.toPx()),
-                    style = Stroke(width = 4.dp.toPx())
+                    topLeft = Offset(aLeft - haloPad, aTop - haloPad),
+                    size = Size(rectSize.width + haloPad * 2f, rectSize.height + haloPad * 2f),
+                    cornerRadius = CornerRadius(effCorner + haloPad, effCorner + haloPad),
+                    style = Stroke(width = 3.5.dp.toPx())
                 )
-                // Crisp accent focus frame
                 drawRoundRect(
                     color = accent.copy(alpha = (0.78f + 0.22f * pulse) * hasHole),
                     topLeft = Offset(aLeft, aTop),
@@ -716,7 +867,6 @@ fun SpotlightTourOverlay(
             }
         }
 
-        // Sleek floating tooltip card positioned cleanly away from the spotlight hole
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -739,17 +889,15 @@ fun SpotlightTourOverlay(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Box(
-                            Modifier.clip(RoundedCornerShape(50))
-                                .background(accent.copy(alpha = 0.16f))
-                                .padding(horizontal = 9.dp, vertical = 3.dp)
-                        ) {
-                            Text(
-                                "${if (en) step.sectionEn else step.sectionRu} · ${index + 1}/${SPOTLIGHT_STEPS.size}",
-                                color = accent, fontSize = 10.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 0.6.sp
-                            )
-                        }
+                    Box(
+                        Modifier.clip(RoundedCornerShape(50))
+                            .background(accent.copy(alpha = 0.16f))
+                            .padding(horizontal = 9.dp, vertical = 3.dp)
+                    ) {
+                        Text(
+                            "${if (en) step.sectionEn else step.sectionRu} · ${index + 1}/${SPOTLIGHT_STEPS.size}",
+                            color = accent, fontSize = 10.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 0.6.sp
+                        )
                     }
                     Text(
                         if (en) "Skip" else "Пропустить",
@@ -765,9 +913,7 @@ fun SpotlightTourOverlay(
 
                 AnimatedContent(
                     targetState = index,
-                    transitionSpec = {
-                        fadeIn(tween(180)) togetherWith fadeOut(tween(110))
-                    },
+                    transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(110)) },
                     label = "spText"
                 ) { curIdx ->
                     val s = SPOTLIGHT_STEPS[curIdx]

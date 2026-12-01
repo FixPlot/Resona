@@ -613,7 +613,7 @@ private fun DjScreen(
                                             contentPadding = PaddingValues(horizontal = horizPad),
                                             pageSpacing = 12.dp,
                                             beyondViewportPageCount = 1,
-                                            modifier = Modifier.fillMaxWidth().height(coverSize).tourTarget("cover").pointerInput(Unit) {
+                                            modifier = Modifier.fillMaxWidth().height(coverSize).pointerInput(Unit) {
                                                 var dy = 0f
                                                 detectVerticalDragGestures(
                                                     onDragStart = { dy = 0f },
@@ -641,6 +641,7 @@ private fun DjScreen(
                                             ) {
                                                 Box(
                                                     modifier = Modifier.fillMaxSize()
+                                                        .then(if (page == pagerState.currentPage) Modifier.tourTarget("cover") else Modifier)
                                                         .shadow(14.dp, shape, ambientColor = Color.Black, spotColor = Color.Black).clip(shape)
                                                         .border(
                                                             if (st.isMixing && page == st.queueIndex) 2.dp else 0.5.dp,
@@ -985,29 +986,31 @@ private fun DjScreen(
                                             }
                                         }
 
-                                        Box(Modifier.weight(1f).fillMaxWidth().tourTarget("wave"), contentAlignment = Alignment.Center) {
-                                            if (theme.waveformStyle == WaveformStyle.TAPE) {
-                                                PowerampTapeWaveform(
-                                                    trackId = st.current?.id ?: 0L,
-                                                    peaks = st.current?.waveform ?: "",
-                                                    durationMs = st.durationMs,
-                                                    isPlaying = st.isPlaying,
-                                                    isMixing = st.isMixing,
-                                                    accent = accent,
-                                                    showRemaining = theme.showRemaining,
-                                                    onToggle = onToggle, onPrev = onPrev, onNext = onNextQuick, onSeek = onSeek
-                                                )
-                                            } else {
-                                                StaticWaveformControls(
-                                                    trackId = st.current?.id ?: 0L,
-                                                    peaks = st.current?.waveform ?: "",
-                                                    durationMs = st.durationMs,
-                                                    isPlaying = st.isPlaying,
-                                                    isMixing = st.isMixing,
-                                                    accent = accent,
-                                                    showRemaining = theme.showRemaining,
-                                                    onToggle = onToggle, onPrev = onPrev, onNext = onNextQuick, onSeek = onSeek
-                                                )
+                                        Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                                            Box(Modifier.fillMaxWidth().tourTarget("wave")) {
+                                                if (theme.waveformStyle == WaveformStyle.TAPE) {
+                                                    PowerampTapeWaveform(
+                                                        trackId = st.current?.id ?: 0L,
+                                                        peaks = st.current?.waveform ?: "",
+                                                        durationMs = st.durationMs,
+                                                        isPlaying = st.isPlaying,
+                                                        isMixing = st.isMixing,
+                                                        accent = accent,
+                                                        showRemaining = theme.showRemaining,
+                                                        onToggle = onToggle, onPrev = onPrev, onNext = onNextQuick, onSeek = onSeek
+                                                    )
+                                                } else {
+                                                    StaticWaveformControls(
+                                                        trackId = st.current?.id ?: 0L,
+                                                        peaks = st.current?.waveform ?: "",
+                                                        durationMs = st.durationMs,
+                                                        isPlaying = st.isPlaying,
+                                                        isMixing = st.isMixing,
+                                                        accent = accent,
+                                                        showRemaining = theme.showRemaining,
+                                                        onToggle = onToggle, onPrev = onPrev, onNext = onNextQuick, onSeek = onSeek
+                                                    )
+                                                }
                                             }
                                         }
 
@@ -1127,7 +1130,7 @@ private fun DjScreen(
                 ) {
                     Box(Modifier.fillMaxWidth().height(0.6.dp).background(Color.White.copy(alpha = 0.09f)))
                     Row(
-                        modifier = Modifier.fillMaxWidth().height(56.dp).tourTarget("nav").padding(horizontal = 8.dp),
+                        modifier = Modifier.fillMaxWidth().height(56.dp).padding(horizontal = 8.dp).tourTarget("nav"),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceEvenly
                     ) {
@@ -1190,6 +1193,7 @@ private fun DjScreen(
             ) {
                 SpotlightTourOverlay(
                     accent = accent,
+                    coverCornerDp = theme.coverCornerDp,
                     onSwitchScreen = { isEq ->
                         activeScreen = if (isEq) ActiveScreen.EQUALIZER else ActiveScreen.PLAYER
                     },
@@ -1241,10 +1245,20 @@ private fun DjScreen(
             )
         }
         if (showSleepTimer) {
+            val plLeft = remember(st.queueIndex, st.queue.size, st.activeContextCount) { DjEngine.sleepPlaylistRemainingTracks() }
+            val qLeft = remember(st.queueIndex, st.queue.size) { DjEngine.sleepQueueRemainingTracks() }
             SleepTimerModalSheet(
                 timer = sleepTimer,
                 hasCurrentTrack = st.current != null,
+                playlistLabel = st.activeContextLabel.ifBlank { st.activeMoodLabel },
+                playlistTracksLeft = plLeft,
+                queueTracksLeft = qLeft,
                 accent = accent,
+                onSetAtTime = { h, m ->
+                    DjEngine.setSleepTimerAtTime(h, m)
+                    val hhmm = String.format(java.util.Locale.US, "%02d:%02d", h, m)
+                    AppToast.show(if (s.isEn) "Sleep timer set for $hhmm" else "Таймер сна на $hhmm")
+                },
                 onSetMinutes = { mins ->
                     DjEngine.setSleepTimerMinutes(mins)
                     AppToast.show(if (s.isEn) "Sleep timer: $mins min" else "Таймер сна: $mins мин")
@@ -1256,6 +1270,14 @@ private fun DjScreen(
                 onSetEndOfTrack = {
                     DjEngine.setSleepTimerEndOfTrack()
                     AppToast.show(if (s.isEn) "Sleep timer: end of track" else "Таймер сна: до конца трека")
+                },
+                onSetEndOfPlaylist = {
+                    DjEngine.setSleepTimerEndOfPlaylist()
+                    AppToast.show(if (s.isEn) "Sleep timer: end of playlist" else "Таймер сна: до конца плейлиста")
+                },
+                onSetEndOfQueue = {
+                    DjEngine.setSleepTimerEndOfQueue()
+                    AppToast.show(if (s.isEn) "Sleep timer: end of queue" else "Таймер сна: до конца очереди")
                 },
                 onCancel = {
                     DjEngine.cancelSleepTimer()
