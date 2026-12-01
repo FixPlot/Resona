@@ -242,7 +242,7 @@ private fun SettingsRootMenu(
 
         Spacer(Modifier.height(6.dp))
         Text(
-            text = "64-bit DSP · Kaiser-Sinc · AAudio" + if (st.activeOutputSpec.isNotBlank()) "\n${st.activeOutputSpec}" else "",
+            text = "C++ Engine v2 · 64-bit DSP · Lookahead Limiter" + if (st.activeOutputSpec.isNotBlank()) "\n${st.activeOutputSpec}" else "",
             color = Color.White.copy(alpha = 0.36f),
             fontSize = 11.sp,
             lineHeight = 16.sp,
@@ -435,7 +435,6 @@ private fun AudioOutputSettingsContent(st: DjUiState, accent: Color) {
     val ctx = LocalContext.current
     val view = LocalView.current
     val cfg by EqStore.config.collectAsState()
-    val dvcTel by DvcManager.telemetry.collectAsState()
     val activeRoute by EqStore.activeRoute.collectAsState()
     val activeDev by EqStore.activeDeviceName.collectAsState()
     val profilesOn by EqStore.deviceProfilesEnabled.collectAsState()
@@ -494,9 +493,9 @@ private fun AudioOutputSettingsContent(st: DjUiState, accent: Color) {
             AnimatedVisibility(visible = cfg.dvcEnabled) {
                 val stCol = Color(0xFF34D399)
                 val modeTag = when {
-                    dvcTel.isExclusive -> "AAudio Exclusive · Direct"
-                    dvcTel.usingAAudio && dvcTel.isFloat -> "AAudio Float · FX Bypass"
-                    dvcTel.usingAAudio -> "AAudio · FX Bypass"
+                    cfg.driver == AudioDriver.AAUDIO && NativeAudioEngine.loaded && NativeAudioEngine.isExclusive() -> "AAudio Exclusive · Direct"
+                    cfg.driver == AudioDriver.AAUDIO && NativeAudioEngine.loaded && NativeAudioEngine.isFloatOutput() -> "AAudio Float · FX Bypass"
+                    cfg.driver == AudioDriver.AAUDIO -> "AAudio · FX Bypass"
                     else -> "AudioTrack · FX Bypass"
                 }
                 Row(
@@ -508,8 +507,7 @@ private fun AudioOutputSettingsContent(st: DjUiState, accent: Color) {
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Text(modeTag, color = stCol, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
-                    val sysTag = if (dvcTel.effVolDb < -0.05f) String.format(Locale.US, "Sys %.1fdB · ", dvcTel.effVolDb) else ""
-                    Text(String.format(Locale.US, "%s%d/%d", sysTag, dvcTel.volStep, dvcTel.volMax), color = Color.White.copy(alpha = 0.65f), fontSize = 10.5.sp)
+                    Text("0 dBFS Clean", color = Color.White.copy(alpha = 0.65f), fontSize = 10.5.sp)
                 }
             }
             ToggleRow(if (en) "External EQ Session" else "Сессия внешнего EQ", if (en) "Broadcasts audio session to Poweramp EQ / Dolby" else "Передаёт сессию во внешний EQ / Dolby", !cfg.dvcEnabled && cfg.allowExternalEq, accent) { on ->

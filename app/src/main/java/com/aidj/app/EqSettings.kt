@@ -272,9 +272,8 @@ object EqStore {
         _deviceProfilesEnabled.value = p.getBoolean("deviceProfilesEnabled", true)
         AudioSpectrumBus.userDelayOffsetMs = _config.value.spectrumDelayMs.toLong()
         version++
-        DvcManager.init(app)
         AudioProfileManager.init(app)
-        DvcManager.onEqConfigChanged(_config.value)
+        ResonaAudioEngine.pushMasterDsp(_config.value)
     }
 
     fun update(block: (EqConfig) -> EqConfig) {
@@ -283,9 +282,8 @@ object EqStore {
         persistMainPrefs(next)
         AudioSpectrumBus.userDelayOffsetMs = next.spectrumDelayMs.toLong()
         version++
-        DvcManager.onEqConfigChanged(next)
+        ResonaAudioEngine.pushMasterDsp(next)
         if (_deviceProfilesEnabled.value) saveRouteProfile(_activeRoute.value, next)
-        persistMainPrefs(next)
     }
 
     private fun persistMainPrefs(next: EqConfig) {
@@ -719,6 +717,7 @@ object EqStore {
                     _config.value = loaded
                     AudioSpectrumBus.userDelayOffsetMs = loaded.spectrumDelayMs.toLong()
                     version++
+                    ResonaAudioEngine.pushMasterDsp(loaded)
                 }
             } else {
                 saveRouteProfile(route, _config.value)
@@ -737,7 +736,7 @@ object EqStore {
         _config.value = next
         AudioSpectrumBus.userDelayOffsetMs = next.spectrumDelayMs.toLong()
         version++
-        DvcManager.onEqConfigChanged(next)
+        ResonaAudioEngine.pushMasterDsp(next)
         if (needReopen) DjEngine.recreateDecksForAudioConfig()
     }
 

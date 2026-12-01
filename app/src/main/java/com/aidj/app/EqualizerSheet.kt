@@ -395,11 +395,11 @@ private fun EqualizerMainPage(
     val responseCurve = remember(
         cfg.mode, cfg.eqFilterMode, cfg.eqEnabled, cfg.toneEnabled, cfg.bands, cfg.parametricBands, cfg.bassDb, cfg.trebleDb, cfg.bassFreqHz, cfg.bassQ, cfg.trebleFreqHz, cfg.trebleQ, cfg.preampDb, srForCurve
     ) {
-        DspEqualizerProcessor.computeResponseCurve(cfg, points = 72, sampleRate = srForCurve)
+        EqMath.computeResponseCurve(cfg, points = 72, sampleRate = srForCurve)
     }
     val parametricLobes = remember(cfg.mode, cfg.eqFilterMode, cfg.eqEnabled, cfg.parametricBands, srForCurve) {
         if (cfg.mode == EqMode.PARAMETRIC && cfg.eqEnabled) {
-            cfg.parametricBands.map { b -> b to DspEqualizerProcessor.computeBandCurve(b, points = 72, filterMode = cfg.eqFilterMode, sampleRate = srForCurve) }
+            cfg.parametricBands.map { b -> b to EqMath.computeBandCurve(b, points = 72, filterMode = cfg.eqFilterMode, sampleRate = srForCurve) }
         } else emptyList()
     }
 
@@ -479,7 +479,7 @@ private fun EqualizerMainPage(
                         fontSize = 11.sp, color = Color.White.copy(alpha = 0.55f),
                         maxLines = 1, modifier = Modifier.weight(1f, fill = false)
                     )
-                    LimiterStatusBadge(cfg.limiter && cfg.anyDspActive, isPlaying, accent)
+                    LimiterStatusBadge(cfg.limiter, cfg.anyDspActive, isPlaying, accent)
                 }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(7.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -509,6 +509,32 @@ private fun EqualizerMainPage(
                     Haptics.tick(ctx, view)
                     EqStore.update { it.copy(eqEnabled = !it.eqEnabled) }
                 }
+            }
+        }
+
+        if (!cfg.dvcEnabled && cfg.allowExternalEq && (cfg.eqEnabled || cfg.toneEnabled)) {
+            Spacer(Modifier.height(8.dp))
+            Row(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(11.dp))
+                    .background(Color(0xFFF59E0B).copy(alpha = 0.13f))
+                    .border(0.7.dp, Color(0xFFF59E0B).copy(alpha = 0.45f), RoundedCornerShape(11.dp))
+                    .padding(horizontal = 11.dp, vertical = 7.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    if (en) "External EQ session active — disable internal EQ to avoid double-EQ"
+                    else "Активен внешний EQ — отключи встроенный, чтобы не двоило",
+                    color = Color(0xFFFBBF24), fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.weight(1f).padding(end = 8.dp)
+                )
+                Text(
+                    if (en) "Bypass" else "Откл.",
+                    color = Color(0xFF0A0B0F), fontSize = 10.5.sp, fontWeight = FontWeight.Bold,
+                    modifier = Modifier.clip(RoundedCornerShape(8.dp)).background(Color(0xFFFBBF24))
+                        .clickable { Haptics.snap(ctx, view); EqStore.update { it.copy(eqEnabled = false, toneEnabled = false) } }
+                        .padding(horizontal = 9.dp, vertical = 4.dp)
+                )
             }
         }
 
@@ -863,7 +889,7 @@ private fun EqualizerMainPage(
                 .padding(horizontal = 12.dp, vertical = 9.dp),
             verticalArrangement = Arrangement.spacedBy(7.dp)
         ) {
-            val cut = remember(cfg, srForCurve) { DspEqualizerProcessor.computeAutoPreampCutDb(cfg, srForCurve) }
+            val cut = remember(cfg, srForCurve) { EqMath.computeAutoPreampCutDb(cfg, srForCurve) }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 Text(if (en) "Auto-Preamp (Headroom)" else "Авто-преамп (запас)", color = Color.White, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
                 Text(
@@ -1034,7 +1060,7 @@ private fun CompressorOutputPage(
                 )
                 Text(
                     buildString {
-                        append("64-bit DSP")
+                        append("C++ 64-bit Engine")
                         if (cfg.dvcEnabled) append(" · DVC")
                         if (cfg.ditherEnabled) append(" · TPDF")
                     },
@@ -1388,7 +1414,6 @@ private fun CompressorOutputPage(
             Box(Modifier.fillMaxWidth().padding(vertical = 2.dp).height(0.6.dp).background(Color.White.copy(alpha = 0.08f)))
 
             val djSt by DjEngine.state.collectAsState()
-            val dvcTel by DvcManager.telemetry.collectAsState()
             val activeRoute by EqStore.activeRoute.collectAsState()
             val activeDev by EqStore.activeDeviceName.collectAsState()
             val profilesOn by EqStore.deviceProfilesEnabled.collectAsState()
@@ -1409,7 +1434,7 @@ private fun CompressorOutputPage(
                     )
                     Text(
                         buildString {
-                            if (cfg.dvcEnabled && dvcTel.status == DvcStatus.ACTIVE) append("FX Bypass · ")
+                            if (cfg.dvcEnabled) append("FX Bypass · ")
                             if (profilesOn) append(routeLabel(activeRoute, activeDev, en) + " · ")
                             append(if (en) "Driver, DVC, Buffer & Resampler" else "Драйвер, DVC, буфер и ресемплер")
                         },
@@ -2109,17 +2134,31 @@ private fun CompactToneSlider(
 }
 
 @Composable
-private fun LimiterStatusBadge(active: Boolean, isPlaying: Boolean, accent: Color) {
-    if (!active) return
+private fun LimiterStatusBadge(limiterOn: Boolean, anyDspActive: Boolean, isPlaying: Boolean, accent: Color) {
     var gr by remember { mutableFloatStateOf(0f) }
-    LaunchedEffect(isPlaying) {
+    var clip by remember { mutableFloatStateOf(0f) }
+    LaunchedEffect(isPlaying, limiterOn) {
         while (isActive) {
-            val t = if (isPlaying) AudioSpectrumBus.limGrDb else 0f
-            gr = if (t > gr) gr + (t - gr) * 0.65f else gr * 0.80f
+            val tGr = if (isPlaying && limiterOn) AudioSpectrumBus.limGrDb else 0f
+            gr = if (tGr > gr) gr + (tGr - gr) * 0.65f else gr * 0.80f
             if (gr < 0.05f) gr = 0f
+            clip = if (isPlaying && !limiterOn) AudioSpectrumBus.clipPeakDb else 0f
             delay(60L)
         }
     }
+    if (!limiterOn) {
+        if (clip >= 0.10f) {
+            Text(
+                text = String.format(Locale.US, "· CLIP +%.1f", clip),
+                color = Color(0xFFF87171),
+                fontSize = 10.sp,
+                fontWeight = FontWeight.ExtraBold,
+                maxLines = 1
+            )
+        }
+        return
+    }
+    if (!anyDspActive) return
     val hot = gr >= 0.15f
     Text(
         text = if (hot) String.format(Locale.US, "· LIM -%.1f", gr) else "· LIM 0.0",

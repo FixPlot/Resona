@@ -1,0 +1,303 @@
+package com.aidj.app
+
+import androidx.annotation.OptIn
+import androidx.media3.common.C
+import androidx.media3.common.Format
+import androidx.media3.common.MimeTypes
+import androidx.media3.common.PlaybackParameters
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.audio.AudioSink
+import androidx.media3.exoplayer.audio.ForwardingAudioSink
+import java.nio.ByteBuffer
+import java.util.Locale
+
+@OptIn(UnstableApi::class)
+class ResonaAudioSink(
+    delegate: AudioSink,
+    private val deckLane: Int = 0,
+    private val onOutputInfo: (spec: String, sessionId: Int) -> Unit
+) : ForwardingAudioSink(delegate) {
+
+    private var useNative = false
+    private var driverMode = 0 // 0=AAudio, 1=AudioTrack
+    private var nativeHandle = 0L
+    private var inSampleRate = 48000
+    private var inChannels = 2
+    private var inEncoding = C.ENCODING_PCM_16BIT
+    private var currentVolume = 1.0f
+    private var currentLufsGain = 1.0f
+    private var playbackParams = PlaybackParameters.DEFAULT
+    private var isPlaying = false
+    private var streamStarted = false
+    private var draining = false
+
+    private var startPtsUs = C.TIME_UNSET
+    private var submittedInputFrames = 0L
+    private var lastReportedPosUs = C.TIME_UNSET
+    private var byteScratch = ByteArray(0)
+
+    fun setLufsGain(gain: Float) {
+        currentLufsGain = gain.coerceIn(0.1f, 2.0f)
+        val h = nativeHandle
+        if (h != 0L) NativeAudioEngine.setLaneLufsGain(h, currentLufsGain)
+    }
+
+    private fun encIdFor(enc: Int): Int = when (enc) {
+        C.ENCODING_PCM_16BIT -> 0
+        C.ENCODING_PCM_24BIT -> 1
+        C.ENCODING_PCM_24BIT_BIG_ENDIAN -> 2
+        C.ENCODING_PCM_32BIT -> 3
+        C.ENCODING_PCM_32BIT_BIG_ENDIAN -> 4
+        C.ENCODING_PCM_FLOAT -> 5
+        else -> -1
+    }
+
+    private fun bytesPerSample(enc: Int): Int = when (enc) {
+        C.ENCODING_PCM_16BIT -> 2
+        C.ENCODING_PCM_24BIT, C.ENCODING_PCM_24BIT_BIG_ENDIAN -> 3
+        else -> 4
+    }
+
+    override fun supportsFormat(format: Format): Boolean {
+        if (NativeAudioEngine.loaded && MimeTypes.AUDIO_RAW == format.sampleMimeType && encIdFor(format.pcmEncoding) >= 0) {
+            return true
+        }
+        return super.supportsFormat(format)
+    }
+
+    override fun getFormatSupport(format: Format): Int {
+        if (NativeAudioEngine.loaded && MimeTypes.AUDIO_RAW == format.sampleMimeType && encIdFor(format.pcmEncoding) >= 0) {
+            return AudioSink.SINK_FORMAT_SUPPORTED_DIRECTLY
+        }
+        return super.getFormatSupport(format)
+    }
+
+    override fun configure(inputFormat: Format, specifiedBufferSize: Int, outputChannels: IntArray?) {
+        destroyNative()
+        val canNative = NativeAudioEngine.loaded &&
+            MimeTypes.AUDIO_RAW == inputFormat.sampleMimeType &&
+            encIdFor(inputFormat.pcmEncoding) >= 0
+
+        if (canNative) {
+            inSampleRate = inputFormat.sampleRate.coerceAtLeast(8000)
+            inChannels = inputFormat.channelCount.coerceIn(1, 8)
+            inEncoding = inputFormat.pcmEncoding
+            val cfg = EqStore.config.value
+            ResonaAudioEngine.pushMasterDsp(cfg)
+            driverMode = if (cfg.driver == AudioDriver.AAUDIO) 0 else 1
+
+            if (driverMode == 1) {
+                AudioTrackRunner.ensurePrepared(cfg.outputSampleRate.hz)
+            } else {
+                AudioTrackRunner.stopAndRelease()
+            }
+
+            val h = NativeAudioEngine.openLane(
+                deckLane, driverMode, inSampleRate, cfg.outputSampleRate.hz, inChannels,
+                cfg.dvcEnabled, cfg.aaudioExclusive, cfg.resamplerQuality == ResamplerQuality.SOX_HIGH,
+                cfg.aaudioBuffer.ms, cfg.aaudioBuffer.burstMult
+            )
+            if (h != 0L) {
+                nativeHandle = h
+                useNative = true
+                NativeAudioEngine.setLaneVolume(h, currentVolume)
+                NativeAudioEngine.setLaneLufsGain(h, currentLufsGain)
+                NativeAudioEngine.setLaneSpeed(h, playbackParams.speed)
+                resetClock()
+                publishSpec(h)
+                return
+            }
+        }
+
+        useNative = false
+        onOutputInfo("FALLBACK · ${fmtKhz(inputFormat.sampleRate.coerceAtLeast(8000))}", 0)
+        super.configure(inputFormat, specifiedBufferSize, outputChannels)
+    }
+
+    private fun publishSpec(h: Long) {
+        val sr = NativeAudioEngine.getActualSampleRate().takeIf { it > 0 } ?: inSampleRate
+        val isFlt = NativeAudioEngine.isFloatOutput()
+        val isExcl = driverMode == 0 && NativeAudioEngine.isExclusive()
+        val cfg = EqStore.config.value
+        val drv = if (driverMode == 0) (if (isExcl) "AAUDIO EXCL" else "AAUDIO") else "AUDIOTRACK"
+        val bits = if (isFlt) "32-BIT FLOAT" else if (cfg.ditherEnabled) "16-BIT TPDF" else "16-BIT"
+        val rs = if (NativeAudioEngine.isResampling(h)) {
+            if (cfg.resamplerQuality == ResamplerQuality.SOX_HIGH) " · SINC64" else " · SINC32"
+        } else ""
+        val sid = if (driverMode == 0) NativeAudioEngine.getSessionId() else AudioTrackRunner.sessionId
+        onOutputInfo("$drv · ${fmtKhz(sr)} · $bits$rs", sid)
+    }
+
+    private fun fmtKhz(sr: Int): String =
+        if (sr % 1000 == 0) "${sr / 1000} KHZ" else String.format(Locale.US, "%.1f KHZ", sr / 1000f)
+
+    private fun checkReconnect() {
+        val h = nativeHandle
+        if (h != 0L && driverMode == 0 && NativeAudioEngine.reopenIfDisconnected(h)) {
+            publishSpec(h)
+        }
+    }
+
+    override fun play() {
+        isPlaying = true
+        if (!useNative) { super.play(); return }
+        checkReconnect()
+        val h = nativeHandle
+        if (h != 0L && !streamStarted) {
+            NativeAudioEngine.startLane(h)
+            streamStarted = true
+            if (driverMode == 1) AudioTrackRunner.wake()
+        }
+    }
+
+    override fun pause() {
+        isPlaying = false
+        if (!useNative) { super.pause(); return }
+        streamStarted = false
+        val h = nativeHandle
+        if (h != 0L) NativeAudioEngine.pauseLane(h)
+    }
+
+    override fun handleDiscontinuity() {
+        if (!useNative) { super.handleDiscontinuity(); return }
+        startPtsUs = C.TIME_UNSET
+    }
+
+    override fun handleBuffer(buffer: ByteBuffer, presentationTimeUs: Long, encodedAccessUnitCount: Int): Boolean {
+        if (!useNative) return super.handleBuffer(buffer, presentationTimeUs, encodedAccessUnitCount)
+        checkReconnect()
+        val h = nativeHandle
+        if (h == 0L) return true
+
+        val rem = buffer.remaining()
+        if (rem == 0) return true
+
+        val encId = encIdFor(inEncoding)
+        val frameBytes = bytesPerSample(inEncoding) * inChannels
+        val inFrames = rem / frameBytes
+        if (inFrames <= 0) {
+            buffer.position(buffer.limit())
+            return true
+        }
+
+        if (NativeAudioEngine.getFreeInputFrames(h) < inFrames) return false
+
+        if (startPtsUs == C.TIME_UNSET) {
+            startPtsUs = presentationTimeUs
+            submittedInputFrames = 0L
+            lastReportedPosUs = presentationTimeUs
+        }
+
+        val written = if (buffer.isDirect) {
+            NativeAudioEngine.writePcmBuffer(h, buffer, buffer.position(), inFrames, encId)
+        } else {
+            val needBytes = inFrames * frameBytes
+            if (byteScratch.size < needBytes) byteScratch = ByteArray(needBytes)
+            val savedPos = buffer.position()
+            buffer.get(byteScratch, 0, needBytes)
+            buffer.position(savedPos)
+            NativeAudioEngine.writePcmBytes(h, byteScratch, 0, inFrames, encId)
+        }
+
+        if (written > 0) {
+            buffer.position(buffer.position() + written * frameBytes)
+            submittedInputFrames += written
+        }
+
+        if (isPlaying && !streamStarted) {
+            NativeAudioEngine.startLane(h)
+            streamStarted = true
+            if (driverMode == 1) AudioTrackRunner.wake()
+        }
+        return written == inFrames
+    }
+
+    override fun getCurrentPositionUs(sourceEnded: Boolean): Long {
+        if (!useNative) return super.getCurrentPositionUs(sourceEnded)
+        val h = nativeHandle
+        if (h == 0L || startPtsUs == C.TIME_UNSET || submittedInputFrames == 0L) {
+            return AudioSink.CURRENT_POSITION_NOT_SET
+        }
+        val buffered = NativeAudioEngine.getBufferedInputFrames(h).coerceAtLeast(0L)
+        val played = (submittedInputFrames - buffered).coerceAtLeast(0L)
+        var posUs = startPtsUs + (played * 1_000_000L) / inSampleRate
+        if (lastReportedPosUs != C.TIME_UNSET && posUs < lastReportedPosUs) {
+            posUs = lastReportedPosUs
+        }
+        lastReportedPosUs = posUs
+        return posUs
+    }
+
+    override fun playToEndOfStream() {
+        if (!useNative) { super.playToEndOfStream(); return }
+        draining = true
+    }
+
+    override fun isEnded(): Boolean {
+        if (!useNative) return super.isEnded()
+        if (!draining) return false
+        val h = nativeHandle
+        return h == 0L || NativeAudioEngine.getBufferedInputFrames(h) <= 128L
+    }
+
+    override fun hasPendingData(): Boolean {
+        if (!useNative) return super.hasPendingData()
+        val h = nativeHandle
+        return h != 0L && NativeAudioEngine.getBufferedInputFrames(h) > 64L
+    }
+
+    override fun setPlaybackParameters(playbackParameters: PlaybackParameters) {
+        playbackParams = playbackParameters
+        if (!useNative) { super.setPlaybackParameters(playbackParameters); return }
+        val h = nativeHandle
+        if (h != 0L) NativeAudioEngine.setLaneSpeed(h, playbackParameters.speed)
+    }
+
+    override fun getPlaybackParameters(): PlaybackParameters =
+        if (useNative) playbackParams else super.getPlaybackParameters()
+
+    override fun setVolume(volume: Float) {
+        currentVolume = volume.coerceIn(0f, 1f)
+        if (!useNative) { super.setVolume(volume); return }
+        val h = nativeHandle
+        if (h != 0L) NativeAudioEngine.setLaneVolume(h, currentVolume)
+    }
+
+    override fun flush() {
+        if (!useNative) { super.flush(); return }
+        val h = nativeHandle
+        if (h != 0L) NativeAudioEngine.flushLane(h)
+        resetClock()
+    }
+
+    override fun reset() {
+        destroyNative()
+        useNative = false
+        isPlaying = false
+        resetClock()
+        super.reset()
+    }
+
+    override fun release() {
+        destroyNative()
+        useNative = false
+        isPlaying = false
+        super.release()
+    }
+
+    private fun resetClock() {
+        startPtsUs = C.TIME_UNSET
+        submittedInputFrames = 0L
+        lastReportedPosUs = C.TIME_UNSET
+        draining = false
+    }
+
+    private fun destroyNative() {
+        streamStarted = false
+        val h = nativeHandle
+        if (h != 0L) {
+            nativeHandle = 0L
+            NativeAudioEngine.closeLane(h)
+        }
+    }
+}

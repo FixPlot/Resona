@@ -98,7 +98,7 @@ object AutoMixPlanner {
     }
 
     @OptIn(UnstableApi::class)
-    fun applyAt(p: Float, plan: TransitionPlan, useBassSwap: Boolean, outP: BassSwapAudioProcessor, inP: BassSwapAudioProcessor): Pair<Float, Float> {
+    fun applyAt(p: Float, plan: TransitionPlan, useBassSwap: Boolean, outP: DeckFxBridge, inP: DeckFxBridge): Pair<Float, Float> {
         val x = p.coerceIn(0f, 1f)
         outP.echoDelayMs = plan.echoDelayMs; outP.echoFeedback = plan.echoFeedback
         if (plan.isShortBreak) {

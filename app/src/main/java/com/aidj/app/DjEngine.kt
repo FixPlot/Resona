@@ -77,10 +77,14 @@ object DjEngine {
     private var appCtx: Context? = null
     private var deckA: ExoPlayer? = null
     private var deckB: ExoPlayer? = null
-    private val procA = BassSwapAudioProcessor()
-    private val procB = BassSwapAudioProcessor()
-    private val eqProcA = DspEqualizerProcessor(deckLane = 0) { activeIsA }
-    private val eqProcB = DspEqualizerProcessor(deckLane = 1) { !activeIsA }
+    private val procA = DeckFxBridge(0)
+    private val procB = DeckFxBridge(1)
+    private var sinkA: ResonaAudioSink? = null
+    private var sinkB: ResonaAudioSink? = null
+    private var lufsGainA = 1f
+    private var lufsGainB = 1f
+    private var nativeSessionA = 0
+    private var nativeSessionB = 0
     @Volatile private var activeIsA = true
     private var outputSpecA = ""
     private var outputSpecB = ""
@@ -128,9 +132,14 @@ object DjEngine {
     private fun spareDeck() = if (activeIsA) deckB else deckA
     private fun activeProc() = if (activeIsA) procA else procB
     private fun spareProc() = if (activeIsA) procB else procA
-    private fun activeEqProc() = if (activeIsA) eqProcA else eqProcB
-    private fun spareEqProc() = if (activeIsA) eqProcB else eqProcA
-    fun activeAudioSessionId(): Int = activeDeck()?.audioSessionId ?: 0
+    private fun setActiveLufsGain(g: Float) {
+        if (activeIsA) { lufsGainA = g; sinkA?.setLufsGain(g) } else { lufsGainB = g; sinkB?.setLufsGain(g) }
+    }
+    private fun setSpareLufsGain(g: Float) {
+        if (activeIsA) { lufsGainB = g; sinkB?.setLufsGain(g) } else { lufsGainA = g; sinkA?.setLufsGain(g) }
+    }
+    fun activeAudioSessionId(): Int =
+        (if (activeIsA) nativeSessionA else nativeSessionB).takeIf { it > 0 } ?: (activeDeck()?.audioSessionId ?: 0)
 
     fun currentPositionMs(): Long {
         val d = activeDeck()
@@ -158,7 +167,6 @@ object DjEngine {
         val duck = duckMultiplier * focusDuckMultiplier
         val va = (rawVolA * duck).coerceIn(0f, 1f)
         val vb = (rawVolB * duck).coerceIn(0f, 1f)
-        eqProcA.spectrumGain = va; eqProcB.spectrumGain = vb
         deckA?.volume = va; deckB?.volume = vb
     }
 
@@ -265,7 +273,8 @@ object DjEngine {
                     status = AppStrings.current().statusReadyPrompt
                 )
             }
-            deckA = buildDeck(c, procA, eqProcA, true); deckB = buildDeck(c, procB, eqProcB, false)
+            ResonaAudioEngine.pushMasterDsp(EqStore.config.value)
+            deckA = buildDeck(c, true); deckB = buildDeck(c, false)
         }
         if (!mediaObserverRegistered) {
             mediaObserverRegistered = true
@@ -308,12 +317,14 @@ object DjEngine {
 
         mixJob?.cancel(); mixJob = null; tailJob?.cancel(); tailJob = null
         AudioSpectrumBus.clear()
-        DvcManager.releaseAllSessions()
         applyDvcSessionMode()
 
         deckA?.release(); deckB?.release()
-        deckA = buildDeck(ctx, procA, eqProcA, true).apply { repeatMode = rm }
-        deckB = buildDeck(ctx, procB, eqProcB, false).apply { repeatMode = rm }
+        sinkA = null; sinkB = null; nativeSessionA = 0; nativeSessionB = 0
+        ResonaAudioEngine.releaseOutput()
+        ResonaAudioEngine.pushMasterDsp(EqStore.config.value)
+        deckA = buildDeck(ctx, true).apply { repeatMode = rm }
+        deckB = buildDeck(ctx, false).apply { repeatMode = rm }
         duckJob?.cancel(); duckJob = null; duckMultiplier = 1f; rawVolA = 1f; rawVolB = 0f
         activeIsA = true
         procA.resetTransition(); procB.resetTransition()
@@ -338,30 +349,33 @@ object DjEngine {
             openSessions.clear()
             _state.update { it.copy(eqSessionCount = 0) }
         } else {
-            deckA?.audioSessionId?.let { if (it > 0) broadcastEq(ctx, it) }
-            deckB?.audioSessionId?.let { if (it > 0) broadcastEq(ctx, it) }
+            val sA = nativeSessionA.takeIf { it > 0 } ?: (deckA?.audioSessionId ?: 0)
+            val sB = nativeSessionB.takeIf { it > 0 } ?: (deckB?.audioSessionId ?: 0)
+            if (sA > 0) broadcastEq(ctx, sA)
+            if (sB > 0) broadcastEq(ctx, sB)
         }
     }
 
-    private fun buildDeck(ctx: Context, proc: BassSwapAudioProcessor, eqProc: DspEqualizerProcessor, isDeckA: Boolean): ExoPlayer {
+    private fun buildDeck(ctx: Context, isDeckA: Boolean): ExoPlayer {
         val rf = object : DefaultRenderersFactory(ctx) {
             init { setExtensionRendererMode(EXTENSION_RENDERER_MODE_PREFER) }
             override fun buildAudioSink(c: Context, f: Boolean, p: Boolean): AudioSink {
-                val fallback = DefaultAudioSink.Builder(c).setEnableFloatOutput(true).setAudioProcessors(arrayOf(proc, eqProc)).build()
-                return AAudioSink(
+                val fallback = DefaultAudioSink.Builder(c).setEnableFloatOutput(true).build()
+                val sink = ResonaAudioSink(
                     delegate = fallback,
-                    bassProc = proc,
-                    eqProc = eqProc,
                     deckLane = if (isDeckA) 0 else 1,
-                    isPrimaryDeck = { activeIsA == isDeckA },
                     onOutputInfo = { spec, sid ->
                         scope.launch {
-                            if (isDeckA) outputSpecA = spec else outputSpecB = spec
+                            if (isDeckA) { outputSpecA = spec; if (sid > 0) nativeSessionA = sid }
+                            else { outputSpecB = spec; if (sid > 0) nativeSessionB = sid }
                             if (activeIsA == isDeckA) _state.update { it.copy(activeOutputSpec = spec) }
                             if (sid > 0) broadcastEq(ctx, sid)
                         }
                     }
                 )
+                sink.setLufsGain(if (isDeckA) lufsGainA else lufsGainB)
+                if (isDeckA) sinkA = sink else sinkB = sink
+                return sink
             }
         }
         val attrs = AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build()
@@ -558,7 +572,7 @@ object DjEngine {
             if (changed) {
                 val cur = queue.getOrNull(queueIndex)
                 if (cur != null && (entries.containsKey(TrackRepository.indexKey(cur)) || entries.containsKey(cur.fileName)) && !_state.value.isMixing) {
-                    activeEqProc().inputGain = lufsGain(cur)
+                    setActiveLufsGain(lufsGain(cur))
                 }
                 val idxCnt = tracks.count { it.bpm > 0f && it.beatMs >= 0L && it.peak > 0f && it.wfVer >= 2 }
                 if (queueBuiltWithoutBpm && idxCnt >= minOf(24, tracks.size)) {
@@ -798,8 +812,8 @@ object DjEngine {
         return nxt
     }
     fun setTempoMatch(v: Boolean) { _state.update { it.copy(tempoMatch = v) }; saveMixer() }
-    fun setLufsNorm(v: Boolean) { _state.update { it.copy(lufsNorm = v) }; saveMixer(); queue.getOrNull(queueIndex)?.let { activeEqProc().inputGain = lufsGain(it) } }
-    fun setLufsTarget(target: Float) { _state.update { it.copy(lufsTarget = target.coerceIn(-16f, -8f)) }; saveMixer(); queue.getOrNull(queueIndex)?.let { activeEqProc().inputGain = lufsGain(it) } }
+    fun setLufsNorm(v: Boolean) { _state.update { it.copy(lufsNorm = v) }; saveMixer(); queue.getOrNull(queueIndex)?.let { setActiveLufsGain(lufsGain(it) )} }
+    fun setLufsTarget(target: Float) { _state.update { it.copy(lufsTarget = target.coerceIn(-16f, -8f)) }; saveMixer(); queue.getOrNull(queueIndex)?.let { setActiveLufsGain(lufsGain(it) )} }
     fun setPrevRewinds(v: Boolean) { _state.update { it.copy(prevRewinds = v) }; saveMixer() }
     fun setAutoAnalyze(v: Boolean) {
         _state.update { it.copy(autoAnalyze = v) }
@@ -926,7 +940,7 @@ object DjEngine {
             startDirect(cur)
         } else {
             if (!requestAudioFocus()) return
-            activeEqProc().inputGain = lufsGain(cur); setDeckVol(d, 1f)
+            setActiveLufsGain(lufsGain(cur)); setDeckVol(d, 1f)
             d.play(); syncQueueState(isPlaying = true, isMixing = false, status = AppStrings.current().statusOnAir)
         }
     }
@@ -940,7 +954,7 @@ object DjEngine {
         procA.resetTransition(); procB.resetTransition()
         activeDeck()?.pause(); activeDeck()?.setPlaybackParameters(PlaybackParameters.DEFAULT); cancelTail()
         AudioSpectrumBus.clear()
-        queue.getOrNull(queueIndex)?.let { activeEqProc().inputGain = lufsGain(it); setDeckVol(activeDeck(), 1f) }
+        queue.getOrNull(queueIndex)?.let { setActiveLufsGain(lufsGain(it)); setDeckVol(activeDeck(), 1f) }
         syncQueueState(isPlaying = false, isMixing = false, status = AppStrings.current().statusPaused)
     }
 
@@ -1005,7 +1019,7 @@ object DjEngine {
         val outBase = rawDeckVol(outD)
         val inBase = 1f
         activeIsA = !activeIsA
-        activeEqProc().inputGain = lufsGain(target)
+        setActiveLufsGain(lufsGain(target))
         procA.resetTransition(); procB.resetTransition()
         val cue = target.cueInMs.takeIf { it > 1000L && it < target.durationMs - 15000L } ?: 0L
 
@@ -1040,7 +1054,7 @@ object DjEngine {
         } else {
             t.cueInMs.takeIf { it > 1000L && it < t.durationMs - 15000L } ?: 0L
         }
-        activeEqProc().inputGain = lufsGain(t); d.setPlaybackParameters(PlaybackParameters.DEFAULT); setDeckVol(d, 1f)
+        setActiveLufsGain(lufsGain(t)); d.setPlaybackParameters(PlaybackParameters.DEFAULT); setDeckVol(d, 1f)
         d.setMediaItem(MediaItem.fromUri(t.uri), cue); d.prepare()
         d.play(); appCtx?.let { broadcastEq(it, d.audioSessionId) }
         syncQueueState(isPlaying = true, isMixing = false, posMs = cue, status = AppStrings.current().statusOnAir)
@@ -1053,7 +1067,7 @@ object DjEngine {
         val cur = queue.getOrNull(queueIndex) ?: return
         if (cur.id != trackId) return
         val d = activeDeck() ?: return
-        activeEqProc().inputGain = lufsGain(cur)
+        setActiveLufsGain(lufsGain(cur))
         val targetVol = 1f
         mixJob?.cancel(); mixJob = null
         cancelTail()
@@ -1104,7 +1118,7 @@ object DjEngine {
         activeIsA = !activeIsA; procA.resetTransition(); procB.resetTransition()
 
         val cue = opener.cueInMs.takeIf { it > 1000L && it < opener.durationMs - 15000L } ?: 0L
-        activeEqProc().inputGain = lufsGain(opener)
+        setActiveLufsGain(lufsGain(opener))
         inD?.stop(); inD?.setPlaybackParameters(PlaybackParameters.DEFAULT); setDeckVol(inD, 0f)
         inD?.setMediaItem(MediaItem.fromUri(opener.uri), cue); inD?.prepare()
         inD?.playWhenReady = false
@@ -1329,7 +1343,7 @@ object DjEngine {
         mixJob = scope.launch {
             val outP = activeProc(); val inP = spareProc()
             outP.resetTransition(); inP.resetTransition()
-            activeEqProc().inputGain = lufsGain(cur); spareEqProc().inputGain = lufsGain(target)
+            setActiveLufsGain(lufsGain(cur)); setSpareLufsGain(lufsGain(target))
             val useBass = _state.value.bassSwap
             val useAutoMix = _state.value.autoMix && _state.value.orderMode == DjOrderMode.SMART_SHUFFLE
             val outDur = outD.duration.takeIf { it > 0L } ?: cur.durationMs
@@ -1423,7 +1437,7 @@ object DjEngine {
     private fun startTicker() {
         tickerJob = scope.launch {
             while (isActive) {
-                delay(200L); DvcManager.pollVolumeIfChanged(); val st = _state.value
+                delay(200L); val st = _state.value
                 if (st.isPlaying) {
                     val d = activeDeck() ?: continue
                     val pos = d.currentPosition.coerceAtLeast(0L)
@@ -1457,7 +1471,7 @@ object DjEngine {
         abandonAudioFocus()
         resumeOnFocusGain = false; consecutiveErrors = 0
         activeIsA = true; rawVolA = 1f; rawVolB = 1f; duckMultiplier = 1f; focusDuckMultiplier = 1f
-        DvcManager.releaseAllSessions()
+        ResonaAudioEngine.releaseOutput(); sinkA = null; sinkB = null
         TrackAnalyzer.stopBatch(userInitiated = false)
         AiDjController.release()
         queueFillJob?.cancel(); queueFillJob = null; requestJob?.cancel(); duckJob?.cancel(); mixJob?.cancel(); tailJob?.cancel(); tickerJob?.cancel(); tickerJob = null

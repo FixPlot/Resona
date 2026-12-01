@@ -1,11 +1,19 @@
 cmake_minimum_required(VERSION 3.18.1)
-project(aidj_aaudio LANGUAGES CXX)
+project("resona_audio" LANGUAGES CXX)
 
-add_library(aidj_aaudio SHARED aaudio_engine.cpp)
-target_compile_features(aidj_aaudio PRIVATE cxx_std_17)
-target_compile_options(aidj_aaudio PRIVATE -O3 -fvisibility=hidden)
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
-find_library(aaudio-lib aaudio)
+add_library(resona_audio SHARED audio_engine.cpp)
+
+target_compile_options(resona_audio PRIVATE
+    -O3
+    -fno-math-errno
+    -fno-trapping-math
+    -fvisibility=hidden
+)
+
 find_library(log-lib log)
+find_library(aaudio-lib aaudio)
 
-target_link_libraries(aidj_aaudio ${aaudio-lib} ${log-lib} dl)
+target_link_libraries(resona_audio ${aaudio-lib} ${log-lib})
