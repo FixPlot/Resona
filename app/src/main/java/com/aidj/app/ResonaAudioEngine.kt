@@ -114,21 +114,23 @@ object AudioTrackRunner {
         private set
     @Volatile var sessionId: Int = 0
         private set
+    @Volatile private var fxBypassMode: Boolean = false
     private var worker: Thread? = null
 
-    fun ensurePrepared(requestedRate: Int) {
+    fun ensurePrepared(requestedRate: Int, fxBypass: Boolean = false) {
         val targetSr = if (requestedRate > 0) requestedRate else 48000
         lock.withLock {
-            if (track != null && sampleRate == targetSr && running) {
+            if (track != null && sampleRate == targetSr && fxBypassMode == fxBypass && running) {
                 NativeAudioEngine.configureExternalOutput(sampleRate, isFloat)
                 return
             }
             stopLocked()
-            val opened = openTrack(targetSr, true) ?: openTrack(targetSr, false)
-                ?: openTrack(48000, false) ?: return
+            val opened = openTrack(targetSr, true, fxBypass) ?: openTrack(targetSr, false, fxBypass)
+                ?: openTrack(48000, false, fxBypass) ?: return
             track = opened.first
             isFloat = opened.second
             sampleRate = opened.third
+            fxBypassMode = fxBypass
             sessionId = opened.first.audioSessionId
             NativeAudioEngine.configureExternalOutput(sampleRate, isFloat)
             running = true
@@ -156,7 +158,7 @@ object AudioTrackRunner {
         sessionId = 0
     }
 
-    private fun openTrack(sr: Int, tryFloat: Boolean): Triple<AudioTrack, Boolean, Int>? = runCatching {
+    private fun openTrack(sr: Int, tryFloat: Boolean, fxBypass: Boolean): Triple<AudioTrack, Boolean, Int>? = runCatching {
         val enc = if (tryFloat) AudioFormat.ENCODING_PCM_FLOAT else AudioFormat.ENCODING_PCM_16BIT
         val minBytes = AudioTrack.getMinBufferSize(sr, AudioFormat.CHANNEL_OUT_STEREO, enc)
         if (minBytes <= 0) return null
@@ -165,8 +167,8 @@ object AudioTrackRunner {
         val at = AudioTrack.Builder()
             .setAudioAttributes(
                 AudioAttributes.Builder()
-                    .setUsage(AudioAttributes.USAGE_MEDIA)
-                    .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                    .setUsage(if (fxBypass) AudioAttributes.USAGE_GAME else AudioAttributes.USAGE_MEDIA)
+                    .setContentType(if (fxBypass) AudioAttributes.CONTENT_TYPE_UNKNOWN else AudioAttributes.CONTENT_TYPE_MUSIC)
                     .build()
             )
             .setAudioFormat(

@@ -87,14 +87,15 @@ class ResonaAudioSink(
             driverMode = if (cfg.driver == AudioDriver.AAUDIO) 0 else 1
 
             if (driverMode == 1) {
-                AudioTrackRunner.ensurePrepared(cfg.outputSampleRate.hz)
+                AudioTrackRunner.ensurePrepared(cfg.outputSampleRate.hz, cfg.dvcEnabled)
             } else {
                 AudioTrackRunner.stopAndRelease()
             }
 
+            val tryExcl = cfg.aaudioExclusive && EqStore.activeRoute.value != AudioOutputRoute.BLUETOOTH
             val h = NativeAudioEngine.openLane(
                 deckLane, driverMode, inSampleRate, cfg.outputSampleRate.hz, inChannels,
-                cfg.dvcEnabled, cfg.aaudioExclusive, cfg.resamplerQuality == ResamplerQuality.SOX_HIGH,
+                cfg.dvcEnabled, tryExcl, cfg.resamplerQuality == ResamplerQuality.SOX_HIGH,
                 cfg.aaudioBuffer.ms, cfg.aaudioBuffer.burstMult
             )
             if (h != 0L) {

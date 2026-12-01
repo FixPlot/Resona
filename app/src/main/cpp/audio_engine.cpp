@@ -26,7 +26,9 @@ using SetSpatialFn = void (*)(AAudioStreamBuilder*, int32_t);
 using GetSessionIdFn = int32_t (*)(AAudioStream*);
 
 constexpr int32_t kUsageMedia = 1;
+constexpr int32_t kUsageGame = 14;
 constexpr int32_t kContentTypeMusic = 2;
+constexpr int32_t kContentTypeSonification = 4;
 constexpr int32_t kSessionIdNone = -1;
 constexpr int32_t kSessionIdAllocate = 0;
 constexpr int32_t kSpatialNever = 2;
@@ -507,10 +509,16 @@ struct MasterAudioEngine {
             AAudioStreamBuilder_setFormat(builder, fmt);
             if (sr > 0) AAudioStreamBuilder_setSampleRate(builder, sr);
 
-            if (auto fn = reinterpret_cast<SetUsageFn>(dlsym(RTLD_DEFAULT, "AAudioStreamBuilder_setUsage"))) fn(builder, kUsageMedia);
-            if (auto fn = reinterpret_cast<SetContentTypeFn>(dlsym(RTLD_DEFAULT, "AAudioStreamBuilder_setContentType"))) fn(builder, kContentTypeMusic);
+            const bool bypass = fxBypass.load(std::memory_order_relaxed);
+            const bool gameBypass = bypass && !useExcl;
+            if (auto fn = reinterpret_cast<SetUsageFn>(dlsym(RTLD_DEFAULT, "AAudioStreamBuilder_setUsage"))) {
+                fn(builder, gameBypass ? kUsageGame : kUsageMedia);
+            }
+            if (auto fn = reinterpret_cast<SetContentTypeFn>(dlsym(RTLD_DEFAULT, "AAudioStreamBuilder_setContentType"))) {
+                fn(builder, gameBypass ? kContentTypeSonification : kContentTypeMusic);
+            }
             if (auto fn = reinterpret_cast<SetSessionIdFn>(dlsym(RTLD_DEFAULT, "AAudioStreamBuilder_setSessionId"))) {
-                fn(builder, fxBypass.load(std::memory_order_relaxed) ? kSessionIdNone : kSessionIdAllocate);
+                fn(builder, bypass ? kSessionIdNone : kSessionIdAllocate);
             }
             if (auto fn = reinterpret_cast<SetSpatialFn>(dlsym(RTLD_DEFAULT, "AAudioStreamBuilder_setSpatializationBehavior"))) fn(builder, kSpatialNever);
 

@@ -20,8 +20,6 @@
 -keep class com.aidj.app.EqBand { *; }
 -keep class com.aidj.app.CustomEqPreset { *; }
 
--keep class com.aidj.app.NativeAAudio { *; }
-
-# v3.9 FFmpeg Media3 decoder & NativeAAudio JNI
+# FFmpeg Media3 decoder & NativeAudioEngine JNI
 -keep class androidx.media3.decoder.ffmpeg.** { *; }
--keep class com.aidj.app.NativeAAudio { *; }
+-keep class com.aidj.app.NativeAudioEngine { *; }

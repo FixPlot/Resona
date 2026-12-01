@@ -494,20 +494,64 @@ private fun AudioOutputSettingsContent(st: DjUiState, accent: Color) {
                 val stCol = Color(0xFF34D399)
                 val modeTag = when {
                     cfg.driver == AudioDriver.AAUDIO && NativeAudioEngine.loaded && NativeAudioEngine.isExclusive() -> "AAudio Exclusive · Direct"
-                    cfg.driver == AudioDriver.AAUDIO && NativeAudioEngine.loaded && NativeAudioEngine.isFloatOutput() -> "AAudio Float · FX Bypass"
-                    cfg.driver == AudioDriver.AAUDIO -> "AAudio · FX Bypass"
-                    else -> "AudioTrack · FX Bypass"
+                    cfg.driver == AudioDriver.AAUDIO && NativeAudioEngine.loaded && NativeAudioEngine.isFloatOutput() -> "AAudio Float · Game Bypass"
+                    cfg.driver == AudioDriver.AAUDIO -> "AAudio · Game Bypass"
+                    else -> "AudioTrack · Game Bypass"
                 }
-                Row(
-                    Modifier.fillMaxWidth().padding(top = 6.dp).clip(RoundedCornerShape(10.dp))
-                        .background(stCol.copy(alpha = 0.08f))
-                        .border(0.6.dp, stCol.copy(alpha = 0.34f), RoundedCornerShape(10.dp))
-                        .padding(horizontal = 10.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Text(modeTag, color = stCol, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
-                    Text("0 dBFS Clean", color = Color.White.copy(alpha = 0.65f), fontSize = 10.5.sp)
+                Column(Modifier.fillMaxWidth().padding(top = 6.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
+                            .background(stCol.copy(alpha = 0.08f))
+                            .border(0.6.dp, stCol.copy(alpha = 0.34f), RoundedCornerShape(10.dp))
+                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(modeTag, color = stCol, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+                        Text("0 dBFS · No System FX", color = Color.White.copy(alpha = 0.65f), fontSize = 10.5.sp)
+                    }
+                    Row(
+                        Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
+                            .background(Color.White.copy(alpha = 0.05f))
+                            .border(0.6.dp, if (activeRoute == AudioOutputRoute.BLUETOOTH) accent.copy(alpha = 0.42f) else Color.White.copy(alpha = 0.11f), RoundedCornerShape(10.dp))
+                            .clickable {
+                                Haptics.tick(ctx, view)
+                                val opened = runCatching {
+                                    ctx.startActivity(Intent(android.provider.Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS))
+                                    true
+                                }.getOrDefault(false)
+                                if (!opened) {
+                                    runCatching { ctx.startActivity(Intent(android.provider.Settings.ACTION_BLUETOOTH_SETTINGS)) }
+                                    AppToast.show(
+                                        if (en) "Enable Developer Options to disable BT Absolute Volume"
+                                        else "Включи «Для разработчиков» и отключи «Абсолютную громкость»",
+                                        durationMs = 3500L
+                                    )
+                                } else {
+                                    AppToast.show(
+                                        if (en) "Find «Disable absolute volume» and turn it ON"
+                                        else "Найди «Отключить абсолютную громкость» и включи",
+                                        durationMs = 3500L
+                                    )
+                                }
+                            }
+                            .padding(horizontal = 11.dp, vertical = 9.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(Modifier.weight(1f).padding(end = 8.dp)) {
+                            Text(
+                                if (en) "Bluetooth Absolute Volume" else "Абсолютная громкость Bluetooth",
+                                color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold
+                            )
+                            Text(
+                                if (en) "Open Developer Options → Disable absolute volume for max BT headroom"
+                                else "Открыть «Для разработчиков» → отключить для макс. запаса на BT",
+                                color = Color.White.copy(alpha = 0.56f), fontSize = 10.5.sp, lineHeight = 14.sp
+                            )
+                        }
+                        IconChevronRight(if (activeRoute == AudioOutputRoute.BLUETOOTH) accent else Color.White.copy(alpha = 0.55f), 15.dp)
+                    }
                 }
             }
             ToggleRow(if (en) "External EQ Session" else "Сессия внешнего EQ", if (en) "Broadcasts audio session to Poweramp EQ / Dolby" else "Передаёт сессию во внешний EQ / Dolby", !cfg.dvcEnabled && cfg.allowExternalEq, accent) { on ->
