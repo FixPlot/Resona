@@ -355,6 +355,7 @@ private fun DjScreen(
     onAddPlaylistFolder: () -> Unit, onAddPlaylistFile: () -> Unit
 ) {
     val st by DjEngine.state.collectAsState()
+    val sleepTimer by DjEngine.sleepTimer.collectAsState()
     val theme by ThemeStore.config.collectAsState()
     val eqCfg by EqStore.config.collectAsState()
     val conn by PhoneConnectManager.state.collectAsState()
@@ -372,6 +373,7 @@ private fun DjScreen(
     var showDjRequest by remember { mutableStateOf(false) }
     var showQueueSheet by remember { mutableStateOf(false) }
     var showOrderMenu by remember { mutableStateOf(false) }
+    var showSleepTimer by remember { mutableStateOf(false) }
     var addToPlaylistTrack by remember { mutableStateOf<Track?>(null) }
 
     fun openSettings(sec: SettingsSection? = null) {
@@ -646,12 +648,46 @@ private fun DjScreen(
                                                 val cntText = if (ctxCnt > 0) "${(st.queueIndex % ctxCnt) + 1} / $ctxCnt" else "${st.queueIndex + 1} / ${st.tracksCount}"
                                                 Text(cntText, color = Color.White.copy(alpha = 0.9f), fontSize = 12.sp, fontWeight = FontWeight.Bold)
                                             }
-                                            IconButton(onClick = {
-                                                Haptics.tick(ctx, view)
-                                                val rm = DjEngine.toggleRepeat()
-                                                AppToast.show(if (rm == DjRepeatMode.ONE) (if (s.isEn) "Repeat track: On" else "Повтор трека: Вкл") else (if (s.isEn) "Repeat: Off" else "Повтор: Выкл"))
-                                            }) {
-                                                IconRepeat(if (st.repeatMode == DjRepeatMode.ONE) accent else Color.White.copy(alpha = 0.65f), one = st.repeatMode == DjRepeatMode.ONE, size = 21.dp)
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(44.dp)
+                                                    .clip(CircleShape)
+                                                    .then(
+                                                        if (sleepTimer.isActive) Modifier
+                                                            .background(accent.copy(alpha = 0.18f))
+                                                            .border(0.8.dp, accent.copy(alpha = 0.52f), CircleShape)
+                                                        else Modifier
+                                                    )
+                                                    .combinedClickable(
+                                                        onClick = { Haptics.tick(ctx, view); showSleepTimer = true },
+                                                        onLongClick = {
+                                                            if (sleepTimer.isActive) {
+                                                                Haptics.snap(ctx, view)
+                                                                DjEngine.cancelSleepTimer()
+                                                                AppToast.show(if (s.isEn) "Sleep timer off" else "Таймер сна отключён")
+                                                            } else {
+                                                                Haptics.tick(ctx, view)
+                                                                showSleepTimer = true
+                                                            }
+                                                        }
+                                                    ),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                if (sleepTimer.isActive) {
+                                                    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+                                                        IconClock(accent, 15.dp)
+                                                        Text(
+                                                            text = formatSleepBadge(sleepTimer),
+                                                            color = accent,
+                                                            fontSize = 8.sp,
+                                                            fontWeight = FontWeight.ExtraBold,
+                                                            lineHeight = 9.sp,
+                                                            maxLines = 1
+                                                        )
+                                                    }
+                                                } else {
+                                                    IconClock(Color.White.copy(alpha = 0.65f), 21.dp)
+                                                }
                                             }
                                             Box {
                                                 Box(
@@ -674,6 +710,16 @@ private fun DjScreen(
                                                         DjOrderMode.SEQUENTIAL -> IconShuffle(Color.White.copy(alpha = 0.42f), 21.dp)
                                                         DjOrderMode.SHUFFLE -> IconShuffle(accent, 21.dp)
                                                         DjOrderMode.SMART_SHUFFLE -> IconSmartShuffle(accent, 22.dp)
+                                                    }
+                                                    if (st.repeatMode == DjRepeatMode.ONE) {
+                                                        Box(
+                                                            Modifier
+                                                                .align(Alignment.BottomEnd)
+                                                                .padding(7.dp)
+                                                                .size(7.dp)
+                                                                .clip(CircleShape)
+                                                                .background(accent)
+                                                        )
                                                     }
                                                 }
                                                 DropdownMenu(
@@ -707,6 +753,45 @@ private fun DjScreen(
                                                             onClick = { Haptics.tick(ctx, view); DjEngine.setOrderMode(mode); AppToast.show(title); showOrderMenu = false }
                                                         )
                                                     }
+                                                    Box(
+                                                        Modifier
+                                                            .fillMaxWidth()
+                                                            .padding(horizontal = 12.dp, vertical = 4.dp)
+                                                            .height(0.6.dp)
+                                                            .background(Color.White.copy(alpha = 0.10f))
+                                                    )
+                                                    val repOn = st.repeatMode == DjRepeatMode.ONE
+                                                    DropdownMenuItem(
+                                                        text = {
+                                                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                                                IconRepeat(if (repOn) accent else Color.White.copy(alpha = 0.78f), one = repOn, size = 19.dp)
+                                                                Column(Modifier.weight(1f)) {
+                                                                    Text(
+                                                                        if (s.isEn) "Repeat track" else "Повтор трека",
+                                                                        color = if (repOn) accent else Color.White,
+                                                                        fontSize = 13.5.sp,
+                                                                        fontWeight = if (repOn) FontWeight.Bold else FontWeight.SemiBold
+                                                                    )
+                                                                    Text(
+                                                                        if (repOn) (if (s.isEn) "Looping current track" else "Зациклен текущий трек")
+                                                                        else (if (s.isEn) "Off" else "Выключен"),
+                                                                        color = Color.White.copy(alpha = 0.55f),
+                                                                        fontSize = 11.sp
+                                                                    )
+                                                                }
+                                                                if (repOn) IconCheck(accent, 14.dp)
+                                                            }
+                                                        },
+                                                        onClick = {
+                                                            Haptics.tick(ctx, view)
+                                                            val rm = DjEngine.toggleRepeat()
+                                                            AppToast.show(
+                                                                if (rm == DjRepeatMode.ONE) (if (s.isEn) "Repeat track: On" else "Повтор трека: Вкл")
+                                                                else (if (s.isEn) "Repeat: Off" else "Повтор: Выкл")
+                                                            )
+                                                            showOrderMenu = false
+                                                        }
+                                                    )
                                                 }
                                             }
                                         }
@@ -921,6 +1006,30 @@ private fun DjScreen(
                 onRegenQueue = { DjEngine.regenerateQueue() },
                 onVibe = onVibe,
                 onDismiss = { showQueueSheet = false }
+            )
+        }
+        if (showSleepTimer) {
+            SleepTimerModalSheet(
+                timer = sleepTimer,
+                hasCurrentTrack = st.current != null,
+                accent = accent,
+                onSetMinutes = { mins ->
+                    DjEngine.setSleepTimerMinutes(mins)
+                    AppToast.show(if (s.isEn) "Sleep timer: $mins min" else "Таймер сна: $mins мин")
+                },
+                onAddMinutes = { delta ->
+                    DjEngine.addSleepTimerMinutes(delta)
+                    AppToast.show(if (s.isEn) "+$delta min added" else "+$delta мин к таймеру")
+                },
+                onSetEndOfTrack = {
+                    DjEngine.setSleepTimerEndOfTrack()
+                    AppToast.show(if (s.isEn) "Sleep timer: end of track" else "Таймер сна: до конца трека")
+                },
+                onCancel = {
+                    DjEngine.cancelSleepTimer()
+                    AppToast.show(if (s.isEn) "Sleep timer off" else "Таймер сна отключён")
+                },
+                onDismiss = { showSleepTimer = false }
             )
         }
         if (showFolders) {

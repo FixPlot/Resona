@@ -1,6 +1,7 @@
 -keepclassmembers enum com.aidj.app.** { *; }
 -keep class com.aidj.app.Track { *; }
 -keep class com.aidj.app.DjUiState { *; }
+-keep class com.aidj.app.SleepTimerState { *; }
 -keep class com.aidj.app.ThemeConfig { *; }
 -dontwarn androidx.media3.**
 

@@ -9,6 +9,7 @@ import android.media.AudioManager
 import android.media.audiofx.AudioEffect
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.provider.MediaStore
 import androidx.annotation.OptIn
 import androidx.compose.runtime.Immutable
@@ -26,6 +27,16 @@ import kotlin.math.*
 
 enum class DjRepeatMode { OFF, ONE }
 enum class DjOrderMode { SEQUENTIAL, SHUFFLE, SMART_SHUFFLE }
+enum class SleepTimerMode { OFF, COUNTDOWN, END_OF_TRACK }
+
+@Immutable
+data class SleepTimerState(
+    val mode: SleepTimerMode = SleepTimerMode.OFF,
+    val remainingMs: Long = 0L,
+    val isFadingOut: Boolean = false
+) {
+    val isActive: Boolean get() = mode != SleepTimerMode.OFF
+}
 
 @Immutable
 data class DjUiState(
@@ -72,6 +83,10 @@ object DjEngine {
     val playbackPosMs = _playbackPosMs.asStateFlow()
     private val _mixProgress = MutableStateFlow(0f)
     val mixProgress = _mixProgress.asStateFlow()
+    private val _sleepTimer = MutableStateFlow(SleepTimerState())
+    val sleepTimer = _sleepTimer.asStateFlow()
+    @Volatile private var sleepFadeMultiplier = 1f
+    private var sleepEndRealtimeMs = 0L
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private var appCtx: Context? = null
@@ -164,7 +179,7 @@ object DjEngine {
     }
 
     private fun applyDeckVolumes() {
-        val duck = duckMultiplier * focusDuckMultiplier
+        val duck = duckMultiplier * focusDuckMultiplier * sleepFadeMultiplier
         val va = (rawVolA * duck).coerceIn(0f, 1f)
         val vb = (rawVolB * duck).coerceIn(0f, 1f)
         deckA?.volume = va; deckB?.volume = vb
@@ -795,6 +810,66 @@ object DjEngine {
         _state.update { it.copy(repeatMode = nxt) }
         return nxt
     }
+
+    fun setSleepTimerMinutes(minutes: Int) {
+        val mins = minutes.coerceIn(1, 360)
+        val ms = mins * 60_000L
+        sleepEndRealtimeMs = SystemClock.elapsedRealtime() + ms
+        sleepFadeMultiplier = 1f
+        applyDeckVolumes()
+        _sleepTimer.value = SleepTimerState(SleepTimerMode.COUNTDOWN, ms, false)
+    }
+
+    fun addSleepTimerMinutes(deltaMinutes: Int) {
+        val cur = _sleepTimer.value
+        if (cur.mode != SleepTimerMode.COUNTDOWN) {
+            if (deltaMinutes > 0) setSleepTimerMinutes(deltaMinutes)
+            return
+        }
+        val now = SystemClock.elapsedRealtime()
+        val nextEnd = sleepEndRealtimeMs.coerceAtLeast(now) + deltaMinutes * 60_000L
+        val rem = nextEnd - now
+        if (rem <= 0L) {
+            cancelSleepTimer()
+            return
+        }
+        sleepEndRealtimeMs = nextEnd
+        if (rem > 10_000L && sleepFadeMultiplier < 0.999f) {
+            sleepFadeMultiplier = 1f
+            applyDeckVolumes()
+        }
+        _sleepTimer.value = SleepTimerState(SleepTimerMode.COUNTDOWN, rem, rem <= 10_000L)
+    }
+
+    fun setSleepTimerEndOfTrack() {
+        sleepEndRealtimeMs = 0L
+        sleepFadeMultiplier = 1f
+        applyDeckVolumes()
+        val st = _state.value
+        val rem = (st.durationMs - _playbackPosMs.value).coerceAtLeast(0L)
+        _sleepTimer.value = SleepTimerState(SleepTimerMode.END_OF_TRACK, rem, false)
+    }
+
+    fun cancelSleepTimer() {
+        sleepEndRealtimeMs = 0L
+        sleepFadeMultiplier = 1f
+        applyDeckVolumes()
+        _sleepTimer.value = SleepTimerState()
+    }
+
+    private fun finishSleepTimer() {
+        sleepEndRealtimeMs = 0L
+        _sleepTimer.value = SleepTimerState()
+        if (_state.value.isPlaying) {
+            sleepFadeMultiplier = 0f
+            applyDeckVolumes()
+            pause()
+        }
+        sleepFadeMultiplier = 1f
+        applyDeckVolumes()
+        val en = AppStrings.current().isEn
+        AppToast.show(if (en) "Sleep timer paused playback" else "Таймер сна поставил паузу")
+    }
     fun toggleSmartDj() { setOrderMode(if (_state.value.orderMode == DjOrderMode.SMART_SHUFFLE) DjOrderMode.SHUFFLE else DjOrderMode.SMART_SHUFFLE) }
     fun setOrderMode(mode: DjOrderMode) {
         val prev = _state.value.orderMode
@@ -1054,6 +1129,7 @@ object DjEngine {
         } else {
             t.cueInMs.takeIf { it > 1000L && it < t.durationMs - 15000L } ?: 0L
         }
+        if (_sleepTimer.value.mode == SleepTimerMode.END_OF_TRACK && sleepFadeMultiplier < 0.999f) sleepFadeMultiplier = 1f
         setActiveLufsGain(lufsGain(t)); d.setPlaybackParameters(PlaybackParameters.DEFAULT); setDeckVol(d, 1f)
         d.setMediaItem(MediaItem.fromUri(t.uri), cue); d.prepare()
         d.play(); appCtx?.let { broadcastEq(it, d.audioSessionId) }
@@ -1140,6 +1216,10 @@ object DjEngine {
     }
 
     private fun onTrackEndedNaturally() {
+        if (_sleepTimer.value.mode == SleepTimerMode.END_OF_TRACK) {
+            finishSleepTimer()
+            return
+        }
         if (queue.isEmpty()) return
         ensureQueueAhead()
         val targetIdx = queueIndex + 1
@@ -1437,7 +1517,31 @@ object DjEngine {
     private fun startTicker() {
         tickerJob = scope.launch {
             while (isActive) {
-                delay(200L); val st = _state.value
+                delay(if (_sleepTimer.value.isFadingOut) 60L else 200L)
+                val st = _state.value
+                val slp = _sleepTimer.value
+                if (slp.mode == SleepTimerMode.COUNTDOWN) {
+                    val rem = sleepEndRealtimeMs - SystemClock.elapsedRealtime()
+                    if (rem <= 0L) {
+                        finishSleepTimer()
+                        continue
+                    } else if (rem <= 10_000L) {
+                        val t = (rem.toFloat() / 10_000f).coerceIn(0f, 1f)
+                        sleepFadeMultiplier = t * t
+                        applyDeckVolumes()
+                        if (!slp.isFadingOut || abs(slp.remainingMs - rem) >= 180L) {
+                            _sleepTimer.value = SleepTimerState(SleepTimerMode.COUNTDOWN, rem, true)
+                        }
+                    } else {
+                        if (sleepFadeMultiplier < 0.999f) {
+                            sleepFadeMultiplier = 1f
+                            applyDeckVolumes()
+                        }
+                        if (slp.isFadingOut || (slp.remainingMs / 1000L) != (rem / 1000L)) {
+                            _sleepTimer.value = SleepTimerState(SleepTimerMode.COUNTDOWN, rem, false)
+                        }
+                    }
+                }
                 if (st.isPlaying) {
                     AudioProfileManager.refreshDvcHeadroom()
                     val d = activeDeck() ?: continue
@@ -1448,18 +1552,44 @@ object DjEngine {
                     LastFmStore.onPlaybackTick(st.current, pos, dur)
                     PlaybackStatsStore.onPlaybackTick(st.current, pos, dur)
                     if (dur != st.durationMs) _state.update { it.copy(durationMs = dur) }
+
+                    val curSlp = _sleepTimer.value
+                    if (curSlp.mode == SleepTimerMode.END_OF_TRACK && dur > 5000L) {
+                        val remTrack = (dur - pos).coerceAtLeast(0L)
+                        if (remTrack <= 250L && pos > 3000L) {
+                            finishSleepTimer()
+                            continue
+                        } else if (remTrack <= 10_000L && dur > 15_000L) {
+                            val t = (remTrack.toFloat() / 10_000f).coerceIn(0f, 1f)
+                            sleepFadeMultiplier = t * t
+                            applyDeckVolumes()
+                            if (!curSlp.isFadingOut || abs(curSlp.remainingMs - remTrack) >= 180L) {
+                                _sleepTimer.value = SleepTimerState(SleepTimerMode.END_OF_TRACK, remTrack, true)
+                            }
+                        } else {
+                            if (sleepFadeMultiplier < 0.999f) {
+                                sleepFadeMultiplier = 1f
+                                applyDeckVolumes()
+                            }
+                            if (curSlp.isFadingOut || (curSlp.remainingMs / 1000L) != (remTrack / 1000L)) {
+                                _sleepTimer.value = SleepTimerState(SleepTimerMode.END_OF_TRACK, remTrack, false)
+                            }
+                        }
+                    }
+
+                    val blockForSleep = _sleepTimer.value.mode == SleepTimerMode.END_OF_TRACK || _sleepTimer.value.isFadingOut
                     val cueOut = st.current?.cueOutMs?.takeIf { it > 15000L && it < dur } ?: dur
                     val leadMs = if (st.autoMix && st.orderMode == DjOrderMode.SMART_SHUFFLE && st.current != null && st.next != null) AutoMixPlanner.estimateTriggerLeadMs(st.current, st.next) else (st.crossfadeSec * 1000L).toLong()
                     val trigger = (cueOut - leadMs).coerceAtLeast(5000L)
 
                     val aiCfg = AiDjStore.config.value
-                    if (aiCfg.enabled && !st.isMixing && st.repeatMode != DjRepeatMode.ONE && dur > 15000L &&
+                    if (!blockForSleep && aiCfg.enabled && !st.isMixing && st.repeatMode != DjRepeatMode.ONE && dur > 15000L &&
                         tracksSinceLastDj + 1 >= nextDjTarget && pos >= (trigger - 26_000L).coerceAtLeast(3_000L)
                     ) {
                         if (!isManualMood && contextLabel.isEmpty() && tracks.size >= 8) AiDjController.prepareAutoVibeShift(st.current, tracks, activeMood?.label.orEmpty()) else AiDjController.prepareForUpcoming(st.current, st.next)
                     }
 
-                    if (!st.isMixing && st.repeatMode != DjRepeatMode.ONE && dur > 15000L && pos >= trigger) mixNow(false)
+                    if (!blockForSleep && !st.isMixing && st.repeatMode != DjRepeatMode.ONE && dur > 15000L && pos >= trigger) mixNow(false)
                 }
             }
         }
@@ -1471,7 +1601,7 @@ object DjEngine {
         AudioSpectrumBus.clear()
         abandonAudioFocus()
         resumeOnFocusGain = false; consecutiveErrors = 0
-        activeIsA = true; rawVolA = 1f; rawVolB = 1f; duckMultiplier = 1f; focusDuckMultiplier = 1f
+        activeIsA = true; rawVolA = 1f; rawVolB = 1f; duckMultiplier = 1f; focusDuckMultiplier = 1f; sleepFadeMultiplier = 1f; sleepEndRealtimeMs = 0L; _sleepTimer.value = SleepTimerState()
         ResonaAudioEngine.releaseOutput(); sinkA = null; sinkB = null
         TrackAnalyzer.stopBatch(userInitiated = false)
         AiDjController.release()

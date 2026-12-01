@@ -4,6 +4,9 @@ import android.content.Context
 import android.media.AudioManager
 import android.os.SystemClock
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
@@ -1091,6 +1094,11 @@ private fun CompressorOutputPage(
             }
         }
 
+        AnimatedVisibility(
+            visible = cfg.compEnabled,
+            enter = expandVertically(tween(240, easing = FastOutSlowInEasing)) + fadeIn(tween(200)),
+            exit = shrinkVertically(tween(200, easing = FastOutSlowInEasing)) + fadeOut(tween(140))
+        ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -1098,7 +1106,7 @@ private fun CompressorOutputPage(
                 .background(Color.White.copy(alpha = 0.04f))
                 .border(
                     0.7.dp,
-                    if (cfg.compEnabled) accent.copy(alpha = 0.42f) else Color.White.copy(alpha = 0.09f),
+                    accent.copy(alpha = 0.42f),
                     RoundedCornerShape(14.dp)
                 )
                 .padding(horizontal = 12.dp, vertical = 11.dp)
@@ -1309,6 +1317,7 @@ private fun CompressorOutputPage(
                 val v = if (raw > 22200f) 24000f else if (raw < 1000f) raw.roundToInt().toFloat() else (raw / 100f).roundToInt() * 100f
                 EqStore.update { it.copy(compEnabled = true, compFreqHz = v) }
             }
+        }
         }
 
         Column(
