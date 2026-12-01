@@ -25,6 +25,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlin.math.abs
 
@@ -202,11 +203,10 @@ private fun MiniProgressLine(
         anchor[0] = smooth.longValue
         anchor[1] = System.nanoTime()
         while (isActive) {
-            withFrameNanos { now ->
-                val elapsed = ((now - anchor[1]) / 1_000_000L).coerceAtLeast(0L)
-                val next = anchor[0] + elapsed
-                smooth.longValue = if (durationMs > 0L) next.coerceAtMost(durationMs) else next
-            }
+            delay(120L)
+            val elapsed = ((System.nanoTime() - anchor[1]) / 1_000_000L).coerceAtLeast(0L)
+            val next = anchor[0] + elapsed
+            smooth.longValue = if (durationMs > 0L) next.coerceAtMost(durationMs) else next
         }
     }
 

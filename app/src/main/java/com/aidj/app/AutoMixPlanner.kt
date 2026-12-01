@@ -35,7 +35,18 @@ object AutoMixPlanner {
         return bestSp to bestD
     }
 
-    fun estimateTriggerLeadMs(cur: Track, next: Track): Long = plan(cur, next, true).fadeMs + 500L
+    @Volatile private var lastLeadCurId = -1L
+    @Volatile private var lastLeadNextId = -1L
+    @Volatile private var lastLeadMs = 5300L
+
+    fun estimateTriggerLeadMs(cur: Track, next: Track): Long {
+        if (cur.id == lastLeadCurId && next.id == lastLeadNextId) return lastLeadMs
+        val lead = plan(cur, next, true).fadeMs + 500L
+        lastLeadCurId = cur.id
+        lastLeadNextId = next.id
+        lastLeadMs = lead
+        return lead
+    }
 
     fun waitForBeatPhaseMs(cur: Track, next: Track, curPosMs: Long, nextStartMs: Long): Long {
         if (cur.bpm <= 0f || next.bpm <= 0f || cur.beatMs < 0L || next.beatMs < 0L) return 0L

@@ -80,7 +80,7 @@ static void buildKaiserSinc(std::vector<float>& dst, int32_t taps, int32_t phase
                 const double s = (std::abs(arg) < 1e-12) ? (2.0 * fc) : (std::sin(arg) / (kPi * d));
                 w = s * besselI0(beta * std::sqrt(std::max(0.0, 1.0 - u * u))) * invI0;
             }
-            row[m] = static_cast<float>(w);
+            row[taps - 1 - m] = static_cast<float>(w);
             sum += w;
         }
         const float invSum = (std::abs(sum) > 1e-9) ? static_cast<float>(1.0 / sum) : 1.0f;
@@ -123,8 +123,8 @@ struct DeckLane {
     double curVolume = 1.0;
     double curLufsGain = 1.0;
     double fracPos = 0.0;
-    float histL[kMaxTaps] = {};
-    float histR[kMaxTaps] = {};
+    float histL[kMaxTaps * 2] = {};
+    float histR[kMaxTaps * 2] = {};
     int32_t histPos = 0;
     double lastOutL = 0.0, lastOutR = 0.0;
     int32_t fadeInPos = 0;
@@ -316,7 +316,9 @@ struct MasterAudioEngine {
                     const float fL = ln.ringL[idx];
                     const float fR = ln.ringR[idx];
                     ln.histL[ln.histPos] = fL;
+                    ln.histL[ln.histPos + kMaxTaps] = fL;
                     ln.histR[ln.histPos] = fR;
+                    ln.histR[ln.histPos + kMaxTaps] = fR;
                     ln.histPos = (ln.histPos + 1) & kHistMask;
                     sL = static_cast<double>(fL);
                     sR = static_cast<double>(fR);
@@ -348,8 +350,12 @@ struct MasterAudioEngine {
 
                 while (pos >= 1.0 && r < w) {
                     const size_t idx = static_cast<size_t>(r & kRingMask);
-                    ln.histL[ln.histPos] = ln.ringL[idx];
-                    ln.histR[ln.histPos] = ln.ringR[idx];
+                    const float fL = ln.ringL[idx];
+                    const float fR = ln.ringR[idx];
+                    ln.histL[ln.histPos] = fL;
+                    ln.histL[ln.histPos + kMaxTaps] = fL;
+                    ln.histR[ln.histPos] = fR;
+                    ln.histR[ln.histPos + kMaxTaps] = fR;
                     ln.histPos = (ln.histPos + 1) & kHistMask;
                     ++r;
                     pos -= 1.0;
@@ -362,16 +368,17 @@ struct MasterAudioEngine {
                     const float a = static_cast<float>(phF - static_cast<double>(p0));
                     const float* w0 = tbl + static_cast<size_t>(p0) * static_cast<size_t>(taps);
                     const float* w1 = w0 + taps;
-                    const int32_t newest = (ln.histPos - 1) & kHistMask;
+                    const int32_t base = (ln.histPos - taps) & kHistMask;
+                    const float* hL = ln.histL + base;
+                    const float* hR = ln.histR + base;
 
-                    double accL = 0.0, accR = 0.0;
-                    for (int32_t m = 0; m < taps; ++m) {
-                        const double coef = static_cast<double>(w0[m] + a * (w1[m] - w0[m]));
-                        const int32_t hIdx = (newest - m) & kHistMask;
-                        accL += static_cast<double>(ln.histL[hIdx]) * coef;
-                        accR += static_cast<double>(ln.histR[hIdx]) * coef;
+                    float accL = 0.0f, accR = 0.0f;
+                    for (int32_t k = 0; k < taps; ++k) {
+                        const float coef = w0[k] + a * (w1[k] - w0[k]);
+                        accL += hL[k] * coef;
+                        accR += hR[k] * coef;
                     }
-                    sL = accL; sR = accR;
+                    sL = static_cast<double>(accL); sR = static_cast<double>(accR);
                     ln.lastOutL = sL; ln.lastOutR = sR;
                     pos += step;
                     contributed = true;

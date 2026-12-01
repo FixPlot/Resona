@@ -23,17 +23,17 @@ import kotlin.math.abs
 import kotlin.math.max
 
 object ArtistAvatarLoader {
-    private val memCache = LruCache<String, ImageBitmap>(180)
+    private val memCache = object : LruCache<String, ImageBitmap>(8_192) {
+        override fun sizeOf(key: String, v: ImageBitmap): Int = ((v.width * v.height * 4) / 1024).coerceAtLeast(1)
+    }
     private val memMiss = ConcurrentHashMap.newKeySet<String>()
     private val netGate = Semaphore(3)
     private const val MISS_TTL_MS = 3L * 24L * 60L * 60L * 1000L
 
-    private val client by lazy {
-        OkHttpClient.Builder()
-            .connectTimeout(6, TimeUnit.SECONDS)
-            .readTimeout(8, TimeUnit.SECONDS)
-            .followRedirects(true)
-            .build()
+    private val client by lazy { AppHttp.withTimeouts(6, 8, 8) }
+
+    fun trimMemory() {
+        memCache.trimToSize(1_024)
     }
 
     private fun keyFor(name: String): String = name.trim().lowercase(Locale.ROOT)
@@ -158,7 +158,11 @@ object ArtistAvatarLoader {
     }.getOrNull()
 
     private fun decodeFile(f: File): ImageBitmap? = runCatching {
-        BitmapFactory.decodeFile(f.absolutePath)?.asImageBitmap()
+        val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(f.absolutePath, opts)
+        var s = 1; val m = max(opts.outWidth, opts.outHeight)
+        while (m / (s * 2) >= 220) s *= 2
+        BitmapFactory.decodeFile(f.absolutePath, BitmapFactory.Options().apply { inSampleSize = s })?.asImageBitmap()
     }.getOrNull()
 
     private fun enc(s: String): String = URLEncoder.encode(s, "UTF-8")

@@ -62,14 +62,7 @@ object RadioEngine {
     )
     @Volatile private var lastFailReason = ""
 
-    private val httpClient by lazy {
-        OkHttpClient.Builder()
-            .connectTimeout(12, TimeUnit.SECONDS)
-            .readTimeout(25, TimeUnit.SECONDS)
-            .writeTimeout(15, TimeUnit.SECONDS)
-            .followRedirects(true)
-            .build()
-    }
+    private val httpClient by lazy { AppHttp.shared }
 
     fun init(ctx: Context) {
         val app = ctx.applicationContext

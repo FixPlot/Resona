@@ -162,7 +162,7 @@ object AudioSpectrumBus {
                         continue
                     }
                 }
-                delay(12L)
+                delay(if (NativeAudioEngine.loaded && NativeAudioEngine.hasActivePlayingLane()) 12L else 120L)
             }
         }
     }

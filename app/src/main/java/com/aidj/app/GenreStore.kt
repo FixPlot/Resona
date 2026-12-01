@@ -37,13 +37,36 @@ object GenreStore {
     private var appCtx: Context? = null
     private var scanJob: Job? = null
 
-    private val client by lazy {
-        OkHttpClient.Builder()
-            .connectTimeout(6, TimeUnit.SECONDS)
-            .readTimeout(8, TimeUnit.SECONDS)
-            .followRedirects(true)
-            .build()
-    }
+    private val client by lazy { AppHttp.withTimeouts(6, 8, 8) }
+    private val normalizedCache = ConcurrentHashMap<String, String>()
+    private val id3NumRx = Regex("""^\((\d{1,3})\)$""")
+    private val spacesRx = Regex("""\s+""")
+    private val GENRE_RULES: List<Pair<String, List<String>>> = listOf(
+        "Drum & Bass" to listOf("drum and bass", "drum & bass", "drum n bass", "dnb", "d&b", "liquid funk", "liquid dnb", "neurofunk", "jump up", "jungle", "breakcore"),
+        "Dubstep / Bass" to listOf("color bass", "colour bass", "dubstep", "brostep", "riddim", "melodic dubstep", "bass music", "uk bass"),
+        "Future Bass" to listOf("future bass", "kawaii future", "melodic bass"),
+        "Hyperpop / Glitch" to listOf("hyperpop", "digicore", "glitchcore", "glitch hop", "glitch", "dariacore"),
+        "Phonk" to listOf("phonk", "drift phonk"),
+        "Synthwave" to listOf("synthwave", "retrowave", "darksynth", "vaporwave", "cyberpunk"),
+        "House" to listOf("house", "deep house", "tech house", "future house", "progressive house", "electro house", "slap house"),
+        "Techno / Hard" to listOf("techno", "hardstyle", "hardcore", "gabber", "acid"),
+        "Trance" to listOf("trance", "psytrance"),
+        "Lo-Fi / Chill" to listOf("lo-fi", "lofi", "chillhop", "chillout", "chillwave", "downtempo", "trip-hop"),
+        "Ambient" to listOf("ambient", "drone", "new age", "atmospheric"),
+        "Soundtrack / OST" to listOf("soundtrack", "ost", "video game", "game music", "score", "anime", "j-pop", "vtuber"),
+        "Electronic" to listOf("electronic", "edm", "electro", "dance", "idm", "complextro", "chiptune", "midtempo", "nightcore"),
+        "Metal" to listOf("metal", "metalcore", "deathcore", "nu-metal", "nu metal", "heavy metal", "djent"),
+        "Punk / Emo" to listOf("punk", "pop-punk", "pop punk", "post-punk", "emo"),
+        "Indie" to listOf("indie rock", "indie pop", "indie", "shoegaze", "dream pop", "bedroom pop"),
+        "Alternative" to listOf("alternative", "alt rock", "grunge", "britpop"),
+        "Rock" to listOf("rock", "hard rock", "classic rock", "post-rock", "progressive rock"),
+        "Hip-Hop / Rap" to listOf("hip-hop", "hip hop", "rap", "trap", "cloud rap", "boom bap", "drill"),
+        "R&B / Funk" to listOf("r&b", "rnb", "soul", "funk", "neo-soul", "disco"),
+        "Pop" to listOf("pop", "synthpop", "electropop", "dark pop", "k-pop", "russian pop"),
+        "Jazz / Blues" to listOf("jazz", "blues", "swing", "bossa"),
+        "Instrumental" to listOf("classical", "orchestral", "piano", "instrumental"),
+        "Folk / Acoustic" to listOf("folk", "acoustic", "country")
+    )
 
     private val IGNORED_TAGS = setOf(
         "seen live", "favorites", "favourite", "favorite", "my music", "awesome", "love",
@@ -73,40 +96,24 @@ object GenreStore {
 
     fun normalizeGenre(raw: String?): String {
         val clean = raw?.trim().orEmpty()
-        if (clean.isEmpty() || clean.equals("unknown", true) || clean.equals("<unknown>", true) || clean.equals("other", true)) return ""
-        Regex("""^\((\d{1,3})\)$""").matchEntire(clean)?.groupValues?.get(1)?.toIntOrNull()?.let { code ->
+        if (clean.isEmpty()) return ""
+        normalizedCache[clean]?.let { return it }
+        val resolved = computeNormalizedGenre(clean)
+        if (normalizedCache.size < 1024) normalizedCache[clean] = resolved
+        return resolved
+    }
+
+    private fun computeNormalizedGenre(clean: String): String {
+        if (clean.equals("unknown", true) || clean.equals("<unknown>", true) || clean.equals("other", true)) return ""
+        id3NumRx.matchEntire(clean)?.groupValues?.get(1)?.toIntOrNull()?.let { code ->
             return ID3_GENRES[code].orEmpty()
         }
-        val low = clean.lowercase(Locale.ROOT).replace('_', ' ').replace(Regex("""\s+"""), " ").trim()
+        val low = clean.lowercase(Locale.ROOT).replace('_', ' ').replace(spacesRx, " ").trim()
         if (low in IGNORED_TAGS || low.length < 2 || low.all { it.isDigit() }) return ""
-
-        return when {
-            listOf("drum and bass", "drum & bass", "drum n bass", "dnb", "d&b", "liquid funk", "liquid dnb", "neurofunk", "jump up", "jungle", "breakcore").any { low.contains(it) } -> "Drum & Bass"
-            listOf("color bass", "colour bass", "dubstep", "brostep", "riddim", "melodic dubstep", "bass music", "uk bass").any { low.contains(it) } -> "Dubstep / Bass"
-            listOf("future bass", "kawaii future", "melodic bass").any { low.contains(it) } -> "Future Bass"
-            listOf("hyperpop", "digicore", "glitchcore", "glitch hop", "glitch", "dariacore").any { low.contains(it) } -> "Hyperpop / Glitch"
-            listOf("phonk", "drift phonk").any { low.contains(it) } -> "Phonk"
-            listOf("synthwave", "retrowave", "darksynth", "vaporwave", "cyberpunk").any { low.contains(it) } -> "Synthwave"
-            listOf("house", "deep house", "tech house", "future house", "progressive house", "electro house", "slap house").any { low.contains(it) } -> "House"
-            listOf("techno", "hardstyle", "hardcore", "gabber", "acid").any { low.contains(it) } -> "Techno / Hard"
-            listOf("trance", "psytrance").any { low.contains(it) } -> "Trance"
-            listOf("lo-fi", "lofi", "chillhop", "chillout", "chillwave", "downtempo", "trip-hop").any { low.contains(it) } -> "Lo-Fi / Chill"
-            listOf("ambient", "drone", "new age", "atmospheric").any { low.contains(it) } -> "Ambient"
-            listOf("soundtrack", "ost", "video game", "game music", "score", "anime", "j-pop", "vtuber").any { low.contains(it) } -> "Soundtrack / OST"
-            listOf("electronic", "edm", "electro", "dance", "idm", "complextro", "chiptune", "midtempo", "nightcore").any { low.contains(it) } -> "Electronic"
-            listOf("metal", "metalcore", "deathcore", "nu-metal", "nu metal", "heavy metal", "djent").any { low.contains(it) } -> "Metal"
-            listOf("punk", "pop-punk", "pop punk", "post-punk", "emo").any { low.contains(it) } -> "Punk / Emo"
-            listOf("indie rock", "indie pop", "indie", "shoegaze", "dream pop", "bedroom pop").any { low.contains(it) } -> "Indie"
-            listOf("alternative", "alt rock", "grunge", "britpop").any { low.contains(it) } -> "Alternative"
-            listOf("rock", "hard rock", "classic rock", "post-rock", "progressive rock").any { low.contains(it) } -> "Rock"
-            listOf("hip-hop", "hip hop", "rap", "trap", "cloud rap", "boom bap", "drill").any { low.contains(it) } -> "Hip-Hop / Rap"
-            listOf("r&b", "rnb", "soul", "funk", "neo-soul", "disco").any { low.contains(it) } -> "R&B / Funk"
-            listOf("pop", "synthpop", "electropop", "dark pop", "k-pop", "russian pop").any { low.contains(it) } -> "Pop"
-            listOf("jazz", "blues", "swing", "bossa").any { low.contains(it) } -> "Jazz / Blues"
-            listOf("classical", "orchestral", "piano", "instrumental").any { low.contains(it) } -> "Instrumental"
-            listOf("folk", "acoustic", "country").any { low.contains(it) } -> "Folk / Acoustic"
-            else -> clean.split(' ').joinToString(" ") { w -> w.replaceFirstChar { it.uppercase() } }.take(24)
+        for ((label, keys) in GENRE_RULES) {
+            for (k in keys) if (low.contains(k)) return label
         }
+        return clean.split(' ').joinToString(" ") { w -> w.replaceFirstChar { it.uppercase() } }.take(24)
     }
 
     fun genreFor(track: Track, cache: Map<String, String> = _artistGenres.value): String {

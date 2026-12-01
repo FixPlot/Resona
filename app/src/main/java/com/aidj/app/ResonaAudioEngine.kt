@@ -105,6 +105,7 @@ class DeckFxBridge(val lane: Int) {
 }
 
 object AudioTrackRunner {
+    private val lifecycleLock = Any()
     private val lock = ReentrantLock()
     private val wakeCond = lock.newCondition()
     @Volatile private var running = false
@@ -120,7 +121,7 @@ object AudioTrackRunner {
 
     fun ensurePrepared(requestedRate: Int, fxBypass: Boolean = false) {
         val targetSr = if (requestedRate > 0) requestedRate else 48000
-        lock.withLock {
+        synchronized(lifecycleLock) {
             if (track != null && sampleRate == targetSr && fxBypassMode == fxBypass && running) {
                 NativeAudioEngine.configureExternalOutput(sampleRate, isFloat)
                 return
@@ -144,17 +145,16 @@ object AudioTrackRunner {
     }
 
     fun stopAndRelease() {
-        lock.withLock { stopLocked() }
+        synchronized(lifecycleLock) { stopLocked() }
     }
 
     private fun stopLocked() {
         running = false
-        wakeCond.signalAll()
+        lock.withLock { wakeCond.signalAll() }
         val t = worker; worker = null
+        runCatching { track?.pause(); track?.flush() }
+        try { t?.join(500L) } catch (_: InterruptedException) {}
         val at = track; track = null
-        runCatching { at?.pause(); at?.flush() }
-        lock.unlock()
-        try { t?.join(400L) } catch (_: InterruptedException) {} finally { lock.lock() }
         runCatching { at?.stop(); at?.release() }
         sessionId = 0
     }
@@ -217,14 +217,34 @@ object AudioTrackRunner {
                 trackPlaying = true
             }
             val sr = sampleRate
-            if (isFloat) {
+            val res = if (isFloat) {
                 NativeAudioEngine.renderOutputFloats(fBuf, chunkFrames)
-                val res = at.write(fBuf, 0, chunkFrames * 2, AudioTrack.WRITE_BLOCKING)
-                if (res > 0) writtenFrames += (res / 2)
+                at.write(fBuf, 0, chunkFrames * 2, AudioTrack.WRITE_BLOCKING)
             } else {
                 NativeAudioEngine.renderOutputShorts(sBuf, chunkFrames)
-                val res = at.write(sBuf, 0, chunkFrames * 2, AudioTrack.WRITE_BLOCKING)
-                if (res > 0) writtenFrames += (res / 2)
+                at.write(sBuf, 0, chunkFrames * 2, AudioTrack.WRITE_BLOCKING)
+            }
+            if (res > 0) {
+                writtenFrames += (res / 2)
+            } else if (res < 0 && running) {
+                trackPlaying = false
+                writtenFrames = 0L
+                runCatching { Thread.sleep(60L) }
+                if (!running) break
+                if (res == AudioTrack.ERROR_DEAD_OBJECT || res == AudioTrack.ERROR_INVALID_OPERATION) {
+                    runCatching { at.stop(); at.release() }
+                    val reopened = openTrack(sr, isFloat, fxBypassMode) ?: openTrack(48000, false, fxBypassMode)
+                    if (reopened != null && running) {
+                        track = reopened.first
+                        isFloat = reopened.second
+                        sampleRate = reopened.third
+                        sessionId = reopened.first.audioSessionId
+                        NativeAudioEngine.configureExternalOutput(sampleRate, isFloat)
+                    } else {
+                        track = null
+                        break
+                    }
+                }
             }
             if ((++tsTick and 15) == 0 && writtenFrames > 0L) {
                 if (runCatching { at.getTimestamp(ts) }.getOrDefault(false) && ts.nanoTime > 0L) {

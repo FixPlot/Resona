@@ -401,6 +401,7 @@ object DjEngine {
         val player = ExoPlayer.Builder(ctx, rf).build()
         player.setAudioAttributes(attrs, false)
         player.setWakeMode(C.WAKE_MODE_LOCAL)
+        player.repeatMode = if (_state.value.repeatMode == DjRepeatMode.ONE) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
         player.addListener(object : Player.Listener {
             override fun onAudioSessionIdChanged(sid: Int) = broadcastEq(ctx, sid)
             override fun onPlaybackStateChanged(playbackState: Int) {
@@ -837,7 +838,7 @@ object DjEngine {
             )
         }
         saveMixer()
-        queue.getOrNull(queueIndex)?.let { setActiveLufsGain(lufsGain(it)) }
+        scope.launch { queue.getOrNull(queueIndex)?.let { setActiveLufsGain(lufsGain(it)) } }
     }
     fun setCrossfade(sec: Float) { _state.update { it.copy(crossfadeSec = sec.coerceIn(4f, 14f)) }; saveMixer() }
     fun setQuickFade(ms: Int) { _state.update { it.copy(quickFadeMs = ms.coerceIn(0, 500)) }; saveMixer() }
@@ -1228,6 +1229,10 @@ object DjEngine {
         }
         mixJob?.cancel(); mixJob = null; tailJob?.cancel(); tailJob = null
         pendingRestoreTrackId = -1L; pendingRestorePosMs = 0L
+        if (isFinalSleepTrack() && sleepFadeMultiplier < 0.999f) {
+            sleepFadeMultiplier = 1f
+            applyDeckVolumes()
+        }
         queueIndex = targetIdx; ensureQueueAhead(); preloadAround(ctx)
         val target = queue[queueIndex]
 
@@ -1340,7 +1345,7 @@ object DjEngine {
         val outD = activeDeck(); val inD = spareDeck()
         val outBase = rawDeckVol(outD); val wasPlayingNow = _state.value.isPlaying
         pendingRestoreTrackId = -1L; pendingRestorePosMs = 0L
-        queueIndex = targetIdx; ensureQueueAhead(); preloadAround(ctx)
+        queueIndex = targetIdx; onAdvancedTrackForSleep(); ensureQueueAhead(); preloadAround(ctx)
         activeIsA = !activeIsA; procA.resetTransition(); procB.resetTransition()
 
         val cue = opener.cueInMs.takeIf { it > 1000L && it < opener.durationMs - 15000L } ?: 0L
@@ -1370,7 +1375,6 @@ object DjEngine {
             finishSleepTimer()
             return
         }
-        onAdvancedTrackForSleep()
         if (queue.isEmpty()) return
         ensureQueueAhead()
         val targetIdx = queueIndex + 1
@@ -1396,6 +1400,7 @@ object DjEngine {
             }
         }
         skipToIndex(targetIdx, autoPlayIfPaused = true, keepDj = keepDj)
+        onAdvancedTrackForSleep()
     }
 
 
@@ -1694,7 +1699,6 @@ object DjEngine {
                     }
                 }
                 if (st.isPlaying) {
-                    AudioProfileManager.refreshDvcHeadroom()
                     val d = activeDeck() ?: continue
                     val pos = d.currentPosition.coerceAtLeast(0L)
                     val dur = d.duration.takeIf { it > 0L } ?: (st.current?.durationMs ?: 0L)

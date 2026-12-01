@@ -164,25 +164,53 @@ object EqMath {
         return list
     }
 
+    private class TrigGrid(
+        val points: Int,
+        val fs: Double,
+        val minF: Double,
+        val maxF: Double,
+        val c1: DoubleArray,
+        val s1: DoubleArray,
+        val c2: DoubleArray,
+        val s2: DoubleArray
+    )
+
+    @Volatile private var cachedCurveGrid: TrigGrid? = null
+    @Volatile private var cachedPeakGrid: TrigGrid? = null
+
+    private fun getGrid(points: Int, fs: Double, minF: Double, maxF: Double, isPeak: Boolean): TrigGrid {
+        val prev = if (isPeak) cachedPeakGrid else cachedCurveGrid
+        if (prev != null && prev.points == points && prev.fs == fs && prev.minF == minF && prev.maxF == maxF) return prev
+        val ratio = maxF / minF
+        val denom = (points - 1).coerceAtLeast(1).toDouble()
+        val c1 = DoubleArray(points); val s1 = DoubleArray(points)
+        val c2 = DoubleArray(points); val s2 = DoubleArray(points)
+        for (p in 0 until points) {
+            val freq = minF * ratio.pow(p / denom)
+            val w = 2.0 * PI * freq / fs
+            c1[p] = cos(w); s1[p] = sin(w)
+            c2[p] = cos(2.0 * w); s2[p] = sin(2.0 * w)
+        }
+        return TrigGrid(points, fs, minF, maxF, c1, s1, c2, s2).also {
+            if (isPeak) cachedPeakGrid = it else cachedCurveGrid = it
+        }
+    }
+
     fun computeBandCurve(band: EqBand, points: Int = 72, filterMode: EqFilterMode = EqFilterMode.CLASSIC_RBJ, sampleRate: Int = 48000): FloatArray {
         val fs = sampleRate.coerceAtLeast(8000).toDouble()
         val c = calcBiquad(band.type, band.freqHz.toDouble(), band.gainDb.toDouble(), band.q.toDouble(), fs, filterMode) ?: return FloatArray(points)
-        return FloatArray(points) { p ->
-            val freq = 20.0 * 1000.0.pow(p.toDouble() / (points - 1).coerceAtLeast(1))
-            val w = 2.0 * PI * freq / fs
-            magDb(c, cos(w), sin(w), cos(2.0 * w), sin(2.0 * w)).toFloat()
-        }
+        val g = getGrid(points, fs, 20.0, 20000.0, isPeak = false)
+        return FloatArray(points) { p -> magDb(c, g.c1[p], g.s1[p], g.c2[p], g.s2[p]).toFloat() }
     }
 
     fun computeResponseCurve(cfg: EqConfig, points: Int = 72, sampleRate: Int = 48000): FloatArray {
         val fs = sampleRate.coerceAtLeast(8000).toDouble()
         val list = collectFilters(cfg, fs)
         val preamp = if (cfg.eqEnabled || cfg.toneEnabled) cfg.preampDb.toDouble() else 0.0
+        val g = getGrid(points, fs, 20.0, 20000.0, isPeak = false)
         return FloatArray(points) { p ->
-            val freq = 20.0 * 1000.0.pow(p.toDouble() / (points - 1).coerceAtLeast(1))
-            val w = 2.0 * PI * freq / fs
-            val c1 = cos(w); val s1 = sin(w); val c2 = cos(2.0 * w); val s2 = sin(2.0 * w)
             var db = preamp
+            val c1 = g.c1[p]; val s1 = g.s1[p]; val c2 = g.c2[p]; val s2 = g.s2[p]
             for (c in list) db += magDb(c, c1, s1, c2, s2)
             db.toFloat()
         }
@@ -196,13 +224,10 @@ object EqMath {
         val list = collectFilters(cfg, fs)
         var peak = 0.0
         if (list.isNotEmpty()) {
-            val maxF = min(19500.0, fs * 0.46)
-            val ratio = maxF / 24.0
+            val g = getGrid(96, fs, 24.0, min(19500.0, fs * 0.46), isPeak = true)
             for (p in 0 until 96) {
-                val freq = 24.0 * ratio.pow(p / 95.0)
-                val w = 2.0 * PI * freq / fs
-                val c1 = cos(w); val s1 = sin(w); val c2 = cos(2.0 * w); val s2 = sin(2.0 * w)
                 var db = 0.0
+                val c1 = g.c1[p]; val s1 = g.s1[p]; val c2 = g.c2[p]; val s2 = g.s2[p]
                 for (c in list) db += magDb(c, c1, s1, c2, s2)
                 if (db > peak) peak = db
             }

@@ -2162,11 +2162,16 @@ private fun LimiterStatusBadge(limiterOn: Boolean, anyDspActive: Boolean, isPlay
     var gr by remember { mutableFloatStateOf(0f) }
     var clip by remember { mutableFloatStateOf(0f) }
     LaunchedEffect(isPlaying, limiterOn) {
+        if (!isPlaying) {
+            gr = 0f
+            clip = 0f
+            return@LaunchedEffect
+        }
         while (isActive) {
-            val tGr = if (isPlaying && limiterOn) AudioSpectrumBus.limGrDb else 0f
+            val tGr = if (limiterOn) AudioSpectrumBus.limGrDb else 0f
             gr = if (tGr > gr) gr + (tGr - gr) * 0.65f else gr * 0.80f
             if (gr < 0.05f) gr = 0f
-            clip = if (isPlaying && !limiterOn) AudioSpectrumBus.clipPeakDb else 0f
+            clip = if (!limiterOn) AudioSpectrumBus.clipPeakDb else 0f
             delay(60L)
         }
     }

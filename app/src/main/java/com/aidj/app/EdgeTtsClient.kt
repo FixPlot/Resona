@@ -14,7 +14,7 @@ import java.util.concurrent.TimeUnit
 object EdgeTtsClient {
     private const val TOKEN = "6A5AA1D4EAFF4E9FB37E23D68491D6F4"
     private const val UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36 Edg/143.0.0.0"
-    private val client by lazy { OkHttpClient.Builder().connectTimeout(12, TimeUnit.SECONDS).readTimeout(20, TimeUnit.SECONDS).build() }
+    private val client by lazy { AppHttp.withTimeouts(12, 20, 12) }
 
     suspend fun synthesize(ctx: Context, cfg: AiDjConfig, script: String, stamp: Long): File {
         val mp3 = try {

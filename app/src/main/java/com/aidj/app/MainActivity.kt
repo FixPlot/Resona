@@ -197,6 +197,14 @@ class MainActivity : ComponentActivity() {
         DjEngine.savePlaybackCheckpoint()
     }
 
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (level >= android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) {
+            ArtworkLoader.trimMemory(aggressive = level >= android.content.ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN)
+            ArtistAvatarLoader.trimMemory()
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge(
@@ -308,7 +316,7 @@ private fun PlayerBackground(
                     if (img != null) {
                         Image(
                             bitmap = img, contentDescription = null, contentScale = ContentScale.Crop,
-                            filterQuality = FilterQuality.High,
+                            filterQuality = FilterQuality.Low,
                             colorFilter = blurColorFilter,
                             modifier = Modifier.fillMaxSize()
                         )
@@ -459,6 +467,7 @@ private fun DjScreen(
     val s = remember(theme.appLanguage) { stringsFor(theme.appLanguage) }
     val ctx = LocalContext.current
     val view = LocalView.current
+    val scope = rememberCoroutineScope()
 
     var activeScreen by remember { mutableStateOf(ActiveScreen.PLAYER) }
     var libraryTab by remember { mutableIntStateOf(1) }
@@ -1216,10 +1225,8 @@ private fun DjScreen(
                     onLoadLibrary = { reset -> DjEngine.loadLibrary(ctx, resetQueue = reset) },
                     onFinish = { startTour ->
                         showOnboarding = false
-                        if (startTour) {
-                            activeScreen = ActiveScreen.PLAYER
-                            showSpotlightTour = true
-                        }
+                        activeScreen = ActiveScreen.PLAYER
+                        if (startTour) showSpotlightTour = true
                     }
                 )
             }
@@ -1320,16 +1327,24 @@ private fun DjScreen(
                 preview = preview,
                 accent = accent,
                 onConfirm = { opts ->
-                    val rep = BackupManager.restoreBackup(ctx, rawJson, opts)
                     onClearPendingBackup()
-                    if (rep.needDeckRecreate) DjEngine.recreateDecksForAudioConfig()
-                    if (rep.needLibraryRescan) DjEngine.loadLibrary(ctx, resetQueue = true)
-                    val msg = buildString {
-                        append(if (s.isEn) "Restored (${rep.sectionsApplied})" else "Восстановлено (${rep.sectionsApplied})")
-                        if (rep.matchedFavorites > 0) append(if (s.isEn) " · ♥ ${rep.matchedFavorites}" else " · ♥ ${rep.matchedFavorites}")
-                        if (rep.playlistsImported > 0) append(if (s.isEn) " · PL ${rep.playlistsImported}" else " · ПЛ ${rep.playlistsImported}")
+                    scope.launch {
+                        val rep = withContext(Dispatchers.IO) {
+                            runCatching { BackupManager.restoreBackup(ctx, rawJson, opts) }.getOrNull()
+                        }
+                        if (rep == null) {
+                            AppToast.show(if (s.isEn) "Failed to restore backup" else "Ошибка восстановления бэкапа", isError = true)
+                            return@launch
+                        }
+                        if (rep.needDeckRecreate) DjEngine.recreateDecksForAudioConfig()
+                        if (rep.needLibraryRescan) DjEngine.loadLibrary(ctx, resetQueue = true)
+                        val msg = buildString {
+                            append(if (s.isEn) "Restored (${rep.sectionsApplied})" else "Восстановлено (${rep.sectionsApplied})")
+                            if (rep.matchedFavorites > 0) append(" · ♥ ${rep.matchedFavorites}")
+                            if (rep.playlistsImported > 0) append(if (s.isEn) " · PL ${rep.playlistsImported}" else " · ПЛ ${rep.playlistsImported}")
+                        }
+                        AppToast.show(msg)
                     }
-                    AppToast.show(msg)
                 },
                 onDismiss = onClearPendingBackup
             )
@@ -1388,11 +1403,14 @@ private fun BottomNavItem(
 
 private fun openEqualizer(ctx: Context) {
     val pm = ctx.packageManager
-    pm.getLaunchIntentForPackage("com.maxmpz.equalizer")?.let { ctx.startActivity(it); return }
+    val launched = pm.getLaunchIntentForPackage("com.maxmpz.equalizer")?.let {
+        runCatching { ctx.startActivity(it); true }.getOrDefault(false)
+    } ?: false
+    if (launched) return
     val sys = Intent(AudioEffect.ACTION_DISPLAY_AUDIO_EFFECT_CONTROL_PANEL).apply {
         putExtra(AudioEffect.EXTRA_PACKAGE_NAME, ctx.packageName); putExtra(AudioEffect.EXTRA_CONTENT_TYPE, AudioEffect.CONTENT_TYPE_MUSIC)
         val sid = DjEngine.activeAudioSessionId(); if (sid > 0) putExtra(AudioEffect.EXTRA_AUDIO_SESSION, sid)
     }
-    if (sys.resolveActivity(pm) != null) ctx.startActivity(sys)
-    else AppToast.show(AppStrings.current().eqNotFound, isError = true)
+    val sysOk = sys.resolveActivity(pm) != null && runCatching { ctx.startActivity(sys); true }.getOrDefault(false)
+    if (!sysOk) AppToast.show(AppStrings.current().eqNotFound, isError = true)
 }

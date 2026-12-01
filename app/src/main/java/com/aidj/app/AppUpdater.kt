@@ -83,13 +83,7 @@ object AppUpdater {
     private var checkJob: Job? = null
     private var downloadJob: Job? = null
 
-    private val client by lazy {
-        OkHttpClient.Builder()
-            .connectTimeout(12, TimeUnit.SECONDS)
-            .readTimeout(40, TimeUnit.SECONDS)
-            .followRedirects(true)
-            .build()
-    }
+    private val client by lazy { AppHttp.withTimeouts(12, 40, 15) }
 
     fun init(ctx: Context) {
         if (prefs != null) return
@@ -303,7 +297,7 @@ object AppUpdater {
                         lastError = null
                     )
                 }
-                withContext(Dispatchers.Main) { triggerInstall(ctx, outFile) }
+                withContext(Dispatchers.Main) { triggerInstall(app, outFile) }
             } catch (e: CancellationException) {
                 runCatching { tmpFile.delete() }
                 _state.update { it.copy(isDownloading = false, downloadProgress = 0f) }

@@ -119,6 +119,27 @@ private fun trackSubLine(tr: Track): String = buildString {
     if (tr.key.isNotEmpty()) append(" · ${tr.key}")
 }
 
+private fun smartTracksCount(
+    kind: TracksSmartKind,
+    allTracks: List<Track>,
+    stats: Map<Long, TrackPlayStat>
+): Int {
+    val nowMs = System.currentTimeMillis()
+    val thirtyDaysAgoSec = (nowMs / 1000L) - 30L * 86400L
+    val sevenDaysAgoMs = nowMs - 7L * 86400_000L
+    return when (kind) {
+        TracksSmartKind.ALL -> allTracks.size
+        TracksSmartKind.NEW -> {
+            val cnt = allTracks.count { it.dateAddedSec >= thirtyDaysAgoSec }
+            if (cnt > 0) cnt else minOf(100, allTracks.size)
+        }
+        TracksSmartKind.RECENTLY_PLAYED -> allTracks.count { (stats[it.id]?.lastPlayedMs ?: 0L) > 0L }
+        TracksSmartKind.NOT_PLAYED -> allTracks.count { (stats[it.id]?.playCount ?: 0) == 0 && (stats[it.id]?.lastPlayedMs ?: 0L) == 0L }
+        TracksSmartKind.FORGOTTEN -> allTracks.count { val lp = stats[it.id]?.lastPlayedMs ?: 0L; lp in 1L..sevenDaysAgoMs }
+        TracksSmartKind.TOP_100 -> allTracks.count { (stats[it.id]?.playCount ?: 0) > 0 }.coerceAtMost(100)
+    }
+}
+
 private fun smartTracksList(
     kind: TracksSmartKind,
     allTracks: List<Track>,
@@ -175,7 +196,6 @@ fun LibraryScreenContent(
     val favIds by FavoritesStore.ids.collectAsState()
     val playlists by PlaylistStore.playlists.collectAsState()
     val customPlCnt by PlaylistStore.customCount.collectAsState()
-    val playStats by PlaybackStatsStore.stats.collectAsState()
     val genreMap by GenreStore.artistGenres.collectAsState()
     val genreScan by GenreStore.scanState.collectAsState()
     var cat by UiSessionState.libCategoryState
@@ -219,10 +239,11 @@ fun LibraryScreenContent(
 
         val curDrill = drill
         if (curDrill != null) {
+            val drillStats = if (curDrill is LibDrillDown.TracksHubView) PlaybackStatsStore.stats.collectAsState().value else emptyMap()
             val (hdrTitle, hdrSub, list) = when (curDrill) {
                 is LibDrillDown.TracksHubView -> {
-                    val items = remember(curDrill.kind, st.allTracks, playStats, sortBy, sortAsc) {
-                        smartTracksList(curDrill.kind, st.allTracks, playStats, sortBy, sortAsc)
+                    val items = remember(curDrill.kind, st.allTracks, drillStats, sortBy, sortAsc) {
+                        smartTracksList(curDrill.kind, st.allTracks, drillStats, sortBy, sortAsc)
                     }
                     Triple(if (en) curDrill.kind.en else curDrill.kind.ru, "${items.size} $tracksWord", items)
                 }
@@ -315,7 +336,7 @@ fun LibraryScreenContent(
                 val isTop100 = curDrill is LibDrillDown.TracksHubView && curDrill.kind == TracksSmartKind.TOP_100
                 LazyColumn(Modifier.fillMaxWidth().weight(1f), state = rememberSessionLazyListState("lib_drill_$curDrill"), contentPadding = PaddingValues(bottom = 10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     itemsIndexed(list, key = { _, tr -> tr.id }, contentType = { _, _ -> "track" }) { idx, tr ->
-                        val plays = if (isTop100) (playStats[tr.id]?.playCount ?: 0) else 0
+                        val plays = if (isTop100) (drillStats[tr.id]?.playCount ?: 0) else 0
                         TrackListRow(tr, st.current?.id == tr.id, tr.id in favIds, accent, { openTrack(list, idx, tr, drillCtxLabel) }, { FavoritesStore.toggle(tr.id) }, { menuTrack = tr }, playCount = plays)
                     }
                 }
@@ -323,14 +344,12 @@ fun LibraryScreenContent(
         } else {
             when (cat) {
                 LibCategory.TRACKS -> {
-                    val hubRows = remember(st.allTracks, playStats) {
-                        TracksSmartKind.entries.map { kind ->
-                            val items = smartTracksList(kind, st.allTracks, playStats, TrackSort.TITLE, true)
-                            kind to items
-                        }
+                    val hubStats by PlaybackStatsStore.stats.collectAsState()
+                    val hubRows = remember(st.allTracks, hubStats) {
+                        TracksSmartKind.entries.map { kind -> kind to smartTracksCount(kind, st.allTracks, hubStats) }
                     }
                     LazyColumn(Modifier.fillMaxSize(), state = rememberSessionLazyListState("lib_tracks_hub"), contentPadding = PaddingValues(bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        items(hubRows, key = { it.first.name }) { (kind, list) ->
+                        items(hubRows, key = { it.first.name }) { (kind, count) ->
                             var rowMenu by remember { mutableStateOf(false) }
                             val rowCtx = if (kind == TracksSmartKind.ALL) "" else (if (en) kind.en else kind.ru)
                             Row(
@@ -354,15 +373,15 @@ fun LibraryScreenContent(
                                 Spacer(Modifier.width(12.dp))
                                 Column(Modifier.weight(1f)) {
                                     Text(if (en) kind.en else kind.ru, color = Color.White, fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    Text((if (en) "Tracks: " else "Треков: ") + list.size, color = Color.White.copy(alpha = 0.56f), fontSize = 11.5.sp)
+                                    Text((if (en) "Tracks: " else "Треков: ") + count, color = Color.White.copy(alpha = 0.56f), fontSize = 11.5.sp)
                                 }
                                 Box {
-                                    Box(Modifier.size(34.dp).clip(CircleShape).clickable(enabled = list.isNotEmpty()) { Haptics.tick(ctx, view); rowMenu = true }, contentAlignment = Alignment.Center) {
-                                        IconMoreVert(Color.White.copy(alpha = if (list.isNotEmpty()) 0.72f else 0.24f), 18.dp)
+                                    Box(Modifier.size(34.dp).clip(CircleShape).clickable(enabled = count > 0) { Haptics.tick(ctx, view); rowMenu = true }, contentAlignment = Alignment.Center) {
+                                        IconMoreVert(Color.White.copy(alpha = if (count > 0) 0.72f else 0.24f), 18.dp)
                                     }
                                     DropdownMenu(expanded = rowMenu, onDismissRequest = { rowMenu = false }, containerColor = Color(0xFF151924), shape = RoundedCornerShape(14.dp)) {
-                                        DropdownMenuItem(text = { Text(if (en) "Play in order" else "Играть по порядку", color = Color.White, fontSize = 13.sp) }, onClick = { rowMenu = false; DjEngine.playCollection(list, shuffle = false, label = rowCtx); onOpenPlayer() })
-                                        DropdownMenuItem(text = { Text(if (en) "Shuffle" else "Перемешать", color = accent, fontSize = 13.sp, fontWeight = FontWeight.SemiBold) }, onClick = { rowMenu = false; DjEngine.playCollection(list, shuffle = true, label = rowCtx); onOpenPlayer() })
+                                        DropdownMenuItem(text = { Text(if (en) "Play in order" else "Играть по порядку", color = Color.White, fontSize = 13.sp) }, onClick = { rowMenu = false; val list = smartTracksList(kind, st.allTracks, hubStats, TrackSort.TITLE, true); DjEngine.playCollection(list, shuffle = false, label = rowCtx); onOpenPlayer() })
+                                        DropdownMenuItem(text = { Text(if (en) "Shuffle" else "Перемешать", color = accent, fontSize = 13.sp, fontWeight = FontWeight.SemiBold) }, onClick = { rowMenu = false; val list = smartTracksList(kind, st.allTracks, hubStats, TrackSort.TITLE, true); DjEngine.playCollection(list, shuffle = true, label = rowCtx); onOpenPlayer() })
                                     }
                                 }
                             }
@@ -480,11 +499,12 @@ fun LibraryScreenContent(
     }
 
     menuTrack?.let { tr ->
+        val menuStats by PlaybackStatsStore.stats.collectAsState()
         ModalBottomSheet(onDismissRequest = { menuTrack = null }, containerColor = Color(0xFF141824), contentColor = Color.White) {
             Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(tr.title, fontSize = 17.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 val gTag = GenreStore.genreFor(tr, genreMap)
-                val pCnt = playStats[tr.id]?.playCount ?: 0
+                val pCnt = menuStats[tr.id]?.playCount ?: 0
                 val pStr = if (en) "Plays: $pCnt" else "Прослушиваний: $pCnt"
                 Text(tr.artist + (if (gTag.isNotEmpty()) " · $gTag" else "") + (if (tr.bpm > 0f) " · ${tr.bpm.toInt()} BPM" else "") + " · $pStr", fontSize = 12.sp, color = Color.White.copy(alpha = 0.62f))
                 Spacer(Modifier.height(6.dp))

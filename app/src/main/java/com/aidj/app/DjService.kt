@@ -77,7 +77,7 @@ class DjService : Service() {
         }
         DjEngine.onStateChanged = { updateNotification() }
         val st = DjEngine.state.value
-        val art = st.current?.let { ArtworkLoader.getCached(it.id)?.coverBitmap }
+        val art = st.current?.let { ArtworkLoader.getCached(it.id)?.let { v -> (v.notifBitmap ?: v.coverBitmap)?.takeUnless { b -> b.isRecycled } } }
         startFg(buildNotif(st, art))
     }
 
@@ -110,7 +110,7 @@ class DjService : Service() {
         val st = DjEngine.state.value
         val t = st.current
         val cachedVis = t?.let { ArtworkLoader.getCached(it.id) }
-        val art = cachedVis?.coverBitmap?.takeUnless { it.isRecycled }
+        val art = (cachedVis?.notifBitmap ?: cachedVis?.coverBitmap)?.takeUnless { it.isRecycled }
         applyMetadataAndNotify(st, t, art)
 
         if (t != null && cachedVis == null && loadingArtId != t.id) {
@@ -121,7 +121,7 @@ class DjService : Service() {
                 if (loadingArtId == t.id) loadingArtId = -1L
                 val curSt = DjEngine.state.value
                 if (curSt.current?.id == t.id) {
-                    val bmp = loaded?.coverBitmap?.takeUnless { it.isRecycled }
+                    val bmp = (loaded?.notifBitmap ?: loaded?.coverBitmap)?.takeUnless { it.isRecycled }
                     applyMetadataAndNotify(curSt, t, bmp)
                 }
             }

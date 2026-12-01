@@ -15,9 +15,10 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import org.json.JSONArray
 import org.json.JSONObject
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
 import java.io.File
-import java.net.HttpURLConnection
-import java.net.URL
 import java.net.URLEncoder
 import java.security.MessageDigest
 
@@ -80,6 +81,7 @@ object LastFmStore {
     private class LastFmApiException(val code: Int, message: String) : IllegalStateException(message)
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val httpClient by lazy { AppHttp.withTimeouts(10, 12, 12) }
     private var prefs: SharedPreferences? = null
     private var appCtx: Context? = null
     private var syncJob: Job? = null
@@ -655,21 +657,12 @@ object LastFmStore {
             params.forEach { (k, v) -> append(enc(k)).append('=').append(enc(v)).append('&') }
             append("api_sig=").append(sig).append("&format=json")
         }
-        val conn = (URL("https://ws.audioscrobbler.com/2.0/?$qs").openConnection() as HttpURLConnection).apply {
-            connectTimeout = 10_000
-            readTimeout = 12_000
-            requestMethod = "GET"
-            useCaches = false
-            setRequestProperty("User-Agent", "AIDJPlayer/1.3")
-            setRequestProperty("Connection", "close")
-        }
-        return try {
-            val code = conn.responseCode
-            val stream = if (code in 200..299) conn.inputStream else conn.errorStream
-            val respBody = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
-            checkLastFmJson(code, respBody)
-        } finally {
-            conn.disconnect()
+        val req = Request.Builder()
+            .url("https://ws.audioscrobbler.com/2.0/?$qs")
+            .header("User-Agent", "Resona/5.1")
+            .get().build()
+        return httpClient.newCall(req).execute().use { r ->
+            checkLastFmJson(r.code, r.body?.string().orEmpty())
         }
     }
 
@@ -679,24 +672,13 @@ object LastFmStore {
             params.forEach { (k, v) -> append(enc(k)).append('=').append(enc(v)).append('&') }
             append("api_sig=").append(sig).append("&format=json")
         }
-        val conn = (URL("https://ws.audioscrobbler.com/2.0/").openConnection() as HttpURLConnection).apply {
-            connectTimeout = 10_000
-            readTimeout = 12_000
-            requestMethod = "POST"
-            doOutput = true
-            useCaches = false
-            setRequestProperty("Content-Type", "application/x-www-form-urlencoded; charset=utf-8")
-            setRequestProperty("User-Agent", "AIDJPlayer/1.3")
-            setRequestProperty("Connection", "close")
-        }
-        return try {
-            conn.outputStream.use { it.write(form.toByteArray(Charsets.UTF_8)) }
-            val code = conn.responseCode
-            val stream = if (code in 200..299) conn.inputStream else conn.errorStream
-            val respBody = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
-            checkLastFmJson(code, respBody)
-        } finally {
-            conn.disconnect()
+        val req = Request.Builder()
+            .url("https://ws.audioscrobbler.com/2.0/")
+            .header("User-Agent", "Resona/5.1")
+            .post(form.toRequestBody("application/x-www-form-urlencoded; charset=utf-8".toMediaType()))
+            .build()
+        return httpClient.newCall(req).execute().use { r ->
+            checkLastFmJson(r.code, r.body?.string().orEmpty())
         }
     }
 
@@ -714,20 +696,13 @@ object LastFmStore {
     private fun downloadAndCacheAvatar(ctx: Context, url: String): ImageBitmap? {
         if (url.isBlank()) return loadCachedAvatar(ctx)
         return runCatching {
-            val conn = (URL(url).openConnection() as HttpURLConnection).apply {
-                connectTimeout = 10_000; readTimeout = 10_000; requestMethod = "GET"
-                useCaches = false
-                setRequestProperty("User-Agent", "AIDJPlayer/1.3")
-                setRequestProperty("Connection", "close")
-            }
-            try {
-                if (conn.responseCode !in 200..299) return@runCatching loadCachedAvatar(ctx)
-                val bytes = conn.inputStream.use { it.readBytes() }
+            val req = Request.Builder().url(url).header("User-Agent", "Resona/5.1").get().build()
+            httpClient.newCall(req).execute().use { r ->
+                if (!r.isSuccessful) return@runCatching loadCachedAvatar(ctx)
+                val bytes = r.body?.bytes() ?: return@runCatching loadCachedAvatar(ctx)
                 if (bytes.size < 100) return@runCatching loadCachedAvatar(ctx)
                 File(ctx.filesDir, "lastfm_avatar.img").writeBytes(bytes)
                 BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
-            } finally {
-                conn.disconnect()
             }
         }.getOrNull() ?: loadCachedAvatar(ctx)
     }
@@ -740,21 +715,9 @@ object LastFmStore {
 
     private fun fetchJson(user: String, apiKey: String, method: String, extra: String = ""): JSONObject {
         val url = "https://ws.audioscrobbler.com/2.0/?method=$method&user=${enc(user)}&api_key=${enc(apiKey)}&format=json$extra"
-        val conn = (URL(url).openConnection() as HttpURLConnection).apply {
-            connectTimeout = 10_000
-            readTimeout = 12_000
-            requestMethod = "GET"
-            useCaches = false
-            setRequestProperty("User-Agent", "AIDJPlayer/1.3")
-            setRequestProperty("Connection", "close")
-        }
-        return try {
-            val code = conn.responseCode
-            val stream = if (code in 200..299) conn.inputStream else conn.errorStream
-            val respBody = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
-            checkLastFmJson(code, respBody, userHint = user)
-        } finally {
-            conn.disconnect()
+        val req = Request.Builder().url(url).header("User-Agent", "Resona/5.1").get().build()
+        return httpClient.newCall(req).execute().use { r ->
+            checkLastFmJson(r.code, r.body?.string().orEmpty(), userHint = user)
         }
     }
 

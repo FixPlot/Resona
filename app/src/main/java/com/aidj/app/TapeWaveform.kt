@@ -37,6 +37,7 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlin.math.abs
@@ -102,7 +103,8 @@ private fun rememberSmoothPosMs(
     trackId: Long,
     durationMs: Long,
     isPlaying: Boolean,
-    isScrubbing: Boolean
+    isScrubbing: Boolean,
+    highRefresh: Boolean = true
 ): MutableLongState {
     val smooth = remember { mutableLongStateOf(DjEngine.currentPositionMs()) }
     val anchor = remember { longArrayOf(DjEngine.currentPositionMs(), System.nanoTime()) }
@@ -131,13 +133,22 @@ private fun rememberSmoothPosMs(
         }
     }
 
-    LaunchedEffect(isPlaying, trackId, durationMs, isScrubbing) {
+    LaunchedEffect(isPlaying, trackId, durationMs, isScrubbing, highRefresh) {
         if (!isPlaying || isScrubbing) return@LaunchedEffect
         anchor[0] = smooth.longValue
         anchor[1] = System.nanoTime()
-        while (isActive) {
-            withFrameNanos { now ->
-                val elapsed = ((now - anchor[1]) / 1_000_000L).coerceAtLeast(0L)
+        if (highRefresh) {
+            while (isActive) {
+                withFrameNanos { now ->
+                    val elapsed = ((now - anchor[1]) / 1_000_000L).coerceAtLeast(0L)
+                    val next = anchor[0] + elapsed
+                    smooth.longValue = if (durationMs > 0L) next.coerceAtMost(durationMs) else next
+                }
+            }
+        } else {
+            while (isActive) {
+                delay(100L)
+                val elapsed = ((System.nanoTime() - anchor[1]) / 1_000_000L).coerceAtLeast(0L)
                 val next = anchor[0] + elapsed
                 smooth.longValue = if (durationMs > 0L) next.coerceAtMost(durationMs) else next
             }
@@ -321,7 +332,7 @@ fun StaticWaveformControls(
     var widthPx by remember { mutableFloatStateOf(1f) }
     val dragMsState = remember { mutableStateOf<Long?>(null) }
     LaunchedEffect(trackId) { dragMsState.value = null }
-    val smoothPosState = rememberSmoothPosMs(trackId, durationMs, isPlaying, dragMsState.value != null)
+    val smoothPosState = rememberSmoothPosMs(trackId, durationMs, isPlaying, dragMsState.value != null, highRefresh = false)
     val curDur by rememberUpdatedState(durationMs); val curSeek by rememberUpdatedState(onSeek); val curMixing by rememberUpdatedState(isMixing)
 
     Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp)) {

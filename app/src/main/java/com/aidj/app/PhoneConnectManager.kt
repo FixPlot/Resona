@@ -97,16 +97,11 @@ object PhoneConnectManager {
     private var multicastLock: WifiManager.MulticastLock? = null
     private var wifiLock: WifiManager.WifiLock? = null
     private var pollJob: Job? = null
-    private val pool = Executors.newCachedThreadPool()
-
-    private val lanClient: OkHttpClient by lazy {
-        OkHttpClient.Builder()
-            .proxy(Proxy.NO_PROXY)
-            .connectTimeout(4, TimeUnit.SECONDS)
-            .readTimeout(12, TimeUnit.SECONDS)
-            .writeTimeout(8, TimeUnit.SECONDS)
-            .build()
+    private val pool = Executors.newFixedThreadPool(6) { r ->
+        Thread(r, "resona-lan").apply { isDaemon = true }
     }
+
+    private val lanClient: OkHttpClient by lazy { AppHttp.withTimeouts(4, 12, 8, noProxy = true) }
 
     fun init(ctx: Context) {
         val c = ctx.applicationContext
@@ -274,7 +269,14 @@ object PhoneConnectManager {
                         }
                     }
                 }
-                delay(if (_state.value.controlPcMode) 650L else 2200L)
+                val waitMs = when {
+                    failCount >= 8 -> 30_000L
+                    failCount >= 5 -> 15_000L
+                    failCount >= 3 -> 5_000L
+                    _state.value.controlPcMode -> 650L
+                    else -> 2_200L
+                }
+                delay(waitMs)
             }
         }
     }

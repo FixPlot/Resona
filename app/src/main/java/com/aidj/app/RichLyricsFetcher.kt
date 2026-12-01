@@ -43,13 +43,7 @@ object RichLyricsFetcher {
     @Volatile var lastDiagnostic: String = ""
         private set
 
-    private val client by lazy {
-        OkHttpClient.Builder()
-            .connectTimeout(4, TimeUnit.SECONDS)
-            .readTimeout(7, TimeUnit.SECONDS)
-            .followRedirects(true)
-            .build()
-    }
+    private val client by lazy { AppHttp.withTimeouts(4, 7, 7) }
 
     private data class HttpRes(val code: Int, val body: String?)
 

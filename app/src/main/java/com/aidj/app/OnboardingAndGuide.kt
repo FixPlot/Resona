@@ -40,7 +40,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 object TourAnchors {
-    val rects = mutableStateMapOf<String, Rect>()
+    val rects = HashMap<String, Rect>()
+    val version = mutableIntStateOf(0)
+    @Volatile var isTracking = false
     val requestedEqPage = mutableIntStateOf(-1)
 
     fun register(key: String, rect: Rect) {
@@ -53,6 +55,7 @@ object TourAnchors {
                 kotlin.math.abs(prev.bottom - rect.bottom) > 0.5f
             ) {
                 rects[key] = rect
+                if (isTracking) version.intValue++
             }
         }
     }
@@ -213,47 +216,16 @@ fun OnboardingOverlay(
                         )
                     }
                 }
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (step > 0) {
-                        Row(
-                            Modifier
-                                .clip(RoundedCornerShape(50))
-                                .background(Color.White.copy(alpha = 0.08f))
-                                .padding(2.dp)
-                        ) {
-                            listOf(AppLanguage.RU to "RU", AppLanguage.EN to "EN").forEach { (lg, lbl) ->
-                                val sel = theme.appLanguage == lg
-                                Box(
-                                    Modifier
-                                        .clip(RoundedCornerShape(50))
-                                        .background(if (sel) accent else Color.Transparent)
-                                        .clickable {
-                                            Haptics.tick(ctx, view)
-                                            ThemeStore.update { it.copy(appLanguage = lg) }
-                                        }
-                                        .padding(horizontal = 9.dp, vertical = 4.dp)
-                                ) {
-                                    Text(
-                                        lbl,
-                                        color = if (sel) Color(0xFF0A0B0F) else Color.White.copy(alpha = 0.72f),
-                                        fontSize = 10.5.sp,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                }
-                            }
-                        }
-                    }
-                    Text(
-                        if (en) "Skip" else "Пропустить",
-                        color = Color.White.copy(alpha = 0.56f),
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(8.dp))
-                            .clickable { Haptics.tick(ctx, view); finishAll(startTour = false, saveFolderChoice = false) }
-                            .padding(horizontal = 6.dp, vertical = 4.dp)
-                    )
-                }
+                Text(
+                    if (en) "Skip" else "Пропустить",
+                    color = Color.White.copy(alpha = 0.56f),
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable { Haptics.tick(ctx, view); finishAll(startTour = false, saveFolderChoice = false) }
+                        .padding(horizontal = 6.dp, vertical = 4.dp)
+                )
             }
 
             Spacer(Modifier.height(14.dp))
@@ -783,7 +755,11 @@ fun SpotlightTourOverlay(
         onSwitchScreen(step.isEqualizer)
     }
     DisposableEffect(Unit) {
-        onDispose { TourAnchors.requestedEqPage.intValue = -1 }
+        TourAnchors.isTracking = true
+        onDispose {
+            TourAnchors.isTracking = false
+            TourAnchors.requestedEqPage.intValue = -1
+        }
     }
 
     val inf = rememberInfiniteTransition(label = "spPulse")
@@ -810,6 +786,7 @@ fun SpotlightTourOverlay(
         val safeMargin = with(density) { 8.dp.toPx() }
         val padPx = with(density) { step.padDp.dp.toPx() }
 
+        @Suppress("UNUSED_VARIABLE") val anchorVer = TourAnchors.version.intValue
         val rawRect = TourAnchors.rects[step.anchorKey]
         val targetRect = rawRect?.let {
             val l = (it.left - padPx).coerceIn(safeMargin, (screenW - safeMargin - 24f).coerceAtLeast(safeMargin))

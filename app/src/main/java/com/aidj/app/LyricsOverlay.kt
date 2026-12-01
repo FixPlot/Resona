@@ -396,12 +396,14 @@ private fun FluidLyricsBackground(
         var lastNs = 0L
         while (isActive) {
             withFrameNanos { now ->
-                if (lastNs != 0L) {
-                    val dt = ((now - lastNs) / 1_000_000_000f).coerceIn(0f, 0.05f)
+                if (lastNs == 0L) {
+                    lastNs = now
+                } else if (now - lastNs >= 32_000_000L) {
+                    val dt = ((now - lastNs) / 1_000_000_000f).coerceIn(0f, 0.1f)
                     rotDeg.floatValue = (rotDeg.floatValue + dt * 5.8f) % 360f
                     phase.floatValue = (phase.floatValue + dt * 0.20f) % (2f * PI.toFloat())
+                    lastNs = now
                 }
-                lastNs = now
             }
         }
     }
@@ -634,6 +636,7 @@ private fun rememberLyricsClock(
     trackId: Long,
     isPlaying: Boolean,
     isSynced: Boolean,
+    isRichSynced: Boolean,
     offsetMs: Long
 ): LyricsClockState {
     val curOffset by rememberUpdatedState(offsetMs)
@@ -662,13 +665,21 @@ private fun rememberLyricsClock(
         }
     }
 
-    LaunchedEffect(trackId, isPlaying, isSynced) {
+    LaunchedEffect(trackId, isPlaying, isSynced, isRichSynced) {
         if (!isPlaying || !isSynced) return@LaunchedEffect
         clock.anchorPosMs = clock.posMs.longValue
         clock.anchorNs = System.nanoTime()
-        while (isActive) {
-            withFrameNanos { now ->
-                val elapsed = ((now - clock.anchorNs) / 1_000_000L).coerceAtLeast(0L)
+        if (isRichSynced) {
+            while (isActive) {
+                withFrameNanos { now ->
+                    val elapsed = ((now - clock.anchorNs) / 1_000_000L).coerceAtLeast(0L)
+                    clock.posMs.longValue = (clock.anchorPosMs + elapsed).coerceAtLeast(0L)
+                }
+            }
+        } else {
+            while (isActive) {
+                delay(50L)
+                val elapsed = ((System.nanoTime() - clock.anchorNs) / 1_000_000L).coerceAtLeast(0L)
                 clock.posMs.longValue = (clock.anchorPosMs + elapsed).coerceAtLeast(0L)
             }
         }
@@ -694,7 +705,7 @@ private fun SpicyLyricsLinesView(
     val textMeasurer = rememberTextMeasurer(cacheSize = 256)
     val eqCfg by EqStore.config.collectAsState()
     val totalOffsetMs = eqCfg.spectrumDelayMs.toLong().coerceIn(-400L, 600L) + theme.lyricsOffsetMs.toLong()
-    val clock = rememberLyricsClock(trackId, isPlaying, lyrics.isSynced, totalOffsetMs)
+    val clock = rememberLyricsClock(trackId, isPlaying, lyrics.isSynced, lyrics.isRichSynced, totalOffsetMs)
     val smoothPos = clock.posMs
     val waveState = remember(trackId) { CascadeWaveState() }
     val maxCascadePx = remember(density) { with(density) { 185.dp.toPx() } }
@@ -1268,6 +1279,9 @@ private fun SyllableCanvasLine(
         val liftMaxPx = with(density) { 2.2.dp.toPx() }
         val dimCol = remember(baseDimAlpha) { Color.White.copy(alpha = baseDimAlpha) }
         val brightCol = remember(brightAlpha) { Color.White.copy(alpha = brightAlpha) }
+        val glowShadows = remember {
+            Array(8) { i -> Shadow(Color.White.copy(alpha = 0.30f * ((i + 1) / 8f)), Offset.Zero, 14f) }
+        }
 
         Canvas(modifier = Modifier.fillMaxWidth().height(heightDp)) {
             if (!isActiveLine) {
@@ -1295,7 +1309,7 @@ private fun SyllableCanvasLine(
                         val s0 = (lead - edge).coerceIn(0f, 1f)
                         val s1 = (lead + edge).coerceIn(0f, 1f)
                         val sh = if (liftEnv > 0.06f && p > 0.12f) {
-                            Shadow(Color.White.copy(alpha = 0.30f * liftEnv * p), Offset.Zero, 14f)
+                            glowShadows[((liftEnv * p) * 7.99f).toInt().coerceIn(0, 7)]
                         } else null
 
                         when {

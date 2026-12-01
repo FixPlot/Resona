@@ -70,13 +70,7 @@ object AiDjController {
     private var pendingDropCallback: ((Boolean) -> Unit)? = null
     private var currentSpeechCued = false
     private val voiceProc = VoiceRadioProcessor()
-    private val httpClient by lazy {
-        OkHttpClient.Builder()
-            .connectTimeout(15, TimeUnit.SECONDS)
-            .readTimeout(30, TimeUnit.SECONDS)
-            .writeTimeout(15, TimeUnit.SECONDS)
-            .build()
-    }
+    private val httpClient by lazy { AppHttp.withTimeouts(15, 30, 15) }
 
     private class ApiHttpException(val code: Int, message: String) : IllegalStateException(message)
 

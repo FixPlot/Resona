@@ -51,7 +51,11 @@ object TrackAnalyzer {
     private val _state = MutableStateFlow(AnalyzerUiState())
     val state = _state.asStateFlow()
 
-    private val workerCount = (Runtime.getRuntime().availableProcessors() / 2).coerceIn(2, 3)
+    private val workerCount = when (Runtime.getRuntime().availableProcessors()) {
+        in 0..4 -> 1
+        in 5..6 -> 2
+        else -> 3
+    }
     private val executor = Executors.newFixedThreadPool(workerCount) { r ->
         Thread({
             runCatching { Process.setThreadPriority(Process.THREAD_PRIORITY_BACKGROUND) }
@@ -209,8 +213,10 @@ object TrackAnalyzer {
                 done = 0, total = total, tracksPerSec = 0f
             )
             try {
+                val am = app.getSystemService(Context.ACTIVITY_SERVICE) as? android.app.ActivityManager
+                val activeWorkers = if (am?.isLowRamDevice == true) 1 else workerCount
                 coroutineScope {
-                    repeat(workerCount) {
+                    repeat(activeWorkers) {
                         launch {
                             while (isActive) {
                                 var isPriority = false

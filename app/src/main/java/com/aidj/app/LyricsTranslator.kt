@@ -39,13 +39,7 @@ data class TrackLyricsTranslation(
 object LyricsTranslator {
     private val memCache = LruCache<String, TrackLyricsTranslation>(24)
 
-    private val client by lazy {
-        OkHttpClient.Builder()
-            .connectTimeout(15, TimeUnit.SECONDS)
-            .readTimeout(45, TimeUnit.SECONDS)
-            .writeTimeout(15, TimeUnit.SECONDS)
-            .build()
-    }
+    private val client by lazy { AppHttp.withTimeouts(15, 45, 15) }
 
     private fun trDir(ctx: Context): File = File(ctx.filesDir, "lyrics_tr").apply { mkdirs() }
     private fun trFile(ctx: Context, trackId: Long, lang: String): File = File(trDir(ctx), "${trackId}_${lang}_v1.json")

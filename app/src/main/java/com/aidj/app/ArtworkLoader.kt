@@ -22,6 +22,7 @@ import kotlin.math.*
 data class TrackVisuals(
     val imageBitmap: ImageBitmap? = null,
     val coverBitmap: Bitmap? = null,
+    val notifBitmap: Bitmap? = null,
     val bgBitmap: Bitmap? = null,
     val defaultBlurBg: ImageBitmap? = null,
     val bgTop: Color = Color(0xFF1F2A44),
@@ -31,12 +32,34 @@ data class TrackVisuals(
 )
 
 object ArtworkLoader {
-    private val cache = LruCache<Long, TrackVisuals>(16)
-    private val blurCache = LruCache<String, ImageBitmap>(20)
-    private val thumbCache = LruCache<Long, ImageBitmap>(180)
+    private val maxHeapKb = (Runtime.getRuntime().maxMemory() / 1024L).toInt().coerceAtLeast(65_536)
+    private val maxCoverDim = if (maxHeapKb <= 196_608) 512 else 720
+
+    private val cache = object : LruCache<Long, TrackVisuals>((maxHeapKb / 12).coerceIn(8_192, 24_576)) {
+        override fun sizeOf(key: Long, v: TrackVisuals): Int {
+            var bytes = 0
+            v.coverBitmap?.let { if (!it.isRecycled) bytes += it.allocationByteCount }
+            v.bgBitmap?.let { if (!it.isRecycled && it !== v.coverBitmap) bytes += it.allocationByteCount }
+            v.notifBitmap?.let { if (!it.isRecycled && it !== v.coverBitmap && it !== v.bgBitmap) bytes += it.allocationByteCount }
+            v.defaultBlurBg?.let { bytes += it.width * it.height * 4 }
+            return (bytes / 1024).coerceAtLeast(1)
+        }
+    }
+    private val blurCache = object : LruCache<String, ImageBitmap>(6_144) {
+        override fun sizeOf(key: String, v: ImageBitmap): Int = ((v.width * v.height * 4) / 1024).coerceAtLeast(1)
+    }
+    private val thumbCache = object : LruCache<Long, ImageBitmap>((maxHeapKb / 18).coerceIn(4_096, 12_288)) {
+        override fun sizeOf(key: Long, v: ImageBitmap): Int = ((v.width * v.height * 4) / 1024).coerceAtLeast(1)
+    }
     private val noThumb = ConcurrentHashMap.newKeySet<Long>()
     private val inFlight = ConcurrentHashMap.newKeySet<Long>()
     private val preloadScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    fun trimMemory(aggressive: Boolean) {
+        blurCache.trimToSize(if (aggressive) 0 else 2_048)
+        thumbCache.trimToSize(if (aggressive) 0 else 2_048)
+        cache.trimToSize(if (aggressive) 4_096 else 8_192)
+    }
 
     fun getCached(trackId: Long): TrackVisuals? = cache.get(trackId)
     fun extractRawArtworkBytes(ctx: Context, track: Track): ByteArray? {
@@ -215,11 +238,11 @@ object ArtworkLoader {
 
     private fun decodeVisuals(ctx: Context, track: Track): TrackVisuals {
         var bmp: Bitmap? = null; var sr: Int? = null; var br: Int? = null
-        if (track.isRadio) { val f = RadioEngine.artFileFor(ctx, track.id); if (f.exists() && f.length() > 64L) bmp = runCatching { decodeSampled(f.readBytes(), 720) }.getOrNull() }
+        if (track.isRadio) { val f = RadioEngine.artFileFor(ctx, track.id); if (f.exists() && f.length() > 64L) bmp = runCatching { decodeSampled(f.readBytes(), maxCoverDim) }.getOrNull() }
         val mmr = MediaMetadataRetriever()
         try {
             mmr.setDataSource(ctx, track.uri)
-            mmr.embeddedPicture?.let { bmp = decodeSampled(it, 720) }
+            mmr.embeddedPicture?.let { bmp = decodeSampled(it, maxCoverDim) }
             br = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_BITRATE)?.toIntOrNull()
             if (Build.VERSION.SDK_INT >= 31) {
                 sr = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_SAMPLERATE)?.toIntOrNull()
@@ -227,9 +250,9 @@ object ArtworkLoader {
         } catch (_: Exception) {
         } finally { runCatching { mmr.release() } }
 
-        if (bmp == null) readFlacPictureBytes(ctx, track)?.let { bmp = decodeSampled(it, 720) }
+        if (bmp == null) readFlacPictureBytes(ctx, track)?.let { bmp = decodeSampled(it, maxCoverDim) }
         if (bmp == null && Build.VERSION.SDK_INT >= 29) {
-            bmp = runCatching { ctx.contentResolver.loadThumbnail(track.uri, Size(640, 640), null) }.getOrNull()
+            bmp = runCatching { ctx.contentResolver.loadThumbnail(track.uri, Size(maxCoverDim, maxCoverDim), null) }.getOrNull()
         }
         val parts = ArrayList<String>()
         if (track.isRadio) parts.add("RADIO")
@@ -239,6 +262,13 @@ object ArtworkLoader {
         if (ext.length in 2..5) parts.add(ext)
 
         val (top, mid, acc) = extractPalette(bmp)
+        val notifBmp = bmp?.let {
+            if (max(it.width, it.height) <= 224) it
+            else runCatching {
+                val scale = 224f / max(it.width, it.height).toFloat()
+                Bitmap.createScaledBitmap(it, (it.width * scale).roundToInt().coerceAtLeast(1), (it.height * scale).roundToInt().coerceAtLeast(1), true)
+            }.getOrNull() ?: it
+        }
         val bgSmall = bmp?.let {
             runCatching {
                 val scaled = Bitmap.createScaledBitmap(it, 192, 192, true)
@@ -248,7 +278,7 @@ object ArtworkLoader {
         }
         val th = ThemeStore.config.value
         val defBlur = bgSmall?.let { getBlurredBg(track.id, it, th.bgBlurLevel, th.bgDetails) }
-        return TrackVisuals(bmp?.asImageBitmap(), bmp, bgSmall, defBlur, top, mid, acc, parts.joinToString(" · "))
+        return TrackVisuals(bmp?.asImageBitmap(), bmp, notifBmp, bgSmall, defBlur, top, mid, acc, parts.joinToString(" · "))
     }
 
     private fun fastBlur(src: Bitmap, radius: Int): Bitmap {
@@ -298,7 +328,16 @@ object ArtworkLoader {
         BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
         var s = 1; val m = max(opts.outWidth, opts.outHeight)
         while (m / (s * 2) >= req) s *= 2
-        return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = s })
+        val raw = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = s }) ?: return null
+        val curMax = max(raw.width, raw.height)
+        if (curMax > (req * 1.25f).toInt()) {
+            val scale = req.toFloat() / curMax.toFloat()
+            val nw = (raw.width * scale).roundToInt().coerceAtLeast(1)
+            val nh = (raw.height * scale).roundToInt().coerceAtLeast(1)
+            val scaled = runCatching { Bitmap.createScaledBitmap(raw, nw, nh, true) }.getOrNull()
+            if (scaled != null && scaled !== raw) { raw.recycle(); return scaled }
+        }
+        return raw
     }
 
     private fun extractPalette(bmp: Bitmap?): Triple<Color, Color, Color> {
