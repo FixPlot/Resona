@@ -145,6 +145,12 @@ fun EqualizerScreenContent(
     val th by ThemeStore.config.collectAsState()
     val pagerState = rememberPagerState(initialPage = UiSessionState.eqPage, pageCount = { 2 })
     LaunchedEffect(pagerState.currentPage) { UiSessionState.eqPage = pagerState.currentPage }
+    val tourReqPage by TourAnchors.requestedEqPage
+    LaunchedEffect(tourReqPage) {
+        if (tourReqPage in 0..1 && pagerState.currentPage != tourReqPage) {
+            pagerState.animateScrollToPage(tourReqPage)
+        }
+    }
     val scope = rememberCoroutineScope()
     var editRequest by remember { mutableStateOf<NumericEditRequest?>(null) }
 
@@ -169,6 +175,7 @@ fun EqualizerScreenContent(
         ) {
             Row(
                 modifier = Modifier
+                    .tourTarget("eq_tabs")
                     .clip(RoundedCornerShape(50))
                     .background(Color.White.copy(alpha = 0.06f))
                     .border(0.5.dp, Color.White.copy(alpha = 0.09f), RoundedCornerShape(50))
@@ -486,7 +493,11 @@ private fun EqualizerMainPage(
                     LimiterStatusBadge(cfg.limiter, cfg.anyDspActive, isPlaying, accent)
                 }
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(7.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(
+                modifier = Modifier.tourTarget("eq_pills"),
+                horizontalArrangement = Arrangement.spacedBy(7.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
                 EqTogglePill(
                     label = if (en) "Limit" else "Лимитер",
                     checked = cfg.limiter,
@@ -756,6 +767,7 @@ private fun EqualizerMainPage(
                 fadeIn(tween(220, easing = FastOutSlowInEasing)) togetherWith
                     fadeOut(tween(140, easing = FastOutSlowInEasing))
             },
+            modifier = Modifier.tourTarget("eq_bank"),
             label = "eqModeBody"
         ) { mode ->
             if (mode == EqMode.GRAPHIC) {

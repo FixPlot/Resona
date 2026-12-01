@@ -741,24 +741,112 @@ object EqStore {
             dvcEnabled = false, outputBoostDb = 0f, balance = 0f, spectrumDelayMs = 0
         ) else base.copy(spectrumDelayMs = if (route == AudioOutputRoute.WIRED) 0 else base.spectrumDelayMs)
 
+    private fun configToJson(c: EqConfig): JSONObject = JSONObject()
+        .put("eq", c.eqEnabled).put("tn", c.toneEnabled).put("lim", c.limiter)
+        .put("ap", c.autoPreampMode.name).put("lc", c.limiterCeiling.name)
+        .put("m", c.mode.name).put("efm", c.eqFilterMode.name).put("pr", c.preset.name).put("ac", c.activeCustomPreset ?: "")
+        .put("pre", c.preampDb.toDouble()).put("b", c.bassDb.toDouble()).put("tr", c.trebleDb.toDouble())
+        .put("bf", c.bassFreqHz.toDouble()).put("bq", c.bassQ.toDouble())
+        .put("tf", c.trebleFreqHz.toDouble()).put("tq", c.trebleQ.toDouble())
+        .put("st", c.stereoWidth.toDouble()).put("gb", c.bands.joinToString(","))
+        .put("pb", bandsToJson(c.parametricBands))
+        .put("ce", c.compEnabled).put("ca", c.compAttackMs.toDouble()).put("cr", c.compReleaseMs.toDouble())
+        .put("crt", c.compRatio.toDouble()).put("cf", c.compFreqHz.toDouble())
+        .put("ct", c.compThresholdDb.toDouble()).put("cg", c.compGainDb.toDouble())
+        .put("bal", c.balance.toDouble()).put("dvc", c.dvcEnabled).put("dfh", c.dvcFloatHeadroom).put("ext", c.allowExternalEq)
+        .put("dith", c.ditherEnabled).put("ob", c.outputBoostDb.toDouble())
+        .put("rq", c.resamplerQuality.name).put("sr", c.outputSampleRate.name)
+        .put("buf", c.aaudioBuffer.name).put("sd", c.spectrumDelayMs).put("excl", c.aaudioExclusive).put("drv", c.driver.name)
+
     private fun saveRouteProfile(route: AudioOutputRoute, c: EqConfig) {
-        val j = JSONObject()
-            .put("eq", c.eqEnabled).put("tn", c.toneEnabled).put("lim", c.limiter)
-            .put("ap", c.autoPreampMode.name).put("lc", c.limiterCeiling.name)
-            .put("m", c.mode.name).put("efm", c.eqFilterMode.name).put("pr", c.preset.name).put("ac", c.activeCustomPreset ?: "")
-            .put("pre", c.preampDb.toDouble()).put("b", c.bassDb.toDouble()).put("tr", c.trebleDb.toDouble())
-            .put("bf", c.bassFreqHz.toDouble()).put("bq", c.bassQ.toDouble())
-            .put("tf", c.trebleFreqHz.toDouble()).put("tq", c.trebleQ.toDouble())
-            .put("st", c.stereoWidth.toDouble()).put("gb", c.bands.joinToString(","))
-            .put("pb", bandsToJson(c.parametricBands))
-            .put("ce", c.compEnabled).put("ca", c.compAttackMs.toDouble()).put("cr", c.compReleaseMs.toDouble())
-            .put("crt", c.compRatio.toDouble()).put("cf", c.compFreqHz.toDouble())
-            .put("ct", c.compThresholdDb.toDouble()).put("cg", c.compGainDb.toDouble())
-            .put("bal", c.balance.toDouble()).put("dvc", c.dvcEnabled).put("dfh", c.dvcFloatHeadroom).put("ext", c.allowExternalEq)
-            .put("dith", c.ditherEnabled).put("ob", c.outputBoostDb.toDouble())
-            .put("rq", c.resamplerQuality.name).put("sr", c.outputSampleRate.name)
-            .put("buf", c.aaudioBuffer.name).put("sd", c.spectrumDelayMs).put("excl", c.aaudioExclusive).put("drv", c.driver.name)
-        prefs?.edit()?.putString("profile_${route.name}", j.toString())?.apply()
+        prefs?.edit()?.putString("profile_${route.name}", configToJson(c).toString())?.apply()
+    }
+
+    fun exportBackupJson(): JSONObject {
+        val profObj = JSONObject()
+        AudioOutputRoute.entries.forEach { r ->
+            prefs?.getString("profile_${r.name}", null)?.let { raw ->
+                runCatching { JSONObject(raw) }.getOrNull()?.let { profObj.put(r.name, it) }
+            }
+        }
+        val presArr = JSONArray().apply {
+            _customPresets.value.forEach { p ->
+                put(
+                    JSONObject()
+                        .put("name", p.name).put("mode", p.mode.name)
+                        .put("preamp", p.preampDb.toDouble()).put("bass", p.bassDb.toDouble())
+                        .put("treble", p.trebleDb.toDouble()).put("stereo", p.stereoWidth.toDouble())
+                        .put("gb", p.graphicBands.joinToString(",")).put("pb", bandsToJson(p.parametricBands))
+                )
+            }
+        }
+        return JSONObject()
+            .put("current", configToJson(_config.value))
+            .put("deviceProfilesEnabled", _deviceProfilesEnabled.value)
+            .put("profiles", profObj)
+            .put("customPresets", presArr)
+    }
+
+    fun importBackupJson(ctx: Context, obj: JSONObject, replacePresets: Boolean): Boolean {
+        init(ctx)
+        val app = ctx.applicationContext
+        val old = _config.value
+        if (obj.has("deviceProfilesEnabled")) {
+            val enProf = obj.optBoolean("deviceProfilesEnabled", true)
+            _deviceProfilesEnabled.value = enProf
+            prefs?.edit()?.putBoolean("deviceProfilesEnabled", enProf)?.apply()
+        }
+        obj.optJSONObject("profiles")?.let { pObj ->
+            val ed = prefs?.edit()
+            AudioOutputRoute.entries.forEach { r ->
+                pObj.optJSONObject(r.name)?.let { ro -> ed?.putString("profile_${r.name}", ro.toString()) }
+            }
+            ed?.apply()
+        }
+        obj.optJSONArray("customPresets")?.let { arr ->
+            val parsed = ArrayList<CustomEqPreset>()
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                val name = o.optString("name", "").trim().take(32)
+                if (name.isEmpty()) continue
+                val gb = o.optString("gb").split(',').mapNotNull { it.toFloatOrNull()?.coerceIn(-12f, 12f) }
+                parsed.add(
+                    CustomEqPreset(
+                        name = name,
+                        mode = runCatching { EqMode.valueOf(o.optString("mode", "PARAMETRIC")) }.getOrDefault(EqMode.PARAMETRIC),
+                        preampDb = o.optDouble("preamp", 0.0).toFloat().coerceIn(-15f, 12f),
+                        bassDb = o.optDouble("bass", 0.0).toFloat().coerceIn(-10f, 10f),
+                        trebleDb = o.optDouble("treble", 0.0).toFloat().coerceIn(-10f, 10f),
+                        stereoWidth = o.optDouble("stereo", 1.0).toFloat().coerceIn(0f, 1.5f),
+                        graphicBands = if (gb.size == 10) gb else List(10) { 0f },
+                        parametricBands = loadParametricBands(o.optJSONArray("pb")?.toString())
+                    )
+                )
+            }
+            val nextList = if (replacePresets) parsed else {
+                val map = LinkedHashMap<String, CustomEqPreset>()
+                _customPresets.value.forEach { map[it.name.lowercase()] = it }
+                parsed.forEach { map[it.name.lowercase()] = it }
+                map.values.toList()
+            }
+            _customPresets.value = nextList
+            saveCustomPresets(app, nextList)
+        }
+
+        val routeRaw = if (_deviceProfilesEnabled.value) prefs?.getString("profile_${_activeRoute.value.name}", null) else null
+        val nextCfg = (routeRaw?.let { jsonToConfig(it, old) }
+            ?: obj.optJSONObject("current")?.let { jsonToConfig(it.toString(), old) }
+            ?: old)
+        _config.value = nextCfg
+        persistMainPrefs(nextCfg)
+        AudioSpectrumBus.userDelayOffsetMs = nextCfg.spectrumDelayMs.toLong()
+        version++
+        ResonaAudioEngine.pushMasterDsp(nextCfg)
+        AudioProfileManager.refreshDvcHeadroom()
+        return old.driver != nextCfg.driver || old.dvcEnabled != nextCfg.dvcEnabled ||
+            old.allowExternalEq != nextCfg.allowExternalEq || old.resamplerQuality != nextCfg.resamplerQuality ||
+            old.outputSampleRate != nextCfg.outputSampleRate || old.aaudioBuffer != nextCfg.aaudioBuffer ||
+            old.aaudioExclusive != nextCfg.aaudioExclusive
     }
 
     private fun jsonToConfig(raw: String, base: EqConfig): EqConfig? = runCatching {

@@ -2,6 +2,10 @@
 -keep class com.aidj.app.Track { *; }
 -keep class com.aidj.app.DjUiState { *; }
 -keep class com.aidj.app.SleepTimerState { *; }
+-keep class com.aidj.app.ReleaseUpdateInfo { *; }
+-keep class com.aidj.app.UpdateUiState { *; }
+-keep class com.aidj.app.BackupPreview { *; }
+-keep class com.aidj.app.BackupRestoreOptions { *; }
 -keep class com.aidj.app.ThemeConfig { *; }
 -dontwarn androidx.media3.**
 

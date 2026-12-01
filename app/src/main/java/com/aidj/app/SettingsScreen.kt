@@ -32,7 +32,7 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 
 enum class SettingsSection {
-    AUDIO_OUTPUT, MIXER, LIBRARY, APPEARANCE, AI_DJ, RADIO, LASTFM, PC_CONNECT
+    AUDIO_OUTPUT, MIXER, LIBRARY, APPEARANCE, AI_DJ, RADIO, LASTFM, PC_CONNECT, APP_SYSTEM
 }
 
 private fun sectionTitle(sec: SettingsSection, en: Boolean): String = when (sec) {
@@ -44,6 +44,7 @@ private fun sectionTitle(sec: SettingsSection, en: Boolean): String = when (sec)
     SettingsSection.RADIO -> if (en) "Discovery Radio" else "Discovery Радио"
     SettingsSection.LASTFM -> "Last.fm"
     SettingsSection.PC_CONNECT -> "PC Connect"
+    SettingsSection.APP_SYSTEM -> if (en) "Backup & Updates" else "Бэкап и обновления"
 }
 
 internal fun settingsRouteLabel(route: AudioOutputRoute, devName: String, en: Boolean): String = when (route) {
@@ -63,7 +64,10 @@ fun SettingsScreenContent(
     onImportIndex: () -> Unit,
     onOpenFolders: () -> Unit,
     onOpenGuide: () -> Unit = {},
-    onOpenOnboarding: () -> Unit = {}
+    onOpenOnboarding: () -> Unit = {},
+    onExportBackup: (includeSecrets: Boolean) -> Unit = {},
+    onImportBackup: () -> Unit = {},
+    onOpenUpdateSheet: () -> Unit = {}
 ) {
     val s = LocalStrings.current
     val en = s.isEn
@@ -94,7 +98,8 @@ fun SettingsScreenContent(
                     theme = theme,
                     accent = accent,
                     onOpenGuide = { Haptics.tick(ctx, view); onOpenGuide() },
-                    onOpenOnboarding = { Haptics.tick(ctx, view); onOpenOnboarding() }
+                    onOpenOnboarding = { Haptics.tick(ctx, view); onOpenOnboarding() },
+                    onOpenUpdateSheet = { Haptics.tick(ctx, view); onOpenUpdateSheet() }
                 ) { target ->
                     Haptics.tick(ctx, view)
                     onSelectSection(target)
@@ -132,6 +137,12 @@ fun SettingsScreenContent(
                             SettingsSection.RADIO -> RadioSettingsCard(st, accent)
                             SettingsSection.LASTFM -> LastFmSettingsTab(accent)
                             SettingsSection.PC_CONNECT -> ConnectSettingsTab(st, accent)
+                            SettingsSection.APP_SYSTEM -> AppSystemSettingsContent(
+                                accent = accent,
+                                onExportBackup = onExportBackup,
+                                onImportBackup = onImportBackup,
+                                onOpenUpdateSheet = onOpenUpdateSheet
+                            )
                         }
                         Spacer(Modifier.height(14.dp))
                     }
@@ -158,6 +169,7 @@ private fun SettingsRootMenu(
     accent: Color,
     onOpenGuide: () -> Unit = {},
     onOpenOnboarding: () -> Unit = {},
+    onOpenUpdateSheet: () -> Unit = {},
     onOpen: (SettingsSection) -> Unit
 ) {
     val s = LocalStrings.current
@@ -169,8 +181,9 @@ private fun SettingsRootMenu(
     val lfm by LastFmStore.state.collectAsState()
     val conn by PhoneConnectManager.state.collectAsState()
     val ana by TrackAnalyzer.state.collectAsState()
-    val versionName = remember(ctx) {
-        runCatching { ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName ?: "" }.getOrDefault("")
+    val upd by AppUpdater.state.collectAsState()
+    val versionName = upd.currentVersion.ifBlank {
+        remember(ctx) { runCatching { ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName ?: "" }.getOrDefault("") }
     }
 
     val audioSub = buildString {
@@ -220,10 +233,48 @@ private fun SettingsRootMenu(
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
             Text(if (en) "Settings" else "Настройки", color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.Bold)
             if (versionName.isNotBlank()) {
-                Box(
-                    Modifier.clip(RoundedCornerShape(50)).background(Color.White.copy(alpha = 0.08f))
-                        .padding(horizontal = 10.dp, vertical = 4.dp)
-                ) { Text("v$versionName", color = accent, fontSize = 11.sp, fontWeight = FontWeight.Bold) }
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(50))
+                        .background(if (upd.hasUpdate) accent.copy(alpha = 0.22f) else Color.White.copy(alpha = 0.08f))
+                        .border(0.7.dp, if (upd.hasUpdate) accent.copy(alpha = 0.6f) else Color.Transparent, RoundedCornerShape(50))
+                        .clickable {
+                            if (upd.latest == null && !upd.isChecking) AppUpdater.checkNow(ctx, silent = false)
+                            onOpenUpdateSheet()
+                        }
+                        .padding(horizontal = 10.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    if (upd.hasUpdate) Box(Modifier.size(6.dp).clip(CircleShape).background(accent))
+                    Text("v$versionName", color = accent, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+
+        if (upd.hasUpdate && upd.latest != null) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(accent.copy(alpha = 0.15f))
+                    .border(0.8.dp, accent.copy(alpha = 0.52f), RoundedCornerShape(14.dp))
+                    .clickable { onOpenUpdateSheet() }
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(Modifier.weight(1f).padding(end = 8.dp)) {
+                    Text(
+                        if (en) "Update available: ${upd.latest!!.tagName}" else "Доступна Resona ${upd.latest!!.tagName}",
+                        color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        if (en) "Tap to see changelog and install APK" else "Нажми, чтобы посмотреть изменения и скачать APK",
+                        color = accent, fontSize = 11.5.sp, fontWeight = FontWeight.Medium
+                    )
+                }
+                IconChevronRight(accent, 17.dp)
             }
         }
 
@@ -251,11 +302,23 @@ private fun SettingsRootMenu(
         }
 
         Spacer(Modifier.height(2.dp))
-        SettingsGroupHeader(if (en) "GUIDE & SETUP" else "ОБУЧЕНИЕ И ЗАПУСК")
+        SettingsGroupHeader(if (en) "APP, BACKUP & GUIDE" else "СИСТЕМА, БЭКАП И ГИД")
         SettingsCategoryGroup {
+            val sysSub = when {
+                upd.hasUpdate && upd.latest != null -> if (en) "New version ${upd.latest!!.tagName} · Backup .json" else "Новое обновление ${upd.latest!!.tagName} · Бэкап"
+                else -> if (en) "Export/import .json & GitHub updates" else "Бэкап в один файл и обновления с GitHub"
+            }
             SettingsMenuRow(
-                title = if (en) "Quick Guide & Gestures" else "Быстрый гид по жестам",
-                subtitle = if (en) "Swipes, long-press shortcuts, EQ & lyrics tips" else "Свайпы, долгие тапы, эквалайзер и тексты",
+                title = sectionTitle(SettingsSection.APP_SYSTEM, en),
+                subtitle = sysSub,
+                accent = accent,
+                active = upd.hasUpdate,
+                icon = { IconRefresh(accent, 18.dp) }
+            ) { onOpen(SettingsSection.APP_SYSTEM) }
+            SettingsDivider()
+            SettingsMenuRow(
+                title = if (en) "Interactive UI Tour" else "Интерактивный гид по плееру",
+                subtitle = if (en) "Live spotlight walkthrough over Player & EQ" else "Живой обзор кнопок и жестов поверх плеера и EQ",
                 accent = accent,
                 icon = { IconLyrics(accent, 18.dp) }
             ) { onOpenGuide() }
@@ -688,6 +751,120 @@ private fun LibrarySettingsContent(
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 OutlinedButton(onClick = onImportIndex, modifier = Modifier.weight(1f)) { Text(s.indexJsonBtn, color = Color.White, fontSize = 12.5.sp) }
                 Button(onClick = onRescan, modifier = Modifier.weight(1f), colors = ButtonDefaults.buttonColors(containerColor = accent)) { Text(s.refreshBtn, color = Color(0xFF0A0B0F), fontWeight = FontWeight.Bold, fontSize = 12.5.sp) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AppSystemSettingsContent(
+    accent: Color,
+    onExportBackup: (includeSecrets: Boolean) -> Unit,
+    onImportBackup: () -> Unit,
+    onOpenUpdateSheet: () -> Unit
+) {
+    val en = LocalStrings.current.isEn
+    val ctx = LocalContext.current
+    val view = LocalView.current
+    val upd by AppUpdater.state.collectAsState()
+    var includeSecrets by remember { mutableStateOf(false) }
+
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        // 1. GitHub Releases Updater
+        SettingsCard {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                Column(Modifier.weight(1f).padding(end = 8.dp)) {
+                    Text(
+                        if (en) "App Updates (GitHub)" else "Обновления (GitHub Releases)",
+                        color = Color.White, fontSize = 14.5.sp, fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        when {
+                            upd.isChecking -> if (en) "Checking..." else "Проверяю..."
+                            upd.hasUpdate && upd.latest != null -> if (en) "New version: ${upd.latest!!.tagName}" else "Доступна версия: ${upd.latest!!.tagName}"
+                            upd.lastError != null -> upd.lastError!!
+                            else -> if (en) "Installed: v${upd.currentVersion}" else "Установлена: v${upd.currentVersion}"
+                        },
+                        color = when {
+                            upd.hasUpdate -> accent
+                            upd.lastError != null -> Color(0xFFF87171)
+                            else -> Color.White.copy(alpha = 0.58f)
+                        },
+                        fontSize = 11.5.sp
+                    )
+                }
+                if (upd.isChecking) {
+                    CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp, color = accent)
+                }
+            }
+            Spacer(Modifier.height(10.dp))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Button(
+                    onClick = {
+                        Haptics.tick(ctx, view)
+                        if (upd.hasUpdate) onOpenUpdateSheet()
+                        else {
+                            AppUpdater.checkNow(ctx, silent = false)
+                            onOpenUpdateSheet()
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = accent),
+                    modifier = Modifier.weight(1.25f)
+                ) {
+                    Text(
+                        if (upd.hasUpdate && upd.latest != null) (if (en) "Update ${upd.latest!!.tagName}" else "Обновить ${upd.latest!!.tagName}")
+                        else (if (en) "Check for updates" else "Проверить обновления"),
+                        color = Color(0xFF0A0B0F), fontSize = 12.5.sp, fontWeight = FontWeight.Bold, maxLines = 1
+                    )
+                }
+                OutlinedButton(
+                    onClick = { Haptics.tick(ctx, view); AppUpdater.openReleasePage(ctx) },
+                    modifier = Modifier.weight(0.75f)
+                ) { Text("GitHub", color = Color.White, fontSize = 12.5.sp) }
+            }
+            Spacer(Modifier.height(6.dp))
+            ToggleRow(
+                if (en) "Check on startup" else "Проверять при запуске",
+                if (en) "Quietly checks GitHub once every 12 hours" else "Тихая проверка новых релизов раз в 12 часов",
+                upd.autoCheck, accent
+            ) { AppUpdater.setAutoCheck(it) }
+        }
+
+        // 2. One-file Backup & Restore
+        SettingsCard {
+            Text(
+                if (en) "One-file Backup & Restore" else "Бэкап и восстановление в один файл",
+                color = Color.White, fontSize = 14.5.sp, fontWeight = FontWeight.Bold
+            )
+            Spacer(Modifier.height(4.dp))
+            Text(
+                if (en) "Saves theme, EQ/DSP & device profiles, presets, mixer, folders, custom playlists, favorites, listening stats, AI DJ & Radio into a single portable .json file."
+                else "Сохраняет тему, EQ/DSP и профили устройств, пресеты, микшер, папки, свои плейлисты, избранное, статистику, AI DJ и Радио в один портативный .json файл.",
+                color = Color.White.copy(alpha = 0.60f), fontSize = 11.5.sp, lineHeight = 16.sp
+            )
+            Spacer(Modifier.height(6.dp))
+            ToggleRow(
+                if (en) "Include API keys & tokens" else "Включить API-ключи и токены",
+                if (includeSecrets) (if (en) "Personal migration: includes Gemini, Spicy, Last.fm & Radio keys" else "Для переезда на новый телефон: включит ключи Gemini, Last.fm и сервера")
+                else (if (en) "Safe to share: strips private keys and tokens" else "Безопасно делиться: личные ключи не попадут в файл"),
+                includeSecrets, if (includeSecrets) Color(0xFFF59E0B) else accent
+            ) { includeSecrets = it }
+
+            Spacer(Modifier.height(8.dp))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Button(
+                    onClick = { Haptics.snap(ctx, view); onExportBackup(includeSecrets) },
+                    colors = ButtonDefaults.buttonColors(containerColor = accent),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text(if (en) "Export .json" else "Экспорт .json", color = Color(0xFF0A0B0F), fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
+                }
+                OutlinedButton(
+                    onClick = { Haptics.tick(ctx, view); onImportBackup() },
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text(if (en) "Import .json" else "Импорт .json", color = Color.White, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+                }
             }
         }
     }

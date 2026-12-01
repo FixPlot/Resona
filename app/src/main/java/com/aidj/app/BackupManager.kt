@@ -1,0 +1,597 @@
+package com.aidj.app
+
+import android.content.Context
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import org.json.JSONArray
+import org.json.JSONObject
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+data class BackupPreview(
+    val schemaVersion: Int,
+    val appVersion: String,
+    val exportedAtMs: Long,
+    val hasTheme: Boolean,
+    val hasEq: Boolean,
+    val eqPresetCount: Int,
+    val hasMixerFolders: Boolean,
+    val playlistCount: Int,
+    val favoriteCount: Int,
+    val statsCount: Int,
+    val hasAiRadio: Boolean,
+    val hasSecrets: Boolean
+)
+
+data class BackupRestoreOptions(
+    val theme: Boolean = true,
+    val eqAudio: Boolean = true,
+    val mixerFolders: Boolean = true,
+    val playlists: Boolean = true,
+    val favorites: Boolean = true,
+    val stats: Boolean = true,
+    val aiRadio: Boolean = true,
+    val secrets: Boolean = false,
+    val replaceLists: Boolean = false
+)
+
+data class BackupRestoreReport(
+    val sectionsApplied: Int,
+    val matchedFavorites: Int,
+    val matchedStats: Int,
+    val playlistsImported: Int,
+    val playlistsTracksMatched: Int,
+    val needDeckRecreate: Boolean,
+    val needLibraryRescan: Boolean
+)
+
+object BackupManager {
+    private const val SCHEMA_VERSION = 1
+
+    private fun norm(s: String): String =
+        s.lowercase(Locale.ROOT).replace('ё', 'е').filter { it.isLetterOrDigit() }
+
+    private fun trackDescriptor(t: Track): JSONObject = JSONObject()
+        .put("file", t.fileName)
+        .put("folder", t.folderPath)
+        .put("artist", t.artist)
+        .put("title", t.title)
+
+    private class TrackMatcher(allTracks: List<Track>) {
+        private val byRel = HashMap<String, Track>(allTracks.size)
+        private val byFile = HashMap<String, Track>(allTracks.size)
+        private val byMeta = HashMap<String, Track>(allTracks.size)
+
+        init {
+            for (t in allTracks) {
+                val fn = t.fileName.lowercase(Locale.ROOT)
+                if (t.folderPath.isNotBlank() && fn.isNotEmpty()) {
+                    byRel.putIfAbsent("${t.folderPath.lowercase(Locale.ROOT)}/$fn", t)
+                }
+                if (fn.isNotEmpty()) byFile.putIfAbsent(fn, t)
+                norm("${t.artist}::${t.title}").takeIf { it.isNotEmpty() }?.let { byMeta.putIfAbsent(it, t) }
+            }
+        }
+
+        fun find(o: JSONObject): Track? {
+            val fn = o.optString("file", "").trim().lowercase(Locale.ROOT)
+            val fp = o.optString("folder", "").trim().lowercase(Locale.ROOT)
+            if (fp.isNotEmpty() && fn.isNotEmpty()) byRel["$fp/$fn"]?.let { return it }
+            if (fn.isNotEmpty()) byFile[fn]?.let { return it }
+            val art = o.optString("artist", "").trim()
+            val tit = o.optString("title", "").trim()
+            return norm("$art::$tit").takeIf { it.isNotEmpty() }?.let { byMeta[it] }
+        }
+    }
+
+    fun buildBackupJson(ctx: Context, includeSecrets: Boolean): String {
+        val app = ctx.applicationContext
+        val allTracks = DjEngine.state.value.allTracks
+        val byId = allTracks.associateBy { it.id }
+        val appVer = runCatching {
+            app.packageManager.getPackageInfo(app.packageName, 0).versionName ?: ""
+        }.getOrDefault("")
+
+        val th = ThemeStore.config.value
+        val themeObj = JSONObject()
+            .put("appLanguage", th.appLanguage.name)
+            .put("colorMode", th.colorMode.name)
+            .put("bgStyle", th.bgStyle.name)
+            .put("gradientTint", th.gradientTint.toDouble())
+            .put("scrimDarkness", th.scrimDarkness.toDouble())
+            .put("gradientAngled", th.gradientAngled)
+            .put("coverCornerDp", th.coverCornerDp.toDouble())
+            .put("waveformStyle", th.waveformStyle.name)
+            .put("showRemaining", th.showRemaining)
+            .put("bottomGradStrength", th.bottomGradStrength)
+            .put("bottomGradColor", th.bottomGradColor)
+            .put("bottomGradForLists", th.bottomGradForLists)
+            .put("bgBlurLevel", th.bgBlurLevel)
+            .put("bgDetails", th.bgDetails)
+            .put("bgIntensity", th.bgIntensity.toDouble())
+            .put("bgSaturation", th.bgSaturation.toDouble())
+            .put("lyricsOnlineRich", th.lyricsOnlineRich)
+            .put("lyricsBlurInactive", th.lyricsBlurInactive)
+            .put("lyricsCascadeScroll", th.lyricsCascadeScroll)
+            .put("lyricsFluidBg", th.lyricsFluidBg)
+            .put("lyricsOffsetMs", th.lyricsOffsetMs)
+            .put("lyricsFontSize", th.lyricsFontSize.name)
+            .put("lyricsWordBreakdown", th.lyricsWordBreakdown)
+            .put("lyricsTranslateLang", th.lyricsTranslateLang.name)
+
+        val foldersObj = JSONObject()
+            .put("mode", TrackRepository.getFolderMode(app).name)
+            .put("selected", JSONArray().apply { TrackRepository.getSelectedFolders(app).forEach { put(it) } })
+
+        val favArr = JSONArray().apply {
+            FavoritesStore.ids.value.forEach { id ->
+                byId[id]?.let { put(trackDescriptor(it)) }
+            }
+        }
+
+        val statsArr = JSONArray().apply {
+            PlaybackStatsStore.stats.value.forEach { (id, st) ->
+                if (st.playCount > 0 || st.lastPlayedMs > 0L) {
+                    byId[id]?.let { tr ->
+                        put(
+                            trackDescriptor(tr)
+                                .put("c", st.playCount)
+                                .put("t", st.lastPlayedMs)
+                        )
+                    }
+                }
+            }
+        }
+
+        val ai = AiDjStore.config.value
+        val aiObj = JSONObject()
+            .put("enabled", ai.enabled)
+            .put("textModel", ai.textModel.name)
+            .put("ttsModel", ai.ttsModel.name)
+            .put("economyMode", ai.economyMode)
+            .put("economyTts", ai.economyTts.name)
+            .put("edgeVoice", ai.edgeVoice.name)
+            .put("voice", ai.voice.name)
+            .put("language", ai.language.name)
+            .put("persona", ai.persona.name)
+            .put("customPrompt", ai.customPrompt)
+            .put("speakOnVibe", ai.speakOnVibe)
+            .put("showSubtitles", ai.showSubtitles)
+            .put("radioVoiceFx", ai.radioVoiceFx)
+
+        val rad = RadioStore.config.value
+        val radioObj = JSONObject()
+            .put("mode", rad.mode.name)
+            .put("mixEveryN", rad.mixEveryN)
+            .put("likeToSpotify", rad.likeToSpotify)
+            .put("cacheLimitMb", rad.cacheLimitMb)
+            .put("lists", RadioStore.exportListsJson())
+
+        val root = JSONObject()
+            .put("format", "resona_backup")
+            .put("schemaVersion", SCHEMA_VERSION)
+            .put("appVersion", appVer)
+            .put("exportedAtMs", System.currentTimeMillis())
+            .put("theme", themeObj)
+            .put("eqAudio", EqStore.exportBackupJson())
+            .put("mixer", DjEngine.exportMixerJson())
+            .put("folders", foldersObj)
+            .put("playlists", PlaylistStore.exportCustomPlaylistsJson(allTracks))
+            .put("favorites", favArr)
+            .put("stats", statsArr)
+            .put("aiDj", aiObj)
+            .put("radio", radioObj)
+
+        if (includeSecrets) {
+            val lfm = LastFmStore.state.value
+            val sec = JSONObject()
+                .put("djApiKey", ai.djApiKey)
+                .put("ttsApiKey", ai.ttsApiKey)
+                .put("baseUrl", ai.baseUrl)
+                .put("spicyLyricsKey", th.spicyLyricsKey)
+                .put("radioServerUrl", rad.serverUrl)
+                .put("radioServerKey", rad.serverKey)
+                .put("lfmUser", lfm.username)
+                .put("lfmKey", lfm.apiKey)
+                .put("lfmSecret", lfm.apiSecret)
+                .put("lfmSession", lfm.sessionKey)
+                .put("lfmScrobbleOn", lfm.scrobbleEnabled)
+            root.put("secrets", sec)
+        }
+        return root.toString(2)
+    }
+
+    fun inspectBackupJson(raw: String): BackupPreview? = runCatching {
+        val o = JSONObject(raw)
+        if (o.optString("format") != "resona_backup" && !o.has("theme") && !o.has("eqAudio")) return null
+        val eqObj = o.optJSONObject("eqAudio")
+        BackupPreview(
+            schemaVersion = o.optInt("schemaVersion", 1),
+            appVersion = o.optString("appVersion", "?"),
+            exportedAtMs = o.optLong("exportedAtMs", 0L),
+            hasTheme = o.has("theme"),
+            hasEq = eqObj != null,
+            eqPresetCount = eqObj?.optJSONArray("customPresets")?.length() ?: 0,
+            hasMixerFolders = o.has("mixer") || o.has("folders"),
+            playlistCount = o.optJSONArray("playlists")?.length() ?: 0,
+            favoriteCount = o.optJSONArray("favorites")?.length() ?: 0,
+            statsCount = o.optJSONArray("stats")?.length() ?: 0,
+            hasAiRadio = o.has("aiDj") || o.has("radio"),
+            hasSecrets = o.has("secrets")
+        )
+    }.getOrNull()
+
+    fun restoreBackup(ctx: Context, raw: String, opts: BackupRestoreOptions): BackupRestoreReport {
+        val app = ctx.applicationContext
+        val root = JSONObject(raw)
+        val allTracks = DjEngine.state.value.allTracks
+        val matcher = TrackMatcher(allTracks)
+
+        var applied = 0
+        var matchedFavs = 0
+        var matchedStats = 0
+        var plCount = 0
+        var plTracksMatched = 0
+        var needRecreate = false
+        var needRescan = false
+
+        if (opts.theme) {
+            root.optJSONObject("theme")?.let { t ->
+                ThemeStore.update { cur ->
+                    cur.copy(
+                        appLanguage = runCatching { AppLanguage.valueOf(t.optString("appLanguage", cur.appLanguage.name)) }.getOrDefault(cur.appLanguage),
+                        colorMode = runCatching { ThemeColorMode.valueOf(t.optString("colorMode", cur.colorMode.name)) }.getOrDefault(cur.colorMode),
+                        bgStyle = runCatching { BgStyle.valueOf(t.optString("bgStyle", cur.bgStyle.name)) }.getOrDefault(cur.bgStyle),
+                        gradientTint = t.optDouble("gradientTint", cur.gradientTint.toDouble()).toFloat().coerceIn(0f, 1f),
+                        scrimDarkness = t.optDouble("scrimDarkness", cur.scrimDarkness.toDouble()).toFloat().coerceIn(0.15f, 0.85f),
+                        gradientAngled = t.optBoolean("gradientAngled", cur.gradientAngled),
+                        coverCornerDp = t.optDouble("coverCornerDp", cur.coverCornerDp.toDouble()).toFloat().coerceIn(8f, 34f),
+                        waveformStyle = runCatching { WaveformStyle.valueOf(t.optString("waveformStyle", cur.waveformStyle.name)) }.getOrDefault(cur.waveformStyle),
+                        showRemaining = t.optBoolean("showRemaining", cur.showRemaining),
+                        bottomGradStrength = t.optInt("bottomGradStrength", cur.bottomGradStrength).coerceIn(0, 10),
+                        bottomGradColor = t.optInt("bottomGradColor", cur.bottomGradColor),
+                        bottomGradForLists = t.optBoolean("bottomGradForLists", cur.bottomGradForLists),
+                        bgBlurLevel = t.optInt("bgBlurLevel", cur.bgBlurLevel).coerceIn(1, 10),
+                        bgDetails = t.optInt("bgDetails", cur.bgDetails).coerceIn(1, 10),
+                        bgIntensity = t.optDouble("bgIntensity", cur.bgIntensity.toDouble()).toFloat().coerceIn(0.25f, 1.25f),
+                        bgSaturation = t.optDouble("bgSaturation", cur.bgSaturation.toDouble()).toFloat().coerceIn(0f, 2f),
+                        lyricsOnlineRich = t.optBoolean("lyricsOnlineRich", cur.lyricsOnlineRich),
+                        lyricsBlurInactive = t.optBoolean("lyricsBlurInactive", cur.lyricsBlurInactive),
+                        lyricsCascadeScroll = t.optBoolean("lyricsCascadeScroll", cur.lyricsCascadeScroll),
+                        lyricsFluidBg = t.optBoolean("lyricsFluidBg", cur.lyricsFluidBg),
+                        lyricsOffsetMs = t.optInt("lyricsOffsetMs", cur.lyricsOffsetMs).coerceIn(-400, 400),
+                        lyricsFontSize = runCatching { LyricsFontSize.valueOf(t.optString("lyricsFontSize", cur.lyricsFontSize.name)) }.getOrDefault(cur.lyricsFontSize),
+                        lyricsWordBreakdown = t.optBoolean("lyricsWordBreakdown", cur.lyricsWordBreakdown),
+                        lyricsTranslateLang = runCatching { LyricsTranslateLang.valueOf(t.optString("lyricsTranslateLang", cur.lyricsTranslateLang.name)) }.getOrDefault(cur.lyricsTranslateLang)
+                    )
+                }
+                applied++
+            }
+        }
+
+        if (opts.eqAudio) {
+            root.optJSONObject("eqAudio")?.let { eq ->
+                if (EqStore.importBackupJson(app, eq, replacePresets = opts.replaceLists)) needRecreate = true
+                applied++
+            }
+        }
+
+        if (opts.mixerFolders) {
+            var did = false
+            root.optJSONObject("mixer")?.let { m -> DjEngine.importMixerJson(m); did = true }
+            root.optJSONObject("folders")?.let { f ->
+                val mode = runCatching { FolderMode.valueOf(f.optString("mode", "AUTO")) }.getOrDefault(FolderMode.AUTO)
+                val sel = LinkedHashSet<String>()
+                f.optJSONArray("selected")?.let { arr ->
+                    for (i in 0 until arr.length()) arr.optString(i).takeIf { it.isNotBlank() }?.let { sel.add(it) }
+                }
+                TrackRepository.setFolders(app, mode, sel)
+                needRescan = true
+                did = true
+            }
+            if (did) applied++
+        }
+
+        if (opts.playlists) {
+            root.optJSONArray("playlists")?.let { arr ->
+                val (pc, tm) = PlaylistStore.importCustomPlaylistsJson(app, arr, allTracks, replace = opts.replaceLists)
+                plCount = pc; plTracksMatched = tm
+                applied++
+            }
+        }
+
+        if (opts.favorites) {
+            root.optJSONArray("favorites")?.let { arr ->
+                val ids = LinkedHashSet<Long>()
+                for (i in 0 until arr.length()) {
+                    arr.optJSONObject(i)?.let { d -> matcher.find(d)?.let { ids.add(it.id) } }
+                }
+                FavoritesStore.replaceOrMerge(ids, replace = opts.replaceLists)
+                matchedFavs = ids.size
+                applied++
+            }
+        }
+
+        if (opts.stats) {
+            root.optJSONArray("stats")?.let { arr ->
+                val map = HashMap<Long, TrackPlayStat>()
+                for (i in 0 until arr.length()) {
+                    val o = arr.optJSONObject(i) ?: continue
+                    val tr = matcher.find(o) ?: continue
+                    val c = o.optInt("c", 0).coerceAtLeast(0)
+                    val t = o.optLong("t", 0L).coerceAtLeast(0L)
+                    if (c > 0 || t > 0L) map[tr.id] = TrackPlayStat(c, t)
+                }
+                PlaybackStatsStore.importStats(map, replace = opts.replaceLists)
+                matchedStats = map.size
+                applied++
+            }
+        }
+
+        if (opts.aiRadio) {
+            var did = false
+            root.optJSONObject("aiDj")?.let { a ->
+                AiDjStore.update { cur ->
+                    cur.copy(
+                        enabled = a.optBoolean("enabled", cur.enabled),
+                        textModel = runCatching { GeminiTextModel.valueOf(a.optString("textModel", cur.textModel.name)) }.getOrDefault(cur.textModel),
+                        ttsModel = runCatching { GeminiTtsModel.valueOf(a.optString("ttsModel", cur.ttsModel.name)) }.getOrDefault(cur.ttsModel),
+                        economyMode = a.optBoolean("economyMode", cur.economyMode),
+                        economyTts = runCatching { EconomyTtsEngine.valueOf(a.optString("economyTts", cur.economyTts.name)) }.getOrDefault(cur.economyTts),
+                        edgeVoice = runCatching { EdgeVoice.valueOf(a.optString("edgeVoice", cur.edgeVoice.name)) }.getOrDefault(cur.edgeVoice),
+                        voice = runCatching { GeminiVoice.valueOf(a.optString("voice", cur.voice.name)) }.getOrDefault(cur.voice),
+                        language = runCatching { DjLanguage.valueOf(a.optString("language", cur.language.name)) }.getOrDefault(cur.language),
+                        persona = runCatching { DjPersona.valueOf(a.optString("persona", cur.persona.name)) }.getOrDefault(cur.persona),
+                        customPrompt = a.optString("customPrompt", cur.customPrompt),
+                        speakOnVibe = a.optBoolean("speakOnVibe", cur.speakOnVibe),
+                        showSubtitles = a.optBoolean("showSubtitles", cur.showSubtitles),
+                        radioVoiceFx = a.optBoolean("radioVoiceFx", cur.radioVoiceFx)
+                    )
+                }
+                did = true
+            }
+            root.optJSONObject("radio")?.let { r ->
+                RadioStore.update { cur ->
+                    cur.copy(
+                        mode = runCatching { RadioMode.valueOf(r.optString("mode", cur.mode.name)) }.getOrDefault(cur.mode),
+                        mixEveryN = r.optInt("mixEveryN", cur.mixEveryN).coerceIn(1, 5),
+                        likeToSpotify = r.optBoolean("likeToSpotify", cur.likeToSpotify),
+                        cacheLimitMb = r.optInt("cacheLimitMb", cur.cacheLimitMb).coerceIn(60, 500)
+                    )
+                }
+                r.optJSONObject("lists")?.let { l -> RadioStore.importListsJson(l, replace = opts.replaceLists) }
+                did = true
+            }
+            if (did) applied++
+        }
+
+        if (opts.secrets) {
+            root.optJSONObject("secrets")?.let { s ->
+                AiDjStore.update { cur ->
+                    cur.copy(
+                        djApiKey = s.optString("djApiKey", cur.djApiKey),
+                        ttsApiKey = s.optString("ttsApiKey", cur.ttsApiKey),
+                        baseUrl = s.optString("baseUrl", cur.baseUrl)
+                    )
+                }
+                ThemeStore.update { cur ->
+                    cur.copy(spicyLyricsKey = s.optString("spicyLyricsKey", cur.spicyLyricsKey))
+                }
+                RadioStore.update { cur ->
+                    cur.copy(
+                        serverUrl = s.optString("radioServerUrl", cur.serverUrl),
+                        serverKey = s.optString("radioServerKey", cur.serverKey)
+                    )
+                }
+                val u = s.optString("lfmUser", "")
+                val k = s.optString("lfmKey", "")
+                val sec = s.optString("lfmSecret", "")
+                val sk = s.optString("lfmSession", "")
+                if (u.isNotBlank() || k.isNotBlank() || sk.isNotBlank()) {
+                    LastFmStore.importCredentials(u, k, sec, sk, s.optBoolean("lfmScrobbleOn", true))
+                }
+                applied++
+            }
+        }
+
+        return BackupRestoreReport(applied, matchedFavs, matchedStats, plCount, plTracksMatched, needRecreate, needRescan)
+    }
+}
+
+@Composable
+fun BackupImportDialog(
+    preview: BackupPreview,
+    accent: Color,
+    onConfirm: (BackupRestoreOptions) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val en = LocalStrings.current.isEn
+    val ctx = LocalContext.current
+    val view = LocalView.current
+
+    var opts by remember(preview) {
+        mutableStateOf(
+            BackupRestoreOptions(
+                theme = preview.hasTheme,
+                eqAudio = preview.hasEq,
+                mixerFolders = preview.hasMixerFolders,
+                playlists = preview.playlistCount > 0,
+                favorites = preview.favoriteCount > 0,
+                stats = preview.statsCount > 0,
+                aiRadio = preview.hasAiRadio,
+                secrets = false,
+                replaceLists = false
+            )
+        )
+    }
+
+    val dateStr = remember(preview.exportedAtMs) {
+        if (preview.exportedAtMs > 0L) SimpleDateFormat("dd.MM.yyyy HH:mm", Locale.getDefault()).format(Date(preview.exportedAtMs))
+        else "—"
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = Color(0xFF141824),
+        titleContentColor = Color.White,
+        textContentColor = Color.White,
+        title = {
+            Column {
+                Text(if (en) "Restore Backup" else "Восстановить бэкап", fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                Text(
+                    "Resona v${preview.appVersion} · $dateStr",
+                    color = accent, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold
+                )
+            }
+        },
+        text = {
+            Column(
+                Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                if (preview.hasTheme) {
+                    BackupCheckRow(
+                        if (en) "Theme & Lyrics settings" else "Тема и настройки текстов",
+                        null, opts.theme, accent
+                    ) { opts = opts.copy(theme = it) }
+                }
+                if (preview.hasEq) {
+                    BackupCheckRow(
+                        if (en) "Equalizer, DSP & Device profiles" else "Эквалайзер, DSP и профили",
+                        if (preview.eqPresetCount > 0) (if (en) "${preview.eqPresetCount} custom presets" else "Своих пресетов: ${preview.eqPresetCount}") else null,
+                        opts.eqAudio, accent
+                    ) { opts = opts.copy(eqAudio = it) }
+                }
+                if (preview.hasMixerFolders) {
+                    BackupCheckRow(
+                        if (en) "DJ Mixer & Music folders" else "DJ-микшер и папки музыки",
+                        null, opts.mixerFolders, accent
+                    ) { opts = opts.copy(mixerFolders = it) }
+                }
+                if (preview.playlistCount > 0) {
+                    BackupCheckRow(
+                        if (en) "Custom Playlists (${preview.playlistCount})" else "Свои плейлисты (${preview.playlistCount})",
+                        null, opts.playlists, accent
+                    ) { opts = opts.copy(playlists = it) }
+                }
+                if (preview.favoriteCount > 0) {
+                    BackupCheckRow(
+                        if (en) "Favorites (${preview.favoriteCount})" else "Избранное (${preview.favoriteCount})",
+                        null, opts.favorites, accent
+                    ) { opts = opts.copy(favorites = it) }
+                }
+                if (preview.statsCount > 0) {
+                    BackupCheckRow(
+                        if (en) "Listening stats (${preview.statsCount})" else "Статистика прослушиваний (${preview.statsCount})",
+                        null, opts.stats, accent
+                    ) { opts = opts.copy(stats = it) }
+                }
+                if (preview.hasAiRadio) {
+                    BackupCheckRow(
+                        if (en) "AI DJ & Radio preferences" else "Настройки AI DJ и Радио",
+                        null, opts.aiRadio, accent
+                    ) { opts = opts.copy(aiRadio = it) }
+                }
+                if (preview.hasSecrets) {
+                    BackupCheckRow(
+                        if (en) "API keys & Last.fm session" else "API-ключи и сессия Last.fm",
+                        if (en) "Included in this backup" else "Есть в этом файле бэкапа",
+                        opts.secrets, Color(0xFFF59E0B)
+                    ) { opts = opts.copy(secrets = it) }
+                }
+
+                Spacer(Modifier.height(4.dp))
+                Row(
+                    Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
+                        .background(Color.White.copy(alpha = 0.05f))
+                        .clickable { Haptics.tick(ctx, view); opts = opts.copy(replaceLists = !opts.replaceLists) }
+                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(Modifier.weight(1f).padding(end = 8.dp)) {
+                        Text(
+                            if (en) "Replace existing lists" else "Заменить текущие списки",
+                            color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            if (opts.replaceLists) (if (en) "Overwrites favorites, playlists & presets" else "Перезапишет избранное, плейлисты и пресеты")
+                            else (if (en) "Merges safely with current data" else "Аккуратно объединит с текущими"),
+                            color = Color.White.copy(alpha = 0.54f), fontSize = 10.5.sp
+                        )
+                    }
+                    Switch(
+                        checked = opts.replaceLists,
+                        onCheckedChange = { opts = opts.copy(replaceLists = it) },
+                        colors = SwitchDefaults.colors(checkedTrackColor = accent, checkedThumbColor = Color(0xFF0A0B0F))
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            val anySelected = opts.theme || opts.eqAudio || opts.mixerFolders || opts.playlists || opts.favorites || opts.stats || opts.aiRadio || opts.secrets
+            Button(
+                onClick = { Haptics.snap(ctx, view); onConfirm(opts) },
+                enabled = anySelected,
+                colors = ButtonDefaults.buttonColors(containerColor = accent)
+            ) {
+                Text(if (en) "Restore" else "Восстановить", color = Color(0xFF0A0B0F), fontWeight = FontWeight.Bold)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(if (en) "Cancel" else "Отмена", color = Color.White.copy(alpha = 0.7f))
+            }
+        }
+    )
+}
+
+@Composable
+private fun BackupCheckRow(
+    title: String,
+    sub: String?,
+    checked: Boolean,
+    accent: Color,
+    onToggle: (Boolean) -> Unit
+) {
+    val ctx = LocalContext.current
+    val view = LocalView.current
+    Row(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
+            .background(if (checked) accent.copy(alpha = 0.12f) else Color.White.copy(alpha = 0.04f))
+            .border(0.6.dp, if (checked) accent.copy(alpha = 0.38f) else Color.White.copy(alpha = 0.08f), RoundedCornerShape(10.dp))
+            .clickable { Haptics.tick(ctx, view); onToggle(!checked) }
+            .padding(horizontal = 8.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Checkbox(
+            checked = checked,
+            onCheckedChange = null,
+            colors = CheckboxDefaults.colors(checkedColor = accent, checkmarkColor = Color(0xFF0A0B0F), uncheckedColor = Color.White.copy(alpha = 0.45f))
+        )
+        Spacer(Modifier.width(6.dp))
+        Column(Modifier.weight(1f)) {
+            Text(title, color = Color.White, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+            if (!sub.isNullOrBlank()) {
+                Text(sub, color = Color.White.copy(alpha = 0.56f), fontSize = 10.5.sp)
+            }
+        }
+    }
+}

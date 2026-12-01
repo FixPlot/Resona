@@ -207,6 +207,95 @@ object PlaylistStore {
         }
     }
 
+    fun exportCustomPlaylistsJson(allTracks: List<Track>): JSONArray {
+        val byId = allTracks.associateBy { it.id }
+        val byFile = HashMap<String, Track>(allTracks.size).apply {
+            allTracks.forEach { t -> t.fileName.lowercase(Locale.ROOT).takeIf { it.isNotEmpty() }?.let { putIfAbsent(it, t) } }
+        }
+        return synchronized(lock) {
+            JSONArray().apply {
+                customDefs.forEach { d ->
+                    val tArr = JSONArray()
+                    d.refs.forEach { r ->
+                        val tr = byId[r.id] ?: r.fileName.lowercase(Locale.ROOT).takeIf { it.isNotEmpty() }?.let { byFile[it] }
+                        val to = JSONObject()
+                            .put("file", tr?.fileName ?: r.fileName)
+                            .put("folder", tr?.folderPath ?: "")
+                            .put("artist", tr?.artist ?: "")
+                            .put("title", tr?.title ?: "")
+                        tArr.put(to)
+                    }
+                    put(
+                        JSONObject()
+                            .put("id", d.id)
+                            .put("name", d.name)
+                            .put("createdAt", d.createdAt)
+                            .put("tracks", tArr)
+                    )
+                }
+            }
+        }
+    }
+
+    fun importCustomPlaylistsJson(ctx: Context, arr: JSONArray, allTracks: List<Track>, replace: Boolean): Pair<Int, Int> {
+        init(ctx)
+        val app = ctx.applicationContext
+        val byRel = HashMap<String, Track>(allTracks.size)
+        val byFile = HashMap<String, Track>(allTracks.size)
+        val byMeta = HashMap<String, Track>(allTracks.size)
+        for (t in allTracks) {
+            val fn = t.fileName.lowercase(Locale.ROOT)
+            if (t.folderPath.isNotBlank() && fn.isNotEmpty()) byRel.putIfAbsent("${t.folderPath.lowercase(Locale.ROOT)}/$fn", t)
+            if (fn.isNotEmpty()) byFile.putIfAbsent(fn, t)
+            norm("${t.artist}::${t.title}").takeIf { it.isNotEmpty() }?.let { byMeta.putIfAbsent(it, t) }
+        }
+        val imported = ArrayList<CustomPlaylistDef>()
+        var matchedTracks = 0
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            val name = o.optString("name", "").trim().take(48)
+            if (name.isEmpty()) continue
+            val id = o.optString("id", "").ifBlank { "custom_${System.currentTimeMillis()}_$i" }
+            val createdAt = o.optLong("createdAt", System.currentTimeMillis())
+            val tArr = o.optJSONArray("tracks")
+            val refs = ArrayList<CustomTrackRef>()
+            val seen = HashSet<String>()
+            if (tArr != null) {
+                for (j in 0 until tArr.length()) {
+                    val to = tArr.optJSONObject(j) ?: continue
+                    val fn = to.optString("file", "").trim()
+                    val fp = to.optString("folder", "").trim()
+                    val art = to.optString("artist", "").trim()
+                    val tit = to.optString("title", "").trim()
+                    val fnLow = fn.lowercase(Locale.ROOT)
+                    val hit = (if (fp.isNotEmpty() && fnLow.isNotEmpty()) byRel["${fp.lowercase(Locale.ROOT)}/$fnLow"] else null)
+                        ?: fnLow.takeIf { it.isNotEmpty() }?.let { byFile[it] }
+                        ?: norm("$art::$tit").takeIf { it.isNotEmpty() }?.let { byMeta[it] }
+                    if (hit != null) {
+                        if (seen.add("id:${hit.id}")) {
+                            refs.add(CustomTrackRef(hit.id, hit.fileName))
+                            matchedTracks++
+                        }
+                    } else if (fn.isNotEmpty() && seen.add("fn:$fnLow")) {
+                        refs.add(CustomTrackRef(0L, fn))
+                    }
+                }
+            }
+            imported.add(CustomPlaylistDef(id, name, createdAt, refs))
+        }
+        synchronized(lock) {
+            customDefs = if (replace) imported else {
+                val map = LinkedHashMap<String, CustomPlaylistDef>()
+                customDefs.forEach { map[it.name.lowercase(Locale.ROOT)] = it }
+                imported.forEach { map[it.name.lowercase(Locale.ROOT)] = it }
+                map.values.toList()
+            }
+            saveCustomDefs(app, customDefs)
+            publishMergedLocked(allTracks)
+        }
+        return imported.size to matchedTracks
+    }
+
     private fun publishMergedLocked(allTracks: List<Track>) {
         val byId = HashMap<Long, Track>(allTracks.size)
         val byFile = HashMap<String, Track>(allTracks.size)

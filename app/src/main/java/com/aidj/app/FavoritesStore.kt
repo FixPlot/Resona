@@ -38,4 +38,12 @@ object FavoritesStore {
         prefs?.edit()?.putString("fav_ids", arr.toString())?.apply()
         return trackId in next
     }
+
+    fun replaceOrMerge(newIds: Set<Long>, replace: Boolean) {
+        val next = if (replace) newIds.filterTo(LinkedHashSet()) { it != 0L }
+        else LinkedHashSet(_ids.value).apply { addAll(newIds.filter { it != 0L }) }
+        _ids.value = next
+        val arr = JSONArray().apply { next.forEach { put(it) } }
+        prefs?.edit()?.putString("fav_ids", arr.toString())?.apply()
+    }
 }

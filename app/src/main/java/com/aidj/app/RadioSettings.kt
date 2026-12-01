@@ -117,6 +117,25 @@ object RadioStore {
         appCtx?.let { saveStringSet(it, "radio_dislikes.json", emptySet()) }
     }
 
+    fun exportListsJson(): JSONObject = JSONObject()
+        .put("liked", JSONArray().apply { _liked.value.forEach { put(it) } })
+        .put("disliked", JSONArray().apply { _disliked.value.forEach { put(it) } })
+
+    fun importListsJson(o: JSONObject, replace: Boolean) {
+        val inLiked = LinkedHashSet<String>()
+        o.optJSONArray("liked")?.let { a -> for (i in 0 until a.length()) a.optString(i).takeIf { it.isNotBlank() }?.let { inLiked.add(it) } }
+        val inDis = LinkedHashSet<String>()
+        o.optJSONArray("disliked")?.let { a -> for (i in 0 until a.length()) a.optString(i).takeIf { it.isNotBlank() }?.let { inDis.add(it) } }
+        val nextLiked = if (replace) inLiked else (_liked.value + inLiked)
+        val nextDis = if (replace) inDis else (_disliked.value + inDis)
+        _liked.value = nextLiked
+        _disliked.value = nextDis
+        appCtx?.let {
+            saveStringSet(it, "radio_likes.json", nextLiked)
+            saveStringSet(it, "radio_dislikes.json", nextDis)
+        }
+    }
+
     fun markLiked(artist: String, title: String) {
         val k = normKey(artist, title)
         if (k.isEmpty()) return

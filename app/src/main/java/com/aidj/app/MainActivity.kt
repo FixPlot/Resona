@@ -57,6 +57,49 @@ private enum class ActiveScreen { PLAYER, LIBRARY, EQUALIZER, SEARCH, LYRICS, SE
 class MainActivity : ComponentActivity() {
     private val hasAudioPermState = mutableStateOf(false)
     private var onboardingAtStart = false
+    private var pendingBackupSecrets = false
+    private val pendingBackupImportState = mutableStateOf<Pair<String, BackupPreview>?>(null)
+
+    private val backupExportLauncher = registerForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+        if (uri != null) {
+            val incSec = pendingBackupSecrets
+            lifecycleScope.launch {
+                val ok = withContext(Dispatchers.IO) {
+                    runCatching {
+                        val json = BackupManager.buildBackupJson(this@MainActivity, incSec)
+                        contentResolver.openOutputStream(uri)?.use { it.write(json.toByteArray(Charsets.UTF_8)) } != null
+                    }.getOrDefault(false)
+                }
+                val en = AppStrings.current().isEn
+                AppToast.show(
+                    if (ok) (if (en) "Backup saved" else "Бэкап сохранён")
+                    else (if (en) "Failed to write backup" else "Не удалось сохранить бэкап"),
+                    isError = !ok
+                )
+            }
+        }
+    }
+
+    private val backupImportLauncher = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            lifecycleScope.launch {
+                val parsed = withContext(Dispatchers.IO) {
+                    runCatching {
+                        val raw = contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
+                            ?: return@runCatching null
+                        val prev = BackupManager.inspectBackupJson(raw) ?: return@runCatching null
+                        raw to prev
+                    }.getOrNull()
+                }
+                if (parsed != null) {
+                    pendingBackupImportState.value = parsed
+                } else {
+                    val en = AppStrings.current().isEn
+                    AppToast.show(if (en) "Invalid Resona backup file" else "Неверный файл бэкапа Resona", isError = true)
+                }
+            }
+        }
+    }
 
     private fun audioPermName(): String =
         if (Build.VERSION.SDK_INT >= 33) Manifest.permission.READ_MEDIA_AUDIO else Manifest.permission.READ_EXTERNAL_STORAGE
@@ -173,6 +216,8 @@ class MainActivity : ComponentActivity() {
         RadioEngine.init(this)
         DjEngine.init(this)
         PhoneConnectManager.init(this)
+        AppUpdater.init(this)
+        AppUpdater.checkIfDue(this)
         val hasAudio = hasAudioPermissionNow()
         hasAudioPermState.value = hasAudio
         onboardingAtStart = OnboardingStore.shouldShowOnLaunch(this, hasAudio)
@@ -197,6 +242,14 @@ class MainActivity : ComponentActivity() {
                     hasAudioPerm = hasAudioPermState.value,
                     initialOnboarding = onboardingAtStart,
                     onRequestAudioPerm = { requestAudioPermissions() },
+                    onExportBackup = { incSec ->
+                        pendingBackupSecrets = incSec
+                        val stamp = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(java.util.Date())
+                        backupExportLauncher.launch("Resona-backup-$stamp.json")
+                    },
+                    onImportBackup = { backupImportLauncher.launch(arrayOf("application/json", "text/*", "*/*")) },
+                    pendingBackupImport = pendingBackupImportState.value,
+                    onClearPendingBackup = { pendingBackupImportState.value = null },
                     onToggle = { DjService.send(this, DjService.ACT_TOGGLE) },
                     onPrev = { DjService.send(this, DjService.ACT_PREV) },
                     onNextQuick = { DjService.send(this, DjService.ACT_NEXT) },
@@ -385,6 +438,10 @@ private fun DjScreen(
     hasAudioPerm: Boolean = true,
     initialOnboarding: Boolean = false,
     onRequestAudioPerm: () -> Unit = {},
+    onExportBackup: (Boolean) -> Unit = {},
+    onImportBackup: () -> Unit = {},
+    pendingBackupImport: Pair<String, BackupPreview>? = null,
+    onClearPendingBackup: () -> Unit = {},
     onToggle: () -> Unit, onPrev: () -> Unit, onNextQuick: () -> Unit,
     onMix: () -> Unit, onVibe: () -> Unit, onSeek: (Long) -> Unit,
     onRescan: () -> Unit, onImportIndex: () -> Unit, onImportLrc: (Track) -> Unit, onImportEqPreset: () -> Unit,
@@ -392,6 +449,7 @@ private fun DjScreen(
 ) {
     val st by DjEngine.state.collectAsState()
     val sleepTimer by DjEngine.sleepTimer.collectAsState()
+    val updState by AppUpdater.state.collectAsState()
     val favIds by FavoritesStore.ids.collectAsState()
     val theme by ThemeStore.config.collectAsState()
     val eqCfg by EqStore.config.collectAsState()
@@ -412,7 +470,8 @@ private fun DjScreen(
     var showOrderMenu by remember { mutableStateOf(false) }
     var showSleepTimer by remember { mutableStateOf(false) }
     var showOnboarding by remember { mutableStateOf(initialOnboarding) }
-    var showQuickGuide by remember { mutableStateOf(false) }
+    var showSpotlightTour by remember { mutableStateOf(false) }
+    var showUpdateSheet by remember { mutableStateOf(false) }
     var addToPlaylistTrack by remember { mutableStateOf<Track?>(null) }
 
     fun openSettings(sec: SettingsSection? = null) {
@@ -420,9 +479,10 @@ private fun DjScreen(
         activeScreen = ActiveScreen.SETTINGS
     }
 
-    BackHandler(enabled = showQuickGuide || activeScreen != ActiveScreen.PLAYER) {
+    BackHandler(enabled = showOnboarding || showSpotlightTour || activeScreen != ActiveScreen.PLAYER) {
         when {
-            showQuickGuide -> showQuickGuide = false
+            showOnboarding -> {} // block accidental back navigation into underlying UI
+            showSpotlightTour -> { showSpotlightTour = false; activeScreen = ActiveScreen.PLAYER }
             activeScreen == ActiveScreen.SETTINGS && settingsSection != null -> settingsSection = null
             activeScreen == ActiveScreen.LIBRARY && UiSessionState.libDrillState.value != null -> UiSessionState.libDrillState.value = null
             else -> activeScreen = ActiveScreen.PLAYER
@@ -553,7 +613,7 @@ private fun DjScreen(
                                             contentPadding = PaddingValues(horizontal = horizPad),
                                             pageSpacing = 12.dp,
                                             beyondViewportPageCount = 1,
-                                            modifier = Modifier.fillMaxWidth().height(coverSize).pointerInput(Unit) {
+                                            modifier = Modifier.fillMaxWidth().height(coverSize).tourTarget("cover").pointerInput(Unit) {
                                                 var dy = 0f
                                                 detectVerticalDragGestures(
                                                     onDragStart = { dy = 0f },
@@ -661,7 +721,7 @@ private fun DjScreen(
                                         ) {
                                             val moodActive = st.activeMoodLabel.isNotEmpty() || radioCfg.mode != RadioMode.OFF
                                             Box(
-                                                modifier = Modifier.size(44.dp).clip(CircleShape)
+                                                modifier = Modifier.size(44.dp).tourTarget("vibe").clip(CircleShape)
                                                     .then(if (moodActive) Modifier.background(accent.copy(alpha = 0.18f)).border(0.8.dp, accent.copy(alpha = 0.52f), CircleShape) else Modifier)
                                                     .combinedClickable(
                                                         onClick = onVibe,
@@ -681,7 +741,7 @@ private fun DjScreen(
                                                 label = "favScale"
                                             )
                                             Box(
-                                                modifier = Modifier.size(44.dp).clip(CircleShape).combinedClickable(
+                                                modifier = Modifier.size(44.dp).tourTarget("fav").clip(CircleShape).combinedClickable(
                                                     enabled = likeTarget != null,
                                                     onClick = {
                                                         val tr = likeTarget ?: return@combinedClickable
@@ -718,7 +778,7 @@ private fun DjScreen(
                                                     )
                                                 }
                                             }
-                                            Box(Modifier.clip(RoundedCornerShape(50)).clickable { showQueueSheet = true }.padding(horizontal = 10.dp, vertical = 4.dp)) {
+                                            Box(Modifier.tourTarget("queue").clip(RoundedCornerShape(50)).clickable { showQueueSheet = true }.padding(horizontal = 10.dp, vertical = 4.dp)) {
                                                 val ctxCnt = st.activeContextCount
                                                 val cntText = if (ctxCnt > 0) "${(st.queueIndex % ctxCnt) + 1} / $ctxCnt" else "${st.queueIndex + 1} / ${st.tracksCount}"
                                                 Text(cntText, color = Color.White.copy(alpha = 0.9f), fontSize = 12.sp, fontWeight = FontWeight.Bold)
@@ -726,6 +786,7 @@ private fun DjScreen(
                                             Box(
                                                 modifier = Modifier
                                                     .size(44.dp)
+                                                    .tourTarget("sleep")
                                                     .clip(CircleShape)
                                                     .then(
                                                         if (sleepTimer.isActive) Modifier
@@ -766,7 +827,7 @@ private fun DjScreen(
                                             }
                                             Box {
                                                 Box(
-                                                    modifier = Modifier.size(44.dp).clip(CircleShape).combinedClickable(
+                                                    modifier = Modifier.size(44.dp).tourTarget("shuffle").clip(CircleShape).combinedClickable(
                                                         onClick = {
                                                             Haptics.tick(ctx, view)
                                                             val m = DjEngine.cycleOrderMode()
@@ -924,7 +985,7 @@ private fun DjScreen(
                                             }
                                         }
 
-                                        Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                                        Box(Modifier.weight(1f).fillMaxWidth().tourTarget("wave"), contentAlignment = Alignment.Center) {
                                             if (theme.waveformStyle == WaveformStyle.TAPE) {
                                                 PowerampTapeWaveform(
                                                     trackId = st.current?.id ?: 0L,
@@ -1032,8 +1093,11 @@ private fun DjScreen(
                                     onRescan = onRescan,
                                     onImportIndex = onImportIndex,
                                     onOpenFolders = { showFolders = true },
-                                    onOpenGuide = { showQuickGuide = true },
-                                    onOpenOnboarding = { showOnboarding = true }
+                                    onOpenGuide = { activeScreen = ActiveScreen.PLAYER; showSpotlightTour = true },
+                                    onOpenOnboarding = { showOnboarding = true },
+                                    onExportBackup = onExportBackup,
+                                    onImportBackup = onImportBackup,
+                                    onOpenUpdateSheet = { showUpdateSheet = true }
                                 )
                             }
                         }
@@ -1063,7 +1127,7 @@ private fun DjScreen(
                 ) {
                     Box(Modifier.fillMaxWidth().height(0.6.dp).background(Color.White.copy(alpha = 0.09f)))
                     Row(
-                        modifier = Modifier.fillMaxWidth().height(56.dp).padding(horizontal = 8.dp),
+                        modifier = Modifier.fillMaxWidth().height(56.dp).tourTarget("nav").padding(horizontal = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceEvenly
                     ) {
@@ -1102,6 +1166,7 @@ private fun DjScreen(
 
                         BottomNavItem(
                             selected = activeScreen == ActiveScreen.SETTINGS,
+                            showDot = updState.hasUpdate && activeScreen != ActiveScreen.SETTINGS,
                             accent = accent,
                             modifier = Modifier.weight(1f),
                             onClick = {
@@ -1119,13 +1184,19 @@ private fun DjScreen(
                 label = "toastBottomPad"
             )
             AnimatedVisibility(
-                visible = showQuickGuide && !showOnboarding,
-                enter = fadeIn(tween(220)) + scaleIn(tween(220), initialScale = 0.97f),
-                exit = fadeOut(tween(160))
+                visible = showSpotlightTour && !showOnboarding,
+                enter = fadeIn(tween(220)),
+                exit = fadeOut(tween(180))
             ) {
-                QuickGuideOverlay(
+                SpotlightTourOverlay(
                     accent = accent,
-                    onClose = { showQuickGuide = false }
+                    onSwitchScreen = { isEq ->
+                        activeScreen = if (isEq) ActiveScreen.EQUALIZER else ActiveScreen.PLAYER
+                    },
+                    onClose = {
+                        showSpotlightTour = false
+                        activeScreen = ActiveScreen.PLAYER
+                    }
                 )
             }
 
@@ -1139,7 +1210,13 @@ private fun DjScreen(
                     accent = accent,
                     onRequestAudioPerm = onRequestAudioPerm,
                     onLoadLibrary = { reset -> DjEngine.loadLibrary(ctx, resetQueue = reset) },
-                    onFinish = { showOnboarding = false }
+                    onFinish = { startTour ->
+                        showOnboarding = false
+                        if (startTour) {
+                            activeScreen = ActiveScreen.PLAYER
+                            showSpotlightTour = true
+                        }
+                    }
                 )
             }
 
@@ -1215,6 +1292,31 @@ private fun DjScreen(
         }
         addToPlaylistTrack?.let { tr ->
             AddToPlaylistSheet(track = tr, allTracks = st.allTracks, accent = accent, onDismiss = { addToPlaylistTrack = null })
+        }
+        pendingBackupImport?.let { (rawJson, preview) ->
+            BackupImportDialog(
+                preview = preview,
+                accent = accent,
+                onConfirm = { opts ->
+                    val rep = BackupManager.restoreBackup(ctx, rawJson, opts)
+                    onClearPendingBackup()
+                    if (rep.needDeckRecreate) DjEngine.recreateDecksForAudioConfig()
+                    if (rep.needLibraryRescan) DjEngine.loadLibrary(ctx, resetQueue = true)
+                    val msg = buildString {
+                        append(if (s.isEn) "Restored (${rep.sectionsApplied})" else "Восстановлено (${rep.sectionsApplied})")
+                        if (rep.matchedFavorites > 0) append(if (s.isEn) " · ♥ ${rep.matchedFavorites}" else " · ♥ ${rep.matchedFavorites}")
+                        if (rep.playlistsImported > 0) append(if (s.isEn) " · PL ${rep.playlistsImported}" else " · ПЛ ${rep.playlistsImported}")
+                    }
+                    AppToast.show(msg)
+                },
+                onDismiss = onClearPendingBackup
+            )
+        }
+        if (showUpdateSheet) {
+            UpdateModalSheet(
+                accent = accent,
+                onDismiss = { showUpdateSheet = false }
+            )
         }
     }
 }

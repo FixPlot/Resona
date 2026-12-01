@@ -88,6 +88,20 @@ object PlaybackStatsStore {
         }
     }
 
+    fun importStats(entries: Map<Long, TrackPlayStat>, replace: Boolean) {
+        val next = if (replace) HashMap(entries) else HashMap(_stats.value).apply {
+            entries.forEach { (id, inc) ->
+                val prev = this[id]
+                this[id] = if (prev == null) inc else TrackPlayStat(
+                    playCount = maxOf(prev.playCount, inc.playCount),
+                    lastPlayedMs = maxOf(prev.lastPlayedMs, inc.lastPlayedMs)
+                )
+            }
+        }
+        _stats.value = next
+        scheduleSave(next)
+    }
+
     private fun updateStat(trackId: Long, incPlay: Boolean) {
         val now = System.currentTimeMillis()
         val cur = _stats.value.toMutableMap()

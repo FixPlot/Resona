@@ -1,0 +1,596 @@
+package com.aidj.app
+
+import android.content.Context
+import android.content.Intent
+import android.content.SharedPreferences
+import android.net.Uri
+import android.provider.Settings
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.core.content.FileProvider
+import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import org.json.JSONObject
+import java.io.File
+import java.io.FileOutputStream
+import java.util.Locale
+import java.util.concurrent.TimeUnit
+
+@Immutable
+data class ReleaseUpdateInfo(
+    val tagName: String,
+    val title: String,
+    val changelog: String,
+    val apkUrl: String,
+    val apkName: String,
+    val apkSizeBytes: Long,
+    val htmlUrl: String
+)
+
+@Immutable
+data class UpdateUiState(
+    val currentVersion: String = "",
+    val autoCheck: Boolean = true,
+    val isChecking: Boolean = false,
+    val latest: ReleaseUpdateInfo? = null,
+    val isNewerAvailable: Boolean = false,
+    val skippedTag: String = "",
+    val isDownloading: Boolean = false,
+    val downloadProgress: Float = 0f,
+    val downloadedBytes: Long = 0L,
+    val totalBytes: Long = 0L,
+    val downloadedApkPath: String? = null,
+    val lastCheckedMs: Long = 0L,
+    val lastError: String? = null
+) {
+    val hasUpdate: Boolean get() = isNewerAvailable && latest != null && latest.tagName != skippedTag
+}
+
+object AppUpdater {
+    const val REPO_URL = "https://github.com/FixPlot/ai-dj"
+    private const val LATEST_RELEASE_API = "https://api.github.com/repos/FixPlot/ai-dj/releases/latest"
+    private const val CHECK_COOLDOWN_MS = 12L * 60L * 60L * 1000L
+
+    private val _state = MutableStateFlow(UpdateUiState())
+    val state = _state.asStateFlow()
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private var prefs: SharedPreferences? = null
+    private var appCtx: Context? = null
+    private var checkJob: Job? = null
+    private var downloadJob: Job? = null
+
+    private val client by lazy {
+        OkHttpClient.Builder()
+            .connectTimeout(12, TimeUnit.SECONDS)
+            .readTimeout(40, TimeUnit.SECONDS)
+            .followRedirects(true)
+            .build()
+    }
+
+    fun init(ctx: Context) {
+        if (prefs != null) return
+        val app = ctx.applicationContext
+        appCtx = app
+        val p = app.getSharedPreferences("ai_dj_updater", Context.MODE_PRIVATE)
+        prefs = p
+        val ver = runCatching {
+            app.packageManager.getPackageInfo(app.packageName, 0).versionName ?: "1.0.0"
+        }.getOrDefault("1.0.0")
+        _state.value = UpdateUiState(
+            currentVersion = ver,
+            autoCheck = p.getBoolean("auto_check", true),
+            skippedTag = p.getString("skipped_tag", "") ?: "",
+            lastCheckedMs = p.getLong("last_checked_ms", 0L)
+        )
+        scope.launch { cleanOldApks(app) }
+    }
+
+    fun setAutoCheck(enabled: Boolean) {
+        prefs?.edit()?.putBoolean("auto_check", enabled)?.apply()
+        _state.update { it.copy(autoCheck = enabled) }
+    }
+
+    fun skipVersion(tag: String) {
+        prefs?.edit()?.putString("skipped_tag", tag)?.apply()
+        _state.update { it.copy(skippedTag = tag) }
+    }
+
+    fun checkIfDue(ctx: Context) {
+        init(ctx)
+        val st = _state.value
+        if (!st.autoCheck) return
+        if (System.currentTimeMillis() - st.lastCheckedMs < CHECK_COOLDOWN_MS) return
+        checkNow(ctx, silent = true)
+    }
+
+    fun checkNow(ctx: Context, silent: Boolean = false) {
+        init(ctx)
+        if (_state.value.isChecking) return
+        _state.update { it.copy(isChecking = true, lastError = if (silent) it.lastError else null) }
+
+        checkJob?.cancel()
+        checkJob = scope.launch {
+            try {
+                val req = Request.Builder()
+                    .url(LATEST_RELEASE_API)
+                    .header("Accept", "application/vnd.github+json")
+                    .header("User-Agent", "Resona-Android/${_state.value.currentVersion}")
+                    .build()
+
+                val result = client.newCall(req).execute().use { resp ->
+                    val code = resp.code
+                    val body = resp.body?.string().orEmpty()
+                    if (code == 404) {
+                        val en = AppStrings.current().isEn
+                        return@use Result.failure<ReleaseUpdateInfo>(
+                            IllegalStateException(
+                                if (en) "No GitHub releases published yet"
+                                else "На GitHub пока нет опубликованных релизов"
+                            )
+                        )
+                    }
+                    if (!resp.isSuccessful) {
+                        return@use Result.failure(IllegalStateException("GitHub HTTP $code"))
+                    }
+                    val o = JSONObject(body)
+                    val tag = o.optString("tag_name", "").trim()
+                    val name = o.optString("name", tag).trim().ifEmpty { tag }
+                    val changelog = o.optString("body", "").trim()
+                    val htmlUrl = o.optString("html_url", "$REPO_URL/releases").trim()
+
+                    var apkUrl = ""
+                    var apkName = ""
+                    var apkSize = 0L
+                    val assets = o.optJSONArray("assets")
+                    if (assets != null) {
+                        for (i in 0 until assets.length()) {
+                            val ao = assets.optJSONObject(i) ?: continue
+                            val an = ao.optString("name", "")
+                            if (an.endsWith(".apk", ignoreCase = true)) {
+                                val url = ao.optString("browser_download_url", "")
+                                val sz = ao.optLong("size", 0L)
+                                if (apkUrl.isEmpty() || an.startsWith("Resona", ignoreCase = true)) {
+                                    apkUrl = url; apkName = an; apkSize = sz
+                                    if (an.startsWith("Resona", ignoreCase = true)) break
+                                }
+                            }
+                        }
+                    }
+                    Result.success(ReleaseUpdateInfo(tag, name, changelog, apkUrl, apkName, apkSize, htmlUrl))
+                }
+
+                val now = System.currentTimeMillis()
+                prefs?.edit()?.putLong("last_checked_ms", now)?.apply()
+
+                result.onSuccess { info ->
+                    val newer = isRemoteNewer(_state.value.currentVersion, info.tagName)
+                    val cached = appCtx?.let { existingApk(it, info) }
+                    _state.update {
+                        it.copy(
+                            isChecking = false,
+                            latest = info,
+                            isNewerAvailable = newer,
+                            downloadedApkPath = cached?.absolutePath,
+                            lastCheckedMs = now,
+                            lastError = null
+                        )
+                    }
+                    if (!silent) {
+                        val en = AppStrings.current().isEn
+                        AppToast.show(
+                            if (newer) (if (en) "Update available: ${info.tagName}" else "Доступно обновление: ${info.tagName}")
+                            else (if (en) "You're on the latest version" else "Установлена последняя версия")
+                        )
+                    }
+                }.onFailure { err ->
+                    _state.update {
+                        it.copy(
+                            isChecking = false,
+                            lastCheckedMs = now,
+                            lastError = if (silent) null else (err.message ?: "Update check failed")
+                        )
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _state.update {
+                    it.copy(
+                        isChecking = false,
+                        lastError = if (silent) null else (e.message?.take(120) ?: "Network error")
+                    )
+                }
+            }
+        }
+    }
+
+    fun downloadAndInstall(ctx: Context, info: ReleaseUpdateInfo) {
+        val app = ctx.applicationContext
+        appCtx = app
+        if (info.apkUrl.isBlank()) {
+            openReleasePage(ctx, info.htmlUrl)
+            return
+        }
+        existingApk(app, info)?.let { readyFile ->
+            _state.update { it.copy(downloadedApkPath = readyFile.absolutePath, isDownloading = false, downloadProgress = 1f) }
+            triggerInstall(ctx, readyFile)
+            return
+        }
+        if (_state.value.isDownloading) return
+
+        downloadJob?.cancel()
+        _state.update {
+            it.copy(
+                isDownloading = true,
+                downloadProgress = 0f,
+                downloadedBytes = 0L,
+                totalBytes = info.apkSizeBytes,
+                lastError = null
+            )
+        }
+        downloadJob = scope.launch {
+            val dir = File(app.cacheDir, "updates").apply { mkdirs() }
+            val safeName = info.apkName.ifBlank { "Resona-${info.tagName.filter { it.isLetterOrDigit() || it == '.' || it == '-' }}.apk" }
+            val outFile = File(dir, safeName)
+            val tmpFile = File(dir, "$safeName.part")
+            try {
+                val req = Request.Builder()
+                    .url(info.apkUrl)
+                    .header("User-Agent", "Resona-Android/${_state.value.currentVersion}")
+                    .build()
+                client.newCall(req).execute().use { resp ->
+                    if (!resp.isSuccessful) error("Download HTTP ${resp.code}")
+                    val body = resp.body ?: error("Empty APK body")
+                    val total = body.contentLength().takeIf { it > 0L } ?: info.apkSizeBytes
+                    val buf = ByteArray(32768)
+                    var readTotal = 0L
+                    var lastUiMs = 0L
+                    body.byteStream().use { ins ->
+                        FileOutputStream(tmpFile).use { fos ->
+                            while (true) {
+                                ensureActive()
+                                val n = ins.read(buf)
+                                if (n <= 0) break
+                                fos.write(buf, 0, n)
+                                readTotal += n
+                                val now = System.currentTimeMillis()
+                                if (now - lastUiMs >= 90L) {
+                                    lastUiMs = now
+                                    val prog = if (total > 0L) (readTotal.toFloat() / total).coerceIn(0f, 1f) else 0f
+                                    _state.update { it.copy(downloadedBytes = readTotal, totalBytes = total, downloadProgress = prog) }
+                                }
+                            }
+                        }
+                    }
+                    if (readTotal < 500_000L) error("Incomplete APK download")
+                }
+                if (outFile.exists()) outFile.delete()
+                if (!tmpFile.renameTo(outFile)) {
+                    tmpFile.copyTo(outFile, overwrite = true)
+                    tmpFile.delete()
+                }
+                _state.update {
+                    it.copy(
+                        isDownloading = false,
+                        downloadProgress = 1f,
+                        downloadedBytes = outFile.length(),
+                        totalBytes = outFile.length(),
+                        downloadedApkPath = outFile.absolutePath,
+                        lastError = null
+                    )
+                }
+                withContext(Dispatchers.Main) { triggerInstall(ctx, outFile) }
+            } catch (e: CancellationException) {
+                runCatching { tmpFile.delete() }
+                _state.update { it.copy(isDownloading = false, downloadProgress = 0f) }
+                throw e
+            } catch (e: Exception) {
+                runCatching { tmpFile.delete() }
+                _state.update {
+                    it.copy(isDownloading = false, downloadProgress = 0f, lastError = e.message?.take(120) ?: "Download failed")
+                }
+            }
+        }
+    }
+
+    fun cancelDownload() {
+        downloadJob?.cancel()
+        downloadJob = null
+        _state.update { it.copy(isDownloading = false, downloadProgress = 0f) }
+    }
+
+    fun triggerInstall(ctx: Context, file: File) {
+        val en = AppStrings.current().isEn
+        if (!file.exists()) return
+        if (!ctx.packageManager.canRequestPackageInstalls()) {
+            AppToast.show(
+                if (en) "Allow «Install unknown apps» for Resona, then tap Install again"
+                else "Разреши установку для Resona и нажми «Установить» ещё раз",
+                durationMs = 3800L
+            )
+            runCatching {
+                ctx.startActivity(
+                    Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${ctx.packageName}"))
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                )
+            }
+            return
+        }
+        runCatching {
+            val uri = FileProvider.getUriForFile(ctx, "${ctx.packageName}.fileprovider", file)
+            val intent = Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(uri, "application/vnd.android.package-archive")
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            ctx.startActivity(intent)
+        }.onFailure {
+            AppToast.show(if (en) "Couldn't open installer" else "Не удалось запустить установщик", isError = true)
+        }
+    }
+
+    fun openReleasePage(ctx: Context, url: String = "$REPO_URL/releases") {
+        runCatching {
+            ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        }
+    }
+
+    private fun existingApk(ctx: Context, info: ReleaseUpdateInfo): File? {
+        val dir = File(ctx.cacheDir, "updates")
+        if (!dir.exists()) return null
+        val safeName = info.apkName.ifBlank { "Resona-${info.tagName.filter { it.isLetterOrDigit() || it == '.' || it == '-' }}.apk" }
+        val f = File(dir, safeName)
+        if (!f.exists() || f.length() < 500_000L) return null
+        if (info.apkSizeBytes > 0L && f.length() != info.apkSizeBytes) return null
+        return f
+    }
+
+    private fun cleanOldApks(ctx: Context) {
+        runCatching {
+            val dir = File(ctx.cacheDir, "updates")
+            if (!dir.exists()) return
+            val cutoff = System.currentTimeMillis() - 2L * 24L * 60L * 60L * 1000L
+            dir.listFiles()?.forEach { f ->
+                if (f.name.endsWith(".part") || f.lastModified() < cutoff) f.delete()
+            }
+        }
+    }
+
+    fun isRemoteNewer(current: String, remote: String): Boolean {
+        val c = parseSemver(current)
+        val r = parseSemver(remote)
+        if (r.isEmpty()) return false
+        val n = maxOf(c.size, r.size)
+        for (i in 0 until n) {
+            val cv = c.getOrElse(i) { 0 }
+            val rv = r.getOrElse(i) { 0 }
+            if (rv != cv) return rv > cv
+        }
+        return false
+    }
+
+    private fun parseSemver(raw: String): List<Int> {
+        val clean = raw.trim().removePrefix("v").removePrefix("V").substringBefore('-').substringBefore('+')
+        return clean.split('.').mapNotNull { it.filter(Char::isDigit).toIntOrNull() }
+    }
+}
+
+private fun fmtMb(bytes: Long): String =
+    String.format(Locale.US, "%.1f MB", bytes.toDouble() / (1024.0 * 1024.0))
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun UpdateModalSheet(
+    accent: Color,
+    onDismiss: () -> Unit
+) {
+    val en = LocalStrings.current.isEn
+    val ctx = LocalContext.current
+    val view = LocalView.current
+    val st by AppUpdater.state.collectAsState()
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        containerColor = Color(0xFF11141D),
+        contentColor = Color.White
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 22.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(
+                Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Box(
+                    Modifier.size(36.dp).clip(CircleShape).background(accent.copy(alpha = 0.16f)),
+                    contentAlignment = Alignment.Center
+                ) { IconRefresh(accent, 18.dp) }
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        if (en) "App Updates" else "Обновления Resona",
+                        color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        if (en) "Installed: v${st.currentVersion} · GitHub Releases"
+                        else "Установлена: v${st.currentVersion} · GitHub Releases",
+                        color = Color.White.copy(alpha = 0.56f), fontSize = 11.5.sp
+                    )
+                }
+            }
+
+            if (st.isChecking) {
+                Row(
+                    Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
+                        .background(Color.White.copy(alpha = 0.05f))
+                        .padding(16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.2.dp, color = accent)
+                    Text(
+                        if (en) "Checking GitHub Releases..." else "Проверяю GitHub Releases...",
+                        color = Color.White.copy(alpha = 0.85f), fontSize = 13.5.sp
+                    )
+                }
+            } else if (st.latest != null && st.isNewerAvailable) {
+                val info = st.latest!!
+                Column(
+                    Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
+                        .background(accent.copy(alpha = 0.10f))
+                        .border(0.8.dp, accent.copy(alpha = 0.44f), RoundedCornerShape(14.dp))
+                        .padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text(
+                            "v${st.currentVersion} → ${info.tagName}",
+                            color = accent, fontSize = 15.sp, fontWeight = FontWeight.ExtraBold
+                        )
+                        if (info.apkSizeBytes > 0L) {
+                            Text(fmtMb(info.apkSizeBytes), color = Color.White.copy(alpha = 0.65f), fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                    if (info.title.isNotBlank() && info.title != info.tagName) {
+                        Text(info.title, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                    }
+                    val notes = info.changelog.ifBlank {
+                        if (en) "Bug fixes and improvements." else "Исправления и улучшения."
+                    }
+                    Box(
+                        Modifier.fillMaxWidth().heightIn(max = 210.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(Color.Black.copy(alpha = 0.28f))
+                            .verticalScroll(rememberScrollState())
+                            .padding(10.dp)
+                    ) {
+                        Text(notes, color = Color.White.copy(alpha = 0.86f), fontSize = 12.sp, lineHeight = 17.sp)
+                    }
+
+                    AnimatedVisibility(visible = st.isDownloading) {
+                        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                            LinearProgressIndicator(
+                                progress = { st.downloadProgress.coerceIn(0f, 1f) },
+                                color = accent,
+                                trackColor = Color.White.copy(alpha = 0.14f),
+                                modifier = Modifier.fillMaxWidth().height(5.dp).clip(RoundedCornerShape(50))
+                            )
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text(
+                                    if (st.totalBytes > 0L) "${fmtMb(st.downloadedBytes)} / ${fmtMb(st.totalBytes)}"
+                                    else fmtMb(st.downloadedBytes),
+                                    color = Color.White.copy(alpha = 0.72f), fontSize = 11.sp
+                                )
+                                Text("${(st.downloadProgress * 100).toInt()}%", color = accent, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+                }
+
+                val hasReadyApk = st.downloadedApkPath?.let { File(it).exists() } == true
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    if (st.isDownloading) {
+                        OutlinedButton(
+                            onClick = { Haptics.tick(ctx, view); AppUpdater.cancelDownload() },
+                            modifier = Modifier.fillMaxWidth().height(46.dp),
+                            shape = RoundedCornerShape(12.dp)
+                        ) { Text(if (en) "Cancel download" else "Отменить загрузку", color = Color(0xFFF87171), fontWeight = FontWeight.Bold) }
+                    } else {
+                        Button(
+                            onClick = { Haptics.snap(ctx, view); AppUpdater.downloadAndInstall(ctx, info) },
+                            colors = ButtonDefaults.buttonColors(containerColor = accent),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.weight(1.35f).height(46.dp)
+                        ) {
+                            Text(
+                                when {
+                                    hasReadyApk -> if (en) "Install APK" else "Установить APK"
+                                    info.apkUrl.isNotBlank() -> if (en) "Download & Install" else "Скачать и установить"
+                                    else -> if (en) "Open GitHub" else "Открыть на GitHub"
+                                },
+                                color = Color(0xFF0A0B0F), fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        OutlinedButton(
+                            onClick = { Haptics.tick(ctx, view); AppUpdater.openReleasePage(ctx, info.htmlUrl) },
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.weight(0.75f).height(46.dp)
+                        ) { Text("GitHub", color = Color.White, fontSize = 12.5.sp) }
+                    }
+                }
+
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    TextButton(onClick = { Haptics.tick(ctx, view); AppUpdater.skipVersion(info.tagName); onDismiss() }) {
+                        Text(if (en) "Skip this version" else "Пропустить эту версию", color = Color.White.copy(alpha = 0.56f), fontSize = 12.sp)
+                    }
+                    TextButton(onClick = { Haptics.tick(ctx, view); AppUpdater.checkNow(ctx, silent = false) }) {
+                        Text(if (en) "Recheck" else "Проверить снова", color = accent, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+            } else {
+                Column(
+                    Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
+                        .background(Color.White.copy(alpha = 0.045f))
+                        .border(0.6.dp, Color.White.copy(alpha = 0.09f), RoundedCornerShape(14.dp))
+                        .padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    if (st.lastError != null) {
+                        Text(st.lastError!!, color = Color(0xFFF87171), fontSize = 12.5.sp)
+                    } else {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            IconCheck(Color(0xFF34D399), 16.dp)
+                            Text(
+                                if (en) "Resona v${st.currentVersion} is up to date"
+                                else "Установлена актуальная версия v${st.currentVersion}",
+                                color = Color.White, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    }
+                }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Button(
+                        onClick = { Haptics.tick(ctx, view); AppUpdater.checkNow(ctx, silent = false) },
+                        colors = ButtonDefaults.buttonColors(containerColor = accent),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.weight(1f).height(44.dp)
+                    ) { Text(if (en) "Check again" else "Проверить", color = Color(0xFF0A0B0F), fontWeight = FontWeight.Bold) }
+                    OutlinedButton(
+                        onClick = { Haptics.tick(ctx, view); AppUpdater.openReleasePage(ctx) },
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.weight(0.9f).height(44.dp)
+                    ) { Text("GitHub", color = Color.White) }
+                }
+            }
+        }
+    }
+}

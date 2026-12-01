@@ -522,6 +522,26 @@ object LastFmStore {
         }
     }
 
+    fun importCredentials(user: String, apiKey: String, apiSecret: String, sessionKey: String, scrobbleEnabled: Boolean) {
+        prefs?.edit()
+            ?.putString("user", user.trim())
+            ?.putString("key", apiKey.trim())
+            ?.putString("secret", apiSecret.trim())
+            ?.putString("sk", sessionKey.trim())
+            ?.putBoolean("scrobble_on", scrobbleEnabled)
+            ?.apply()
+        _state.update {
+            it.copy(
+                username = user.trim(),
+                apiKey = apiKey.trim(),
+                apiSecret = apiSecret.trim(),
+                sessionKey = sessionKey.trim(),
+                scrobbleEnabled = scrobbleEnabled
+            )
+        }
+        if (user.isNotBlank() && apiKey.isNotBlank()) sync(user, apiKey, silent = true)
+    }
+
     fun disconnect() {
         syncJob?.cancel()
         nowPlayingJob?.cancel()

@@ -798,6 +798,43 @@ object DjEngine {
             ?.putBoolean("amix", st.autoMix)?.putBoolean("bs", st.bassSwap)?.putBoolean("sdj", st.smartDj)?.putString("ord", st.orderMode.name)?.putBoolean("tm", st.tempoMatch)
             ?.putBoolean("ln", st.lufsNorm)?.putFloat("lufs_t", st.lufsTarget)?.putBoolean("pr", st.prevRewinds)?.putBoolean("auto_ana", st.autoAnalyze)?.apply()
     }
+
+    fun exportMixerJson(): org.json.JSONObject {
+        val st = _state.value
+        return org.json.JSONObject()
+            .put("cf", st.crossfadeSec.toDouble())
+            .put("qf", st.quickFadeMs)
+            .put("amix", st.autoMix)
+            .put("bs", st.bassSwap)
+            .put("ord", st.orderMode.name)
+            .put("tm", st.tempoMatch)
+            .put("ln", st.lufsNorm)
+            .put("lufs_t", st.lufsTarget.toDouble())
+            .put("pr", st.prevRewinds)
+            .put("auto_ana", st.autoAnalyze)
+    }
+
+    fun importMixerJson(o: org.json.JSONObject) {
+        val cur = _state.value
+        val ord = runCatching { DjOrderMode.valueOf(o.optString("ord", cur.orderMode.name)) }.getOrDefault(cur.orderMode)
+        _state.update {
+            it.copy(
+                crossfadeSec = o.optDouble("cf", cur.crossfadeSec.toDouble()).toFloat().coerceIn(4f, 14f),
+                quickFadeMs = o.optInt("qf", cur.quickFadeMs).coerceIn(0, 500),
+                autoMix = o.optBoolean("amix", cur.autoMix),
+                bassSwap = o.optBoolean("bs", cur.bassSwap),
+                orderMode = ord,
+                smartDj = ord == DjOrderMode.SMART_SHUFFLE,
+                tempoMatch = o.optBoolean("tm", cur.tempoMatch),
+                lufsNorm = o.optBoolean("ln", cur.lufsNorm),
+                lufsTarget = o.optDouble("lufs_t", cur.lufsTarget.toDouble()).toFloat().coerceIn(-16f, -8f),
+                prevRewinds = o.optBoolean("pr", cur.prevRewinds),
+                autoAnalyze = o.optBoolean("auto_ana", cur.autoAnalyze)
+            )
+        }
+        saveMixer()
+        queue.getOrNull(queueIndex)?.let { setActiveLufsGain(lufsGain(it)) }
+    }
     fun setCrossfade(sec: Float) { _state.update { it.copy(crossfadeSec = sec.coerceIn(4f, 14f)) }; saveMixer() }
     fun setQuickFade(ms: Int) { _state.update { it.copy(quickFadeMs = ms.coerceIn(0, 500)) }; saveMixer() }
     fun setAutoMix(enabled: Boolean) { _state.update { it.copy(autoMix = enabled) }; saveMixer() }
