@@ -61,7 +61,9 @@ fun SettingsScreenContent(
     onSelectSection: (SettingsSection?) -> Unit,
     onRescan: () -> Unit,
     onImportIndex: () -> Unit,
-    onOpenFolders: () -> Unit
+    onOpenFolders: () -> Unit,
+    onOpenGuide: () -> Unit = {},
+    onOpenOnboarding: () -> Unit = {}
 ) {
     val s = LocalStrings.current
     val en = s.isEn
@@ -87,7 +89,13 @@ fun SettingsScreenContent(
             label = "settingsNav"
         ) { cur ->
             if (cur == null) {
-                SettingsRootMenu(st, theme, accent) { target ->
+                SettingsRootMenu(
+                    st = st,
+                    theme = theme,
+                    accent = accent,
+                    onOpenGuide = { Haptics.tick(ctx, view); onOpenGuide() },
+                    onOpenOnboarding = { Haptics.tick(ctx, view); onOpenOnboarding() }
+                ) { target ->
                     Haptics.tick(ctx, view)
                     onSelectSection(target)
                 }
@@ -148,6 +156,8 @@ private fun SettingsRootMenu(
     st: DjUiState,
     theme: ThemeConfig,
     accent: Color,
+    onOpenGuide: () -> Unit = {},
+    onOpenOnboarding: () -> Unit = {},
     onOpen: (SettingsSection) -> Unit
 ) {
     val s = LocalStrings.current
@@ -238,6 +248,24 @@ private fun SettingsRootMenu(
             SettingsMenuRow(sectionTitle(SettingsSection.LASTFM, en), lfmSub, accent, active = lfm.profile != null, icon = { IconMusicNote(accent, 19.dp) }) { onOpen(SettingsSection.LASTFM) }
             SettingsDivider()
             SettingsMenuRow(sectionTitle(SettingsSection.PC_CONNECT, en), pcSub, accent, active = conn.pcConnected || conn.serverRunning, icon = { IconLaptop(accent, 19.dp) }) { onOpen(SettingsSection.PC_CONNECT) }
+        }
+
+        Spacer(Modifier.height(2.dp))
+        SettingsGroupHeader(if (en) "GUIDE & SETUP" else "ОБУЧЕНИЕ И ЗАПУСК")
+        SettingsCategoryGroup {
+            SettingsMenuRow(
+                title = if (en) "Quick Guide & Gestures" else "Быстрый гид по жестам",
+                subtitle = if (en) "Swipes, long-press shortcuts, EQ & lyrics tips" else "Свайпы, долгие тапы, эквалайзер и тексты",
+                accent = accent,
+                icon = { IconLyrics(accent, 18.dp) }
+            ) { onOpenGuide() }
+            SettingsDivider()
+            SettingsMenuRow(
+                title = if (en) "First-run Setup" else "Мастер первого запуска",
+                subtitle = if (en) "Language, permissions & music folders" else "Язык, доступ к памяти и выбор папок",
+                accent = accent,
+                icon = { IconSparkle(accent, 18.dp) }
+            ) { onOpenOnboarding() }
         }
 
         Spacer(Modifier.height(6.dp))

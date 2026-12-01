@@ -18,6 +18,8 @@ import androidx.compose.animation.*
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.*
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
@@ -53,6 +55,28 @@ import kotlin.math.roundToInt
 private enum class ActiveScreen { PLAYER, LIBRARY, EQUALIZER, SEARCH, LYRICS, SETTINGS }
 
 class MainActivity : ComponentActivity() {
+    private val hasAudioPermState = mutableStateOf(false)
+    private var onboardingAtStart = false
+
+    private fun audioPermName(): String =
+        if (Build.VERSION.SDK_INT >= 33) Manifest.permission.READ_MEDIA_AUDIO else Manifest.permission.READ_EXTERNAL_STORAGE
+
+    private fun hasAudioPermissionNow(): Boolean =
+        androidx.core.content.ContextCompat.checkSelfPermission(this, audioPermName()) == android.content.pm.PackageManager.PERMISSION_GRANTED
+
+    private fun requestAudioPermissions() {
+        val toAsk = buildList {
+            if (!hasAudioPermissionNow()) add(audioPermName())
+            if (Build.VERSION.SDK_INT >= 33 &&
+                androidx.core.content.ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED
+            ) {
+                add(Manifest.permission.POST_NOTIFICATIONS)
+            }
+        }
+        if (toAsk.isNotEmpty()) permLauncher.launch(toAsk.toTypedArray())
+        else hasAudioPermState.value = true
+    }
+
     private val indexPicker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
             lifecycleScope.launch {
@@ -114,11 +138,14 @@ class MainActivity : ComponentActivity() {
     }
 
     private val permLauncher = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
-        if (DjEngine.state.value.allTracks.isEmpty()) DjEngine.loadLibrary(this)
+        val ok = hasAudioPermissionNow()
+        hasAudioPermState.value = ok
+        if (ok && !onboardingAtStart && DjEngine.state.value.allTracks.isEmpty()) DjEngine.loadLibrary(this)
     }
 
     override fun onStart() {
         super.onStart()
+        hasAudioPermState.value = hasAudioPermissionNow()
         DjEngine.checkLibraryUpdates(this)
     }
 
@@ -146,24 +173,30 @@ class MainActivity : ComponentActivity() {
         RadioEngine.init(this)
         DjEngine.init(this)
         PhoneConnectManager.init(this)
-        val audioPerm = if (Build.VERSION.SDK_INT >= 33) Manifest.permission.READ_MEDIA_AUDIO else Manifest.permission.READ_EXTERNAL_STORAGE
-        val hasAudio = androidx.core.content.ContextCompat.checkSelfPermission(this, audioPerm) == android.content.pm.PackageManager.PERMISSION_GRANTED
+        val hasAudio = hasAudioPermissionNow()
+        hasAudioPermState.value = hasAudio
+        onboardingAtStart = OnboardingStore.shouldShowOnLaunch(this, hasAudio)
         val permPr = getSharedPreferences("ai_dj_mixer", Context.MODE_PRIVATE)
-        val toAsk = buildList {
-            if (!hasAudio) add(audioPerm)
-            if (Build.VERSION.SDK_INT >= 33 && !permPr.getBoolean("notif_asked", false) &&
-                androidx.core.content.ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED
-            ) {
-                permPr.edit().putBoolean("notif_asked", true).apply()
-                add(Manifest.permission.POST_NOTIFICATIONS)
+        if (!onboardingAtStart) {
+            val toAsk = buildList {
+                if (!hasAudio) add(audioPermName())
+                if (Build.VERSION.SDK_INT >= 33 && !permPr.getBoolean("notif_asked", false) &&
+                    androidx.core.content.ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED
+                ) {
+                    permPr.edit().putBoolean("notif_asked", true).apply()
+                    add(Manifest.permission.POST_NOTIFICATIONS)
+                }
             }
+            if (hasAudio && DjEngine.state.value.allTracks.isEmpty()) DjEngine.loadLibrary(this)
+            if (toAsk.isNotEmpty()) permLauncher.launch(toAsk.toTypedArray())
         }
-        if (hasAudio && DjEngine.state.value.allTracks.isEmpty()) DjEngine.loadLibrary(this)
-        if (toAsk.isNotEmpty()) permLauncher.launch(toAsk.toTypedArray())
 
         setContent {
             MaterialTheme(colorScheme = darkColorScheme(background = Color(0xFF0A0B0F), surface = Color(0xFF141720))) {
                 DjScreen(
+                    hasAudioPerm = hasAudioPermState.value,
+                    initialOnboarding = onboardingAtStart,
+                    onRequestAudioPerm = { requestAudioPermissions() },
                     onToggle = { DjService.send(this, DjService.ACT_TOGGLE) },
                     onPrev = { DjService.send(this, DjService.ACT_PREV) },
                     onNextQuick = { DjService.send(this, DjService.ACT_NEXT) },
@@ -349,6 +382,9 @@ private fun MixBadge(accent: Color, modifier: Modifier = Modifier) {
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun DjScreen(
+    hasAudioPerm: Boolean = true,
+    initialOnboarding: Boolean = false,
+    onRequestAudioPerm: () -> Unit = {},
     onToggle: () -> Unit, onPrev: () -> Unit, onNextQuick: () -> Unit,
     onMix: () -> Unit, onVibe: () -> Unit, onSeek: (Long) -> Unit,
     onRescan: () -> Unit, onImportIndex: () -> Unit, onImportLrc: (Track) -> Unit, onImportEqPreset: () -> Unit,
@@ -356,6 +392,7 @@ private fun DjScreen(
 ) {
     val st by DjEngine.state.collectAsState()
     val sleepTimer by DjEngine.sleepTimer.collectAsState()
+    val favIds by FavoritesStore.ids.collectAsState()
     val theme by ThemeStore.config.collectAsState()
     val eqCfg by EqStore.config.collectAsState()
     val conn by PhoneConnectManager.state.collectAsState()
@@ -374,6 +411,8 @@ private fun DjScreen(
     var showQueueSheet by remember { mutableStateOf(false) }
     var showOrderMenu by remember { mutableStateOf(false) }
     var showSleepTimer by remember { mutableStateOf(false) }
+    var showOnboarding by remember { mutableStateOf(initialOnboarding) }
+    var showQuickGuide by remember { mutableStateOf(false) }
     var addToPlaylistTrack by remember { mutableStateOf<Track?>(null) }
 
     fun openSettings(sec: SettingsSection? = null) {
@@ -381,8 +420,9 @@ private fun DjScreen(
         activeScreen = ActiveScreen.SETTINGS
     }
 
-    BackHandler(enabled = activeScreen != ActiveScreen.PLAYER) {
+    BackHandler(enabled = showQuickGuide || activeScreen != ActiveScreen.PLAYER) {
         when {
+            showQuickGuide -> showQuickGuide = false
             activeScreen == ActiveScreen.SETTINGS && settingsSection != null -> settingsSection = null
             activeScreen == ActiveScreen.LIBRARY && UiSessionState.libDrillState.value != null -> UiSessionState.libDrillState.value = null
             else -> activeScreen = ActiveScreen.PLAYER
@@ -629,20 +669,55 @@ private fun DjScreen(
                                                     ),
                                                 contentAlignment = Alignment.Center
                                             ) { IconSparkle(accent, 22.dp) }
+                                            val likeTarget = shownTrack
+                                            val isFavNow = when {
+                                                likeTarget == null -> false
+                                                likeTarget.isRadio -> RadioStore.normKey(likeTarget.artist, likeTarget.title) in radioUi.likedKeys
+                                                else -> likeTarget.id in favIds
+                                            }
+                                            val heartScale by animateFloatAsState(
+                                                targetValue = if (isFavNow) 1.12f else 1.0f,
+                                                animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium),
+                                                label = "favScale"
+                                            )
                                             Box(
                                                 modifier = Modifier.size(44.dp).clip(CircleShape).combinedClickable(
+                                                    enabled = likeTarget != null,
                                                     onClick = {
-                                                        Haptics.tick(ctx, view)
-                                                        val on = DjEngine.toggleAutoMix()
-                                                        AppToast.show(if (on) s.autoMixOnToast else s.autoMixOffToast)
+                                                        val tr = likeTarget ?: return@combinedClickable
+                                                        Haptics.snap(ctx, view)
+                                                        if (tr.isRadio) {
+                                                            RadioEngine.likeTrack(ctx, tr)
+                                                        } else {
+                                                            val added = FavoritesStore.toggle(tr.id)
+                                                            AppToast.show(
+                                                                if (added) (if (s.isEn) "Added to Favorites" else "Добавлено в избранное")
+                                                                else (if (s.isEn) "Removed from Favorites" else "Убрано из избранного")
+                                                            )
+                                                        }
                                                     },
                                                     onLongClick = {
-                                                        Haptics.snap(ctx, view)
-                                                        onMix()
+                                                        val tr = likeTarget ?: return@combinedClickable
+                                                        if (!tr.isRadio) {
+                                                            Haptics.snap(ctx, view)
+                                                            addToPlaylistTrack = tr
+                                                        }
                                                     }
                                                 ),
                                                 contentAlignment = Alignment.Center
-                                            ) { IconCrossfade(if (st.autoMix || st.isMixing) accent else Color.White.copy(alpha = 0.52f), 22.dp) }
+                                            ) {
+                                                Box(Modifier.graphicsLayer { scaleX = heartScale; scaleY = heartScale }) {
+                                                    IconHeart(
+                                                        tint = when {
+                                                            likeTarget == null -> Color.White.copy(alpha = 0.28f)
+                                                            isFavNow -> Color(0xFFF43F5E)
+                                                            else -> Color.White.copy(alpha = 0.68f)
+                                                        },
+                                                        filled = isFavNow,
+                                                        size = 21.dp
+                                                    )
+                                                }
+                                            }
                                             Box(Modifier.clip(RoundedCornerShape(50)).clickable { showQueueSheet = true }.padding(horizontal = 10.dp, vertical = 4.dp)) {
                                                 val ctxCnt = st.activeContextCount
                                                 val cntText = if (ctxCnt > 0) "${(st.queueIndex % ctxCnt) + 1} / $ctxCnt" else "${st.queueIndex + 1} / ${st.tracksCount}"
@@ -792,6 +867,59 @@ private fun DjScreen(
                                                             showOrderMenu = false
                                                         }
                                                     )
+                                                    DropdownMenuItem(
+                                                        text = {
+                                                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                                                IconCrossfade(if (st.autoMix || st.isMixing) accent else Color.White.copy(alpha = 0.78f), 19.dp)
+                                                                Column(Modifier.weight(1f)) {
+                                                                    Text(
+                                                                        "Auto-Mix",
+                                                                        color = if (st.autoMix) accent else Color.White,
+                                                                        fontSize = 13.5.sp,
+                                                                        fontWeight = if (st.autoMix) FontWeight.Bold else FontWeight.SemiBold
+                                                                    )
+                                                                    Text(
+                                                                        if (st.autoMix) (if (s.isEn) "Smart DJ transitions" else "Умные переходы")
+                                                                        else (if (s.isEn) "Classic fade" else "Обычный фейд"),
+                                                                        color = Color.White.copy(alpha = 0.55f),
+                                                                        fontSize = 11.sp
+                                                                    )
+                                                                }
+                                                                if (st.autoMix) IconCheck(accent, 14.dp)
+                                                            }
+                                                        },
+                                                        onClick = {
+                                                            Haptics.tick(ctx, view)
+                                                            val on = DjEngine.toggleAutoMix()
+                                                            AppToast.show(if (on) s.autoMixOnToast else s.autoMixOffToast)
+                                                            showOrderMenu = false
+                                                        }
+                                                    )
+                                                    DropdownMenuItem(
+                                                        text = {
+                                                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                                                IconSparkle(accent, 18.dp)
+                                                                Column(Modifier.weight(1f)) {
+                                                                    Text(
+                                                                        if (s.isEn) "Mix now" else "Свести сейчас",
+                                                                        color = Color.White,
+                                                                        fontSize = 13.5.sp,
+                                                                        fontWeight = FontWeight.SemiBold
+                                                                    )
+                                                                    Text(
+                                                                        if (s.isEn) "Transition to next track" else "Плавный переход к следующему",
+                                                                        color = Color.White.copy(alpha = 0.55f),
+                                                                        fontSize = 11.sp
+                                                                    )
+                                                                }
+                                                            }
+                                                        },
+                                                        onClick = {
+                                                            Haptics.snap(ctx, view)
+                                                            onMix()
+                                                            showOrderMenu = false
+                                                        }
+                                                    )
                                                 }
                                             }
                                         }
@@ -903,7 +1031,9 @@ private fun DjScreen(
                                     onSelectSection = { settingsSection = it },
                                     onRescan = onRescan,
                                     onImportIndex = onImportIndex,
-                                    onOpenFolders = { showFolders = true }
+                                    onOpenFolders = { showFolders = true },
+                                    onOpenGuide = { showQuickGuide = true },
+                                    onOpenOnboarding = { showOnboarding = true }
                                 )
                             }
                         }
@@ -988,6 +1118,31 @@ private fun DjScreen(
                 animationSpec = tween(220, easing = FastOutSlowInEasing),
                 label = "toastBottomPad"
             )
+            AnimatedVisibility(
+                visible = showQuickGuide && !showOnboarding,
+                enter = fadeIn(tween(220)) + scaleIn(tween(220), initialScale = 0.97f),
+                exit = fadeOut(tween(160))
+            ) {
+                QuickGuideOverlay(
+                    accent = accent,
+                    onClose = { showQuickGuide = false }
+                )
+            }
+
+            AnimatedVisibility(
+                visible = showOnboarding,
+                enter = fadeIn(tween(240)),
+                exit = fadeOut(tween(200))
+            ) {
+                OnboardingOverlay(
+                    hasAudioPerm = hasAudioPerm,
+                    accent = accent,
+                    onRequestAudioPerm = onRequestAudioPerm,
+                    onLoadLibrary = { reset -> DjEngine.loadLibrary(ctx, resetQueue = reset) },
+                    onFinish = { showOnboarding = false }
+                )
+            }
+
             AppToastHost(
                 accent = accent,
                 modifier = Modifier
