@@ -21,6 +21,7 @@ struct DeckFxTargets {
     std::atomic<float> echoWet{0.0f};
     std::atomic<float> echoDelayMs{250.0f};
     std::atomic<float> echoFeedback{0.40f};
+    std::atomic<float> filterQ{0.7071f};
     std::atomic<uint32_t> resetEpoch{0};
 
     void resetNeutral() {
@@ -33,6 +34,7 @@ struct DeckFxTargets {
         echoSend.store(0.0f, std::memory_order_relaxed);
         echoWet.store(0.0f, std::memory_order_relaxed);
         echoFeedback.store(0.40f, std::memory_order_relaxed);
+        filterQ.store(0.7071f, std::memory_order_relaxed);
         resetEpoch.fetch_add(1, std::memory_order_release);
     }
 };
@@ -60,6 +62,10 @@ public:
         snapToNeutral();
     }
 
+    bool hasActiveTail() const {
+        return wasActive_ && echoTailFrames_ > 0;
+    }
+
     void processBlock(double* bufL, double* bufR, int32_t nFrames, const DeckFxTargets& tgt) {
         const uint32_t ep = tgt.resetEpoch.load(std::memory_order_acquire);
         if (ep != seenResetEpoch_) {
@@ -72,14 +78,15 @@ public:
         const double tLow = std::clamp<double>(tgt.bassGain.load(std::memory_order_relaxed), 0.0, 1.3);
         const double tMid = std::clamp<double>(tgt.midGain.load(std::memory_order_relaxed), 0.0, 1.3);
         const double tHigh = std::clamp<double>(tgt.highGain.load(std::memory_order_relaxed), 0.0, 1.3);
-        const double maxHpf = std::min(4000.0, fs_ * 0.25);
+        const double maxHpf = std::min(7500.0, fs_ * 0.30);
         const double maxLpf = std::min(20000.0, fs_ * 0.455);
         const double tHpfHz = std::clamp<double>(tgt.hpfFreqHz.load(std::memory_order_relaxed), 20.0, maxHpf);
-        const double tLpfHz = std::clamp<double>(tgt.lpfFreqHz.load(std::memory_order_relaxed), 350.0, maxLpf);
+        const double tLpfHz = std::clamp<double>(tgt.lpfFreqHz.load(std::memory_order_relaxed), 160.0, maxLpf);
         const double tDry = std::clamp<double>(tgt.dryGain.load(std::memory_order_relaxed), 0.0, 1.2);
-        const double tSend = std::clamp<double>(tgt.echoSend.load(std::memory_order_relaxed), 0.0, 1.0);
-        const double tWet = std::clamp<double>(tgt.echoWet.load(std::memory_order_relaxed), 0.0, 1.0);
-        const double fb = std::clamp<double>(tgt.echoFeedback.load(std::memory_order_relaxed), 0.0, 0.65);
+        const double tSend = std::clamp<double>(tgt.echoSend.load(std::memory_order_relaxed), 0.0, 1.25);
+        const double tWet = std::clamp<double>(tgt.echoWet.load(std::memory_order_relaxed), 0.0, 1.35);
+        const double fb = std::clamp<double>(tgt.echoFeedback.load(std::memory_order_relaxed), 0.0, 0.85);
+        const double tFilterQ = std::clamp<double>(tgt.filterQ.load(std::memory_order_relaxed), 0.7071, 2.35);
 
         const bool targetNeutral =
             std::abs(tLow - 1.0) < 0.002 && std::abs(tMid - 1.0) < 0.002 && std::abs(tHigh - 1.0) < 0.002 &&
@@ -108,7 +115,7 @@ public:
         }
 
         if (tSend > 0.002 || tWet > 0.002) {
-            echoTailFrames_ = static_cast<int32_t>(fs_ * 1.25);
+            echoTailFrames_ = static_cast<int32_t>(fs_ * 2.40);
         } else if (echoTailFrames_ > 0) {
             echoTailFrames_ = std::max(0, echoTailFrames_ - nFrames);
         }
@@ -127,6 +134,7 @@ public:
         double hsA1 = 1.0, hsA2 = 0.0, hsA3 = 0.0, hsM0 = 1.0, hsM1 = 0.0, hsM2 = 0.0;
         double hA1 = 1.0, hA2 = 0.0, hA3 = 0.0, hBlend = 0.0;
         double lA1 = 1.0, lA2 = 0.0, lA3 = 0.0, lBlend = 0.0;
+        double filtK = svfK;
         bool lsOn = false, mdOn = false, hsOn = false;
 
         for (int32_t f = 0; f < nFrames; ++f) {
@@ -138,6 +146,7 @@ public:
             curDry_ += paramSmooth_ * (tDry - curDry_);
             curSend_ += paramSmooth_ * (tSend - curSend_);
             curWet_ += paramSmooth_ * (tWet - curWet_);
+            curFilterQ_ += paramSmooth_ * (tFilterQ - curFilterQ_);
 
             if ((f & 15) == 0) {
                 lsOn = std::abs(curLow_ - 1.0) > 0.002;
@@ -173,19 +182,20 @@ public:
                     hsM1 = svfK * (1.0 - a) * a;
                     hsM2 = 1.0 - gLin;
                 }
+                filtK = 1.0 / std::clamp(curFilterQ_, 0.7071, 2.35);
                 const double hFc = std::clamp(std::exp(curHpfLog_), 20.0, maxHpf);
                 hBlend = std::clamp((hFc - 20.0) / 18.0, 0.0, 1.0);
                 if (hBlend > 0.001) {
                     const double g = std::tan(kPi * hFc / fs_);
-                    hA1 = 1.0 / (1.0 + g * (g + svfK));
+                    hA1 = 1.0 / (1.0 + g * (g + filtK));
                     hA2 = g * hA1;
                     hA3 = g * hA2;
                 }
-                const double lFc = std::clamp(std::exp(curLpfLog_), 350.0, maxLpf);
+                const double lFc = std::clamp(std::exp(curLpfLog_), 160.0, maxLpf);
                 lBlend = std::clamp(((maxLpf - 220.0) - lFc) / 1800.0, 0.0, 1.0);
                 if (lBlend > 0.001) {
                     const double g = std::tan(kPi * lFc / fs_);
-                    lA1 = 1.0 / (1.0 + g * (g + svfK));
+                    lA1 = 1.0 / (1.0 + g * (g + filtK));
                     lA2 = g * lA1;
                     lA3 = g * lA2;
                 }
@@ -224,7 +234,7 @@ public:
                     const double v2 = hpfIc2_[c] + hA2 * hpfIc1_[c] + hA3 * v3;
                     hpfIc1_[c] = 2.0 * v1 - hpfIc1_[c];
                     hpfIc2_[c] = 2.0 * v2 - hpfIc2_[c];
-                    x += hBlend * ((x - svfK * v1 - v2) - x);
+                    x += hBlend * ((x - filtK * v1 - v2) - x);
                 }
                 if (lBlend > 0.001) {
                     const double v3 = x - lpfIc2_[c];
@@ -234,7 +244,7 @@ public:
                     lpfIc2_[c] = 2.0 * v2 - lpfIc2_[c];
                     x += lBlend * (v2 - x);
                 }
-                ch[c] = x;
+                ch[c] = std::clamp(x, -2.5, 2.5);
             }
 
             if (runEcho) {
@@ -253,8 +263,8 @@ public:
                 echoHpR_ += echoHpAlpha_ * (echoLpR_ - echoHpR_);
                 const double fR = echoLpR_ - echoHpR_;
 
-                echoBufL_[echoWrite_] = static_cast<float>(std::clamp(ch[0] * curSend_ + fL * fb, -1.5, 1.5));
-                echoBufR_[echoWrite_] = static_cast<float>(std::clamp(ch[1] * curSend_ + fR * fb, -1.5, 1.5));
+                echoBufL_[echoWrite_] = static_cast<float>(std::tanh((ch[0] * curSend_ + fL * fb) * 0.82) * 1.22);
+                echoBufR_[echoWrite_] = static_cast<float>(std::tanh((ch[1] * curSend_ + fR * fb) * 0.82) * 1.22);
                 if (++echoWrite_ >= echoCap_) echoWrite_ = 0;
 
                 bufL[f] = ch[0] * curDry_ + fL * curWet_;
@@ -281,6 +291,7 @@ private:
         curLow_ = 1.0; curMid_ = 1.0; curHigh_ = 1.0;
         curHpfLog_ = std::log(20.0); curLpfLog_ = std::log(20000.0);
         curDry_ = 1.0; curSend_ = 0.0; curWet_ = 0.0;
+        curFilterQ_ = 0.70710678;
         wasActive_ = false;
     }
 
@@ -288,11 +299,12 @@ private:
         curLow_ = std::clamp<double>(tgt.bassGain.load(std::memory_order_relaxed), 0.0, 1.3);
         curMid_ = std::clamp<double>(tgt.midGain.load(std::memory_order_relaxed), 0.0, 1.3);
         curHigh_ = std::clamp<double>(tgt.highGain.load(std::memory_order_relaxed), 0.0, 1.3);
-        curHpfLog_ = std::log(std::clamp<double>(tgt.hpfFreqHz.load(std::memory_order_relaxed), 20.0, 6500.0));
-        curLpfLog_ = std::log(std::clamp<double>(tgt.lpfFreqHz.load(std::memory_order_relaxed), 350.0, 20000.0));
+        curHpfLog_ = std::log(std::clamp<double>(tgt.hpfFreqHz.load(std::memory_order_relaxed), 20.0, 7500.0));
+        curLpfLog_ = std::log(std::clamp<double>(tgt.lpfFreqHz.load(std::memory_order_relaxed), 160.0, 20000.0));
         curDry_ = std::clamp<double>(tgt.dryGain.load(std::memory_order_relaxed), 0.0, 1.2);
-        curSend_ = std::clamp<double>(tgt.echoSend.load(std::memory_order_relaxed), 0.0, 1.0);
-        curWet_ = std::clamp<double>(tgt.echoWet.load(std::memory_order_relaxed), 0.0, 1.0);
+        curSend_ = std::clamp<double>(tgt.echoSend.load(std::memory_order_relaxed), 0.0, 1.25);
+        curWet_ = std::clamp<double>(tgt.echoWet.load(std::memory_order_relaxed), 0.0, 1.35);
+        curFilterQ_ = std::clamp<double>(tgt.filterQ.load(std::memory_order_relaxed), 0.7071, 2.35);
     }
 
     void clearStates() {
@@ -327,6 +339,7 @@ private:
     double curLow_ = 1.0, curMid_ = 1.0, curHigh_ = 1.0;
     double curHpfLog_ = 2.99573227, curLpfLog_ = 9.90348755;
     double curDry_ = 1.0, curSend_ = 0.0, curWet_ = 0.0;
+    double curFilterQ_ = 0.70710678;
     bool wasActive_ = false;
     uint32_t seenResetEpoch_ = 0;
 };

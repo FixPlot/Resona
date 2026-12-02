@@ -117,6 +117,8 @@ struct DeckLane {
     std::atomic<float> targetVolume{1.0f};
     std::atomic<float> targetLufsGain{1.0f};
     std::atomic<float> speed{1.0f};
+    std::atomic<int32_t> brakeDurationMs{0};
+    std::atomic<uint32_t> brakeTriggerEpoch{0};
     DeckFxTargets fxTargets;
 
     // RT-only state
@@ -129,6 +131,12 @@ struct DeckLane {
     double lastOutL = 0.0, lastOutR = 0.0;
     int32_t fadeInPos = 0;
     int32_t fadeInLen = 144;
+    uint32_t seenBrakeEpoch = 0;
+    bool braking = false;
+    double brakePhase = 0.0;
+    double brakeInc = 0.0;
+    int32_t brakeStartFrames = 0;
+    double brakeStartL = 0.0, brakeStartR = 0.0;
     DeckDjFx djFx;
 
     void suspendForReconfig() {
@@ -153,6 +161,10 @@ struct DeckLane {
         fadeInPos = 0;
         curVolume = static_cast<double>(targetVolume.load(std::memory_order_relaxed));
         curLufsGain = static_cast<double>(targetLufsGain.load(std::memory_order_relaxed));
+        seenBrakeEpoch = brakeTriggerEpoch.load(std::memory_order_relaxed);
+        braking = false;
+        brakePhase = 0.0;
+        brakeStartFrames = 0;
         djFx.prepare(masterRate);
     }
 
@@ -160,6 +172,8 @@ struct DeckLane {
         const uint64_t w = writeFrame.load(std::memory_order_relaxed);
         flushTargetFrame.store(w, std::memory_order_release);
         flushReqEpoch.fetch_add(1, std::memory_order_acq_rel);
+        brakeDurationMs.store(0, std::memory_order_relaxed);
+        brakeTriggerEpoch.fetch_add(1, std::memory_order_release);
         fxTargets.resetNeutral();
     }
 
@@ -286,15 +300,34 @@ struct MasterAudioEngine {
             std::memset(ln.histR, 0, sizeof(ln.histR));
             ln.lastOutL = ln.lastOutR = 0.0;
             ln.fadeInPos = 0;
+            ln.braking = false;
+            ln.brakePhase = 0.0;
             ln.djFx.resetRuntime();
             ln.flushAckEpoch.store(req, std::memory_order_release);
+        }
+
+        const uint32_t bEp = ln.brakeTriggerEpoch.load(std::memory_order_acquire);
+        if (bEp != ln.seenBrakeEpoch) {
+            ln.seenBrakeEpoch = bEp;
+            const int32_t bMs = ln.brakeDurationMs.load(std::memory_order_relaxed);
+            if (bMs > 40) {
+                ln.braking = true;
+                ln.brakePhase = 0.0;
+                ln.brakeInc = 1.0 / std::max(256.0, (static_cast<double>(bMs) / 1000.0) * static_cast<double>(outSr));
+                ln.brakeStartFrames = 0;
+                ln.brakeStartL = ln.lastOutL;
+                ln.brakeStartR = ln.lastOutR;
+            } else {
+                ln.braking = false;
+                ln.brakePhase = 0.0;
+            }
         }
 
         const double tgtVol = std::clamp<double>(ln.targetVolume.load(std::memory_order_relaxed), 0.0, 1.0);
         const double tgtLufs = std::clamp<double>(ln.targetLufsGain.load(std::memory_order_relaxed), 0.1, 2.0);
         const float sp = std::clamp(ln.speed.load(std::memory_order_relaxed), 0.5f, 2.0f);
         const double step = (static_cast<double>(ln.inputSampleRate) / static_cast<double>(std::max(8000, outSr))) * static_cast<double>(sp);
-        const bool directCopy = std::abs(step - 1.0) < 1e-5 && std::abs(ln.fracPos) < 1e-5;
+        const bool directCopy = !ln.braking && std::abs(step - 1.0) < 1e-5 && std::abs(ln.fracPos) < 1e-5;
 
         uint64_t r = ln.readFrame.load(std::memory_order_relaxed);
         const uint64_t w = ln.writeFrame.load(std::memory_order_acquire);
@@ -361,8 +394,16 @@ struct MasterAudioEngine {
                     pos -= 1.0;
                 }
 
+                double brkSpeed = 1.0;
+                double brkGain = 1.0;
+                if (ln.braking) {
+                    const double u = std::min(1.0, ln.brakePhase);
+                    brkSpeed = (u < 1.0) ? std::pow(1.0 - u, 1.65) : 0.0;
+                    if (u > 0.80) brkGain = std::max(0.0, 1.0 - (u - 0.80) / 0.20);
+                    ln.brakePhase = std::min(1.0, ln.brakePhase + ln.brakeInc);
+                }
                 double sL, sR;
-                if (r < w) {
+                if (r < w && brkGain > 0.0) {
                     const double phF = std::clamp(pos, 0.0, 1.0) * static_cast<double>(phases);
                     const int32_t p0 = std::min(static_cast<int32_t>(phF), phases - 1);
                     const float a = static_cast<float>(phF - static_cast<double>(p0));
@@ -379,18 +420,24 @@ struct MasterAudioEngine {
                         accR += hR[k] * coef;
                     }
                     sL = static_cast<double>(accL); sR = static_cast<double>(accR);
+                    if (ln.braking && ln.brakeStartFrames < 32) {
+                        const double bf = static_cast<double>(ln.brakeStartFrames++) / 32.0;
+                        sL = ln.brakeStartL * (1.0 - bf) + sL * bf;
+                        sR = ln.brakeStartR * (1.0 - bf) + sR * bf;
+                    }
                     ln.lastOutL = sL; ln.lastOutR = sR;
-                    pos += step;
+                    pos += step * brkSpeed;
                     contributed = true;
                 } else {
                     ln.lastOutL *= 0.96; ln.lastOutR *= 0.96;
-                    sL = ln.lastOutL; sR = ln.lastOutR;
+                    sL = brkGain > 0.0 ? ln.lastOutL : 0.0;
+                    sR = brkGain > 0.0 ? ln.lastOutR : 0.0;
                 }
                 double fade = 1.0;
                 if (ln.fadeInPos < ln.fadeInLen) {
                     fade = static_cast<double>(ln.fadeInPos++) / static_cast<double>(ln.fadeInLen);
                 }
-                const double g = vol * lufs * fade;
+                const double g = vol * lufs * fade * brkGain;
                 outL[f] = sL * g;
                 outR[f] = sR * g;
             }
@@ -404,6 +451,12 @@ struct MasterAudioEngine {
         if (contributed) {
             ln.djFx.processBlock(outL, outR, nFrames, ln.fxTargets);
             outLufsGain = lufs;
+        } else if (ln.djFx.hasActiveTail()) {
+            std::memset(outL, 0, static_cast<size_t>(nFrames) * sizeof(double));
+            std::memset(outR, 0, static_cast<size_t>(nFrames) * sizeof(double));
+            ln.djFx.processBlock(outL, outR, nFrames, ln.fxTargets);
+            outLufsGain = lufs;
+            contributed = true;
         }
         ln.rtBusy.store(false, std::memory_order_release);
         return contributed;
@@ -898,7 +951,7 @@ JNIEXPORT void JNICALL Java_com_aidj_app_NativeAudioEngine_setLaneSpeed(JNIEnv*,
 
 JNIEXPORT void JNICALL Java_com_aidj_app_NativeAudioEngine_setLaneFx(
     JNIEnv*, jclass, jint lane, jfloat bass, jfloat mid, jfloat high, jfloat hpfHz, jfloat lpfHz,
-    jfloat dry, jfloat echoSend, jfloat echoWet, jfloat echoDelayMs, jfloat echoFb
+    jfloat dry, jfloat echoSend, jfloat echoWet, jfloat echoDelayMs, jfloat echoFb, jfloat filterQ
 ) {
     const int32_t idx = (lane == 1) ? 1 : 0;
     auto& t = engine().lanes[idx].fxTargets;
@@ -912,10 +965,20 @@ JNIEXPORT void JNICALL Java_com_aidj_app_NativeAudioEngine_setLaneFx(
     t.echoWet.store(echoWet, std::memory_order_relaxed);
     t.echoDelayMs.store(echoDelayMs, std::memory_order_relaxed);
     t.echoFeedback.store(echoFb, std::memory_order_relaxed);
+    t.filterQ.store(filterQ, std::memory_order_relaxed);
 }
 
 JNIEXPORT void JNICALL Java_com_aidj_app_NativeAudioEngine_resetLaneFx(JNIEnv*, jclass, jint lane) {
-    engine().lanes[(lane == 1) ? 1 : 0].fxTargets.resetNeutral();
+    auto& ln = engine().lanes[(lane == 1) ? 1 : 0];
+    ln.brakeDurationMs.store(0, std::memory_order_relaxed);
+    ln.brakeTriggerEpoch.fetch_add(1, std::memory_order_release);
+    ln.fxTargets.resetNeutral();
+}
+
+JNIEXPORT void JNICALL Java_com_aidj_app_NativeAudioEngine_triggerLaneBrake(JNIEnv*, jclass, jint lane, jint durationMs) {
+    auto& ln = engine().lanes[(lane == 1) ? 1 : 0];
+    ln.brakeDurationMs.store(std::clamp(durationMs, 0, 2500), std::memory_order_relaxed);
+    ln.brakeTriggerEpoch.fetch_add(1, std::memory_order_release);
 }
 
 JNIEXPORT jint JNICALL Java_com_aidj_app_NativeAudioEngine_getFreeInputFrames(JNIEnv*, jclass, jlong handle) {

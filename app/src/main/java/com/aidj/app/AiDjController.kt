@@ -628,7 +628,7 @@ object AiDjController {
         val sysText = buildString {
             appendLine("You are an autonomous Spotify DJ X curator and voice host ($personaLine).")
             appendLine("Return ONLY a valid raw JSON object (no markdown fences):")
-            appendLine("""{"label":"2-3 word vibe badge in ${if (uiRu) "Russian" else "English"}","speech":"10-18 word natural DJ pivot in ${if (isRu) "Russian" else "English"} announcing the vibe shift and naming the lead artist first (no emojis, no quotes, no BPM numbers)","mixStyle":"BASS_SWAP_LONG|FILTER_WASH|ECHO_DROP|QUICK_CUT","exitPoint":"MID_BREAKDOWN|OUTRO","entryPoint":"INTRO|PRE_DROP","bars":8,"bpmMin":null,"bpmMax":null,"energyMin":null,"energyMax":null,"artists":["4 to 14 exact artist names from catalog, lead artist FIRST"],"excludeArtists":[],"genres":[],"albums":[],"keywords":[],"pickIds":[],"preferLastFmTop":false,"listFilter":""}""")
+            appendLine("""{"label":"2-3 word vibe badge in ${if (uiRu) "Russian" else "English"}","speech":"10-18 word natural DJ pivot in ${if (isRu) "Russian" else "English"} announcing the vibe shift and naming the lead artist first (no emojis, no quotes, no BPM numbers)","mixStyle":"BASS_SWAP_LONG|FILTER_WASH|ECHO_DROP|VINYL_BRAKE|DROP_SWAP|QUICK_CUT","exitPoint":"MID_BREAKDOWN|OUTRO","entryPoint":"INTRO|PRE_DROP","bars":6,"bpmMin":null,"bpmMax":null,"energyMin":null,"energyMax":null,"artists":["4 to 14 exact artist names from catalog, lead artist FIRST"],"excludeArtists":[],"genres":[],"albums":[],"keywords":[],"pickIds":[],"preferLastFmTop":false,"listFilter":""}""")
             appendLine("You also direct the DJ mixer console: pick mixStyle, bars (2-12), entryPoint (INTRO or PRE_DROP), and exitPoint (MID_BREAKDOWN to catch the track mid-way at the breakdown, or OUTRO).")
             if (mixLengthMode == MixLengthMode.CLUB_MID || willMidCut) {
                 appendLine("This transition cuts mid-track at the breakdown — your speech should casually reflect catching the track mid-way for pace (e.g. 'catching this one right at the break into...').")
@@ -746,12 +746,14 @@ object AiDjController {
         val sysText = buildString {
             appendLine("You are a pro club DJ mixer controller. Choose the best transition technique for the track pair.")
             appendLine("Return ONLY raw JSON (no markdown):")
-            appendLine("""{"mixStyle":"BASS_SWAP_LONG|FILTER_WASH|ECHO_DROP|QUICK_CUT","exitPoint":"MID_BREAKDOWN|OUTRO","entryPoint":"INTRO|PRE_DROP","bars":8}""")
-            appendLine("Guidelines:")
-            appendLine("- BASS_SWAP_LONG (8-12 bars): close BPM & compatible key, smooth long bass swap.")
-            appendLine("- FILTER_WASH (6-10 bars): HPF wash out + LPF open in, great for energy shifts or breakdowns.")
-            appendLine("- ECHO_DROP (4 bars): sharp dub-echo throw out + punchy drop-in (often with PRE_DROP).")
-            appendLine("- QUICK_CUT (2-4 bars): tight cut for genre/BPM contrast.")
+            appendLine("""{"mixStyle":"BASS_SWAP_LONG|FILTER_WASH|ECHO_DROP|VINYL_BRAKE|DROP_SWAP|QUICK_CUT","exitPoint":"MID_BREAKDOWN|OUTRO","entryPoint":"INTRO|PRE_DROP","bars":6}""")
+            appendLine("Guidelines (avoid vocal clash!):")
+            appendLine("- VINYL_BRAKE: turntable power-off stop + clean drop-in. Best for rock/pop/indie/ballad switches or big BPM/genre jumps.")
+            appendLine("- ECHO_DROP: crisp dub-echo freeze cut on beat + punchy drop-in into open space. Best for vocal tracks & open-format.")
+            appendLine("- DROP_SWAP: fast 4-beat resonant HPF ramp + hard slam into high-energy next track.")
+            appendLine("- FILTER_WASH (4-8 bars): resonant HPF wash out + LPF open in for smooth energy shifts.")
+            appendLine("- BASS_SWAP_LONG (6-10 bars): ONLY for compatible electronic/club tracks with close BPM.")
+            appendLine("- QUICK_CUT (2-4 bars): snappy phrase cut.")
             appendLine("- exitPoint: MID_BREAKDOWN cuts at 45-65% breakdown for pace; OUTRO plays full track. Respect mixMode (FULL -> OUTRO, CLUB_MID -> MID_BREAKDOWN, DYNAMIC_AI -> your call).")
         }
         val favCur = FavoritesStore.isFavorite(current.id)
@@ -824,7 +826,7 @@ object AiDjController {
                 appendLine("- Никаких звёздочек, эмодзи, кавычек и ремарок. Не здоровайся заново, если эфир уже идёт.")
                 if (wantDirectiveJson) {
                     appendLine("ДОПОЛНИТЕЛЬНО: ты управляешь DJ-пультом. Верни СТРОГО валидный JSON без markdown:")
-                    appendLine("""{"mixStyle":"BASS_SWAP_LONG|FILTER_WASH|ECHO_DROP|QUICK_CUT","exitPoint":"MID_BREAKDOWN|OUTRO","entryPoint":"INTRO|PRE_DROP","bars":8,"speech":"твоя реплика 10-18 слов"}""")
+                    appendLine("""{"mixStyle":"BASS_SWAP_LONG|FILTER_WASH|ECHO_DROP|VINYL_BRAKE|DROP_SWAP|QUICK_CUT","exitPoint":"MID_BREAKDOWN|OUTRO","entryPoint":"INTRO|PRE_DROP","bars":6,"speech":"твоя реплика 10-18 слов"}""")
                     appendLine("Если exitPoint = MID_BREAKDOWN (или режим CLUB_MID), скажи реплику в тему перехвата в середине («не будем затягивать, перехвачу прямо здесь и залетим в…»).")
                 }
             }
@@ -850,7 +852,7 @@ object AiDjController {
                 appendLine("- No asterisks, emojis, quotes, or stage directions. Don't repeat recent lines.")
                 if (wantDirectiveJson) {
                     appendLine("ALSO: you control the DJ mixer console. Return ONLY raw JSON (no markdown):")
-                    appendLine("""{"mixStyle":"BASS_SWAP_LONG|FILTER_WASH|ECHO_DROP|QUICK_CUT","exitPoint":"MID_BREAKDOWN|OUTRO","entryPoint":"INTRO|PRE_DROP","bars":8,"speech":"your 10-18 word line"}""")
+                    appendLine("""{"mixStyle":"BASS_SWAP_LONG|FILTER_WASH|ECHO_DROP|VINYL_BRAKE|DROP_SWAP|QUICK_CUT","exitPoint":"MID_BREAKDOWN|OUTRO","entryPoint":"INTRO|PRE_DROP","bars":6,"speech":"your 10-18 word line"}""")
                     appendLine("If exitPoint = MID_BREAKDOWN (or mode is CLUB_MID), tailor the speech to catching the track mid-way at the breakdown ('not gonna drag this one out, catching it right at the break into...').")
                 }
             }

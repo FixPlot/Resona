@@ -34,9 +34,11 @@ object NativeAudioEngine {
     external fun setLaneSpeed(handle: Long, speed: Float)
     external fun setLaneFx(
         lane: Int, bass: Float, mid: Float, high: Float, hpfHz: Float, lpfHz: Float,
-        dry: Float, echoSend: Float, echoWet: Float, echoDelayMs: Float, echoFb: Float
+        dry: Float, echoSend: Float, echoWet: Float, echoDelayMs: Float, echoFb: Float,
+        filterQ: Float
     )
     external fun resetLaneFx(lane: Int)
+    external fun triggerLaneBrake(lane: Int, durationMs: Int)
     external fun getFreeInputFrames(handle: Long): Int
     external fun writePcmBuffer(handle: Long, directBuf: ByteBuffer, byteOffset: Int, frames: Int, encId: Int): Int
     external fun writePcmBytes(handle: Long, data: ByteArray, byteOffset: Int, frames: Int, encId: Int): Int
@@ -78,6 +80,7 @@ class DeckFxBridge(val lane: Int) {
     private var _echoWet = 0.0f
     private var _echoDelay = 250.0f
     private var _echoFb = 0.40f
+    private var _filterQ = 0.7071f
 
     var bassGain: Float get() = _bass; set(v) { _bass = v; push() }
     var midGain: Float get() = _mid; set(v) { _mid = v; push() }
@@ -89,17 +92,23 @@ class DeckFxBridge(val lane: Int) {
     var echoWet: Float get() = _echoWet; set(v) { _echoWet = v; push() }
     var echoDelayMs: Float get() = _echoDelay; set(v) { _echoDelay = v; push() }
     var echoFeedback: Float get() = _echoFb; set(v) { _echoFb = v; push() }
+    var filterQ: Float get() = _filterQ; set(v) { _filterQ = v; push() }
 
     private fun push() {
         if (NativeAudioEngine.loaded) {
-            NativeAudioEngine.setLaneFx(lane, _bass, _mid, _high, _hpf, _lpf, _dry, _echoSend, _echoWet, _echoDelay, _echoFb)
+            NativeAudioEngine.setLaneFx(lane, _bass, _mid, _high, _hpf, _lpf, _dry, _echoSend, _echoWet, _echoDelay, _echoFb, _filterQ)
         }
+    }
+
+    fun triggerBrake(durationMs: Int) {
+        if (NativeAudioEngine.loaded) NativeAudioEngine.triggerLaneBrake(lane, durationMs)
     }
 
     fun resetTransition() {
         _bass = 1.0f; _mid = 1.0f; _high = 1.0f
         _hpf = 20.0f; _lpf = 20000.0f
         _dry = 1.0f; _echoSend = 0.0f; _echoWet = 0.0f; _echoFb = 0.40f
+        _filterQ = 0.7071f
         if (NativeAudioEngine.loaded) NativeAudioEngine.resetLaneFx(lane)
     }
 }

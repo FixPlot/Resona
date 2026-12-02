@@ -1884,6 +1884,7 @@ object DjEngine {
                 val (_, plannedMidCut) = computeExitForTrack(_state.value, cur, target, outDur)
                 val isMidNow = !vibeShift && (plannedMidCut || (_state.value.mixLengthMode != MixLengthMode.FULL && outPosNow < (outDur * 0.74).toLong()))
                 val plan = AutoMixPlanner.plan(cur, target, _state.value.tempoMatch, directive, isMidNow)
+                AutoMixPlanner.recordUsedStyle(plan.style)
                 _state.update { it.copy(activeMixStyleLabel = plan.styleLabel) }
                 val baseCue = AutoMixPlanner.resolveStartCueMs(target, plan.entryPoint, _state.value.mixLengthMode != MixLengthMode.FULL)
                 inD.stop(); inD.setPlaybackParameters(PlaybackParameters(plan.matchSpeed))
@@ -1895,14 +1896,22 @@ object DjEngine {
                     if (bw > 0L) delay(bw)
                 }
                 val remNow = ((outD.duration.takeIf { it > 0L } ?: cur.durationMs) - outD.currentPosition.coerceAtLeast(0L)).coerceAtLeast(1800L)
-                val fadeMs = plan.fadeMs.coerceAtMost((remNow - 200L).coerceAtLeast(1500L))
+                val fadeMs = plan.fadeMs.coerceAtMost((remNow - 180L).coerceAtLeast(1400L))
                 val (ov0, iv0) = AutoMixPlanner.applyAt(0f, plan, useBass, outP, inP)
                 setDeckVol(outD, ov0); setDeckVol(inD, iv0)
+                var brakeTriggered = false
+                if (plan.useVinylBrake && plan.brakeStartP <= 0.03f && plan.brakeDurationMs > 0) {
+                    outP.triggerBrake(plan.brakeDurationMs)
+                    brakeTriggered = true
+                }
                 var inStarted = false
                 if (!plan.isShortBreak) { inD.play(); broadcastEq(ctx, inD.audioSessionId); inStarted = true }
-                val steps = (fadeMs / 40L).coerceAtLeast(20L); val stepDt = (fadeMs / steps).coerceAtLeast(25L)
+                val steps = (fadeMs / 25L).coerceAtLeast(24L); val stepDt = (fadeMs / steps).coerceAtLeast(20L)
                 for (i in 1..steps) {
                     delay(stepDt); val p = i.toFloat() / steps
+                    if (plan.useVinylBrake && !brakeTriggered && p >= plan.brakeStartP && plan.brakeDurationMs > 0) {
+                        outP.triggerBrake(plan.brakeDurationMs); brakeTriggered = true
+                    }
                     if (!inStarted && p >= plan.inStartP) { inD.play(); broadcastEq(ctx, inD.audioSessionId); inStarted = true }
                     val (ov, iv) = AutoMixPlanner.applyAt(p, plan, useBass, outP, inP)
                     setDeckVol(outD, ov); setDeckVol(inD, iv); _mixProgress.value = p
@@ -1914,12 +1923,13 @@ object DjEngine {
 
                 if (plan.useEchoOut && plan.tailMs > 150L) {
                     outP.dryGain = 0f; outP.echoSend = 0f
+                    setDeckVol(outD, 0.85f)
                     val startWet = outP.echoWet
                     val tailMs = plan.tailMs
                     tailJob = scope.launch {
-                        val tSteps = (tailMs / 40L).coerceAtLeast(8L)
+                        val tSteps = (tailMs / 35L).coerceAtLeast(10L)
                         for (k in 1..tSteps) {
-                            delay(40L)
+                            delay(35L)
                             val frac = k.toFloat() / tSteps
                             outP.echoWet = startWet * (1f - frac * frac)
                         }
@@ -2062,8 +2072,11 @@ object DjEngine {
                     if (expectedMarker != st.activeMidOutMs) _state.update { it.copy(activeMidOutMs = expectedMarker) }
 
                     val directive = if (curTrack != null && nextTrack != null) AiDjController.peekMixDirective(curTrack.id, nextTrack.id) else null
-                    val leadMs = if (smartAuto && curTrack != null && nextTrack != null) AutoMixPlanner.estimateTriggerLeadMs(curTrack, nextTrack, directive, isMidCut) else (st.crossfadeSec * 1000L).toLong()
-                    val trigger = (exitPointMs - leadMs).coerceAtLeast(5000L)
+                    val trigger = if (smartAuto && curTrack != null && nextTrack != null) {
+                        AutoMixPlanner.computeTriggerPosMs(curTrack, nextTrack, exitPointMs, isMidCut, directive)
+                    } else {
+                        (exitPointMs - (st.crossfadeSec * 1000L).toLong()).coerceAtLeast(5000L)
+                    }
 
                     val aiCfg = AiDjStore.config.value
                     val dueForDj = !blockForSleep && aiCfg.enabled && aiCfg.effectiveDjKey.isNotBlank() && !st.isMixing && st.repeatMode != DjRepeatMode.ONE && dur > 15000L && curTrack != null && tracksSinceLastDj + 1 >= nextDjTarget
@@ -2090,8 +2103,8 @@ object DjEngine {
                             val speechDur = readyAuto?.durationMs ?: readyNextDur ?: 0L
                             if (speechDur > 0L) {
                                 val effTrigger = if (readyAuto != null) {
-                                    val aLead = if (smartAuto) AutoMixPlanner.estimateTriggerLeadMs(curTrack, readyAuto.openingTrack, readyAuto.directive, isMidCut) else (st.crossfadeSec * 1000L).toLong()
-                                    (exitPointMs - aLead).coerceAtLeast(5000L)
+                                    if (smartAuto) AutoMixPlanner.computeTriggerPosMs(curTrack, readyAuto.openingTrack, exitPointMs, isMidCut, readyAuto.directive)
+                                    else (exitPointMs - (st.crossfadeSec * 1000L).toLong()).coerceAtLeast(5000L)
                                 } else trigger
                                 val overlapMs = minOf(1800L, (speechDur * 0.30f).toLong())
                                 val preSpeakMs = (speechDur - overlapMs).coerceIn(1200L, 16_000L)
