@@ -62,6 +62,9 @@ data class DjUiState(
     val smartDj: Boolean = true,
     val orderMode: DjOrderMode = DjOrderMode.SMART_SHUFFLE,
     val discoveryMode: DjDiscoveryMode = DjDiscoveryMode.BALANCED,
+    val mixLengthMode: MixLengthMode = MixLengthMode.FULL,
+    val activeMixStyleLabel: String = "",
+    val activeMidOutMs: Long = 0L,
     val tempoMatch: Boolean = true,
     val lufsNorm: Boolean = true,
     val lufsTarget: Float = -11f,
@@ -149,6 +152,7 @@ object DjEngine {
     private var pendingRestorePosMs: Long = 0L
     private var pendingVibeTrackId: Long = -1L
     private var preSpokenSourceTrackId: Long = -1L
+    private var bypassedMidOutTrackId: Long = -1L
     private var lastCheckpointAtMs: Long = 0L
     private var localsSinceRadio: Int = 0
     private var lastRadioCountedId: Long = -1L
@@ -367,6 +371,7 @@ object DjEngine {
                     smartDj = (pr.getString("ord", null)?.let { runCatching { DjOrderMode.valueOf(it) }.getOrNull() } ?: if (pr.getBoolean("sdj", true)) DjOrderMode.SMART_SHUFFLE else DjOrderMode.SHUFFLE) == DjOrderMode.SMART_SHUFFLE,
                     orderMode = pr.getString("ord", null)?.let { runCatching { DjOrderMode.valueOf(it) }.getOrNull() } ?: if (pr.getBoolean("sdj", true)) DjOrderMode.SMART_SHUFFLE else DjOrderMode.SHUFFLE,
                     discoveryMode = pr.getString("disc_mode", null)?.let { runCatching { DjDiscoveryMode.valueOf(it) }.getOrNull() } ?: DjDiscoveryMode.BALANCED,
+                    mixLengthMode = pr.getString("mix_len", null)?.let { runCatching { MixLengthMode.valueOf(it) }.getOrNull() } ?: MixLengthMode.FULL,
                     tempoMatch = pr.getBoolean("tm", true),
                     lufsNorm = pr.getBoolean("ln", true),
                     lufsTarget = pr.getFloat("lufs_t", -11f).coerceIn(-16f, -8f),
@@ -737,7 +742,7 @@ object DjEngine {
                 if (cur != null && (entries.containsKey(TrackRepository.indexKey(cur)) || entries.containsKey(cur.fileName)) && !_state.value.isMixing) {
                     setActiveLufsGain(lufsGain(cur))
                 }
-                val idxCnt = tracks.count { it.bpm > 0f && it.beatMs >= 0L && it.peak > 0f && it.wfVer >= 2 }
+                val idxCnt = tracks.count { it.bpm > 0f && it.beatMs >= 0L && it.peak > 0f && it.wfVer >= TrackAnalyzer.WAVE_VER && it.structVer >= TrackAnalyzer.STRUCT_VER }
                 if (queueBuiltWithoutBpm && idxCnt >= minOf(24, tracks.size)) {
                     queueBuiltWithoutBpm = false
                     rebuildQueueTailForSmartDj()
@@ -773,16 +778,45 @@ object DjEngine {
         }
     }
 
+    private fun computeExitForTrack(st: DjUiState, cur: Track?, nxt: Track?, durMs: Long): Pair<Long, Boolean> {
+        if (cur == null || durMs <= 0L) return durMs to false
+        val dir = if (nxt != null) AiDjController.peekMixDirective(cur.id, nxt.id) else null
+        val isFav = FavoritesStore.isFavorite(cur.id)
+        val plays = PlaybackStatsStore.stats.value[cur.id]?.playCount ?: 0
+        return AutoMixPlanner.resolveExitPoint(cur, durMs, st.mixLengthMode, dir, isFav, plays, bypassedMidOutTrackId == cur.id)
+    }
+
+    private fun computeMidMarkerMs(st: DjUiState, cur: Track?, nxt: Track?, durMs: Long): Long {
+        if (cur == null || !st.autoMix || st.orderMode != DjOrderMode.SMART_SHUFFLE || st.repeatMode == DjRepeatMode.ONE || st.mixLengthMode == MixLengthMode.FULL) return 0L
+        val (exitMs, isMid) = computeExitForTrack(st, cur, nxt, durMs)
+        return if (isMid) exitMs else 0L
+    }
+
+    fun onMixDirectiveReady(curId: Long, nextId: Long) {
+        scope.launch {
+            val st = _state.value
+            val cur = st.current ?: return@launch
+            if (cur.id != curId) return@launch
+            val marker = computeMidMarkerMs(st, cur, st.next, st.durationMs.takeIf { it > 0L } ?: cur.durationMs)
+            if (marker != st.activeMidOutMs) _state.update { it.copy(activeMidOutMs = marker) }
+        }
+    }
+
     private fun syncQueueState(isPlaying: Boolean, isMixing: Boolean, posMs: Long? = null, status: String? = null) {
         if (posMs != null) _playbackPosMs.value = posMs
         if (!isMixing) _mixProgress.value = 0f
         val cur = queue.getOrNull(queueIndex)
         val nxt = queue.getOrNull(queueIndex + 1)
+        if (cur?.id != bypassedMidOutTrackId) bypassedMidOutTrackId = -1L
         _state.update {
+            val dur = cur?.durationMs ?: it.durationMs
+            val midMarker = computeMidMarkerMs(it, cur, nxt, dur)
             it.copy(
                 queue = queue.toList(), queueIndex = queueIndex, current = cur, next = nxt,
                 isPlaying = isPlaying, isMixing = isMixing, mixProgress = if (isMixing) it.mixProgress else 0f,
-                positionMs = posMs ?: it.positionMs, durationMs = cur?.durationMs ?: it.durationMs,
+                activeMixStyleLabel = if (isMixing) it.activeMixStyleLabel else "",
+                activeMidOutMs = midMarker,
+                positionMs = posMs ?: it.positionMs, durationMs = dur,
                 tracksSinceLastDj = tracksSinceLastDj, nextDjTarget = nextDjTarget,
                 activeContextLabel = if (activeMood == null) contextLabel else "",
                 activeContextCount = if (activeMood == null && contextLabel.isNotEmpty()) (contextSource?.size ?: 0) else 0,
@@ -805,7 +839,7 @@ object DjEngine {
             _state.update { it.copy(status = AppStrings.current().statusScanning) }
             val list = withContext(Dispatchers.IO) { TrackRepository.scanTracks(ctx) }
             tracks = list
-            val idxCnt = list.count { it.bpm > 0f && it.beatMs >= 0L && it.peak > 0f && it.wfVer >= 2 }
+            val idxCnt = list.count { it.bpm > 0f && it.beatMs >= 0L && it.peak > 0f && it.wfVer >= TrackAnalyzer.WAVE_VER && it.structVer >= TrackAnalyzer.STRUCT_VER }
             if (resetQueue) {
                 contextSource = null; contextLabel = ""
                 mixJob?.cancel(); mixJob = null; tailJob?.cancel(); tailJob = null
@@ -880,7 +914,7 @@ object DjEngine {
             val merged = list.map { t ->
                 val prev = oldById[t.id]
                 if (prev != null && !TrackAnalyzer.needsAnalysis(prev) && TrackAnalyzer.needsAnalysis(t))
-                    t.copy(bpm = prev.bpm, key = prev.key, energy = prev.energy, lufs = prev.lufs, cueInMs = prev.cueInMs, cueOutMs = prev.cueOutMs, waveform = prev.waveform, beatMs = prev.beatMs, introBass = prev.introBass, outroBass = prev.outroBass, peak = prev.peak, wfVer = prev.wfVer)
+                    t.copy(bpm = prev.bpm, key = prev.key, energy = prev.energy, lufs = prev.lufs, cueInMs = prev.cueInMs, cueOutMs = prev.cueOutMs, waveform = prev.waveform, beatMs = prev.beatMs, introBass = prev.introBass, outroBass = prev.outroBass, peak = prev.peak, wfVer = prev.wfVer, midOutMs = prev.midOutMs, earlyInMs = prev.earlyInMs, structVer = prev.structVer)
                 else t
             }
             val added = merged.filter { it.id !in oldIds }
@@ -891,7 +925,7 @@ object DjEngine {
                 if (updatedCtx.isNotEmpty()) contextSource = updatedCtx
                 else { contextSource = null; contextLabel = "" }
             }
-            val idxCnt = merged.count { it.bpm > 0f && it.beatMs >= 0L && it.peak > 0f && it.wfVer >= 2 }
+            val idxCnt = merged.count { it.bpm > 0f && it.beatMs >= 0L && it.peak > 0f && it.wfVer >= TrackAnalyzer.WAVE_VER && it.structVer >= TrackAnalyzer.STRUCT_VER }
             if (queue.isNotEmpty()) {
                 var i = queue.lastIndex
                 while (i > queueIndex) {
@@ -943,7 +977,7 @@ object DjEngine {
         val st = _state.value
         appCtx?.getSharedPreferences("ai_dj_mixer", Context.MODE_PRIVATE)?.edit()
             ?.putFloat("cf", st.crossfadeSec)?.putInt("qf", st.quickFadeMs)
-            ?.putBoolean("amix", st.autoMix)?.putBoolean("bs", st.bassSwap)?.putBoolean("sdj", st.smartDj)?.putString("ord", st.orderMode.name)?.putString("disc_mode", st.discoveryMode.name)?.putBoolean("tm", st.tempoMatch)
+            ?.putBoolean("amix", st.autoMix)?.putBoolean("bs", st.bassSwap)?.putBoolean("sdj", st.smartDj)?.putString("ord", st.orderMode.name)?.putString("disc_mode", st.discoveryMode.name)?.putString("mix_len", st.mixLengthMode.name)?.putBoolean("tm", st.tempoMatch)
             ?.putBoolean("ln", st.lufsNorm)?.putFloat("lufs_t", st.lufsTarget)?.putBoolean("pr", st.prevRewinds)?.putBoolean("auto_ana", st.autoAnalyze)?.apply()
     }
 
@@ -956,6 +990,7 @@ object DjEngine {
             .put("bs", st.bassSwap)
             .put("ord", st.orderMode.name)
             .put("disc_mode", st.discoveryMode.name)
+            .put("mix_len", st.mixLengthMode.name)
             .put("tm", st.tempoMatch)
             .put("ln", st.lufsNorm)
             .put("lufs_t", st.lufsTarget.toDouble())
@@ -967,6 +1002,7 @@ object DjEngine {
         val cur = _state.value
         val ord = runCatching { DjOrderMode.valueOf(o.optString("ord", cur.orderMode.name)) }.getOrDefault(cur.orderMode)
         val disc = runCatching { DjDiscoveryMode.valueOf(o.optString("disc_mode", cur.discoveryMode.name)) }.getOrDefault(cur.discoveryMode)
+        val mLen = runCatching { MixLengthMode.valueOf(o.optString("mix_len", cur.mixLengthMode.name)) }.getOrDefault(cur.mixLengthMode)
         _state.update {
             it.copy(
                 crossfadeSec = o.optDouble("cf", cur.crossfadeSec.toDouble()).toFloat().coerceIn(4f, 14f),
@@ -976,6 +1012,7 @@ object DjEngine {
                 orderMode = ord,
                 smartDj = ord == DjOrderMode.SMART_SHUFFLE,
                 discoveryMode = disc,
+                mixLengthMode = mLen,
                 tempoMatch = o.optBoolean("tm", cur.tempoMatch),
                 lufsNorm = o.optBoolean("ln", cur.lufsNorm),
                 lufsTarget = o.optDouble("lufs_t", cur.lufsTarget.toDouble()).toFloat().coerceIn(-16f, -8f),
@@ -1173,6 +1210,25 @@ object DjEngine {
         _state.update { it.copy(discoveryMode = mode) }
         saveMixer()
         regenerateQueue()
+    }
+    fun setMixLengthMode(mode: MixLengthMode) {
+        if (_state.value.mixLengthMode == mode) return
+        bypassedMidOutTrackId = -1L
+        _state.update { cur ->
+            val next = cur.copy(mixLengthMode = mode)
+            val dur = next.durationMs.takeIf { it > 0L } ?: (next.current?.durationMs ?: 0L)
+            next.copy(activeMidOutMs = computeMidMarkerMs(next, next.current, next.next, dur))
+        }
+        saveMixer()
+    }
+    fun cycleMixLengthMode(): MixLengthMode {
+        val nxt = when (_state.value.mixLengthMode) {
+            MixLengthMode.FULL -> MixLengthMode.CLUB_MID
+            MixLengthMode.CLUB_MID -> MixLengthMode.DYNAMIC_AI
+            MixLengthMode.DYNAMIC_AI -> MixLengthMode.FULL
+        }
+        setMixLengthMode(nxt)
+        return nxt
     }
     fun setTempoMatch(v: Boolean) { _state.update { it.copy(tempoMatch = v) }; saveMixer() }
     fun setLufsNorm(v: Boolean) { _state.update { it.copy(lufsNorm = v) }; saveMixer(); queue.getOrNull(queueIndex)?.let { setActiveLufsGain(lufsGain(it) )} }
@@ -1385,6 +1441,16 @@ object DjEngine {
             pendingRestoreTrackId = -1L; pendingRestorePosMs = 0L
             d.seekTo(clamped)
         }
+        val cur = st.current
+        if (cur != null && st.mixLengthMode != MixLengthMode.FULL) {
+            val midMs = AutoMixPlanner.resolveMidOutMs(cur, st.durationMs.takeIf { it > 0L } ?: cur.durationMs)
+            if (midMs > 0L) {
+                if (clamped >= midMs - 4000L) bypassedMidOutTrackId = cur.id
+                else if (bypassedMidOutTrackId == cur.id && clamped < midMs - 8000L) bypassedMidOutTrackId = -1L
+                val marker = computeMidMarkerMs(st, cur, st.next, st.durationMs.takeIf { it > 0L } ?: cur.durationMs)
+                if (marker != st.activeMidOutMs) _state.update { it.copy(activeMidOutMs = marker) }
+            }
+        }
         _playbackPosMs.value = clamped
         savePlaybackCheckpoint(clamped)
         onStateChanged?.invoke()
@@ -1591,6 +1657,7 @@ object DjEngine {
                         while (queue.size > queueIndex + 1) queue.removeAt(queue.lastIndex)
                         queue.add(auto.openingTrack); ensureQueueAhead(); appCtx?.let { preloadAround(it) }
                         target = auto.openingTrack; tracksSinceLastDj = 0; rollNextDjTarget(); keepDj = true
+                        AiDjController.rememberActiveDirective(cur.id, auto.openingTrack.id, auto.directive)
                         _state.update { it.copy(activeMoodLabel = auto.plan.label, tracksSinceLastDj = 0, nextDjTarget = nextDjTarget) }
                         AiDjController.playOverMix(auto.file, auto.script, auto.engine)
                     }
@@ -1780,6 +1847,7 @@ object DjEngine {
                         while (queue.size > queueIndex + 1) queue.removeAt(queue.lastIndex)
                         queue.add(auto.openingTrack); ensureQueueAhead(); preloadAround(ctx)
                         target = auto.openingTrack; tracksSinceLastDj = 0; rollNextDjTarget(); handledAuto = true
+                        AiDjController.rememberActiveDirective(cur.id, auto.openingTrack.id, auto.directive)
                         _state.update { it.copy(activeMoodLabel = auto.plan.label, tracksSinceLastDj = 0, nextDjTarget = nextDjTarget) }
                         AiDjController.playOverMix(auto.file, auto.script, auto.engine)
                     }
@@ -1812,8 +1880,12 @@ object DjEngine {
             val remMs = (outDur - outPosNow).coerceAtLeast(1800L)
 
             if (useAutoMix) {
-                val plan = AutoMixPlanner.plan(cur, target, _state.value.tempoMatch)
-                val baseCue = target.cueInMs.takeIf { it > 600L && it < target.durationMs - 15000L } ?: 0L
+                val directive = if (!vibeShift) AiDjController.consumeMixDirective(cur.id, target.id) else null
+                val (_, plannedMidCut) = computeExitForTrack(_state.value, cur, target, outDur)
+                val isMidNow = !vibeShift && (plannedMidCut || (_state.value.mixLengthMode != MixLengthMode.FULL && outPosNow < (outDur * 0.74).toLong()))
+                val plan = AutoMixPlanner.plan(cur, target, _state.value.tempoMatch, directive, isMidNow)
+                _state.update { it.copy(activeMixStyleLabel = plan.styleLabel) }
+                val baseCue = AutoMixPlanner.resolveStartCueMs(target, plan.entryPoint, _state.value.mixLengthMode != MixLengthMode.FULL)
                 inD.stop(); inD.setPlaybackParameters(PlaybackParameters(plan.matchSpeed))
                 inD.setMediaItem(MediaItem.fromUri(target.uri), baseCue); inD.playWhenReady = false; setDeckVol(inD, 0f); inD.prepare()
                 var waitMs = 0L
@@ -1831,7 +1903,7 @@ object DjEngine {
                 val steps = (fadeMs / 40L).coerceAtLeast(20L); val stepDt = (fadeMs / steps).coerceAtLeast(25L)
                 for (i in 1..steps) {
                     delay(stepDt); val p = i.toFloat() / steps
-                    if (!inStarted && p >= 0.40f) { inD.play(); broadcastEq(ctx, inD.audioSessionId); inStarted = true }
+                    if (!inStarted && p >= plan.inStartP) { inD.play(); broadcastEq(ctx, inD.audioSessionId); inStarted = true }
                     val (ov, iv) = AutoMixPlanner.applyAt(p, plan, useBass, outP, inP)
                     setDeckVol(outD, ov); setDeckVol(inD, iv); _mixProgress.value = p
                 }
@@ -1981,26 +2053,45 @@ object DjEngine {
                     }
 
                     val blockForSleep = finalSleepTrack || _sleepTimer.value.isFadingOut
-                    val cueOut = st.current?.cueOutMs?.takeIf { it > 15000L && it < dur } ?: dur
-                    val leadMs = if (st.autoMix && st.orderMode == DjOrderMode.SMART_SHUFFLE && st.current != null && st.next != null) AutoMixPlanner.estimateTriggerLeadMs(st.current, st.next) else (st.crossfadeSec * 1000L).toLong()
-                    val trigger = (cueOut - leadMs).coerceAtLeast(5000L)
+                    val curTrack = st.current
+                    val nextTrack = st.next
+                    val smartAuto = st.autoMix && st.orderMode == DjOrderMode.SMART_SHUFFLE
+                    val (exitPointMs, isMidCut) = if (smartAuto) computeExitForTrack(st, curTrack, nextTrack, dur)
+                        else (curTrack?.cueOutMs?.takeIf { it > 15000L && it < dur } ?: dur) to false
+                    val expectedMarker = if (smartAuto && isMidCut && st.repeatMode != DjRepeatMode.ONE) exitPointMs else 0L
+                    if (expectedMarker != st.activeMidOutMs) _state.update { it.copy(activeMidOutMs = expectedMarker) }
+
+                    val directive = if (curTrack != null && nextTrack != null) AiDjController.peekMixDirective(curTrack.id, nextTrack.id) else null
+                    val leadMs = if (smartAuto && curTrack != null && nextTrack != null) AutoMixPlanner.estimateTriggerLeadMs(curTrack, nextTrack, directive, isMidCut) else (st.crossfadeSec * 1000L).toLong()
+                    val trigger = (exitPointMs - leadMs).coerceAtLeast(5000L)
 
                     val aiCfg = AiDjStore.config.value
-                    val curTrack = st.current
                     val dueForDj = !blockForSleep && aiCfg.enabled && aiCfg.effectiveDjKey.isNotBlank() && !st.isMixing && st.repeatMode != DjRepeatMode.ONE && dur > 15000L && curTrack != null && tracksSinceLastDj + 1 >= nextDjTarget
+                    if (!dueForDj && !blockForSleep && smartAuto && aiCfg.enabled && aiCfg.effectiveDjKey.isNotBlank() && !st.isMixing && st.repeatMode != DjRepeatMode.ONE && dur > 20_000L && curTrack != null && nextTrack != null) {
+                        val earliestExit = if (st.mixLengthMode != MixLengthMode.FULL && bypassedMidOutTrackId != curTrack.id) {
+                            AutoMixPlanner.resolveMidOutMs(curTrack, dur).takeIf { it > 0L } ?: exitPointMs
+                        } else exitPointMs
+                        if (pos >= (earliestExit - 28_000L).coerceAtLeast(8_000L)) {
+                            AiDjController.prepareMixDirectiveOnly(curTrack, nextTrack, st.mixLengthMode)
+                        }
+                    }
                     if (dueForDj && curTrack!!.id != preSpokenSourceTrackId) {
                         val wantAutoVibe = !isManualMood && contextLabel.isEmpty() && tracks.size >= 8
-                        if (pos >= (trigger - 35_000L).coerceAtLeast(2_000L)) {
-                            if (wantAutoVibe) AiDjController.prepareAutoVibeShift(curTrack, tracks, activeMood?.label.orEmpty()) else AiDjController.prepareForUpcoming(curTrack, st.next)
+                        val prepAnchor = if (st.mixLengthMode != MixLengthMode.FULL && bypassedMidOutTrackId != curTrack.id) {
+                            minOf(trigger, AutoMixPlanner.resolveMidOutMs(curTrack, dur).takeIf { it > 0L } ?: trigger)
+                        } else trigger
+                        if (pos >= (prepAnchor - 35_000L).coerceAtLeast(2_000L)) {
+                            if (wantAutoVibe) AiDjController.prepareAutoVibeShift(curTrack, tracks, activeMood?.label.orEmpty(), st.mixLengthMode, isMidCut)
+                            else AiDjController.prepareForUpcoming(curTrack, nextTrack, st.mixLengthMode, isMidCut)
                         }
                         if (aiCfg.transitionStyle == DjTransitionStyle.OVER_MIX) {
                             val readyAuto = if (wantAutoVibe) AiDjController.peekPreparedAutoVibe(curTrack.id) else null
-                            val readyNextDur = if (readyAuto == null && st.next != null) AiDjController.peekPreparedDurationMs(st.next.id) else null
+                            val readyNextDur = if (readyAuto == null && nextTrack != null) AiDjController.peekPreparedDurationMs(nextTrack.id) else null
                             val speechDur = readyAuto?.durationMs ?: readyNextDur ?: 0L
                             if (speechDur > 0L) {
                                 val effTrigger = if (readyAuto != null) {
-                                    val aLead = if (st.autoMix && st.orderMode == DjOrderMode.SMART_SHUFFLE) AutoMixPlanner.estimateTriggerLeadMs(curTrack, readyAuto.openingTrack) else (st.crossfadeSec * 1000L).toLong()
-                                    (cueOut - aLead).coerceAtLeast(5000L)
+                                    val aLead = if (smartAuto) AutoMixPlanner.estimateTriggerLeadMs(curTrack, readyAuto.openingTrack, readyAuto.directive, isMidCut) else (st.crossfadeSec * 1000L).toLong()
+                                    (exitPointMs - aLead).coerceAtLeast(5000L)
                                 } else trigger
                                 val overlapMs = minOf(1800L, (speechDur * 0.30f).toLong())
                                 val preSpeakMs = (speechDur - overlapMs).coerceIn(1200L, 16_000L)
@@ -2009,6 +2100,7 @@ object DjEngine {
                                     if (readyAuto != null) {
                                         val auto = AiDjController.consumePreparedAutoVibe(curTrack.id)
                                         if (auto != null) {
+                                            AiDjController.rememberActiveDirective(curTrack.id, auto.openingTrack.id, auto.directive)
                                             preSpokenSourceTrackId = curTrack.id
                                             tracksSinceLastDj = 0; rollNextDjTarget()
                                             activeMood = auto.plan; isManualMood = false

@@ -78,7 +78,8 @@ object TrackAnalyzer {
     private val totalCount = AtomicInteger(0)
 
     private const val WAVE_BARS = 240
-    private const val WAVE_VER = 2
+    internal const val WAVE_VER = 2
+    internal const val STRUCT_VER = 1
     private const val PCM_24_PACKED = 21
     private const val PCM_32_INT = 22
     private const val HOP_SAMPLES = 512
@@ -100,7 +101,7 @@ object TrackAnalyzer {
     fun isFailed(trackId: Long): Boolean = trackId in failedIds
 
     fun needsAnalysis(t: Track): Boolean =
-        !t.isRadio && (t.bpm <= 0f || t.waveform.length < 16 || t.beatMs < 0L || t.peak <= 0f || t.wfVer < WAVE_VER) && t.id !in failedIds
+        !t.isRadio && (t.bpm <= 0f || t.waveform.length < 16 || t.beatMs < 0L || t.peak <= 0f || t.wfVer < WAVE_VER || t.structVer < STRUCT_VER) && t.id !in failedIds
 
     fun analyzeUpcoming(ctx: Context, candidates: List<Track>) {
         val todo = candidates.filter { needsAnalysis(it) }.distinctBy { it.id }
@@ -664,6 +665,10 @@ object TrackAnalyzer {
             val (bpm, fluxActivity) = estimateBpmAndFlux(hopLowE.data, hopFullE.data, hopN, hopRate)
             val beatMs = estimateBeatPhaseMs(hopLowE.data, hopFullE.data, hopN, hopRate, bpm)
             val (introBass, outroBass) = estimateIntroOutroBass(hopLowE.data, hopLowE.size, hopRate, cueInSec, cueOutSec)
+            val decodedSec = (hopN / hopRate).coerceAtMost(durSec)
+            val (midOutSec, earlyInSec) = estimateStructurePoints(
+                hopLowE.data, hopFullE.data, hopN, hopRate, bpm, beatMs, cueInSec, cueOutSec, durSec, decodedSec
+            )
 
             val loudNorm = ((lufs + 22.0) / 15.0).coerceIn(0.0, 1.0)
             val energy = (0.65 * loudNorm + 0.35 * fluxActivity).coerceIn(0.10, 0.98)
@@ -682,6 +687,9 @@ object TrackAnalyzer {
                 put("intro_bass", (introBass * 100.0).roundToInt() / 100.0)
                 put("outro_bass", (outroBass * 100.0).roundToInt() / 100.0)
                 put("peak", (maxPeak.toDouble().coerceIn(0.05, 1.5) * 1000.0).roundToInt() / 1000.0)
+                put("mid_out", (midOutSec * 100.0).roundToInt() / 100.0)
+                put("early_in", (earlyInSec * 100.0).roundToInt() / 100.0)
+                put("struct_v", STRUCT_VER)
             }
         } finally {
             runCatching { codec?.stop() }
@@ -825,6 +833,117 @@ object TrackAnalyzer {
         }
         return (avgAmp(cueInSec, cueInSec + 11.0) / refAmp).coerceIn(0.05, 1.0) to
             (avgAmp((cueOutSec - 11.0).coerceAtLeast(0.0), cueOutSec) / refAmp).coerceIn(0.05, 1.0)
+    }
+
+    private fun estimateStructurePoints(
+        lowE: FloatArray,
+        fullE: FloatArray,
+        n: Int,
+        hopRate: Double,
+        bpm: Double,
+        beatMs: Long,
+        cueInSec: Double,
+        cueOutSec: Double,
+        durSec: Double,
+        decodedSec: Double
+    ): Pair<Double, Double> {
+        if (n < 200 || hopRate <= 1.0 || durSec < 45.0) return 0.0 to 0.0
+
+        val prefLow = DoubleArray(n + 1)
+        val prefFull = DoubleArray(n + 1)
+        for (i in 0 until n) {
+            prefLow[i + 1] = prefLow[i] + lowE[i].toDouble()
+            prefFull[i + 1] = prefFull[i] + fullE[i].toDouble()
+        }
+        fun winAmp(pref: DoubleArray, sSec: Double, eSec: Double): Double {
+            val a = (sSec * hopRate).toInt().coerceIn(0, n - 1)
+            val b = (eSec * hopRate).toInt().coerceIn(a + 1, n)
+            return sqrt(((pref[b] - pref[a]) / (b - a)).coerceAtLeast(0.0))
+        }
+
+        val step = (n / 300).coerceAtLeast(1)
+        val sLen = (n + step - 1) / step
+        val sLow = FloatArray(sLen)
+        val sFull = FloatArray(sLen)
+        var cnt = 0; var idx = 0
+        while (idx < n && cnt < sLen) {
+            sLow[cnt] = lowE[idx]; sFull[cnt] = fullE[idx]; cnt++; idx += step
+        }
+        val sortedLow = sLow.copyOf(cnt).apply { sort() }
+        val sortedFull = sFull.copyOf(cnt).apply { sort() }
+        val refLow = sqrt(sortedLow[(cnt * 0.80).toInt().coerceIn(0, cnt - 1)].toDouble().coerceAtLeast(1e-6))
+        val refFull = sqrt(sortedFull[(cnt * 0.80).toInt().coerceIn(0, cnt - 1)].toDouble().coerceAtLeast(1e-6))
+
+        val effBpm = if (bpm in 65.0..205.0) bpm else 124.0
+        val beatSec = beatMs.coerceAtLeast(0L) / 1000.0
+        val barSec = (60.0 / effBpm) * 4.0
+
+        var midOutSec = 0.0
+        if (durSec >= 85.0 && decodedSec >= durSec * 0.50) {
+            val winStart = maxOf(durSec * 0.42, cueInSec + 32.0)
+            val winEnd = minOf(durSec * 0.68, cueOutSec - 20.0, decodedSec - 8.0)
+            if (winEnd > winStart + barSec) {
+                val kStart = ceil((winStart - beatSec) / barSec).toInt().coerceAtLeast(1)
+                val kEnd = floor((winEnd - beatSec) / barSec).toInt()
+                var bestT = 0.0
+                var bestScore = Double.NEGATIVE_INFINITY
+                val centerSec = durSec * 0.54
+                val spreadSec = (durSec * 0.14).coerceAtLeast(12.0)
+                for (k in kStart..kEnd) {
+                    val t = beatSec + k * barSec
+                    if (t < winStart || t > winEnd) continue
+                    val prevFull = (winAmp(prefFull, (t - 8.0).coerceAtLeast(0.0), t) / refFull).coerceIn(0.0, 1.6)
+                    val nextFull = (winAmp(prefFull, t, (t + 6.0).coerceAtMost(decodedSec)) / refFull).coerceIn(0.0, 1.6)
+                    val prevLow = (winAmp(prefLow, (t - 8.0).coerceAtLeast(0.0), t) / refLow).coerceIn(0.0, 1.6)
+                    val nextLow = (winAmp(prefLow, t, (t + 6.0).coerceAtMost(decodedSec)) / refLow).coerceIn(0.0, 1.6)
+
+                    val dropFull = (prevFull - nextFull).coerceAtLeast(-0.3)
+                    val dropLow = (prevLow - nextLow).coerceAtLeast(-0.3)
+                    val quietNext = (1.0 - nextFull).coerceIn(0.0, 1.0)
+                    val bassFreeNext = (1.0 - nextLow).coerceIn(0.0, 1.0)
+                    val phraseBonus = when {
+                        k % 8 == 0 -> 0.24
+                        k % 4 == 0 -> 0.16
+                        k % 2 == 0 -> 0.05
+                        else -> 0.0
+                    }
+                    val centerBias = 0.18 * exp(-((t - centerSec) / spreadSec).pow(2))
+                    val score = 1.45 * dropLow + 1.15 * dropFull + 0.90 * bassFreeNext + 0.55 * quietNext + phraseBonus + centerBias
+                    if (score > bestScore) {
+                        bestScore = score
+                        bestT = t
+                    }
+                }
+                if (bestT > 0.0) midOutSec = bestT
+            }
+        }
+
+        var earlyInSec = 0.0
+        val searchMax = minOf(durSec * 0.42, decodedSec - 8.0, 100.0)
+        if (searchMax > cueInSec + 18.0) {
+            var firstDenseSec = -1.0
+            var tScan = cueInSec + 1.0
+            while (tScan <= searchMax) {
+                val wFull = winAmp(prefFull, tScan, (tScan + 3.0).coerceAtMost(decodedSec)) / refFull
+                val wLow = winAmp(prefLow, tScan, (tScan + 3.0).coerceAtMost(decodedSec)) / refLow
+                if (wFull >= 0.46 && wLow >= 0.42) {
+                    firstDenseSec = tScan
+                    break
+                }
+                tScan += 0.5
+            }
+            if (firstDenseSec > cueInSec + 16.0) {
+                val eightBars = 8.0 * barSec
+                val leadBack = if (eightBars <= firstDenseSec - cueInSec - 2.0) eightBars else 4.0 * barSec
+                val rawEarly = (firstDenseSec - leadBack).coerceAtLeast(cueInSec + 4.0)
+                val kEarly = ((rawEarly - beatSec) / barSec).roundToInt().coerceAtLeast(0)
+                val snapped = (beatSec + kEarly * barSec).coerceIn(cueInSec + 4.0, (firstDenseSec - 2.0).coerceAtLeast(cueInSec + 4.0))
+                if (snapped >= cueInSec + 6.0 && snapped < durSec * 0.36) {
+                    earlyInSec = snapped
+                }
+            }
+        }
+        return midOutSec to earlyInSec
     }
 
     private fun accumulateChroma(win: FloatArray, fs: Double, chroma: DoubleArray) {

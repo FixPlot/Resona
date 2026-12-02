@@ -1,16 +1,46 @@
 package com.aidj.app
 
 import androidx.annotation.OptIn
+import androidx.compose.runtime.Immutable
 import androidx.media3.common.util.UnstableApi
 import kotlin.math.*
 import kotlin.random.Random
+
+enum class MixLengthMode { FULL, CLUB_MID, DYNAMIC_AI }
+
+enum class AiMixStyle(val badge: String, val midBadge: String) {
+    BASS_SWAP_LONG("BASS SWAP", "MID SWAP"),
+    FILTER_WASH("FILTER WASH", "MID WASH"),
+    ECHO_DROP("ECHO DROP", "MID DROP"),
+    QUICK_CUT("QUICK CUT", "MID CUT")
+}
+
+enum class MixExitPoint { MID_BREAKDOWN, OUTRO }
+enum class MixEntryPoint { INTRO, PRE_DROP }
+
+@Immutable
+data class AiMixDirective(
+    val sourceTrackId: Long = -1L,
+    val targetTrackId: Long = -1L,
+    val mixStyle: AiMixStyle? = null,
+    val exitPoint: MixExitPoint? = null,
+    val entryPoint: MixEntryPoint? = null,
+    val bars: Int? = null,
+    val speech: String = ""
+)
 
 data class TransitionPlan(
     val isShortBreak: Boolean, val fadeMs: Long, val tailMs: Long, val matchSpeed: Float,
     val bassSwapStart: Float, val bassSwapEnd: Float, val midDipOut: Float,
     val outHpfMaxHz: Float, val outHpfStartP: Float, val inLpfStartHz: Float,
     val useEchoOut: Boolean, val echoStartP: Float, val echoCutP: Float,
-    val echoDelayMs: Float, val echoFeedback: Float, val echoMaxWet: Float
+    val echoDelayMs: Float, val echoFeedback: Float, val echoMaxWet: Float,
+    val inLpfEndP: Float = 0.38f,
+    val inStartP: Float = 0.40f,
+    val style: AiMixStyle = AiMixStyle.BASS_SWAP_LONG,
+    val styleLabel: String = "BASS SWAP",
+    val entryPoint: MixEntryPoint = MixEntryPoint.INTRO,
+    val isMidCut: Boolean = false
 )
 
 object AutoMixPlanner {
@@ -23,7 +53,12 @@ object AutoMixPlanner {
     private fun camelotCompat(k1: String, k2: String): Int {
         val c1 = parseCamelot(k1) ?: return 1; val c2 = parseCamelot(k2) ?: return 1
         val st = (c2.first - c1.first + 12) % 12
-        return when { c1.first == c2.first -> 3; (st == 1 || st == 11) && c1.second == c2.second -> 3; (st == 2 || st == 7) && c1.second == c2.second -> 2; else -> 0 }
+        return when {
+            c1.first == c2.first -> 3
+            (st == 1 || st == 11) && c1.second == c2.second -> 3
+            (st == 2 || st == 7) && c1.second == c2.second -> 2
+            else -> 0
+        }
     }
 
     private fun bestTempoMatch(curBpm: Float, nextBpm: Float): Pair<Float, Float> {
@@ -35,15 +70,67 @@ object AutoMixPlanner {
         return bestSp to bestD
     }
 
-    @Volatile private var lastLeadCurId = -1L
-    @Volatile private var lastLeadNextId = -1L
+    fun resolveMidOutMs(cur: Track, durMs: Long): Long {
+        if (durMs < 85_000L) return 0L
+        val minAllowed = maxOf(32_000L, cur.cueInMs + 26_000L)
+        val maxAllowed = durMs - 20_000L
+        if (maxAllowed <= minAllowed + 4_000L) return 0L
+        if (cur.midOutMs in minAllowed..maxAllowed) return cur.midOutMs
+        val raw = (durMs * 0.54).toLong().coerceIn(minAllowed, maxAllowed)
+        if (cur.bpm > 60f && cur.beatMs >= 0L) {
+            val barMs = (60_000.0 / cur.bpm.toDouble()) * 4.0
+            val k = ((raw - cur.beatMs) / barMs).roundToInt().coerceAtLeast(1)
+            val snapped = (cur.beatMs + k * barMs).roundToLong()
+            if (snapped in minAllowed..maxAllowed) return snapped
+        }
+        return raw
+    }
+
+    fun resolveExitPoint(
+        cur: Track,
+        durMs: Long,
+        mode: MixLengthMode,
+        directive: AiMixDirective?,
+        isFavorite: Boolean,
+        playCount: Int,
+        midOutBypassed: Boolean
+    ): Pair<Long, Boolean> {
+        val cueOut = cur.cueOutMs.takeIf { it > 15_000L && it < durMs } ?: durMs
+        if (mode == MixLengthMode.FULL || midOutBypassed || durMs < 85_000L) return cueOut to false
+        val midMs = resolveMidOutMs(cur, durMs)
+        if (midMs <= 0L || midMs >= cueOut - 14_000L) return cueOut to false
+        if (mode == MixLengthMode.CLUB_MID) return midMs to true
+
+        if (directive?.exitPoint == MixExitPoint.MID_BREAKDOWN) return midMs to true
+        if (directive?.exitPoint == MixExitPoint.OUTRO) return cueOut to false
+
+        val keepFull = durMs < 110_000L || isFavorite || playCount >= 4 || cur.energy < 0.36f ||
+            ((abs(cur.id xor 0x5A3CL)) % 10L) < 3L
+        return if (keepFull) cueOut to false else midMs to true
+    }
+
+    fun resolveStartCueMs(target: Track, entryPoint: MixEntryPoint, preferEarlyIn: Boolean): Long {
+        val normalCue = target.cueInMs.takeIf { it > 600L && it < target.durationMs - 15_000L } ?: 0L
+        val wantEarly = entryPoint == MixEntryPoint.PRE_DROP || (preferEarlyIn && target.earlyInMs > normalCue + 5_000L)
+        if (wantEarly && target.earlyInMs in 2_000L..(target.durationMs - 24_000L)) {
+            return target.earlyInMs
+        }
+        return normalCue
+    }
+
+    @Volatile private var lastLeadKey = ""
     @Volatile private var lastLeadMs = 5300L
 
-    fun estimateTriggerLeadMs(cur: Track, next: Track): Long {
-        if (cur.id == lastLeadCurId && next.id == lastLeadNextId) return lastLeadMs
-        val lead = plan(cur, next, true).fadeMs + 500L
-        lastLeadCurId = cur.id
-        lastLeadNextId = next.id
+    fun estimateTriggerLeadMs(
+        cur: Track,
+        next: Track,
+        directive: AiMixDirective? = null,
+        isMidCut: Boolean = false
+    ): Long {
+        val key = "${cur.id}:${next.id}:${directive?.mixStyle?.name}:${directive?.bars}:$isMidCut"
+        if (key == lastLeadKey) return lastLeadMs
+        val lead = plan(cur, next, true, directive, isMidCut).fadeMs + 500L
+        lastLeadKey = key
         lastLeadMs = lead
         return lead
     }
@@ -52,55 +139,136 @@ object AutoMixPlanner {
         if (cur.bpm <= 0f || next.bpm <= 0f || cur.beatMs < 0L || next.beatMs < 0L) return 0L
         val cp = 60_000.0 / cur.bpm.toDouble()
         val rawNp = 60_000.0 / next.bpm.toDouble()
-        val np = when { next.bpm < cur.bpm * 0.72f -> rawNp * 0.5; next.bpm > cur.bpm * 1.38f -> rawNp * 2.0; else -> rawNp }
+        val np = when {
+            next.bpm < cur.bpm * 0.72f -> rawNp * 0.5
+            next.bpm > cur.bpm * 1.38f -> rawNp * 2.0
+            else -> rawNp
+        }
         val cPh = (((curPosMs - cur.beatMs) % cp) + cp) % cp / cp
         val nPh = (((nextStartMs - next.beatMs) % np) + np) % np / np
         val w = (((nPh - cPh + 1.0) % 1.0) * cp).roundToLong()
         return if (w in 12L..650L) w else 0L
     }
 
-    fun plan(cur: Track, next: Track, tempoMatchEnabled: Boolean): TransitionPlan {
+    fun plan(
+        cur: Track,
+        next: Track,
+        tempoMatchEnabled: Boolean,
+        directive: AiMixDirective? = null,
+        isMidTrackMix: Boolean = false
+    ): TransitionPlan {
         val rng = Random((cur.id * 1000003L) xor (next.id * 2654435761L))
         val (bestSp, bpmDiff) = bestTempoMatch(cur.bpm, next.bpm)
         val compat = camelotCompat(cur.key, next.key)
         val eDelta = next.energy - cur.energy
-        val incompat = cur.bpm <= 0f || next.bpm <= 0f || bpmDiff > 0.065f || (compat == 0 && abs(eDelta) > 0.30f)
+        val incompat = cur.bpm <= 0f || next.bpm <= 0f || bpmDiff > 0.068f || (compat == 0 && abs(eDelta) > 0.30f)
         val refBpm = if (cur.bpm > 0f) cur.bpm.toDouble() else 124.0
-        val beatMs = 60_000.0 / refBpm; val barMs = beatMs * 4.0
+        val beatMs = 60_000.0 / refBpm
+        val barMs = beatMs * 4.0
         val echoMs = (beatMs * if (refBpm >= 145.0) 1.0 else 0.5).toFloat().coerceIn(150f, 460f)
 
-        if (incompat) {
-            return TransitionPlan(
-                isShortBreak = true, fadeMs = (beatMs * 4.5).roundToLong().coerceIn(2200L, 3100L),
-                tailMs = (echoMs * 2.2f).roundToLong().coerceIn(600L, 1050L), matchSpeed = 1f,
-                bassSwapStart = 0.08f, bassSwapEnd = 0.44f, midDipOut = 0.16f,
-                outHpfMaxHz = 520f + rng.nextFloat() * 320f, outHpfStartP = 0.14f, inLpfStartHz = 20000f,
-                useEchoOut = true, echoStartP = 0.18f, echoCutP = 0.62f,
-                echoDelayMs = echoMs, echoFeedback = 0.38f + rng.nextFloat() * 0.06f, echoMaxWet = 0.26f + rng.nextFloat() * 0.08f
-            )
+        val chosenStyle: AiMixStyle = directive?.mixStyle?.let { req ->
+            if (req == AiMixStyle.BASS_SWAP_LONG && bpmDiff > 0.11f) {
+                if (eDelta >= -0.05f) AiMixStyle.ECHO_DROP else AiMixStyle.QUICK_CUT
+            } else req
+        } ?: when {
+            incompat -> if (eDelta > -0.06f && (isMidTrackMix || rng.nextFloat() < 0.62f)) AiMixStyle.ECHO_DROP else AiMixStyle.QUICK_CUT
+            compat >= 2 && abs(eDelta) <= 0.14f -> if (rng.nextFloat() < 0.64f) AiMixStyle.BASS_SWAP_LONG else AiMixStyle.FILTER_WASH
+            abs(eDelta) > 0.14f -> if (eDelta > 0.16f && rng.nextFloat() < 0.52f) AiMixStyle.ECHO_DROP else AiMixStyle.FILTER_WASH
+            isMidTrackMix -> when (rng.nextInt(4)) {
+                0 -> AiMixStyle.BASS_SWAP_LONG
+                1 -> AiMixStyle.FILTER_WASH
+                2 -> AiMixStyle.ECHO_DROP
+                else -> AiMixStyle.QUICK_CUT
+            }
+            else -> if (rng.nextFloat() < 0.60f) AiMixStyle.BASS_SWAP_LONG else AiMixStyle.FILTER_WASH
         }
-        val matchSp = if (tempoMatchEnabled) bestSp.coerceIn(0.94f, 1.06f) else 1f
-        val barOpts = when { compat >= 2 && cur.bpm >= 148f -> intArrayOf(6, 8); compat >= 2 || cur.bpm >= 148f -> intArrayOf(4, 6); else -> intArrayOf(4) }
-        val fadeMs = (barMs * barOpts[rng.nextInt(barOpts.size)]).roundToLong().coerceIn(4800L, 10800L)
+
+        val entryPoint = directive?.entryPoint ?: if (chosenStyle == AiMixStyle.ECHO_DROP || isMidTrackMix) {
+            MixEntryPoint.PRE_DROP
+        } else {
+            MixEntryPoint.INTRO
+        }
+        val label = if (isMidTrackMix) chosenStyle.midBadge else chosenStyle.badge
+        val matchSp = if (tempoMatchEnabled && !incompat) bestSp.coerceIn(0.94f, 1.06f) else 1f
         val (s0, s1) = when {
             next.introBass < 0.36f && cur.outroBass > 0.48f -> 0.46f to 0.72f
             cur.outroBass < 0.36f && next.introBass > 0.48f -> 0.22f to 0.48f
             else -> 0.34f to 0.62f
         }
-        val rising = eDelta > 0.08f; val cooling = eDelta < -0.10f
-        val outHpf = when {
-            rising && rng.nextFloat() < 0.75f -> 480f + rng.nextFloat() * 320f
-            cur.outroBass > 0.56f && rng.nextFloat() < 0.55f -> 360f + rng.nextFloat() * 260f
-            else -> 20f
+
+        return when (chosenStyle) {
+            AiMixStyle.BASS_SWAP_LONG -> {
+                val defaultBars = if (compat >= 2 && cur.bpm >= 145f) intArrayOf(8, 10, 12)[rng.nextInt(3)] else intArrayOf(8, 10)[rng.nextInt(2)]
+                val bars = (directive?.bars ?: defaultBars).coerceIn(6, 12)
+                val fadeMs = (barMs * bars).roundToLong().coerceIn(7200L, 15500L)
+                TransitionPlan(
+                    isShortBreak = false, fadeMs = fadeMs, tailMs = 0L, matchSpeed = matchSp,
+                    bassSwapStart = s0, bassSwapEnd = s1, midDipOut = if (compat <= 1) 0.18f else 0.10f,
+                    outHpfMaxHz = if (cur.outroBass > 0.55f) 280f + rng.nextFloat() * 140f else 20f,
+                    outHpfStartP = 0.42f, inLpfStartHz = 20000f,
+                    useEchoOut = false, echoStartP = 0.70f, echoCutP = 0.94f,
+                    echoDelayMs = echoMs, echoFeedback = 0.34f, echoMaxWet = 0f,
+                    inLpfEndP = 0.38f, inStartP = 0.40f,
+                    style = chosenStyle, styleLabel = label, entryPoint = entryPoint, isMidCut = isMidTrackMix
+                )
+            }
+            AiMixStyle.FILTER_WASH -> {
+                val bars = (directive?.bars ?: intArrayOf(6, 8, 10)[rng.nextInt(3)]).coerceIn(6, 10)
+                val fadeMs = (barMs * bars).roundToLong().coerceIn(6200L, 14000L)
+                val useSoftEcho = rng.nextFloat() < 0.55f
+                TransitionPlan(
+                    isShortBreak = false, fadeMs = fadeMs,
+                    tailMs = if (useSoftEcho) (echoMs * 1.9f).roundToLong().coerceIn(480L, 850L) else 0L,
+                    matchSpeed = matchSp, bassSwapStart = 0.28f, bassSwapEnd = 0.62f, midDipOut = 0.20f,
+                    outHpfMaxHz = 1150f + rng.nextFloat() * 520f, outHpfStartP = 0.16f,
+                    inLpfStartHz = 950f + rng.nextFloat() * 650f,
+                    useEchoOut = useSoftEcho, echoStartP = 0.60f, echoCutP = 0.92f,
+                    echoDelayMs = echoMs, echoFeedback = 0.38f + rng.nextFloat() * 0.06f, echoMaxWet = 0.16f + rng.nextFloat() * 0.06f,
+                    inLpfEndP = 0.62f, inStartP = 0.40f,
+                    style = chosenStyle, styleLabel = label, entryPoint = entryPoint, isMidCut = isMidTrackMix
+                )
+            }
+            AiMixStyle.ECHO_DROP -> {
+                val fadeMs = (beatMs * 4.2).roundToLong().coerceIn(2100L, 3300L)
+                val tailMs = (echoMs * 2.8f).roundToLong().coerceIn(720L, 1300L)
+                TransitionPlan(
+                    isShortBreak = true, fadeMs = fadeMs, tailMs = tailMs, matchSpeed = 1f,
+                    bassSwapStart = 0.06f, bassSwapEnd = 0.42f, midDipOut = 0.20f,
+                    outHpfMaxHz = 780f + rng.nextFloat() * 380f, outHpfStartP = 0.12f, inLpfStartHz = 20000f,
+                    useEchoOut = true, echoStartP = 0.12f, echoCutP = 0.56f,
+                    echoDelayMs = echoMs, echoFeedback = 0.44f + rng.nextFloat() * 0.07f, echoMaxWet = 0.32f + rng.nextFloat() * 0.08f,
+                    inLpfEndP = 0.38f, inStartP = 0.46f,
+                    style = chosenStyle, styleLabel = label, entryPoint = entryPoint, isMidCut = isMidTrackMix
+                )
+            }
+            AiMixStyle.QUICK_CUT -> {
+                val bars = (directive?.bars ?: if (incompat) 2 else 4).coerceIn(2, 4)
+                if (incompat) {
+                    val fadeMs = (beatMs * (bars * 2.0).coerceIn(3.5, 5.0)).roundToLong().coerceIn(1900L, 2900L)
+                    TransitionPlan(
+                        isShortBreak = true, fadeMs = fadeMs, tailMs = (echoMs * 1.6f).roundToLong().coerceIn(420L, 760L),
+                        matchSpeed = 1f, bassSwapStart = 0.10f, bassSwapEnd = 0.44f, midDipOut = 0.16f,
+                        outHpfMaxHz = 460f + rng.nextFloat() * 220f, outHpfStartP = 0.18f, inLpfStartHz = 20000f,
+                        useEchoOut = true, echoStartP = 0.24f, echoCutP = 0.62f,
+                        echoDelayMs = echoMs, echoFeedback = 0.34f, echoMaxWet = 0.18f,
+                        inLpfEndP = 0.38f, inStartP = 0.42f,
+                        style = chosenStyle, styleLabel = label, entryPoint = entryPoint, isMidCut = isMidTrackMix
+                    )
+                } else {
+                    val fadeMs = (barMs * bars).roundToLong().coerceIn(3000L, 6200L)
+                    TransitionPlan(
+                        isShortBreak = false, fadeMs = fadeMs, tailMs = 0L, matchSpeed = matchSp,
+                        bassSwapStart = 0.26f, bassSwapEnd = 0.54f, midDipOut = 0.18f,
+                        outHpfMaxHz = 420f + rng.nextFloat() * 240f, outHpfStartP = 0.32f, inLpfStartHz = 20000f,
+                        useEchoOut = false, echoStartP = 0.64f, echoCutP = 0.92f,
+                        echoDelayMs = echoMs, echoFeedback = 0.34f, echoMaxWet = 0f,
+                        inLpfEndP = 0.38f, inStartP = 0.40f,
+                        style = chosenStyle, styleLabel = label, entryPoint = entryPoint, isMidCut = isMidTrackMix
+                    )
+                }
+            }
         }
-        val wantEcho = rising && rng.nextFloat() < 0.45f
-        return TransitionPlan(
-            isShortBreak = false, fadeMs = fadeMs, tailMs = if (wantEcho) (echoMs * 2.0f).roundToLong().coerceIn(500L, 900L) else 0L,
-            matchSpeed = matchSp, bassSwapStart = s0, bassSwapEnd = s1, midDipOut = if (compat <= 1) 0.18f else 0.10f,
-            outHpfMaxHz = outHpf, outHpfStartP = 0.34f, inLpfStartHz = if (cooling && rng.nextFloat() < 0.35f) (7200f + rng.nextFloat() * 2800f) else 20000f,
-            useEchoOut = wantEcho, echoStartP = 0.56f, echoCutP = 0.90f,
-            echoDelayMs = echoMs, echoFeedback = 0.36f + rng.nextFloat() * 0.06f, echoMaxWet = 0.16f + rng.nextFloat() * 0.06f
-        )
     }
 
     private fun ss(e0: Float, e1: Float, x: Float): Float {
@@ -114,18 +282,20 @@ object AutoMixPlanner {
         outP.echoDelayMs = plan.echoDelayMs; outP.echoFeedback = plan.echoFeedback
         if (plan.isShortBreak) {
             val cut = plan.echoCutP
+            val inStart = plan.inStartP
+            val inFull = (inStart + if (plan.style == AiMixStyle.ECHO_DROP) 0.18f else 0.34f).coerceAtMost(0.92f)
             outP.bassGain = if (useBassSwap) (1f - ss(0.06f, cut - 0.10f, x)) else 1f
-            outP.midGain = 1f - 0.16f * ss(0.14f, cut, x); outP.highGain = 1f
+            outP.midGain = 1f - plan.midDipOut * ss(0.14f, cut, x); outP.highGain = 1f
             outP.hpfFreqHz = if (plan.outHpfMaxHz > 30f) (20.0 * (plan.outHpfMaxHz / 20.0).pow(ss(plan.outHpfStartP, cut, x).toDouble())).toFloat() else 20f
             outP.lpfFreqHz = 20000f
             outP.dryGain = 1f - ss(cut - 0.20f, cut, x)
-            outP.echoSend = 0.56f * ss(plan.echoStartP, cut - 0.12f, x) * (1f - ss(cut - 0.08f, cut, x))
+            outP.echoSend = (if (plan.style == AiMixStyle.ECHO_DROP) 0.66f else 0.50f) * ss(plan.echoStartP, cut - 0.10f, x) * (1f - ss(cut - 0.08f, cut, x))
             outP.echoWet = plan.echoMaxWet * ss(plan.echoStartP, cut, x)
-            inP.bassGain = if (useBassSwap) (0.45f + 0.55f * ss(0.42f, 0.72f, x)) else 1f
+            inP.bassGain = if (useBassSwap) (0.55f + 0.45f * ss(inStart, (inStart + 0.26f).coerceAtMost(0.92f), x)) else 1f
             inP.midGain = 1f; inP.highGain = 1f; inP.hpfFreqHz = 20f; inP.lpfFreqHz = 20000f
             inP.dryGain = 1f; inP.echoSend = 0f; inP.echoWet = 0f
             val outVol = 1f - 0.42f * ss(0.32f, 1f, x)
-            val inVol = sin(ss(0.40f, 0.78f, x) * PI / 2.0).toFloat()
+            val inVol = sin(ss(inStart, inFull, x) * PI / 2.0).toFloat()
             return outVol to inVol
         }
         if (useBassSwap) {
@@ -136,7 +306,7 @@ object AutoMixPlanner {
         outP.highGain = 1f - 0.12f * ss(0.60f, 1.0f, x); inP.highGain = 0.88f + 0.12f * ss(0f, 0.36f, x)
         outP.hpfFreqHz = if (plan.outHpfMaxHz > 30f) (20.0 * (plan.outHpfMaxHz / 20.0).pow(ss(plan.outHpfStartP, 0.96f, x).toDouble())).toFloat() else 20f
         outP.lpfFreqHz = 20000f; inP.hpfFreqHz = 20f
-        inP.lpfFreqHz = if (plan.inLpfStartHz < 19000f) (plan.inLpfStartHz.toDouble() * (20000.0 / plan.inLpfStartHz).pow(ss(0f, 0.38f, x).toDouble())).toFloat() else 20000f
+        inP.lpfFreqHz = if (plan.inLpfStartHz < 19000f) (plan.inLpfStartHz.toDouble() * (20000.0 / plan.inLpfStartHz).pow(ss(0f, plan.inLpfEndP, x).toDouble())).toFloat() else 20000f
         inP.dryGain = 1f; inP.echoSend = 0f; inP.echoWet = 0f
         val outBase = cos(x * PI / 2.0).toFloat(); val inVol = sin(x * PI / 2.0).toFloat()
         val outVol = if (plan.useEchoOut) {

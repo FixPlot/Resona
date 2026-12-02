@@ -184,6 +184,7 @@ private fun LiveTimeText(
 fun PowerampTapeWaveform(
     trackId: Long, peaks: String = "", durationMs: Long, isPlaying: Boolean,
     isMixing: Boolean, accent: Color, showRemaining: Boolean,
+    mixMarkerMs: Long = 0L,
     onToggle: () -> Unit, onPrev: () -> Unit, onNext: () -> Unit, onSeek: (Long) -> Unit
 ) {
     val bars = remember(trackId, peaks) { decodeBars(trackId, peaks, 220) }
@@ -195,6 +196,7 @@ fun PowerampTapeWaveform(
     val curDur by rememberUpdatedState(durationMs)
     val curSeek by rememberUpdatedState(onSeek)
     val curMixing by rememberUpdatedState(isMixing)
+    val curMarker by rememberUpdatedState(mixMarkerMs)
 
     val ovAlpha by animateFloatAsState(if (isScrubbing) 0f else 1f, tween(150), label = "oa")
     val ovScale by animateFloatAsState(if (isScrubbing) 0.86f else 1f, tween(150), label = "os")
@@ -239,6 +241,20 @@ fun PowerampTapeWaveform(
                 val h = (size.height * 0.84f * bars[i]).coerceAtLeast(barW)
                 val col = if (x <= cx) Color.White.copy(alpha = 0.24f * edge) else upcomingCol.copy(alpha = 0.88f * edge)
                 drawRoundRect(col, Offset(x - barW / 2f, cy - h / 2f), Size(barW, h), CornerRadius(barW / 2f, barW / 2f))
+            }
+            if (curMarker in 1L until curDur) {
+                val mX = cx + ((curMarker.toFloat() / curDur) * totalW - headX)
+                if (mX in -4f..(size.width + 4f)) {
+                    val mEdge = (minOf(mX, size.width - mX) / (size.width * 0.14f)).coerceIn(0.15f, 1f)
+                    val topY = 10.dp.toPx()
+                    val botY = size.height - 10.dp.toPx()
+                    drawLine(
+                        accent.copy(alpha = 0.88f * mEdge),
+                        Offset(mX, topY), Offset(mX, botY),
+                        strokeWidth = 1.8.dp.toPx(), cap = StrokeCap.Round
+                    )
+                    drawCircle(accent.copy(alpha = 0.96f * mEdge), radius = 3.2.dp.toPx(), center = Offset(mX, topY))
+                }
             }
             if (scrubAlpha > 0.02f) {
                 drawLine(
@@ -326,6 +342,7 @@ private fun TimePillBox(content: @Composable () -> Unit) {
 fun StaticWaveformControls(
     trackId: Long, peaks: String = "", durationMs: Long, isPlaying: Boolean,
     isMixing: Boolean, accent: Color, showRemaining: Boolean,
+    mixMarkerMs: Long = 0L,
     onToggle: () -> Unit, onPrev: () -> Unit, onNext: () -> Unit, onSeek: (Long) -> Unit
 ) {
     val bars = remember(trackId, peaks) { decodeBars(trackId, peaks, 64) }
@@ -334,6 +351,7 @@ fun StaticWaveformControls(
     LaunchedEffect(trackId) { dragMsState.value = null }
     val smoothPosState = rememberSmoothPosMs(trackId, durationMs, isPlaying, dragMsState.value != null, highRefresh = false)
     val curDur by rememberUpdatedState(durationMs); val curSeek by rememberUpdatedState(onSeek); val curMixing by rememberUpdatedState(isMixing)
+    val curMarker by rememberUpdatedState(mixMarkerMs)
 
     Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp)) {
         Canvas(
@@ -365,6 +383,15 @@ fun StaticWaveformControls(
             for (i in bars.indices) {
                 val h = (size.height * bars[i]).coerceAtLeast(barW); val x = i * slot + (slot - barW) / 2f
                 drawRoundRect(if ((i + 0.5f) / bars.size <= frac) actCol else inactCol, Offset(x, cy - h / 2f), Size(barW, h), CornerRadius(barW / 2f, barW / 2f))
+            }
+            if (curMarker in 1L until curDur) {
+                val mX = (curMarker.toFloat() / curDur).coerceIn(0f, 1f) * size.width
+                drawLine(
+                    accent.copy(alpha = 0.92f),
+                    Offset(mX, 2.dp.toPx()), Offset(mX, size.height - 2.dp.toPx()),
+                    strokeWidth = 1.8.dp.toPx(), cap = StrokeCap.Round
+                )
+                drawCircle(accent, radius = 2.6.dp.toPx(), center = Offset(mX, 2.dp.toPx()))
             }
         }
         Spacer(Modifier.height(4.dp))

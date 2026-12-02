@@ -193,8 +193,12 @@ private fun SettingsRootMenu(
     }
     val mixerSub = buildString {
         append(if (st.autoMix) "Auto-Mix" else "${st.crossfadeSec.toInt()}s Fade")
+        when (st.mixLengthMode) {
+            MixLengthMode.CLUB_MID -> append(if (en) " · Club Set" else " · Клубный")
+            MixLengthMode.DYNAMIC_AI -> append(if (en) " · AI Set" else " · AI Сет")
+            else -> {}
+        }
         if (st.lufsNorm) append(" · LUFS ${st.lufsTarget.toInt()}")
-        if (st.tempoMatch) append(" · Tempo Match")
     }
     val libSub = when {
         ana.isRunning && ana.isBatch -> if (en) "Analyzing ${ana.done}/${ana.total}..." else "Анализ ${ana.done}/${ana.total}..."
@@ -694,6 +698,30 @@ private fun MixerSettingsContent(st: DjUiState, accent: Color) {
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         SettingsCard {
             ToggleRow(s.autoMixTitle, s.autoMixSub, st.autoMix, accent) { DjEngine.setAutoMix(it) }
+            AnimatedVisibility(visible = st.autoMix) {
+                Column(Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 6.dp)) {
+                    SectionLabel(if (s.isEn) "Set mixing mode" else "Режим сведения треков")
+                    SegmentedChoice(
+                        options = listOf(
+                            MixLengthMode.FULL to (if (s.isEn) "Full" else "Полные"),
+                            MixLengthMode.CLUB_MID to (if (s.isEn) "Club Set" else "Клубный"),
+                            MixLengthMode.DYNAMIC_AI to (if (s.isEn) "AI Set" else "AI Сет")
+                        ),
+                        selected = st.mixLengthMode,
+                        accent = accent
+                    ) { m -> Haptics.tick(ctx, view); DjEngine.setMixLengthMode(m) }
+                    Text(
+                        text = when (st.mixLengthMode) {
+                            MixLengthMode.FULL -> if (s.isEn) "Plays full tracks and mixes cleanly in the outro" else "Доигрывает треки до конца и сводит в концовке"
+                            MixLengthMode.CLUB_MID -> if (s.isEn) "Mixes mid-track on breakdowns (~45–65%) & skips long intros" else "Сводит в середине на яме (~45–65%) и пропускает долгие интро"
+                            MixLengthMode.DYNAMIC_AI -> if (s.isEn) "Plays favorites in full, cuts other tracks mid-way (AI-directed when enabled)" else "Избранное и хиты доигрывает до конца, остальные перехватывает в середине"
+                        },
+                        color = Color.White.copy(alpha = 0.52f),
+                        fontSize = 11.sp,
+                        modifier = Modifier.padding(top = 5.dp)
+                    )
+                }
+            }
             ToggleRow(s.bassSwapTitle, s.bassSwapSub, st.bassSwap, accent) { DjEngine.setBassSwap(it) }
             ToggleRow(s.smartDjTitle, s.smartDjSub, st.smartDj, accent) { DjEngine.toggleSmartDj() }
             Spacer(Modifier.height(4.dp))

@@ -48,7 +48,7 @@ data class AiDjUiState(
     val lastError: String? = null
 )
 
-data class PreparedAutoVibe(val sourceTrackId: Long, val plan: DjMoodPlan, val openingTrack: Track, val script: String, val file: File, val engine: String, val durationMs: Long = 0L)
+data class PreparedAutoVibe(val sourceTrackId: Long, val plan: DjMoodPlan, val openingTrack: Track, val script: String, val file: File, val engine: String, val durationMs: Long = 0L, val directive: AiMixDirective? = null)
 
 data class DjRequestSynthesis(
     val plan: DjMoodPlan,
@@ -79,8 +79,11 @@ object AiDjController {
         val script: String,
         val file: File,
         val engine: String,
-        val durationMs: Long = 0L
+        val durationMs: Long = 0L,
+        val directive: AiMixDirective? = null
     )
+
+    private data class ScriptWithDirective(val script: String, val directive: AiMixDirective?)
 
     @Volatile private var prepared: PreparedSpeech? = null
     @Volatile private var preparingTrackId: Long = -1L
@@ -90,6 +93,10 @@ object AiDjController {
     @Volatile private var preparingAutoSourceId: Long = -1L
     @Volatile private var failedAutoSourceId: Long = -1L
     private var autoPrepJob: Job? = null
+    @Volatile private var preparedDirective: AiMixDirective? = null
+    @Volatile private var preparingDirPair: Pair<Long, Long>? = null
+    @Volatile private var failedDirPair: Pair<Long, Long>? = null
+    private var dirJob: Job? = null
     private var liveJob: Job? = null
     private val recentScripts = ArrayDeque<String>()
     private val recentWaveLabels = ArrayDeque<String>()
@@ -138,6 +145,57 @@ object AiDjController {
 
     fun peekPreparedAutoVibe(sourceTrackId: Long): PreparedAutoVibe? =
         preparedAutoVibe?.takeIf { it.sourceTrackId == sourceTrackId && it.file.exists() }
+
+    fun peekMixDirective(sourceTrackId: Long, targetTrackId: Long): AiMixDirective? {
+        preparedDirective?.takeIf { it.sourceTrackId == sourceTrackId && it.targetTrackId == targetTrackId }?.let { return it }
+        prepared?.directive?.takeIf { it.sourceTrackId == sourceTrackId && it.targetTrackId == targetTrackId }?.let { return it }
+        preparedAutoVibe?.takeIf { it.sourceTrackId == sourceTrackId && it.openingTrack.id == targetTrackId }?.directive?.let { return it }
+        return null
+    }
+
+    fun consumeMixDirective(sourceTrackId: Long, targetTrackId: Long): AiMixDirective? {
+        val d = preparedDirective
+        if (d != null && d.sourceTrackId == sourceTrackId && d.targetTrackId == targetTrackId) {
+            preparedDirective = null
+            return d
+        }
+        return peekMixDirective(sourceTrackId, targetTrackId)
+    }
+
+    fun rememberActiveDirective(sourceTrackId: Long, targetTrackId: Long, directive: AiMixDirective?) {
+        if (directive != null) {
+            preparedDirective = directive.copy(sourceTrackId = sourceTrackId, targetTrackId = targetTrackId)
+        }
+    }
+
+    fun prepareMixDirectiveOnly(current: Track, next: Track, mixLengthMode: MixLengthMode) {
+        val cfg = AiDjStore.config.value
+        if (!cfg.enabled || cfg.effectiveDjKey.isBlank()) return
+        val pair = current.id to next.id
+        if (peekMixDirective(current.id, next.id) != null || preparingDirPair == pair || failedDirPair == pair) return
+        preparingDirPair = pair
+        dirJob?.cancel()
+        dirJob = scope.launch {
+            try {
+                val res = withContext(Dispatchers.IO) {
+                    generateMixDirectiveOnly(cfg, current, next, mixLengthMode)
+                }
+                if (res != null && preparingDirPair == pair) {
+                    preparedDirective = res
+                    failedDirPair = null
+                    DjEngine.onMixDirectiveReady(current.id, next.id)
+                } else {
+                    failedDirPair = pair
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                failedDirPair = pair
+            } finally {
+                if (preparingDirPair == pair) preparingDirPair = null
+            }
+        }
+    }
 
     fun playOverMix(file: File, script: String, engine: String) {
         stopSpeaking(keepLoading = true, startPendingTrack = false)
@@ -197,7 +255,7 @@ object AiDjController {
         }
     }
 
-    fun prepareForUpcoming(current: Track?, next: Track?) {
+    fun prepareForUpcoming(current: Track?, next: Track?, mixLengthMode: MixLengthMode = MixLengthMode.FULL, willMidCut: Boolean = false) {
         val ctx = appCtx ?: return
         val cfg = AiDjStore.config.value
         if (!cfg.enabled || next == null || cfg.effectiveDjKey.isBlank()) return
@@ -211,11 +269,15 @@ object AiDjController {
         prepJob = scope.launch {
             try {
                 val res = withContext(Dispatchers.IO) {
-                    buildSpeech(ctx, cfg, current, next, isVibeShift = false, isStandalone = false)
+                    buildSpeech(ctx, cfg, current, next, isVibeShift = false, isStandalone = false, mixLengthMode = mixLengthMode, willMidCut = willMidCut)
                 }
                 if (res != null && preparingTrackId == next.id) {
                     prepared?.file?.let { old -> if (old != res.file) runCatching { old.delete() } }
                     prepared = res
+                    if (current != null && res.directive != null) {
+                        preparedDirective = res.directive.copy(sourceTrackId = current.id, targetTrackId = next.id)
+                        DjEngine.onMixDirectiveReady(current.id, next.id)
+                    }
                     failedPrepTrackId = -1L
                     _uiState.update { it.copy(isPreparing = false, lastError = null) }
                 } else {
@@ -237,6 +299,7 @@ object AiDjController {
     fun playPreparedForTransition(targetTrackId: Long, isStillRelevant: () -> Boolean = { true }): Boolean {
         val ready = prepared
         if (ready != null && ready.targetTrackId == targetTrackId && ready.file.exists()) {
+            ready.directive?.let { preparedDirective = it }
             prepared = null
             failedPrepTrackId = -1L
             pendingDropCallback = null
@@ -252,6 +315,7 @@ object AiDjController {
                 }
                 val r = prepared
                 if (r != null && r.targetTrackId == targetTrackId && r.file.exists() && isStillRelevant()) {
+                    r.directive?.let { preparedDirective = it }
                     prepared = null
                     failedPrepTrackId = -1L
                     pendingDropCallback = null
@@ -370,6 +434,7 @@ object AiDjController {
     fun release() {
         prepJob?.cancel()
         autoPrepJob?.cancel()
+        dirJob?.cancel()
         liveJob?.cancel()
         safetyJob?.cancel()
         cueDropJob?.cancel()
@@ -424,9 +489,12 @@ object AiDjController {
         current: Track?,
         next: Track?,
         isVibeShift: Boolean,
-        isStandalone: Boolean
+        isStandalone: Boolean,
+        mixLengthMode: MixLengthMode = MixLengthMode.FULL,
+        willMidCut: Boolean = false
     ): PreparedSpeech? {
-        val script = generateDjScript(cfg, current, next, isVibeShift, isStandalone).trim()
+        val gen = generateDjScript(cfg, current, next, isVibeShift, isStandalone, mixLengthMode, willMidCut)
+        val script = gen.script.trim()
         if (script.isBlank()) return null
 
         synchronized(recentScripts) {
@@ -439,7 +507,7 @@ object AiDjController {
         val targetId = next?.id ?: current?.id ?: 0L
         val (outFile, usedEngine) = synthesizeSpeechFile(ctx, cfg, script, System.currentTimeMillis())
         val durMs = probeSpeechDurationMs(outFile, script)
-        return PreparedSpeech(targetId, script, outFile, usedEngine, durMs)
+        return PreparedSpeech(targetId, script, outFile, usedEngine, durMs, gen.directive)
     }
 
     private suspend fun synthesizeSpeechFile(ctx: Context, cfg: AiDjConfig, script: String, stamp: Long): Pair<File, String> {
@@ -475,7 +543,13 @@ object AiDjController {
         return null
     }
 
-    fun prepareAutoVibeShift(current: Track?, allTracks: List<Track>, prevMoodLabel: String) {
+    fun prepareAutoVibeShift(
+        current: Track?,
+        allTracks: List<Track>,
+        prevMoodLabel: String,
+        mixLengthMode: MixLengthMode = MixLengthMode.FULL,
+        willMidCut: Boolean = false
+    ) {
         val ctx = appCtx ?: return
         val cfg = AiDjStore.config.value
         val cur = current ?: return
@@ -491,7 +565,7 @@ object AiDjController {
                 val recentArts = DjEngine.recentArtistChain()
                 val res = withContext(Dispatchers.IO) {
                     val waveTracksSnap = synchronized(recentWaveLabels) { recentWaveTrackIds.toSet() }
-                    val plan = generateAutoVibePlan(cfg, cur, allTracks, prevMoodLabel, discMode, recentArts) ?: return@withContext null
+                    val plan = generateAutoVibePlan(cfg, cur, allTracks, prevMoodLabel, discMode, recentArts, mixLengthMode, willMidCut) ?: return@withContext null
                     val opener = DjRequestEngine.pickOpeningTrack(allTracks, plan, cur.id, waveTracksSnap, recentArts, discMode) ?: return@withContext null
                     rememberWave(plan, opener)
                     val script = plan.speech.trim(); if (script.isBlank()) return@withContext null
@@ -499,11 +573,16 @@ object AiDjController {
                     pruneSpeechCache(ctx)
                     val (file, eng) = synthesizeSpeechFile(ctx, cfg, script, System.currentTimeMillis())
                     val durMs = probeSpeechDurationMs(file, script)
-                    PreparedAutoVibe(cur.id, plan, opener, script, file, eng, durMs)
+                    val dir = plan.mixDirective?.copy(sourceTrackId = cur.id, targetTrackId = opener.id)
+                    PreparedAutoVibe(cur.id, plan, opener, script, file, eng, durMs, dir)
                 }
                 if (res != null && preparingAutoSourceId == cur.id) {
                     preparedAutoVibe?.file?.let { old -> if (old != res.file) runCatching { old.delete() } }
                     preparedAutoVibe = res; failedAutoSourceId = -1L
+                    if (res.directive != null) {
+                        preparedDirective = res.directive
+                        DjEngine.onMixDirectiveReady(cur.id, res.openingTrack.id)
+                    }
                     _uiState.update { it.copy(isPreparing = false, lastError = null) }
                 } else {
                     failedAutoSourceId = cur.id; _uiState.update { it.copy(isPreparing = false) }
@@ -525,7 +604,9 @@ object AiDjController {
         allTracks: List<Track>,
         prevMoodLabel: String,
         discoveryMode: DjDiscoveryMode = DjDiscoveryMode.BALANCED,
-        recentArtists: List<String> = emptyList()
+        recentArtists: List<String> = emptyList(),
+        mixLengthMode: MixLengthMode = MixLengthMode.FULL,
+        willMidCut: Boolean = false
     ): DjMoodPlan? {
         val isRu = cfg.language == DjLanguage.RU; val uiRu = !AppStrings.current().isEn
         val cal = Calendar.getInstance(); val hr = cal.get(Calendar.HOUR_OF_DAY)
@@ -547,7 +628,11 @@ object AiDjController {
         val sysText = buildString {
             appendLine("You are an autonomous Spotify DJ X curator and voice host ($personaLine).")
             appendLine("Return ONLY a valid raw JSON object (no markdown fences):")
-            appendLine("""{"label":"2-3 word vibe badge in ${if (uiRu) "Russian" else "English"}","speech":"10-18 word natural DJ pivot in ${if (isRu) "Russian" else "English"} announcing the vibe shift and naming the lead artist first (no emojis, no quotes, no BPM numbers)","bpmMin":null,"bpmMax":null,"energyMin":null,"energyMax":null,"artists":["4 to 14 exact artist names from catalog, lead artist FIRST"],"excludeArtists":[],"genres":[],"albums":[],"keywords":[],"pickIds":[],"preferLastFmTop":false,"listFilter":""}""")
+            appendLine("""{"label":"2-3 word vibe badge in ${if (uiRu) "Russian" else "English"}","speech":"10-18 word natural DJ pivot in ${if (isRu) "Russian" else "English"} announcing the vibe shift and naming the lead artist first (no emojis, no quotes, no BPM numbers)","mixStyle":"BASS_SWAP_LONG|FILTER_WASH|ECHO_DROP|QUICK_CUT","exitPoint":"MID_BREAKDOWN|OUTRO","entryPoint":"INTRO|PRE_DROP","bars":8,"bpmMin":null,"bpmMax":null,"energyMin":null,"energyMax":null,"artists":["4 to 14 exact artist names from catalog, lead artist FIRST"],"excludeArtists":[],"genres":[],"albums":[],"keywords":[],"pickIds":[],"preferLastFmTop":false,"listFilter":""}""")
+            appendLine("You also direct the DJ mixer console: pick mixStyle, bars (2-12), entryPoint (INTRO or PRE_DROP), and exitPoint (MID_BREAKDOWN to catch the track mid-way at the breakdown, or OUTRO).")
+            if (mixLengthMode == MixLengthMode.CLUB_MID || willMidCut) {
+                appendLine("This transition cuts mid-track at the breakdown — your speech should casually reflect catching the track mid-way for pace (e.g. 'catching this one right at the break into...').")
+            }
             appendLine("""Optional listFilter: "", "recent", "top", "unplayed", "forgotten", "new", "favorites".""")
             appendLine("Pick a genuinely fresh mood/artist set — do not repeat the previous vibe or recent lines.")
         }
@@ -567,7 +652,7 @@ object AiDjController {
                 DjDiscoveryMode.FAVORITES -> appendLine("Listener preference: lean into loved tracks and Top-100 favorites.")
                 DjDiscoveryMode.BALANCED -> appendLine("Listener preference: balanced mix of favorites and fresh tracks.")
             }
-            appendLine("Current track finishing: ${current.artist} — ${current.title} (${fmtTrackMeta(current)}).")
+            appendLine("Current track: ${current.artist} — ${current.title} (${fmtTrackMeta(current)}, mixMode=${mixLengthMode.name}${if (current.midOutMs > 0L) ", midBreakdown=${current.midOutMs / 1000}s" else ""}).")
             val allWaves = (listOfNotNull(prevMoodLabel.takeIf { it.isNotBlank() }) + waveLabelsSnap).distinct()
             if (allWaves.isNotEmpty()) appendLine("Recent waves to move away from (DO NOT repeat): ${allWaves.joinToString(", ")}.")
             if (avoidSet.isNotEmpty()) appendLine("Recently played artists (DO NOT pick as lead artist): ${avoidSet.take(14).joinToString(", ")}.")
@@ -652,13 +737,50 @@ object AiDjController {
         return if (raw.isNotBlank()) DjRequestEngine.parseGeminiJson(raw, prompt, allTracks) else null
     }
 
+    private fun generateMixDirectiveOnly(
+        cfg: AiDjConfig,
+        current: Track,
+        next: Track,
+        mixLengthMode: MixLengthMode
+    ): AiMixDirective? {
+        val sysText = buildString {
+            appendLine("You are a pro club DJ mixer controller. Choose the best transition technique for the track pair.")
+            appendLine("Return ONLY raw JSON (no markdown):")
+            appendLine("""{"mixStyle":"BASS_SWAP_LONG|FILTER_WASH|ECHO_DROP|QUICK_CUT","exitPoint":"MID_BREAKDOWN|OUTRO","entryPoint":"INTRO|PRE_DROP","bars":8}""")
+            appendLine("Guidelines:")
+            appendLine("- BASS_SWAP_LONG (8-12 bars): close BPM & compatible key, smooth long bass swap.")
+            appendLine("- FILTER_WASH (6-10 bars): HPF wash out + LPF open in, great for energy shifts or breakdowns.")
+            appendLine("- ECHO_DROP (4 bars): sharp dub-echo throw out + punchy drop-in (often with PRE_DROP).")
+            appendLine("- QUICK_CUT (2-4 bars): tight cut for genre/BPM contrast.")
+            appendLine("- exitPoint: MID_BREAKDOWN cuts at 45-65% breakdown for pace; OUTRO plays full track. Respect mixMode (FULL -> OUTRO, CLUB_MID -> MID_BREAKDOWN, DYNAMIC_AI -> your call).")
+        }
+        val favCur = FavoritesStore.isFavorite(current.id)
+        val playsCur = PlaybackStatsStore.stats.value[current.id]?.playCount ?: 0
+        val userText = buildString {
+            appendLine("mixMode: ${mixLengthMode.name}")
+            appendLine("Current: ${current.artist} — ${current.title} (${fmtTrackMeta(current)}, dur=${current.durationMs / 1000}s, midBreak=${current.midOutMs / 1000}s, fav=$favCur, plays=$playsCur)")
+            appendLine("Next: ${next.artist} — ${next.title} (${fmtTrackMeta(next)}, dur=${next.durationMs / 1000}s, earlyIn=${next.earlyInMs / 1000}s)")
+        }
+        val payload = JSONObject()
+            .put("systemInstruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", sysText))))
+            .put("contents", JSONArray().put(JSONObject().put("role", "user").put("parts", JSONArray().put(JSONObject().put("text", userText)))))
+            .put("generationConfig", JSONObject().put("temperature", 0.65).put("maxOutputTokens", 120))
+        val url = "${cfg.effectiveBaseUrl}/v1beta/models/${cfg.textModel.modelId}:generateContent?key=${cfg.effectiveDjKey}"
+        val resp = postJson(url, payload, timeoutMs = 15_000, stage = "MixDir")
+        val raw = resp.optJSONArray("candidates")?.optJSONObject(0)?.optJSONObject("content")?.optJSONArray("parts")
+            ?.let { parts -> buildString { for (i in 0 until parts.length()) parts.optJSONObject(i)?.optString("text")?.let { append(it) } } }?.trim().orEmpty()
+        return if (raw.isNotBlank()) DjRequestEngine.parseMixDirectiveJson(raw, current.id, next.id) else null
+    }
+
     private fun generateDjScript(
         cfg: AiDjConfig,
         current: Track?,
         next: Track?,
         isVibeShift: Boolean,
-        isStandalone: Boolean
-    ): String {
+        isStandalone: Boolean,
+        mixLengthMode: MixLengthMode = MixLengthMode.FULL,
+        willMidCut: Boolean = false
+    ): ScriptWithDirective {
         val cal = Calendar.getInstance()
         val hour = cal.get(Calendar.HOUR_OF_DAY)
         val dow = cal.get(Calendar.DAY_OF_WEEK)
@@ -679,6 +801,7 @@ object AiDjController {
             else -> if (isRu) "$dayName, вечер ($hour:00)" else "$dayName evening ($hour:00)"
         }
 
+        val wantDirectiveJson = !isStandalone && !isVibeShift && current != null && next != null
         val sysText = if (isRu) {
             val persona = when (cfg.persona) {
                 DjPersona.NIGHT_FM -> "Ты спокойный ведущий ночного FM-радио. Тёплый, неторопливый, без пафоса."
@@ -699,6 +822,11 @@ object AiDjController {
                 appendLine("- Строго 10–18 слов, максимум два коротких предложения: короткий заход + плавный вывод на артиста/трек.")
                 appendLine("- Без пафоса, без «улетаем в космос», без перечисления BPM и сухих отчётов из ListenBrainz.")
                 appendLine("- Никаких звёздочек, эмодзи, кавычек и ремарок. Не здоровайся заново, если эфир уже идёт.")
+                if (wantDirectiveJson) {
+                    appendLine("ДОПОЛНИТЕЛЬНО: ты управляешь DJ-пультом. Верни СТРОГО валидный JSON без markdown:")
+                    appendLine("""{"mixStyle":"BASS_SWAP_LONG|FILTER_WASH|ECHO_DROP|QUICK_CUT","exitPoint":"MID_BREAKDOWN|OUTRO","entryPoint":"INTRO|PRE_DROP","bars":8,"speech":"твоя реплика 10-18 слов"}""")
+                    appendLine("Если exitPoint = MID_BREAKDOWN (или режим CLUB_MID), скажи реплику в тему перехвата в середине («не будем затягивать, перехвачу прямо здесь и залетим в…»).")
+                }
             }
         } else {
             val persona = when (cfg.persona) {
@@ -720,6 +848,11 @@ object AiDjController {
                 appendLine("- Keep it ultra-tight: 10 to 18 words max, in 2 short beats (casual pivot + artist/vibe lead-in).")
                 appendLine("- Zero hype clichés, never recite BPM numbers, mention ListenBrainz taste only casually if relevant.")
                 appendLine("- No asterisks, emojis, quotes, or stage directions. Don't repeat recent lines.")
+                if (wantDirectiveJson) {
+                    appendLine("ALSO: you control the DJ mixer console. Return ONLY raw JSON (no markdown):")
+                    appendLine("""{"mixStyle":"BASS_SWAP_LONG|FILTER_WASH|ECHO_DROP|QUICK_CUT","exitPoint":"MID_BREAKDOWN|OUTRO","entryPoint":"INTRO|PRE_DROP","bars":8,"speech":"your 10-18 word line"}""")
+                    appendLine("If exitPoint = MID_BREAKDOWN (or mode is CLUB_MID), tailor the speech to catching the track mid-way at the breakdown ('not gonna drag this one out, catching it right at the break into...').")
+                }
             }
         }
 
@@ -737,9 +870,16 @@ object AiDjController {
                 current?.let { appendLine("Previous: ${it.artist} — ${it.title}.") }
                 next?.let { appendLine("Up next: ${it.artist} — ${it.title} (${fmtTrackMeta(it)}).") }
             } else {
-                appendLine(if (isRu) "Ситуация: короткая подводка при плавном сведении к следующему треку." else "Context: quick lead-in during a smooth crossfade to the next track.")
-                current?.let { appendLine("Finishing: ${it.artist} — ${it.title}.") }
-                next?.let { appendLine("Up next: ${it.artist} — ${it.title} (${fmtTrackMeta(it)}).") }
+                val midHint = when {
+                    mixLengthMode == MixLengthMode.CLUB_MID || willMidCut ->
+                        if (isRu) " (Клубный сет: перехватываем текущий трек в середине на яме!)" else " (Club Set: catching current track mid-way at the breakdown!)"
+                    mixLengthMode == MixLengthMode.DYNAMIC_AI ->
+                        if (isRu) " (Динамический сет: выбери exitPoint MID_BREAKDOWN или OUTRO)" else " (Dynamic AI Set: choose exitPoint MID_BREAKDOWN or OUTRO)"
+                    else -> ""
+                }
+                appendLine((if (isRu) "Ситуация: короткая подводка при сведении к следующему треку." else "Context: quick lead-in during a DJ mix to the next track.") + midHint)
+                current?.let { appendLine("Current: ${it.artist} — ${it.title} (${fmtTrackMeta(it)}, dur=${it.durationMs / 1000}s${if (it.midOutMs > 0L) ", midBreak=${it.midOutMs / 1000}s" else ""}).") }
+                next?.let { appendLine("Up next: ${it.artist} — ${it.title} (${fmtTrackMeta(it)}${if (it.earlyInMs > 0L) ", earlyIn=${it.earlyInMs / 1000}s" else ""}).") }
             }
             val radioTarget = if (isStandalone) current else next
             if (radioTarget?.isRadio == true) {
@@ -762,7 +902,7 @@ object AiDjController {
 
         val genCfg = JSONObject()
             .put("temperature", 0.92)
-            .put("maxOutputTokens", 180)
+            .put("maxOutputTokens", if (wantDirectiveJson) 280 else 180)
 
         val payload = JSONObject()
             .put("systemInstruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", sysText))))
@@ -784,7 +924,14 @@ object AiDjController {
             }?.trim().orEmpty()
 
         if (raw.isBlank()) throw IllegalStateException(AppStrings.current().errEmptyScript)
-        return raw.replace(Regex("""[*_`#]"""), "").replace("\n", " ").replace(Regex("""\s+"""), " ").trim()
+        if (wantDirectiveJson && current != null && next != null) {
+            val dir = DjRequestEngine.parseMixDirectiveJson(raw, current.id, next.id)
+            if (dir != null && dir.speech.isNotBlank()) {
+                return ScriptWithDirective(dir.speech, dir)
+            }
+        }
+        val clean = raw.replace(Regex("""[*_`#]"""), "").replace("\n", " ").replace(Regex("""\s+"""), " ").trim()
+        return ScriptWithDirective(clean, null)
     }
 
     private fun synthesizeGeminiTts(ctx: Context, cfg: AiDjConfig, script: String, stamp: Long): File {

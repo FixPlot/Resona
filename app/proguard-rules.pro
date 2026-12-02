@@ -11,6 +11,7 @@
 
 -keep class com.aidj.app.AiDjConfig { *; }
 -keep class com.aidj.app.AiDjUiState { *; }
+-keep class com.aidj.app.AiMixDirective { *; }
 
 -keep class com.aidj.app.AudioFolder { *; }
 

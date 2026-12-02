@@ -42,6 +42,9 @@ data class Track(
     val outroBass: Float = 0.5f,
     val peak: Float = 0f,
     val wfVer: Int = 0,
+    val midOutMs: Long = 0L,
+    val earlyInMs: Long = 0L,
+    val structVer: Int = 0,
     val isRadio: Boolean = false,
     val artworkUrl: String = "",
     val genre: String = "",
@@ -134,6 +137,9 @@ object TrackRepository {
         outroBass = meta.optDouble("outro_bass", t.outroBass.toDouble()).toFloat(),
         peak = meta.optDouble("peak", t.peak.toDouble()).toFloat(),
         wfVer = meta.optInt("wf_v", t.wfVer),
+        midOutMs = ((meta.optDouble("mid_out", t.midOutMs / 1000.0)) * 1000.0).toLong(),
+        earlyInMs = ((meta.optDouble("early_in", t.earlyInMs / 1000.0)) * 1000.0).toLong(),
+        structVer = meta.optInt("struct_v", t.structVer),
     )
 
     private fun writeIndexAtomically(context: Context, root: JSONObject) {
@@ -298,6 +304,9 @@ object TrackRepository {
                         outroBass = meta?.optDouble("outro_bass", 0.5)?.toFloat() ?: 0.5f,
                         peak = meta?.optDouble("peak", 0.0)?.toFloat() ?: 0f,
                         wfVer = meta?.optInt("wf_v", 0) ?: 0,
+                        midOutMs = ((meta?.optDouble("mid_out", 0.0) ?: 0.0) * 1000.0).toLong(),
+                        earlyInMs = ((meta?.optDouble("early_in", 0.0) ?: 0.0) * 1000.0).toLong(),
+                        structVer = meta?.optInt("struct_v", 0) ?: 0,
                         genre = if (genI >= 0) c.getString(genI)?.takeUnless { it.isBlank() || it == "<unknown>" } ?: "" else "",
                         dateAddedSec = if (addI >= 0) c.getLong(addI) else 0L,
                     )

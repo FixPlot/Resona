@@ -433,10 +433,17 @@ private fun OnAirCoverOverlay(accent: Color, isRequestBusy: Boolean = false, mod
 }
 
 @Composable
-private fun MixBadge(accent: Color, modifier: Modifier = Modifier) {
+private fun MixBadge(accent: Color, styleLabel: String = "", modifier: Modifier = Modifier) {
     val progress by DjEngine.mixProgress.collectAsState()
-    Box(modifier.clip(RoundedCornerShape(50)).background(Color.Black.copy(alpha = 0.72f)).padding(horizontal = 12.dp, vertical = 5.dp)) {
-        Text("MIX · ${(progress * 100).toInt()}%", color = accent, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+    val pct = (progress * 100).toInt()
+    val lbl = if (styleLabel.isNotBlank()) "MIX · $styleLabel · $pct%" else "MIX · $pct%"
+    Box(
+        modifier.clip(RoundedCornerShape(50))
+            .background(Color.Black.copy(alpha = 0.74f))
+            .border(0.6.dp, accent.copy(alpha = 0.45f), RoundedCornerShape(50))
+            .padding(horizontal = 12.dp, vertical = 5.dp)
+    ) {
+        Text(lbl, color = accent, fontSize = 11.sp, fontWeight = FontWeight.Bold)
     }
 }
 
@@ -674,7 +681,7 @@ private fun DjScreen(
                                                         }
                                                     }
                                                     if (st.isMixing && page == st.queueIndex) {
-                                                        MixBadge(accent, Modifier.align(Alignment.BottomStart).padding(12.dp))
+                                                        MixBadge(accent, st.activeMixStyleLabel, Modifier.align(Alignment.BottomStart).padding(12.dp))
                                                     }
 
                                                     Row(
@@ -968,6 +975,38 @@ private fun DjScreen(
                                                     )
                                                     DropdownMenuItem(
                                                         text = {
+                                                            val mlLabel = when (st.mixLengthMode) {
+                                                                MixLengthMode.FULL -> if (s.isEn) "Mix mode: Full tracks" else "Режим: Полные треки"
+                                                                MixLengthMode.CLUB_MID -> if (s.isEn) "Mix mode: Club Set" else "Режим: Клубный сет"
+                                                                MixLengthMode.DYNAMIC_AI -> if (s.isEn) "Mix mode: AI DJ Set" else "Режим: AI DJ сет"
+                                                            }
+                                                            val mlSub = when (st.mixLengthMode) {
+                                                                MixLengthMode.FULL -> if (s.isEn) "Full track to outro" else "Сведение в концовке"
+                                                                MixLengthMode.CLUB_MID -> if (s.isEn) "Mid-track mix at breakdown" else "Перехват в середине на яме"
+                                                                MixLengthMode.DYNAMIC_AI -> if (s.isEn) "Dynamic full & mid-track" else "Динамика: полные и перехват"
+                                                            }
+                                                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                                                IconEqBars(if (st.mixLengthMode != MixLengthMode.FULL) accent else Color.White.copy(alpha = 0.78f), 19.dp)
+                                                                Column(Modifier.weight(1f)) {
+                                                                    Text(mlLabel, color = if (st.mixLengthMode != MixLengthMode.FULL) accent else Color.White, fontSize = 13.5.sp, fontWeight = if (st.mixLengthMode != MixLengthMode.FULL) FontWeight.Bold else FontWeight.SemiBold)
+                                                                    Text(mlSub, color = Color.White.copy(alpha = 0.55f), fontSize = 11.sp)
+                                                                }
+                                                            }
+                                                        },
+                                                        onClick = {
+                                                            Haptics.tick(ctx, view)
+                                                            val nxt = DjEngine.cycleMixLengthMode()
+                                                            val msg = when (nxt) {
+                                                                MixLengthMode.FULL -> if (s.isEn) "Mix mode: Full tracks" else "Сведение: Полные треки"
+                                                                MixLengthMode.CLUB_MID -> if (s.isEn) "Club Set: Mid-track mix" else "Клубный сет: сведение в середине"
+                                                                MixLengthMode.DYNAMIC_AI -> if (s.isEn) "AI DJ Set: Dynamic mix" else "Динамический AI DJ сет"
+                                                            }
+                                                            AppToast.show(msg)
+                                                            showOrderMenu = false
+                                                        }
+                                                    )
+                                                    DropdownMenuItem(
+                                                        text = {
                                                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                                                 IconSparkle(accent, 18.dp)
                                                                 Column(Modifier.weight(1f)) {
@@ -1006,6 +1045,7 @@ private fun DjScreen(
                                                         isMixing = st.isMixing,
                                                         accent = accent,
                                                         showRemaining = theme.showRemaining,
+                                                        mixMarkerMs = st.activeMidOutMs,
                                                         onToggle = onToggle, onPrev = onPrev, onNext = onNextQuick, onSeek = onSeek
                                                     )
                                                 } else {
@@ -1017,6 +1057,7 @@ private fun DjScreen(
                                                         isMixing = st.isMixing,
                                                         accent = accent,
                                                         showRemaining = theme.showRemaining,
+                                                        mixMarkerMs = st.activeMidOutMs,
                                                         onToggle = onToggle, onPrev = onPrev, onNext = onNextQuick, onSeek = onSeek
                                                     )
                                                 }

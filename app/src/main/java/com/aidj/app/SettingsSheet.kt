@@ -449,6 +449,16 @@ fun TrackInfoSheet(track: Track, spec: String, accent: Color, onOpenLyrics: () -
                 },
                 fontSize = 12.sp, color = accent, fontWeight = FontWeight.SemiBold
             )
+            if (track.midOutMs > 0L || track.earlyInMs > 0L) {
+                Spacer(Modifier.height(3.dp))
+                Text(
+                    buildList {
+                        if (track.earlyInMs > 0L) add((if (s.isEn) "Early-in " else "Быстрый вход ") + fmtTime(track.earlyInMs))
+                        if (track.midOutMs > 0L) add((if (s.isEn) "Mid-cut " else "Точка перехвата ") + fmtTime(track.midOutMs))
+                    }.joinToString(" · "),
+                    fontSize = 11.sp, color = Color.White.copy(alpha = 0.62f), fontWeight = FontWeight.Medium
+                )
+            }
             if (!track.isRadio) {
                 Spacer(Modifier.height(4.dp))
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {

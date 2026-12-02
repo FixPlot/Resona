@@ -20,7 +20,8 @@ data class DjMoodPlan(
     val pinnedTrackIds: List<Long> = emptyList(),
     val preferLastFmTop: Boolean = false,
     val listFilter: String = "",
-    val speech: String = ""
+    val speech: String = "",
+    val mixDirective: AiMixDirective? = null
 )
 
 object DjRequestEngine {
@@ -172,6 +173,31 @@ object DjRequestEngine {
         return sb.toString().trim()
     }
 
+    fun parseMixDirectiveFields(o: JSONObject, sourceTrackId: Long = -1L, targetTrackId: Long = -1L): AiMixDirective? {
+        val style = o.optString("mixStyle", "").trim().uppercase(Locale.ROOT).let {
+            runCatching { AiMixStyle.valueOf(it) }.getOrNull()
+        }
+        val exit = o.optString("exitPoint", "").trim().uppercase(Locale.ROOT).let {
+            runCatching { MixExitPoint.valueOf(it) }.getOrNull()
+        }
+        val entry = o.optString("entryPoint", "").trim().uppercase(Locale.ROOT).let {
+            runCatching { MixEntryPoint.valueOf(it) }.getOrNull()
+        }
+        val bars = if (o.has("bars") && !o.isNull("bars")) o.optInt("bars", -1).takeIf { it in 2..16 } else null
+        val speech = o.optString("speech", "").replace(Regex("""[*_`#"]"""), "").replace("\n", " ").replace(Regex("""\s+"""), " ").trim()
+        if (style == null && exit == null && entry == null && bars == null) return null
+        return AiMixDirective(sourceTrackId, targetTrackId, style, exit, entry, bars, speech)
+    }
+
+    fun parseMixDirectiveJson(rawText: String, sourceTrackId: Long, targetTrackId: Long): AiMixDirective? {
+        val cleaned = rawText.trim().removePrefix("```json").removePrefix("```").removeSuffix("```").trim()
+        val sIdx = cleaned.indexOf('{'); val eIdx = cleaned.lastIndexOf('}')
+        if (sIdx < 0 || eIdx <= sIdx) return null
+        return runCatching {
+            parseMixDirectiveFields(JSONObject(cleaned.substring(sIdx, eIdx + 1)), sourceTrackId, targetTrackId)
+        }.getOrNull()
+    }
+
     fun parseGeminiJson(rawText: String, originalPrompt: String, allTracks: List<Track>): DjMoodPlan? {
         val cleaned = rawText.trim().removePrefix("```json").removePrefix("```").removeSuffix("```").trim()
         val sIdx = cleaned.indexOf('{'); val eIdx = cleaned.lastIndexOf('}')
@@ -200,7 +226,8 @@ object DjRequestEngine {
                 pinnedTrackIds = pickIds,
                 preferLastFmTop = o.optBoolean("preferLastFmTop", false),
                 listFilter = o.optString("listFilter", "").trim().lowercase(Locale.ROOT).takeIf { it in setOf("recent", "top", "unplayed", "forgotten", "new", "favorites") } ?: "",
-                speech = o.optString("speech", "").replace(Regex("""[*_`#"]"""), "").replace("\n", " ").replace(Regex("""\s+"""), " ").trim()
+                speech = o.optString("speech", "").replace(Regex("""[*_`#"]"""), "").replace("\n", " ").replace(Regex("""\s+"""), " ").trim(),
+                mixDirective = parseMixDirectiveFields(o)
             )
         }.getOrNull()
     }
