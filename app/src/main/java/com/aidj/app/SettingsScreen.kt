@@ -42,7 +42,7 @@ private fun sectionTitle(sec: SettingsSection, en: Boolean): String = when (sec)
     SettingsSection.APPEARANCE -> if (en) "Look & Lyrics" else "Интерфейс и тексты"
     SettingsSection.AI_DJ -> if (en) "Voice AI DJ" else "Голосовой AI DJ"
     SettingsSection.RADIO -> if (en) "Discovery Radio" else "Discovery Радио"
-    SettingsSection.LASTFM -> "Last.fm"
+    SettingsSection.LASTFM -> "ListenBrainz"
     SettingsSection.PC_CONNECT -> "PC Connect"
     SettingsSection.APP_SYSTEM -> if (en) "Backup & Updates" else "Бэкап и обновления"
 }
@@ -135,7 +135,7 @@ fun SettingsScreenContent(
                             SettingsSection.APPEARANCE -> AppearanceSettingsContent(theme, accent) { showGradColorPicker = true }
                             SettingsSection.AI_DJ -> AiDjSettingsTab(st, accent)
                             SettingsSection.RADIO -> RadioSettingsCard(st, accent)
-                            SettingsSection.LASTFM -> LastFmSettingsTab(accent)
+                            SettingsSection.LASTFM -> ListenBrainzSettingsTab(accent)
                             SettingsSection.PC_CONNECT -> ConnectSettingsTab(st, accent)
                             SettingsSection.APP_SYSTEM -> AppSystemSettingsContent(
                                 accent = accent,
