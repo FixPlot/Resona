@@ -2,12 +2,12 @@
 
 # Resona
 
-**Hi-Res Android local music player with a custom C++ 64-bit DSP engine, Auto-Mix DJ transitions, syllable-synced lyrics, and ListenBrainz charts.**
+**Open-source Android local music player with a custom C++ 64-bit DSP engine, Auto-Mix DJ transitions, syllable-synced lyrics, and ListenBrainz charts.**
 
 [![Latest Release](https://img.shields.io/github/v/release/FixPlot/Resona?style=for-the-badge&color=38bdf8)](https://github.com/FixPlot/Resona/releases/latest)
 [![Android](https://img.shields.io/badge/Android-8.0%2B-34d399?style=for-the-badge&logo=android&logoColor=white)](https://github.com/FixPlot/Resona/releases)
 [![Kotlin & C++](https://img.shields.io/badge/Kotlin%20%2B%20C%2B%2B17-7f52ff?style=for-the-badge)](https://github.com/FixPlot/Resona)
-[![License: MIT](https://img.shields.io/badge/License-MIT-f59e0b?style=for-the-badge)](LICENSE)
+[![License: GPL v3](https://img.shields.io/badge/License-GPLv3-f59e0b?style=for-the-badge)](LICENSE)
 
 [Download APK](https://github.com/FixPlot/Resona/releases/latest) · [Features](#-features) · [Audio Engine](#-audio-engine--dsp) · [Build from Source](#-build-from-source)
 
@@ -74,4 +74,4 @@ gradle assembleRelease
 
 ## License
 
-Released under the [MIT License](LICENSE).
+Released under the [GNU GPL v3.0 License](LICENSE).
