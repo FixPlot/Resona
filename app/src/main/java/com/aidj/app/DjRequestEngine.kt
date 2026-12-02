@@ -369,8 +369,9 @@ object DjRequestEngine {
             .ifEmpty { nonCurAll }
         if (basePool.isEmpty()) return allTracks.first()
 
-        plan.pinnedTrackIds.firstOrNull { id -> id !in cooldownIds && basePool.any { it.id == id } }
-            ?.let { pid -> return basePool.first { it.id == pid } }
+        (plan.pinnedTrackIds.firstOrNull { id -> id !in cooldownIds && basePool.any { it.id == id } }
+            ?: plan.pinnedTrackIds.firstOrNull { id -> id != currentTrackId && ranked.any { it.id == id } })
+            ?.let { pid -> return ranked.first { it.id == pid } }
 
         val lead = plan.preferredArtists.firstOrNull()?.lowercase(Locale.ROOT)
         val leadPool = if (!lead.isNullOrEmpty()) {

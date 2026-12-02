@@ -689,11 +689,14 @@ private fun AudioOutputSettingsContent(st: DjUiState, accent: Color) {
 @Composable
 private fun MixerSettingsContent(st: DjUiState, accent: Color) {
     val s = LocalStrings.current
+    val ctx = LocalContext.current
+    val view = LocalView.current
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         SettingsCard {
             ToggleRow(s.autoMixTitle, s.autoMixSub, st.autoMix, accent) { DjEngine.setAutoMix(it) }
             ToggleRow(s.bassSwapTitle, s.bassSwapSub, st.bassSwap, accent) { DjEngine.setBassSwap(it) }
             ToggleRow(s.smartDjTitle, s.smartDjSub, st.smartDj, accent) { DjEngine.toggleSmartDj() }
+            Spacer(Modifier.height(4.dp))
             SectionLabel(if (s.isEn) "Track selection balance" else "Подбор треков (баланс)")
             SegmentedChoice(
                 options = listOf(
@@ -703,8 +706,17 @@ private fun MixerSettingsContent(st: DjUiState, accent: Color) {
                 ),
                 selected = st.discoveryMode,
                 accent = accent
-            ) { m -> DjEngine.setDiscoveryMode(m) }
-            Spacer(Modifier.height(6.dp))
+            ) { m -> Haptics.tick(ctx, view); DjEngine.setDiscoveryMode(m) }
+            Text(
+                text = when (st.discoveryMode) {
+                    DjDiscoveryMode.BALANCED -> if (s.isEn) "Balances Top-100 hits with forgotten & unplayed tracks" else "Баланс между Топ-100, забытыми и непрослушанными"
+                    DjDiscoveryMode.FRESH -> if (s.isEn) "Pushes down overplayed hits, surfaces fresh & forgotten tracks" else "Прижимает заезженный Топ-100, поднимает новое и забытое"
+                    DjDiscoveryMode.FAVORITES -> if (s.isEn) "Boosts loved & Top-100 tracks while keeping anti-repeat cooldowns" else "Приоритет избранному и Топ-100, но без повторов подряд"
+                },
+                color = Color.White.copy(alpha = 0.52f),
+                fontSize = 11.sp,
+                modifier = Modifier.padding(top = 5.dp, bottom = 6.dp)
+            )
             ToggleRow(s.tempoMatchTitle, s.tempoMatchSub, st.tempoMatch, accent) { DjEngine.setTempoMatch(it) }
             AnimatedVisibility(visible = !st.autoMix) {
                 SliderRow(s.autoCrossfade, "${st.crossfadeSec.toInt()} ${s.secShort}", st.crossfadeSec, 4f..14f, accent) { DjEngine.setCrossfade(it) }

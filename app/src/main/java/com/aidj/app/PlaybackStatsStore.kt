@@ -117,7 +117,8 @@ object PlaybackStatsStore {
         val prev = cur[trackId] ?: TrackPlayStat()
         cur[trackId] = prev.copy(
             playCount = if (incPlay) prev.playCount + 1 else prev.playCount,
-            lastPlayedMs = now
+            lastPlayedMs = now,
+            lastSkippedMs = if (incPlay) 0L else prev.lastSkippedMs
         )
         _stats.value = cur
         statsRev++

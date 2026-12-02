@@ -517,19 +517,26 @@ object DjEngine {
         } else { consecutiveErrors = 0; pause(smooth = false); _state.update { it.copy(status = errMsg) } }
     }
 
-    fun recentArtistChain(limit: Int = 6): List<String> {
+    fun recentArtistChain(limit: Int = 6, fromIndex: Int = -1): List<String> {
+        val onMain = Looper.myLooper() == Looper.getMainLooper()
+        val stSnap = if (onMain) null else _state.value
+        val qList = if (onMain) queue else stSnap!!.queue
+        val allSnap = if (onMain) tracks else stSnap!!.allTracks
+        val baseIdx = if (fromIndex >= 0) fromIndex else (if (onMain) queueIndex else stSnap!!.queueIndex)
         val seen = HashSet<String>()
         val out = ArrayList<String>(limit)
-        val start = queueIndex.coerceIn(0, (queue.size - 1).coerceAtLeast(0))
-        for (i in start downTo (start - limit * 2).coerceAtLeast(0)) {
-            val tr = queue.getOrNull(i) ?: continue
-            val art = splitTrackArtists(tr.artist).firstOrNull()?.trim().orEmpty()
-            if (art.isNotEmpty() && !art.equals("Unknown", true) && seen.add(art.lowercase())) {
-                out.add(art)
-                if (out.size >= limit) return out
+        if (qList.isNotEmpty()) {
+            val start = baseIdx.coerceIn(0, qList.lastIndex)
+            for (i in start downTo (start - limit * 2).coerceAtLeast(0)) {
+                val tr = qList.getOrNull(i) ?: continue
+                val art = splitTrackArtists(tr.artist).firstOrNull()?.trim().orEmpty()
+                if (art.isNotEmpty() && !art.equals("Unknown", true) && seen.add(art.lowercase())) {
+                    out.add(art)
+                    if (out.size >= limit) return out
+                }
             }
         }
-        for (art in PlaybackStatsStore.getRecentlyPlayedArtists(tracks, limit)) {
+        for (art in PlaybackStatsStore.getRecentlyPlayedArtists(allSnap, limit)) {
             if (seen.add(art.lowercase())) {
                 out.add(art)
                 if (out.size >= limit) break
@@ -632,7 +639,8 @@ object DjEngine {
                 recentIds.clear()
                 last?.id?.let { recentIds.add(it) }
             }
-            val nxt = pickPoolTrack(last, activePool, recentIds, mode, orderedPool) ?: break
+            val tailArts = recentArtistChain(5, queue.lastIndex)
+            val nxt = pickPoolTrack(last, activePool, recentIds, mode, orderedPool, recentArts = tailArts) ?: break
             queue.add(nxt); recentIds.add(nxt.id)
         }
         val need = 22 - (queue.size - queueIndex)
@@ -644,7 +652,7 @@ object DjEngine {
         val recentSnap = HashSet(recentIds)
         val discSnap = _state.value.discoveryMode
         val ignoreTopSnap = activeMood?.let { it.preferLastFmTop || it.listFilter == "top" || it.listFilter == "favorites" } ?: false
-        val artWindow = ArrayDeque<String>().apply { recentArtistChain(5).asReversed().forEach { addLast(it) } }
+        val artWindow = ArrayDeque<String>().apply { recentArtistChain(5, queue.lastIndex).asReversed().forEach { addLast(it) } }
         queueFillJob?.cancel()
         queueFillJob = scope.launch {
             val extra = withContext(Dispatchers.Default) {
@@ -1406,7 +1414,7 @@ object DjEngine {
         val prevTrack = queue.getOrNull(queueIndex)
         val prevTrackId = prevTrack?.id
         val nextTrackId = queue.getOrNull(targetIdx)?.id
-        if (wasPlaying && !keepDj && prevTrack != null && prevTrackId != nextTrackId && _playbackPosMs.value in 1500L..15_000L) {
+        if (wasPlaying && !keepDj && targetIdx > queueIndex && prevTrack != null && prevTrackId != nextTrackId && _playbackPosMs.value in 1500L..15_000L) {
             PlaybackStatsStore.recordQuickSkip(prevTrack)
         }
         if (AiDjStore.config.value.enabled && AiDjStore.config.value.effectiveDjKey.isNotBlank() && wasPlaying && !keepDj && _playbackPosMs.value >= 15_000L && prevTrackId != null && prevTrackId != nextTrackId) {

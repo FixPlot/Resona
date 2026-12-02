@@ -486,9 +486,9 @@ object AiDjController {
         _uiState.update { it.copy(isPreparing = true) }
         autoPrepJob = scope.launch {
             try {
+                val discMode = DjEngine.state.value.discoveryMode
+                val recentArts = DjEngine.recentArtistChain()
                 val res = withContext(Dispatchers.IO) {
-                    val discMode = DjEngine.state.value.discoveryMode
-                    val recentArts = DjEngine.recentArtistChain()
                     val waveTracksSnap = synchronized(recentWaveLabels) { recentWaveTrackIds.toSet() }
                     val plan = generateAutoVibePlan(cfg, cur, allTracks, prevMoodLabel, discMode, recentArts) ?: return@withContext null
                     val opener = DjRequestEngine.pickOpeningTrack(allTracks, plan, cur.id, waveTracksSnap, recentArts, discMode) ?: return@withContext null
