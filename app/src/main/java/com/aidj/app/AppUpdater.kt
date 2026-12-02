@@ -70,8 +70,8 @@ data class UpdateUiState(
 }
 
 object AppUpdater {
-    const val REPO_URL = "https://github.com/FixPlot/ai-dj"
-    private const val LATEST_RELEASE_API = "https://api.github.com/repos/FixPlot/ai-dj/releases/latest"
+    const val REPO_URL = "https://github.com/FixPlot/Resona"
+    private const val LATEST_RELEASE_API = "https://api.github.com/repos/FixPlot/Resona/releases/latest"
     private const val CHECK_COOLDOWN_MS = 12L * 60L * 60L * 1000L
 
     private val _state = MutableStateFlow(UpdateUiState())

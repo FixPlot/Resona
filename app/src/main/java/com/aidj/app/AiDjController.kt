@@ -468,7 +468,7 @@ object AiDjController {
         val cal = Calendar.getInstance(); val hr = cal.get(Calendar.HOUR_OF_DAY)
         val angles = arrayOf(
             "Shift to a fresh tempo/energy mood fitting this time of day ($hr:00).",
-            "Spotlight one of the user's top or recent Last.fm/local artists from the library with 4-10 matching artists.",
+            "Spotlight one of the user's top or recent ListenBrainz/local artists from the library with 4-10 matching artists.",
             "Take a smooth contrast from the current track — pick a distinct artist lane from the catalog.",
             "Build a tight 4-10 track mini-set around a standout artist or energy pocket in the library.",
             "Dig up fresh unplayed or forgotten tracks from the local library stats (you may set listFilter to unplayed or forgotten if relevant).",
@@ -620,7 +620,7 @@ object AiDjController {
                 appendLine("Отвечай строго на естественном живом русском (имена артистов и треков оставляй в оригинале).")
                 appendLine("Жёсткие правила:")
                 appendLine("- Строго 10–18 слов, максимум два коротких предложения: короткий заход + плавный вывод на артиста/трек.")
-                appendLine("- Без пафоса, без «улетаем в космос», без перечисления BPM и сухих отчётов из Last.fm.")
+                appendLine("- Без пафоса, без «улетаем в космос», без перечисления BPM и сухих отчётов из ListenBrainz.")
                 appendLine("- Никаких звёздочек, эмодзи, кавычек и ремарок. Не здоровайся заново, если эфир уже идёт.")
             }
         } else {
@@ -641,7 +641,7 @@ object AiDjController {
                 appendLine("Speak strictly in natural, conversational English.")
                 appendLine("Strict rules:")
                 appendLine("- Keep it ultra-tight: 10 to 18 words max, in 2 short beats (casual pivot + artist/vibe lead-in).")
-                appendLine("- Zero hype clichés, never recite BPM numbers, mention Last.fm taste only casually if relevant.")
+                appendLine("- Zero hype clichés, never recite BPM numbers, mention ListenBrainz taste only casually if relevant.")
                 appendLine("- No asterisks, emojis, quotes, or stage directions. Don't repeat recent lines.")
             }
         }

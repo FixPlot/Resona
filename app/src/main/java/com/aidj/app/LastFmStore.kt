@@ -72,7 +72,7 @@ object LastFmStore {
     val state = _state.asStateFlow()
     private class LbApiException(val code: Int, message: String) : IllegalStateException(message)
     private const val API = "https://api.listenbrainz.org"
-    private const val UA = "Resona/5.1 (https://github.com/FixPlot/ai-dj)"
+    private const val UA = "Resona/5.2 (https://github.com/FixPlot/Resona)"
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val httpClient by lazy { AppHttp.withTimeouts(10, 14, 14) }
     private var prefs: SharedPreferences? = null; private var appCtx: Context? = null
@@ -203,7 +203,7 @@ object LastFmStore {
                         p.copy(totalScrobbles = p.totalScrobbles + 1L, recentTracks = (listOf(LastFmTrack(item.artist, item.title, 0, item.timestampSec, item.album)) + p.recentTracks).take(100))
                     }
                     if (upd != null) saveCache(ctx, upd)
-                    _state.update { it.copy(pendingScrobblesCount = pendingQueue.size, lastScrobbled = "${item.artist} —${item.title}", authError = null, profile = upd ?: it.profile) }
+                    _state.update { it.copy(pendingScrobblesCount = pendingQueue.size, lastScrobbled = "${item.artist} — ${item.title}", authError = null, profile = upd ?: it.profile) }
                     if (pendingQueue.isNotEmpty()) delay(300L)
                 } catch (e: LbApiException) {
                     if (e.code == 401) { handleInvalidSession(); break }
@@ -396,14 +396,14 @@ object LastFmStore {
         if (p.topArtistsOverall.isNotEmpty()) sb.appendLine("Топ артистов: " + p.topArtistsOverall.take(15).joinToString(", ") { "${it.name} (${it.plays})" })
         if (p.topArtistsMonth.isNotEmpty()) sb.appendLine("За месяц: " + p.topArtistsMonth.take(10).joinToString(", ") { "${it.name} (${it.plays})" })
         if (p.topTracksOverall.isNotEmpty()) sb.appendLine("Топ треков: " + p.topTracksOverall.take(10).joinToString("; ") { "${it.artist} — ${it.title} (${it.plays})" })
-        if (p.recentTracks.isNotEmpty()) sb.appendLine("Недавние: " + p.recentTracks.take(12).joinToString("; ") { "${it.artist} —${it.title}" })
+        if (p.recentTracks.isNotEmpty()) sb.appendLine("Недавние: " + p.recentTracks.take(12).joinToString("; ") { "${it.artist} — ${it.title}" })
         listOf("Текущий трек" to current, "Следующий трек" to next).forEach { (lbl, tr) ->
             if (tr != null) {
                 val h = ArrayList<String>()
                 val ai = p.topArtistsOverall.indexOfFirst { it.name.equals(tr.artist, true) }
                 if (ai >= 0) h.add("артист #${ai + 1} (${p.topArtistsOverall[ai].plays} просл.)")
                 if (p.topArtistsMonth.any { it.name.equals(tr.artist, true) }) h.add("в топе месяца")
-                if (h.isNotEmpty()) sb.appendLine("Заметка ($lbl —${tr.artist} — ${tr.title}):${h.joinToString(", ")}.")
+                if (h.isNotEmpty()) sb.appendLine("Заметка ($lbl — ${tr.artist} — ${tr.title}): ${h.joinToString(", ")}.")
             }
         }
         return sb.toString().trim()

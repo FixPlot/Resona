@@ -18,9 +18,12 @@ enum class LyricsFontSize(val mainSp: Float, val lineSp: Float, val bgSp: Float,
 
 enum class LyricsTranslateLang { AUTO, RU, EN }
 
+internal fun defaultAppLanguage(): AppLanguage =
+    if (java.util.Locale.getDefault().language.equals("ru", ignoreCase = true)) AppLanguage.RU else AppLanguage.EN
+
 @Immutable
 data class ThemeConfig(
-    val appLanguage: AppLanguage = AppLanguage.RU,
+    val appLanguage: AppLanguage = defaultAppLanguage(),
     val colorMode: ThemeColorMode = ThemeColorMode.COVER,
     val bgStyle: BgStyle = BgStyle.BLUR_COVER,
     val gradientTint: Float = 0.42f,
@@ -58,7 +61,7 @@ object ThemeStore {
         val p = ctx.applicationContext.getSharedPreferences("ai_dj_theme", Context.MODE_PRIVATE)
         prefs = p
         _config.value = ThemeConfig(
-            appLanguage = runCatching { AppLanguage.valueOf(p.getString("appLanguage", "RU")!!) }.getOrDefault(AppLanguage.RU),
+            appLanguage = runCatching { AppLanguage.valueOf(p.getString("appLanguage", defaultAppLanguage().name)!!) }.getOrDefault(defaultAppLanguage()),
             colorMode = runCatching { ThemeColorMode.valueOf(p.getString("colorMode", "COVER")!!) }.getOrDefault(ThemeColorMode.COVER),
             bgStyle = runCatching { BgStyle.valueOf(p.getString("bgStyle", "BLUR_COVER")!!) }.getOrDefault(BgStyle.BLUR_COVER),
             gradientTint = p.getFloat("gradientTint", 0.42f).coerceIn(0f, 1f),

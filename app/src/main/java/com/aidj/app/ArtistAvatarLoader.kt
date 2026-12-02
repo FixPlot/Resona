@@ -137,12 +137,12 @@ object ArtistAvatarLoader {
     }.getOrNull()
 
     private fun httpGet(url: String): String? = runCatching {
-        val req = Request.Builder().url(url).header("User-Agent", "AIDJPlayer/4.24").build()
+        val req = Request.Builder().url(url).header("User-Agent", "Resona/5.2").build()
         client.newCall(req).execute().use { r -> if (r.isSuccessful) r.body?.string() else null }
     }.getOrNull()
 
     private fun downloadBytes(url: String): ByteArray? = runCatching {
-        val req = Request.Builder().url(url).header("User-Agent", "AIDJPlayer/4.24").build()
+        val req = Request.Builder().url(url).header("User-Agent", "Resona/5.2").build()
         client.newCall(req).execute().use { r ->
             if (!r.isSuccessful) return@runCatching null
             r.body?.bytes()?.takeIf { it.size in 400..2_500_000 }

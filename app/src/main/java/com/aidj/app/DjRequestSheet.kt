@@ -43,7 +43,7 @@ private val QUICK_MOODS = listOf(
     QuickMoodChip(MoodIcon.MOON, "Ночной чилл", "Night Chill", "Спокойная ночная атмосфера, мягкий чилловый вайб", "Calm late-night atmosphere, smooth chill vibe"),
     QuickMoodChip(MoodIcon.BOLT, "DnB / 170+", "DnB / 170+", "Быстрый энергичный драм-н-бэйс и басовый драйв 170+ BPM", "Fast energetic drum and bass and bass drive 170+ BPM"),
     QuickMoodChip(MoodIcon.CODE, "Фокус и код", "Focus Flow", "Ровный ритмичный фон для кодинга и фокуса без перегруза", "Steady rhythmic flow for coding and deep focus"),
-    QuickMoodChip(MoodIcon.STAR, "Топы Last.fm", "My Top Hits", "Мои любимые треки и главные артисты из Last.fm", "My favorite tracks and top artists from Last.fm"),
+    QuickMoodChip(MoodIcon.STAR, "Мои топы", "My Top Hits", "Мои любимые треки и главные артисты из ListenBrainz", "My favorite tracks and top artists from ListenBrainz"),
     QuickMoodChip(MoodIcon.PULSE, "Драйв и бас", "High Energy", "Мощные энергичные треки с качающим басом", "High-energy bangers with punchy bass and drive"),
     QuickMoodChip(MoodIcon.DICE, "Удиви меня", "Surprise Me", "Неожиданная смена стиля, удиви меня чем-то свежим из библиотеки", "Unexpected genre shift, surprise me with something fresh from my library")
 )

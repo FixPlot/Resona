@@ -210,7 +210,7 @@ object DjRequestEngine {
             listOf("драйв", "бодр", "быстр", "кач", "энерг", "рейв", "спорт", "мощн", "hype", "fast", "drive", "gym", "hard", "energy", "banger").any { low.contains(it) } -> { eMin = eMin ?: 0.65f; bMin = bMin ?: 130f }
             listOf("фокус", "учеб", "работ", "код", "фон", "focus", "study", "work", "coding", "flow").any { low.contains(it) } -> { eMin = eMin ?: 0.25f; eMax = eMax ?: 0.74f }
         }
-        val preferLfm = listOf("last.fm", "ласт", "топ", "хит", "top", "best").any { low.contains(it) }
+        val preferLfm = listOf("listenbrainz", "листен", "last.fm", "ласт", "топ", "хит", "top", "best").any { low.contains(it) }
         val listFilter = when {
             listOf("не слушал", "непрослуш", "не играл", "ни разу", "unplayed", "not played", "never played").any { low.contains(it) } -> "unplayed"
             listOf("забыт", "давно не", "пылит", "forgotten", "dusty").any { low.contains(it) } -> "forgotten"

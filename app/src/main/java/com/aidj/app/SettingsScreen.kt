@@ -845,7 +845,7 @@ private fun AppSystemSettingsContent(
             Spacer(Modifier.height(6.dp))
             ToggleRow(
                 if (en) "Include API keys & tokens" else "Включить API-ключи и токены",
-                if (includeSecrets) (if (en) "Personal migration: includes Gemini, Spicy, Last.fm & Radio keys" else "Для переезда на новый телефон: включит ключи Gemini, Last.fm и сервера")
+                if (includeSecrets) (if (en) "Personal migration: includes Gemini, Spicy, ListenBrainz & Radio keys" else "Для переезда на новый телефон: включит ключи Gemini, ListenBrainz и сервера")
                 else (if (en) "Safe to share: strips private keys and tokens" else "Безопасно делиться: личные ключи не попадут в файл"),
                 includeSecrets, if (includeSecrets) Color(0xFFF59E0B) else accent
             ) { includeSecrets = it }

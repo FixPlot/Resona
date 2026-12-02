@@ -511,7 +511,7 @@ fun BackupImportDialog(
                 }
                 if (preview.hasSecrets) {
                     BackupCheckRow(
-                        if (en) "API keys & Last.fm session" else "API-ключи и сессия Last.fm",
+                        if (en) "API keys & ListenBrainz token" else "API-ключи и токен ListenBrainz",
                         if (en) "Included in this backup" else "Есть в этом файле бэкапа",
                         opts.secrets, Color(0xFFF59E0B)
                     ) { opts = opts.copy(secrets = it) }

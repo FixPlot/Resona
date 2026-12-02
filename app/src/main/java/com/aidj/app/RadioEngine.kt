@@ -592,7 +592,7 @@ object RadioEngine {
             val nt = RadioStore.normKey("", o.optString("title"))
             if (nt.contains(wantT) || wantT.contains(nt)) {
                 val streamUrl = "https://api.audius.co/v1/tracks/" + id + "/stream?app_name=AIDJ"
-                if (downloadStreamToFile(streamUrl, "AIDJPlayer/3.8", outFile)) return@runCatching true
+                if (downloadStreamToFile(streamUrl, "Resona/5.2", outFile)) return@runCatching true
             }
         }
         false
@@ -625,7 +625,7 @@ object RadioEngine {
     }
 
     private fun downloadBytesToFile(url: String, outFile: File, maxBytes: Long): Boolean = runCatching {
-        val req = Request.Builder().url(url).header("User-Agent", "AIDJPlayer/3.8").build()
+        val req = Request.Builder().url(url).header("User-Agent", "Resona/5.2").build()
         httpClient.newCall(req).execute().use { r ->
             if (!r.isSuccessful) return@runCatching false
             val bytes = r.body?.bytes() ?: return@runCatching false
@@ -658,7 +658,7 @@ object RadioEngine {
     }
 
     private fun httpGetText(url: String): String? = runCatching {
-        val req = Request.Builder().url(url).header("User-Agent", "AIDJPlayer/3.8").build()
+        val req = Request.Builder().url(url).header("User-Agent", "Resona/5.2").build()
         httpClient.newCall(req).execute().use { r -> if (r.isSuccessful) r.body?.string() else null }
     }.getOrNull()
 
