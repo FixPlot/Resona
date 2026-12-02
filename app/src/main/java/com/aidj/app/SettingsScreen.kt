@@ -694,6 +694,17 @@ private fun MixerSettingsContent(st: DjUiState, accent: Color) {
             ToggleRow(s.autoMixTitle, s.autoMixSub, st.autoMix, accent) { DjEngine.setAutoMix(it) }
             ToggleRow(s.bassSwapTitle, s.bassSwapSub, st.bassSwap, accent) { DjEngine.setBassSwap(it) }
             ToggleRow(s.smartDjTitle, s.smartDjSub, st.smartDj, accent) { DjEngine.toggleSmartDj() }
+            SectionLabel(if (s.isEn) "Track selection balance" else "Подбор треков (баланс)")
+            SegmentedChoice(
+                options = listOf(
+                    DjDiscoveryMode.BALANCED to (if (s.isEn) "Balanced" else "Баланс"),
+                    DjDiscoveryMode.FRESH to (if (s.isEn) "More Fresh" else "Свежее"),
+                    DjDiscoveryMode.FAVORITES to (if (s.isEn) "Favorites" else "Любимые")
+                ),
+                selected = st.discoveryMode,
+                accent = accent
+            ) { m -> DjEngine.setDiscoveryMode(m) }
+            Spacer(Modifier.height(6.dp))
             ToggleRow(s.tempoMatchTitle, s.tempoMatchSub, st.tempoMatch, accent) { DjEngine.setTempoMatch(it) }
             AnimatedVisibility(visible = !st.autoMix) {
                 SliderRow(s.autoCrossfade, "${st.crossfadeSec.toInt()} ${s.secShort}", st.crossfadeSec, 4f..14f, accent) { DjEngine.setCrossfade(it) }

@@ -328,41 +328,58 @@ object TrackRepository {
         }
     }
 
-    fun pickNext(current: Track?, pool: List<Track>, recent: Set<Long>, vibeShift: Boolean): Track? {
+    fun pickNext(
+        current: Track?,
+        pool: List<Track>,
+        recent: Set<Long>,
+        vibeShift: Boolean,
+        discoveryMode: DjDiscoveryMode = DjDiscoveryMode.BALANCED,
+        recentArtists: List<String> = emptyList(),
+        ignoreTopPenalty: Boolean = false
+    ): Track? {
         if (pool.isEmpty()) return null
-        val fresh = pool.filter { it.id !in recent }.ifEmpty { pool }
+        val noCur = if (current != null && pool.size > 1) pool.filter { it.id != current.id } else pool
+        val fresh = noCur.filter { it.id !in recent }.ifEmpty { noCur }
         if (current == null || vibeShift) {
             val diff = if (current != null) fresh.filter {
-                !it.artist.equals(current.artist, true) && (current.bpm <= 0f || it.bpm <= 0f || abs(it.bpm - current.bpm) > 14f)
+                val pArt = splitTrackArtists(it.artist).firstOrNull().orEmpty()
+                !it.artist.equals(current.artist, true) &&
+                    recentArtists.take(4).none { ra -> ra.equals(pArt, true) } &&
+                    (current.bpm <= 0f || it.bpm <= 0f || abs(it.bpm - current.bpm) > 14f)
             } else fresh
-            return (diff.ifEmpty { fresh }).random()
+            val base = diff.ifEmpty { fresh }
+            val scored = base.map { t ->
+                t to (PlaybackStatsStore.scoreTrackRotation(t, pool.size, discoveryMode, recentArtists, ignoreTopPenalty) + (Math.random() * 18.0).toFloat())
+            }
+            return PlaybackStatsStore.weightedPick(scored, topK = 10) ?: base.random()
         }
-        if (current.bpm > 0f) {
-            val topT = arrayOfNulls<Track>(6)
-            val topS = FloatArray(6) { Float.NEGATIVE_INFINITY }
-            var found = 0
-            for (t in fresh) {
-                if (t.id == current.id) continue
-                var score = (Math.random() * 10.0).toFloat()
-                if (t.bpm > 0f) {
-                    val ratio = t.bpm / current.bpm
-                    val diff = minOf(abs(ratio - 1f), abs(ratio - 0.5f), abs(ratio - 2f))
-                    score += (1f - (diff / 0.12f).coerceIn(0f, 1f)) * 70f
-                }
-                score += camelotScore(current.key, t.key)
-                score += (1f - abs(t.energy - current.energy)) * 25f
-                if (!t.artist.equals(current.artist, true)) score += 10f
-                var minIdx = 0
-                for (i in 1 until 6) if (topS[i] < topS[minIdx]) minIdx = i
-                if (score > topS[minIdx]) {
-                    if (topT[minIdx] == null) found++
-                    topS[minIdx] = score; topT[minIdx] = t
-                }
+        val topT = arrayOfNulls<Track>(8)
+        val topS = FloatArray(8) { Float.NEGATIVE_INFINITY }
+        var found = 0
+        for (t in fresh) {
+            if (t.id == current.id) continue
+            var score = (Math.random() * 10.0).toFloat()
+            if (current.bpm > 0f && t.bpm > 0f) {
+                val ratio = t.bpm / current.bpm
+                val diff = minOf(abs(ratio - 1f), abs(ratio - 0.5f), abs(ratio - 2f))
+                score += (1f - (diff / 0.12f).coerceIn(0f, 1f)) * 64f
+            } else {
+                score += 24f
             }
-            if (found > 0) {
-                val cands = topT.filterNotNull()
-                if (cands.isNotEmpty()) return cands.random()
+            score += camelotScore(current.key, t.key)
+            score += (1f - abs(t.energy - current.energy)) * 22f
+            score += PlaybackStatsStore.scoreTrackRotation(t, pool.size, discoveryMode, recentArtists, ignoreTopPenalty)
+            var minIdx = 0
+            for (i in 1 until 8) if (topS[i] < topS[minIdx]) minIdx = i
+            if (score > topS[minIdx]) {
+                if (topT[minIdx] == null) found++
+                topS[minIdx] = score; topT[minIdx] = t
             }
+        }
+        if (found > 0) {
+            val cands = ArrayList<Pair<Track, Float>>(found)
+            for (i in 0 until 8) topT[i]?.let { cands.add(it to topS[i]) }
+            return PlaybackStatsStore.weightedPick(cands, topK = 8)
         }
         return fresh.filter { !it.artist.equals(current.artist, true) }.ifEmpty { fresh }.random()
     }

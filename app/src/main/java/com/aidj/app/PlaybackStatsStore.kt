@@ -9,10 +9,13 @@ import kotlinx.coroutines.flow.asStateFlow
 import org.json.JSONObject
 import java.io.File
 
+enum class DjDiscoveryMode { BALANCED, FRESH, FAVORITES }
+
 @Immutable
 data class TrackPlayStat(
     val playCount: Int = 0,
-    val lastPlayedMs: Long = 0L
+    val lastPlayedMs: Long = 0L,
+    val lastSkippedMs: Long = 0L
 )
 
 object PlaybackStatsStore {
@@ -22,6 +25,10 @@ object PlaybackStatsStore {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var appCtx: Context? = null
     private var saveJob: Job? = null
+    @Volatile private var statsRev = 0
+    @Volatile private var cachedTop100Rev = -1
+    @Volatile private var cachedTop100Ranks: Map<Long, Int> = emptyMap()
+    private val sessionSkippedArtists = java.util.concurrent.ConcurrentHashMap<String, Long>()
 
     @Volatile private var sessionTrackId = -1L
     private var sessionListenedMs = 0L
@@ -36,7 +43,7 @@ object PlaybackStatsStore {
         appCtx = app
         scope.launch {
             val loaded = loadFile(app)
-            if (loaded.isNotEmpty()) _stats.value = loaded
+            if (loaded.isNotEmpty()) { _stats.value = loaded; statsRev++ }
         }
     }
 
@@ -94,11 +101,13 @@ object PlaybackStatsStore {
                 val prev = this[id]
                 this[id] = if (prev == null) inc else TrackPlayStat(
                     playCount = maxOf(prev.playCount, inc.playCount),
-                    lastPlayedMs = maxOf(prev.lastPlayedMs, inc.lastPlayedMs)
+                    lastPlayedMs = maxOf(prev.lastPlayedMs, inc.lastPlayedMs),
+                    lastSkippedMs = maxOf(prev.lastSkippedMs, inc.lastSkippedMs)
                 )
             }
         }
         _stats.value = next
+        statsRev++
         scheduleSave(next)
     }
 
@@ -106,12 +115,185 @@ object PlaybackStatsStore {
         val now = System.currentTimeMillis()
         val cur = _stats.value.toMutableMap()
         val prev = cur[trackId] ?: TrackPlayStat()
-        cur[trackId] = TrackPlayStat(
+        cur[trackId] = prev.copy(
             playCount = if (incPlay) prev.playCount + 1 else prev.playCount,
             lastPlayedMs = now
         )
         _stats.value = cur
+        statsRev++
         scheduleSave(cur)
+    }
+
+    fun recordQuickSkip(track: Track) {
+        if (track.isRadio) return
+        val now = System.currentTimeMillis()
+        val cur = _stats.value.toMutableMap()
+        val prev = cur[track.id] ?: TrackPlayStat()
+        cur[track.id] = prev.copy(lastSkippedMs = now)
+        _stats.value = cur
+        statsRev++
+        val primaryArt = splitTrackArtists(track.artist).firstOrNull()?.lowercase(java.util.Locale.ROOT)
+        if (!primaryArt.isNullOrBlank() && primaryArt != "unknown") {
+            sessionSkippedArtists[primaryArt] = now
+        }
+        scheduleSave(cur)
+    }
+
+    private fun top100RankMap(): Map<Long, Int> {
+        val rev = statsRev
+        if (rev == cachedTop100Rev) return cachedTop100Ranks
+        val ranked = _stats.value.entries
+            .filter { it.value.playCount > 0 }
+            .sortedWith(compareByDescending> { it.value.playCount }.thenByDescending { it.value.lastPlayedMs })
+            .take(100)
+        val map = HashMap<Long, Int>(ranked.size)
+        ranked.forEachIndexed { idx, e -> map[e.key] = idx }
+        cachedTop100Ranks = map
+        cachedTop100Rev = rev
+        return map
+    }
+
+    fun getRecentCooldownIds(pool: List<Track>, maxFraction: Float = 0.65f): Set<Long> {
+        if (pool.size <= 1) return emptySet()
+        val stMap = _stats.value
+        if (stMap.isEmpty()) return emptySet()
+        val now = System.currentTimeMillis()
+        val playWindowMs = when {
+            pool.size >= 150 -> 12_600_000L
+            pool.size >= 60 -> 5_400_000L
+            pool.size >= 25 -> 2_100_000L
+            else -> 600_000L
+        }
+        val skipWindowMs = 86_400_000L
+        val hits = ArrayList<Pair<Long, Long>>()
+        for (t in pool) {
+            val st = stMap[t.id] ?: continue
+            val pAge = if (st.lastPlayedMs > 0L) now - st.lastPlayedMs else Long.MAX_VALUE
+            val sAge = if (st.lastSkippedMs > 0L) now - st.lastSkippedMs else Long.MAX_VALUE
+            val inPlay = pAge in 0L..playWindowMs
+            val inSkip = sAge in 0L..skipWindowMs
+            if (inPlay || inSkip) {
+                val stamp = maxOf(if (inPlay) st.lastPlayedMs else 0L, if (inSkip) st.lastSkippedMs else 0L)
+                hits.add(t.id to stamp)
+            }
+        }
+        if (hits.isEmpty()) return emptySet()
+        val cap = (pool.size * maxFraction).toInt().coerceAtLeast(1)
+        if (hits.size <= cap) return hits.mapTo(HashSet(hits.size)) { it.first }
+        return hits.sortedByDescending { it.second }.take(cap).mapTo(HashSet(cap)) { it.first }
+    }
+
+    fun getRecentlyPlayedArtists(allTracks: List<Track>, limit: Int = 10): List<String> {
+        if (allTracks.isEmpty()) return emptyList()
+        val stMap = _stats.value
+        val cutoff = System.currentTimeMillis() - 6L * 3600_000L
+        val recent = allTracks
+            .mapNotNull { t -> val lp = stMap[t.id]?.lastPlayedMs ?: 0L; if (lp >= cutoff) lp to t else null }
+            .sortedByDescending { it.first }
+        val seen = HashSet<String>()
+        val out = ArrayList<String>(limit)
+        for ((_, tr) in recent) {
+            val art = splitTrackArtists(tr.artist).firstOrNull()?.trim().orEmpty()
+            if (art.isNotEmpty() && !art.equals("Unknown", true) && seen.add(art.lowercase(java.util.Locale.ROOT))) {
+                out.add(art)
+                if (out.size >= limit) break
+            }
+        }
+        return out
+    }
+
+    fun scoreTrackRotation(
+        track: Track,
+        poolSize: Int,
+        mode: DjDiscoveryMode,
+        recentArtists: List<String>,
+        ignoreTopPenalty: Boolean = false
+    ): Float {
+        var delta = 0f
+        val now = System.currentTimeMillis()
+        val st = _stats.value[track.id]
+        val plays = st?.playCount ?: 0
+        val lastPlayed = st?.lastPlayedMs ?: 0L
+        val lastSkipped = st?.lastSkippedMs ?: 0L
+
+        if (lastPlayed > 0L) {
+            val ageMs = (now - lastPlayed).coerceAtLeast(0L)
+            if (ageMs < 86_400_000L) {
+                val recFrac = 1f - (ageMs.toFloat() / 86_400_000f)
+                delta -= 42f * recFrac * recFrac
+            }
+        }
+        if (lastSkipped > 0L) {
+            val ageMs = (now - lastSkipped).coerceAtLeast(0L)
+            if (ageMs < 86_400_000L) {
+                val skipFrac = 1f - (ageMs.toFloat() / 86_400_000f)
+                delta -= 68f * skipFrac
+            }
+        }
+
+        val primaryArtLow = splitTrackArtists(track.artist).firstOrNull()?.lowercase(java.util.Locale.ROOT).orEmpty()
+        if (primaryArtLow.isNotEmpty() && primaryArtLow != "unknown") {
+            val artSkipTs = sessionSkippedArtists[primaryArtLow] ?: 0L
+            if (artSkipTs > 0L && now - artSkipTs < 1_200_000L) {
+                delta -= 36f * (1f - (now - artSkipTs).toFloat() / 1_200_000f)
+            }
+            if (poolSize > 6 && recentArtists.isNotEmpty()) {
+                val rIdx = recentArtists.indexOfFirst { it.equals(primaryArtLow, ignoreCase = true) }
+                if (rIdx >= 0) {
+                    delta -= when (rIdx) {
+                        0 -> 54f
+                        1 -> 38f
+                        2 -> 24f
+                        else -> 12f
+                    }
+                }
+            }
+        }
+
+        if (!ignoreTopPenalty) {
+            val topRank = top100RankMap()[track.id] ?: -1
+            val sevenDaysMs = 7L * 86_400_000L
+            when (mode) {
+                DjDiscoveryMode.BALANCED -> {
+                    if (topRank >= 0) delta -= 14f + (1f - topRank / 100f) * 18f
+                    if (plays > 0) delta -= kotlin.math.ln(1.0 + plays).toFloat() * 4.5f
+                    if (plays == 0 && lastPlayed == 0L) delta += 18f
+                    else if (lastPlayed in 1L..(now - sevenDaysMs)) delta += 14f
+                }
+                DjDiscoveryMode.FRESH -> {
+                    if (topRank >= 0) delta -= 28f + (1f - topRank / 100f) * 28f
+                    if (plays > 0) delta -= kotlin.math.ln(1.0 + plays).toFloat() * 8.0f
+                    if (plays == 0 && lastPlayed == 0L) delta += 34f
+                    else if (lastPlayed in 1L..(now - sevenDaysMs)) delta += 25f
+                }
+                DjDiscoveryMode.FAVORITES -> {
+                    if (track.id in FavoritesStore.ids.value) delta += 22f
+                    if (plays >= 2) delta += minOf(18f, kotlin.math.ln(plays.toDouble()).toFloat() * 6f)
+                }
+            }
+        }
+        return delta
+    }
+
+    fun weightedPick(scored: List<Pair<Track, Float>>, topK: Int = 8): Track? {
+        if (scored.isEmpty()) return null
+        val slice = if (scored.size <= topK) scored else scored.sortedByDescending { it.second }.take(topK)
+        if (slice.size == 1) return slice[0].first
+        val minScore = slice.minOf { it.second }
+        var totalW = 0.0
+        val weights = DoubleArray(slice.size) { i ->
+            val base = (slice[i].second - minScore + 8f).coerceAtLeast(1f).toDouble()
+            val w = base * kotlin.math.sqrt(base)
+            totalW += w
+            w
+        }
+        if (totalW <= 0.0) return slice.random().first
+        var r = Math.random() * totalW
+        for (i in slice.indices) {
+            r -= weights[i]
+            if (r <= 0.0) return slice[i].first
+        }
+        return slice.last().first
     }
 
     private fun scheduleSave(snap: Map<Long, TrackPlayStat>) {
@@ -122,7 +304,7 @@ object PlaybackStatsStore {
             runCatching {
                 val root = JSONObject()
                 snap.forEach { (id, st) ->
-                    root.put(id.toString(), JSONObject().put("c", st.playCount).put("t", st.lastPlayedMs))
+                    root.put(id.toString(), JSONObject().put("c", st.playCount).put("t", st.lastPlayedMs).put("s", st.lastSkippedMs))
                 }
                 val f = File(app.filesDir, "playback_stats.json")
                 val tmp = File(app.filesDir, "playback_stats.json.tmp")
@@ -221,7 +403,7 @@ object PlaybackStatsStore {
             val k = keys.next()
             val id = k.toLongOrNull() ?: continue
             val o = root.optJSONObject(k) ?: continue
-            map[id] = TrackPlayStat(o.optInt("c", 0), o.optLong("t", 0L))
+            map[id] = TrackPlayStat(o.optInt("c", 0), o.optLong("t", 0L), o.optLong("s", 0L))
         }
         map
     }.getOrDefault(emptyMap())

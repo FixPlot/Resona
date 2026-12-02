@@ -61,6 +61,7 @@ data class DjUiState(
     val repeatMode: DjRepeatMode = DjRepeatMode.OFF,
     val smartDj: Boolean = true,
     val orderMode: DjOrderMode = DjOrderMode.SMART_SHUFFLE,
+    val discoveryMode: DjDiscoveryMode = DjDiscoveryMode.BALANCED,
     val tempoMatch: Boolean = true,
     val lufsNorm: Boolean = true,
     val lufsTarget: Float = -11f,
@@ -365,6 +366,7 @@ object DjEngine {
                     bassSwap = pr.getBoolean("bs", true),
                     smartDj = (pr.getString("ord", null)?.let { runCatching { DjOrderMode.valueOf(it) }.getOrNull() } ?: if (pr.getBoolean("sdj", true)) DjOrderMode.SMART_SHUFFLE else DjOrderMode.SHUFFLE) == DjOrderMode.SMART_SHUFFLE,
                     orderMode = pr.getString("ord", null)?.let { runCatching { DjOrderMode.valueOf(it) }.getOrNull() } ?: if (pr.getBoolean("sdj", true)) DjOrderMode.SMART_SHUFFLE else DjOrderMode.SHUFFLE,
+                    discoveryMode = pr.getString("disc_mode", null)?.let { runCatching { DjDiscoveryMode.valueOf(it) }.getOrNull() } ?: DjDiscoveryMode.BALANCED,
                     tempoMatch = pr.getBoolean("tm", true),
                     lufsNorm = pr.getBoolean("ln", true),
                     lufsTarget = pr.getFloat("lufs_t", -11f).coerceIn(-16f, -8f),
@@ -515,9 +517,45 @@ object DjEngine {
         } else { consecutiveErrors = 0; pause(smooth = false); _state.update { it.copy(status = errMsg) } }
     }
 
-    private fun pickPoolTrack(last: Track?, pool: List<Track>, recentIds: Set<Long>, mode: DjOrderMode, ordered: List<Track>? = null): Track? = when (mode) {
-        DjOrderMode.SMART_SHUFFLE -> TrackRepository.pickNext(last, pool, recentIds, false)
-        DjOrderMode.SHUFFLE -> pool.filter { it.id !in recentIds }.ifEmpty { pool }.randomOrNull()
+    fun recentArtistChain(limit: Int = 6): List<String> {
+        val seen = HashSet<String>()
+        val out = ArrayList<String>(limit)
+        val start = queueIndex.coerceIn(0, (queue.size - 1).coerceAtLeast(0))
+        for (i in start downTo (start - limit * 2).coerceAtLeast(0)) {
+            val tr = queue.getOrNull(i) ?: continue
+            val art = splitTrackArtists(tr.artist).firstOrNull()?.trim().orEmpty()
+            if (art.isNotEmpty() && !art.equals("Unknown", true) && seen.add(art.lowercase())) {
+                out.add(art)
+                if (out.size >= limit) return out
+            }
+        }
+        for (art in PlaybackStatsStore.getRecentlyPlayedArtists(tracks, limit)) {
+            if (seen.add(art.lowercase())) {
+                out.add(art)
+                if (out.size >= limit) break
+            }
+        }
+        return out
+    }
+
+    private fun pickPoolTrack(
+        last: Track?,
+        pool: List<Track>,
+        recentIds: Set<Long>,
+        mode: DjOrderMode,
+        ordered: List<Track>? = null,
+        discMode: DjDiscoveryMode = _state.value.discoveryMode,
+        recentArts: List<String> = recentArtistChain(),
+        ignoreTop: Boolean = activeMood?.let { it.preferLastFmTop || it.listFilter == "top" || it.listFilter == "favorites" } ?: false
+    ): Track? = when (mode) {
+        DjOrderMode.SMART_SHUFFLE -> TrackRepository.pickNext(last, pool, recentIds, false, discMode, recentArts, ignoreTop)
+        DjOrderMode.SHUFFLE -> {
+            val fresh = pool.filter { it.id !in recentIds }.ifEmpty { pool }
+            val scored = fresh.map { t ->
+                t to (PlaybackStatsStore.scoreTrackRotation(t, pool.size, discMode, recentArts, ignoreTop) + (Math.random() * 24.0).toFloat())
+            }
+            PlaybackStatsStore.weightedPick(scored, topK = 12) ?: fresh.randomOrNull()
+        }
         DjOrderMode.SEQUENTIAL -> {
             val ord = ordered ?: pool.sortedWith(compareBy<Track>({ it.folderPath.lowercase() }, { it.title.lowercase() }))
             if (ord.isEmpty()) null
@@ -561,6 +599,11 @@ object DjEngine {
         } else {
             recent.addAll(tail)
         }
+        val statsCooldown = PlaybackStatsStore.getRecentCooldownIds(pool, maxFraction = 0.65f)
+        for (cid in statsCooldown) {
+            if (recent.size >= (pool.size * 0.78f).toInt().coerceAtLeast(1)) break
+            recent.add(cid)
+        }
         return recent
     }
 
@@ -599,6 +642,9 @@ object DjEngine {
         val ordSnap = orderedPool
         val seedLast = queue.lastOrNull()
         val recentSnap = HashSet(recentIds)
+        val discSnap = _state.value.discoveryMode
+        val ignoreTopSnap = activeMood?.let { it.preferLastFmTop || it.listFilter == "top" || it.listFilter == "favorites" } ?: false
+        val artWindow = ArrayDeque<String>().apply { recentArtistChain(5).asReversed().forEach { addLast(it) } }
         queueFillJob?.cancel()
         queueFillJob = scope.launch {
             val extra = withContext(Dispatchers.Default) {
@@ -609,8 +655,14 @@ object DjEngine {
                         recentSnap.clear()
                         prev?.id?.let { recentSnap.add(it) }
                     }
-                    val nxt = pickPoolTrack(prev, poolSnap, recentSnap, mode, ordSnap) ?: return@withContext res
+                    val curArts = artWindow.toList().asReversed()
+                    val nxt = pickPoolTrack(prev, poolSnap, recentSnap, mode, ordSnap, discSnap, curArts, ignoreTopSnap) ?: return@withContext res
                     res.add(nxt); recentSnap.add(nxt.id); prev = nxt
+                    splitTrackArtists(nxt.artist).firstOrNull()?.takeIf { it.isNotBlank() && !it.equals("Unknown", true) }?.let { a ->
+                        artWindow.removeAll { it.equals(a, true) }
+                        artWindow.addLast(a)
+                        while (artWindow.size > 5) artWindow.removeFirst()
+                    }
                 }
                 res
             }
@@ -883,7 +935,7 @@ object DjEngine {
         val st = _state.value
         appCtx?.getSharedPreferences("ai_dj_mixer", Context.MODE_PRIVATE)?.edit()
             ?.putFloat("cf", st.crossfadeSec)?.putInt("qf", st.quickFadeMs)
-            ?.putBoolean("amix", st.autoMix)?.putBoolean("bs", st.bassSwap)?.putBoolean("sdj", st.smartDj)?.putString("ord", st.orderMode.name)?.putBoolean("tm", st.tempoMatch)
+            ?.putBoolean("amix", st.autoMix)?.putBoolean("bs", st.bassSwap)?.putBoolean("sdj", st.smartDj)?.putString("ord", st.orderMode.name)?.putString("disc_mode", st.discoveryMode.name)?.putBoolean("tm", st.tempoMatch)
             ?.putBoolean("ln", st.lufsNorm)?.putFloat("lufs_t", st.lufsTarget)?.putBoolean("pr", st.prevRewinds)?.putBoolean("auto_ana", st.autoAnalyze)?.apply()
     }
 
@@ -895,6 +947,7 @@ object DjEngine {
             .put("amix", st.autoMix)
             .put("bs", st.bassSwap)
             .put("ord", st.orderMode.name)
+            .put("disc_mode", st.discoveryMode.name)
             .put("tm", st.tempoMatch)
             .put("ln", st.lufsNorm)
             .put("lufs_t", st.lufsTarget.toDouble())
@@ -905,6 +958,7 @@ object DjEngine {
     fun importMixerJson(o: org.json.JSONObject) {
         val cur = _state.value
         val ord = runCatching { DjOrderMode.valueOf(o.optString("ord", cur.orderMode.name)) }.getOrDefault(cur.orderMode)
+        val disc = runCatching { DjDiscoveryMode.valueOf(o.optString("disc_mode", cur.discoveryMode.name)) }.getOrDefault(cur.discoveryMode)
         _state.update {
             it.copy(
                 crossfadeSec = o.optDouble("cf", cur.crossfadeSec.toDouble()).toFloat().coerceIn(4f, 14f),
@@ -913,6 +967,7 @@ object DjEngine {
                 bassSwap = o.optBoolean("bs", cur.bassSwap),
                 orderMode = ord,
                 smartDj = ord == DjOrderMode.SMART_SHUFFLE,
+                discoveryMode = disc,
                 tempoMatch = o.optBoolean("tm", cur.tempoMatch),
                 lufsNorm = o.optBoolean("ln", cur.lufsNorm),
                 lufsTarget = o.optDouble("lufs_t", cur.lufsTarget.toDouble()).toFloat().coerceIn(-16f, -8f),
@@ -1104,6 +1159,12 @@ object DjEngine {
         }
         setOrderMode(nxt)
         return nxt
+    }
+    fun setDiscoveryMode(mode: DjDiscoveryMode) {
+        if (_state.value.discoveryMode == mode) return
+        _state.update { it.copy(discoveryMode = mode) }
+        saveMixer()
+        regenerateQueue()
     }
     fun setTempoMatch(v: Boolean) { _state.update { it.copy(tempoMatch = v) }; saveMixer() }
     fun setLufsNorm(v: Boolean) { _state.update { it.copy(lufsNorm = v) }; saveMixer(); queue.getOrNull(queueIndex)?.let { setActiveLufsGain(lufsGain(it) )} }
@@ -1342,8 +1403,12 @@ object DjEngine {
         if (!keepDj) AiDjController.stopSpeaking()
         val wasPlaying = _state.value.isPlaying
         val wasMixing = _state.value.isMixing
-        val prevTrackId = queue.getOrNull(queueIndex)?.id
+        val prevTrack = queue.getOrNull(queueIndex)
+        val prevTrackId = prevTrack?.id
         val nextTrackId = queue.getOrNull(targetIdx)?.id
+        if (wasPlaying && !keepDj && prevTrack != null && prevTrackId != nextTrackId && _playbackPosMs.value in 1500L..15_000L) {
+            PlaybackStatsStore.recordQuickSkip(prevTrack)
+        }
         if (AiDjStore.config.value.enabled && AiDjStore.config.value.effectiveDjKey.isNotBlank() && wasPlaying && !keepDj && _playbackPosMs.value >= 15_000L && prevTrackId != null && prevTrackId != nextTrackId) {
             val maxBeforeAuto = (nextDjTarget - 1).coerceAtLeast(0)
             if (tracksSinceLastDj < maxBeforeAuto) tracksSinceLastDj++
@@ -1555,7 +1620,9 @@ object DjEngine {
             try {
                 val curSnap = queue.getOrNull(queueIndex); val allSnap = tracks
                 val synth = AiDjController.resolveAndSynthesizeRequest(ctx, prompt, allSnap, curSnap)
-                val firstTrack = DjRequestEngine.pickOpeningTrack(allSnap, synth.plan, curSnap?.id) ?: allSnap.firstOrNull() ?: return@launch
+                val recentArts = recentArtistChain()
+                val discMode = _state.value.discoveryMode
+                val firstTrack = DjRequestEngine.pickOpeningTrack(allSnap, synth.plan, curSnap?.id, emptySet(), recentArts, discMode) ?: allSnap.firstOrNull() ?: return@launch
                 contextSource = null; contextLabel = ""
                 activeMood = synth.plan; isManualMood = true
                 _state.update { it.copy(activeMoodLabel = synth.plan.label, isRequestBusy = false) }
@@ -1625,8 +1692,11 @@ object DjEngine {
             contextSource = null; contextLabel = ""
             if (activeMood != null) { activeMood = null; isManualMood = false; _state.update { it.copy(activeMoodLabel = "", isRequestBusy = false) } }
             mixJob?.cancel(); mixJob = null; tailJob?.cancel(); tailJob = null
-            val recentIds = queue.takeLast(35).mapTo(HashSet()) { it.id }
-            val vibeT = TrackRepository.pickNext(queue.getOrNull(queueIndex), tracks, recentIds, true) ?: return
+            val recentIds = HashSet<Long>().apply {
+                queue.takeLast(35).forEach { add(it.id) }
+                addAll(PlaybackStatsStore.getRecentCooldownIds(tracks, 0.65f))
+            }
+            val vibeT = TrackRepository.pickNext(queue.getOrNull(queueIndex), tracks, recentIds, true, _state.value.discoveryMode, recentArtistChain()) ?: return
             while (queue.size > queueIndex + 1) queue.removeAt(queue.lastIndex)
             queue.add(vibeT); ensureQueueAhead(); preloadAround(ctx)
         } else ensureQueueAhead()

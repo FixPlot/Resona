@@ -44,7 +44,12 @@ object DjRequestEngine {
             .edit().putString(KEY_HISTORY, arr.toString()).apply()
     }
 
-    fun buildLibraryPromptContext(allTracks: List<Track>, prompt: String): String {
+    fun buildLibraryPromptContext(
+        allTracks: List<Track>,
+        prompt: String,
+        avoidArtists: Set<String> = emptySet(),
+        discoveryMode: DjDiscoveryMode = DjDiscoveryMode.BALANCED
+    ): String {
         val sb = StringBuilder()
         val lfm = LastFmStore.state.value.profile
         val lfmTop = lfm?.topArtistsOverall?.take(25)?.mapTo(HashSet()) { it.name.lowercase(Locale.ROOT) } ?: emptySet()
@@ -74,14 +79,26 @@ object DjRequestEngine {
                 artBuckets.getOrPut(k) { ArrayList() }.add(t)
             }
         }
-        val topArtists = artBuckets.entries.sortedWith(Comparator { a, b ->
+        val stMap = PlaybackStatsStore.stats.value
+        val rotSeed = (System.currentTimeMillis() / 180_000L).toInt()
+        val freshBuckets = artBuckets.entries.filter { it.key !in avoidArtists || (promptLow.isNotEmpty() && promptLow.contains(it.key)) }
+            .ifEmpty { artBuckets.entries.toList() }
+        val sortedBuckets = freshBuckets.sortedWith(Comparator { a, b ->
             val aHit = if (promptLow.isNotEmpty() && promptLow.contains(a.key)) 2 else 0
             val bHit = if (promptLow.isNotEmpty() && promptLow.contains(b.key)) 2 else 0
             if (bHit != aHit) return@Comparator bHit - aHit
+            if (discoveryMode == DjDiscoveryMode.FRESH) {
+                val aUnplayed = a.value.count { (stMap[it.id]?.playCount ?: 0) == 0 }
+                val bUnplayed = b.value.count { (stMap[it.id]?.playCount ?: 0) == 0 }
+                if (bUnplayed != aUnplayed) return@Comparator bUnplayed - aUnplayed
+            }
             val aTop = if (a.key in lfmTop) 1 else 0
             val bTop = if (b.key in lfmTop) 1 else 0
             if (bTop != aTop) bTop - aTop else b.value.size - a.value.size
-        }).take(130)
+        })
+        val head = sortedBuckets.take(45)
+        val tail = sortedBuckets.drop(45).shuffled(kotlin.random.Random(rotSeed)).take(85)
+        val topArtists = (head + tail).take(130)
         if (topArtists.isNotEmpty()) {
             sb.append("Library artists (use exact names in 'artists'): ")
             sb.appendLine(topArtists.joinToString("; ") { (k, list) ->
@@ -333,19 +350,45 @@ object DjRequestEngine {
         return if (strong.size >= minKeep) strong else scored.take(minOf(16, scored.size)).map { it.first }
     }
 
-    fun pickOpeningTrack(allTracks: List<Track>, plan: DjMoodPlan, currentTrackId: Long?): Track? {
+    fun pickOpeningTrack(
+        allTracks: List<Track>,
+        plan: DjMoodPlan,
+        currentTrackId: Long?,
+        extraExcludedIds: Set<Long> = emptySet(),
+        recentArtists: List<String> = emptyList(),
+        discoveryMode: DjDiscoveryMode = DjDiscoveryMode.BALANCED
+    ): Track? {
         if (allTracks.isEmpty()) return null
+        val cooldownIds = PlaybackStatsStore.getRecentCooldownIds(allTracks, 0.65f) + extraExcludedIds + setOfNotNull(currentTrackId)
+        val ignoreTop = plan.preferLastFmTop || plan.listFilter == "top" || plan.listFilter == "favorites"
         val ranked = filterAndRankPool(allTracks, plan, currentTrackId)
-        if (ranked.isEmpty()) return allTracks.firstOrNull { it.id != currentTrackId } ?: allTracks.first()
-        plan.pinnedTrackIds.firstOrNull { id -> id != currentTrackId && ranked.any { it.id == id } }?.let { pid -> return ranked.first { it.id == pid } }
+        val nonCurAll = if (currentTrackId != null && allTracks.size > 1) allTracks.filter { it.id != currentTrackId } else allTracks
+        val basePool = ranked.filter { it.id !in cooldownIds }
+            .ifEmpty { ranked }
+            .ifEmpty { nonCurAll.filter { it.id !in cooldownIds } }
+            .ifEmpty { nonCurAll }
+        if (basePool.isEmpty()) return allTracks.first()
+
+        plan.pinnedTrackIds.firstOrNull { id -> id !in cooldownIds && basePool.any { it.id == id } }
+            ?.let { pid -> return basePool.first { it.id == pid } }
+
         val lead = plan.preferredArtists.firstOrNull()?.lowercase(Locale.ROOT)
-        if (!lead.isNullOrEmpty()) {
-            val hits = ranked.filter { t ->
+        val leadPool = if (!lead.isNullOrEmpty()) {
+            basePool.filter { t ->
                 val al = t.artist.lowercase(Locale.ROOT)
                 al == lead || splitTrackArtists(t.artist).any { it.equals(lead, true) } || al.contains(lead)
             }
-            if (hits.isNotEmpty()) return hits.take(minOf(5, hits.size)).random()
-        }
-        return ranked.take(minOf(4, ranked.size)).random()
+        } else emptyList()
+        val candidates = leadPool.ifEmpty { basePool }
+        val lfm = LastFmStore.state.value.profile
+        val lfmArt = buildSet { lfm?.topArtistsOverall?.forEach { add(it.name.lowercase(Locale.ROOT)) }; lfm?.topArtistsMonth?.forEach { add(it.name.lowercase(Locale.ROOT)) } }
+        val lfmTrk = buildSet { lfm?.topTracksOverall?.forEach { add("\${it.artist.lowercase(Locale.ROOT)}::\${it.title.lowercase(Locale.ROOT)}") } }
+        val genreMap = GenreStore.artistGenres.value
+        val scored = candidates.map { t ->
+            val base = scoreTrack(t, plan, lfmArt, lfmTrk, genreMap)
+            val rot = PlaybackStatsStore.scoreTrackRotation(t, allTracks.size, discoveryMode, recentArtists, ignoreTop)
+            t to (base + rot + (Math.random() * 14.0).toFloat())
+        }.sortedByDescending { it.second }
+        return PlaybackStatsStore.weightedPick(scored, topK = 8) ?: candidates.random()
     }
 }

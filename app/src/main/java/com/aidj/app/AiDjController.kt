@@ -92,6 +92,30 @@ object AiDjController {
     private var autoPrepJob: Job? = null
     private var liveJob: Job? = null
     private val recentScripts = ArrayDeque<String>()
+    private val recentWaveLabels = ArrayDeque<String>()
+    private val recentWaveArtists = ArrayDeque<String>()
+    private val recentWaveTrackIds = ArrayDeque<Long>()
+
+    private fun rememberWave(plan: DjMoodPlan, opener: Track) {
+        synchronized(recentWaveLabels) {
+            if (plan.label.isNotBlank()) {
+                recentWaveLabels.removeAll { it.equals(plan.label, true) }
+                recentWaveLabels.addLast(plan.label)
+                while (recentWaveLabels.size > 5) recentWaveLabels.removeFirst()
+            }
+            val arts = (plan.preferredArtists.take(2) + splitTrackArtists(opener.artist).take(1)).distinct()
+            for (a in arts) {
+                if (a.isNotBlank() && !a.equals("Unknown", true)) {
+                    recentWaveArtists.removeAll { it.equals(a, true) }
+                    recentWaveArtists.addLast(a)
+                }
+            }
+            while (recentWaveArtists.size > 10) recentWaveArtists.removeFirst()
+            recentWaveTrackIds.remove(opener.id)
+            recentWaveTrackIds.addLast(opener.id)
+            while (recentWaveTrackIds.size > 25) recentWaveTrackIds.removeFirst()
+        }
+    }
 
     private val ttsInitMutex = Mutex()
     @Volatile private var androidTts: TextToSpeech? = null
@@ -463,8 +487,12 @@ object AiDjController {
         autoPrepJob = scope.launch {
             try {
                 val res = withContext(Dispatchers.IO) {
-                    val plan = generateAutoVibePlan(cfg, cur, allTracks, prevMoodLabel) ?: return@withContext null
-                    val opener = DjRequestEngine.pickOpeningTrack(allTracks, plan, cur.id) ?: return@withContext null
+                    val discMode = DjEngine.state.value.discoveryMode
+                    val recentArts = DjEngine.recentArtistChain()
+                    val waveTracksSnap = synchronized(recentWaveLabels) { recentWaveTrackIds.toSet() }
+                    val plan = generateAutoVibePlan(cfg, cur, allTracks, prevMoodLabel, discMode, recentArts) ?: return@withContext null
+                    val opener = DjRequestEngine.pickOpeningTrack(allTracks, plan, cur.id, waveTracksSnap, recentArts, discMode) ?: return@withContext null
+                    rememberWave(plan, opener)
                     val script = plan.speech.trim(); if (script.isBlank()) return@withContext null
                     synchronized(recentScripts) { recentScripts.addLast(script); while (recentScripts.size > 5) recentScripts.removeFirst() }
                     pruneSpeechCache(ctx)
@@ -490,7 +518,14 @@ object AiDjController {
         }
     }
 
-    private fun generateAutoVibePlan(cfg: AiDjConfig, current: Track, allTracks: List<Track>, prevMoodLabel: String): DjMoodPlan? {
+    private fun generateAutoVibePlan(
+        cfg: AiDjConfig,
+        current: Track,
+        allTracks: List<Track>,
+        prevMoodLabel: String,
+        discoveryMode: DjDiscoveryMode = DjDiscoveryMode.BALANCED,
+        recentArtists: List<String> = emptyList()
+    ): DjMoodPlan? {
         val isRu = cfg.language == DjLanguage.RU; val uiRu = !AppStrings.current().isEn
         val cal = Calendar.getInstance(); val hr = cal.get(Calendar.HOUR_OF_DAY)
         val angles = arrayOf(
@@ -515,18 +550,31 @@ object AiDjController {
             appendLine("""Optional listFilter: "", "recent", "top", "unplayed", "forgotten", "new", "favorites".""")
             appendLine("Pick a genuinely fresh mood/artist set — do not repeat the previous vibe or recent lines.")
         }
-        val catalog = DjRequestEngine.buildLibraryPromptContext(allTracks, "")
+        val (waveLabelsSnap, waveArtsSnap) = synchronized(recentWaveLabels) { recentWaveLabels.toList() to recentWaveArtists.toList() }
+        val avoidSet = buildSet {
+            waveArtsSnap.forEach { add(it.lowercase(Locale.ROOT)) }
+            recentArtists.forEach { add(it.lowercase(Locale.ROOT)) }
+            splitTrackArtists(current.artist).forEach { add(it.lowercase(Locale.ROOT)) }
+        }
+        val catalog = DjRequestEngine.buildLibraryPromptContext(allTracks, "", avoidSet, discoveryMode)
         val lfmCtx = LastFmStore.buildAiContextPrompt(current, null)
         val localCtx = PlaybackStatsStore.buildAiContextPrompt(allTracks, current, null)
         val userText = buildString {
             appendLine("Direction: $angle")
+            when (discoveryMode) {
+                DjDiscoveryMode.FRESH -> appendLine("Listener preference: prioritize fresh, unplayed, or forgotten tracks and avoid overplayed Top-100 hits.")
+                DjDiscoveryMode.FAVORITES -> appendLine("Listener preference: lean into loved tracks and Top-100 favorites.")
+                DjDiscoveryMode.BALANCED -> appendLine("Listener preference: balanced mix of favorites and fresh tracks.")
+            }
             appendLine("Current track finishing: ${current.artist} — ${current.title} (${fmtTrackMeta(current)}).")
-            if (prevMoodLabel.isNotBlank()) appendLine("Previous wave to move away from: $prevMoodLabel.")
+            val allWaves = (listOfNotNull(prevMoodLabel.takeIf { it.isNotBlank() }) + waveLabelsSnap).distinct()
+            if (allWaves.isNotEmpty()) appendLine("Recent waves to move away from (DO NOT repeat): ${allWaves.joinToString(", ")}.")
+            if (avoidSet.isNotEmpty()) appendLine("Recently played artists (DO NOT pick as lead artist): ${avoidSet.take(14).joinToString(", ")}.")
             if (catalog.isNotEmpty()) appendLine(catalog)
             if (localCtx.isNotEmpty()) appendLine(localCtx.take(900))
             if (lfmCtx.isNotEmpty()) appendLine(lfmCtx.take(900))
             val prev = synchronized(recentScripts) { recentScripts.toList() }
-            if (prev.isNotEmpty()) appendLine("Avoid repeating: ${prev.joinToString(" | ")}")
+            if (prev.isNotEmpty()) appendLine("Avoid repeating lines: ${prev.joinToString(" | ")}")
         }
         val payload = JSONObject()
             .put("systemInstruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", sysText))))
@@ -582,7 +630,8 @@ object AiDjController {
             appendLine("""If user asks for recent, top/most-played, unplayed/not-yet-played, forgotten, newly added, or favorited tracks, set listFilter to: "recent", "top", "unplayed", "forgotten", "new", or "favorites" (otherwise "").""")
             appendLine("Pick 3 to 20 matching artists from Library artists whenever possible, best opening artist FIRST.")
         }
-        val catalog = DjRequestEngine.buildLibraryPromptContext(allTracks, prompt)
+        val discMode = DjEngine.state.value.discoveryMode
+        val catalog = DjRequestEngine.buildLibraryPromptContext(allTracks, prompt, emptySet(), discMode)
         val lfmCtx = LastFmStore.buildAiContextPrompt(current, null)
         val localCtx = PlaybackStatsStore.buildAiContextPrompt(allTracks, current, null)
         val userText = buildString {
