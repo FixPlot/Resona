@@ -181,21 +181,97 @@ internal fun AiDjSettingsTab(st: DjUiState, accent: Color) {
         }
     }
 
+    Spacer(Modifier.height(8.dp))
+    SectionLabel(if (s.isEn) "DJ transition style" else "Стиль выхода в эфир")
+    SegmentedChoice(
+        listOf(
+            DjTransitionStyle.OVER_MIX to (if (s.isEn) "Over Auto-Mix" else "Поверх микса"),
+            DjTransitionStyle.CLEAN_BREAK to (if (s.isEn) "Clean break" else "Пауза (Spotify)")
+        ),
+        cfg.transitionStyle, accent
+    ) { ts -> AiDjStore.update { it.copy(transitionStyle = ts) } }
+
+    Spacer(Modifier.height(12.dp))
+    SectionLabel(if (s.isEn) "Broadcast frequency" else "Частота выхода в эфир")
+    SegmentedChoice(
+        listOf(
+            DjFrequencyMode.EVERY_N to (if (s.isEn) "Every N" else "Каждые N"),
+            DjFrequencyMode.RANGE to (if (s.isEn) "Range (min–max)" else "От и до")
+        ),
+        cfg.frequencyMode, accent
+    ) { m ->
+        AiDjStore.update { it.copy(frequencyMode = m) }
+        DjEngine.onAiDjFrequencyChanged()
+    }
+    Spacer(Modifier.height(4.dp))
+    if (cfg.frequencyMode == DjFrequencyMode.EVERY_N) {
+        SliderRow(
+            title = if (s.isEn) "Every N tracks" else "Через сколько треков",
+            valueText = if (cfg.freqEveryN == 1) (if (s.isEn) "Every track" else "Каждый трек") else "${cfg.freqEveryN}",
+            value = cfg.freqEveryN.toFloat(),
+            range = 1f..20f,
+            accent = accent
+        ) { v ->
+            val n = v.roundToInt().coerceIn(1, 20)
+            if (n != cfg.freqEveryN) {
+                AiDjStore.update { it.copy(freqEveryN = n) }
+                DjEngine.onAiDjFrequencyChanged()
+            }
+        }
+    } else {
+        SliderRow(
+            title = if (s.isEn) "From (min tracks)" else "От (мин. треков)",
+            valueText = "${cfg.freqMinTracks}",
+            value = cfg.freqMinTracks.toFloat(),
+            range = 1f..20f,
+            accent = accent
+        ) { v ->
+            val mn = v.roundToInt().coerceIn(1, 20)
+            if (mn != cfg.freqMinTracks) {
+                AiDjStore.update { it.copy(freqMinTracks = mn, freqMaxTracks = maxOf(mn, it.freqMaxTracks)) }
+                DjEngine.onAiDjFrequencyChanged()
+            }
+        }
+        SliderRow(
+            title = if (s.isEn) "To (max tracks)" else "До (макс. треков)",
+            valueText = "${cfg.freqMaxTracks}",
+            value = cfg.freqMaxTracks.toFloat(),
+            range = 1f..20f,
+            accent = accent
+        ) { v ->
+            val mx = v.roundToInt().coerceIn(1, 20)
+            if (mx != cfg.freqMaxTracks) {
+                AiDjStore.update { it.copy(freqMaxTracks = mx, freqMinTracks = minOf(it.freqMinTracks, mx)) }
+                DjEngine.onAiDjFrequencyChanged()
+            }
+        }
+    }
+
     val nextSoon = st.tracksSinceLastDj + 1 >= st.nextDjTarget
-    Spacer(Modifier.height(6.dp))
-    Text(
-        text = if (s.isEn) {
-            "On-air & auto vibe shift: 4–10 tracks · now ${st.tracksSinceLastDj} / ${st.nextDjTarget}" +
-                if (nextSoon) " · next transition!" else ""
-        } else {
-            "Эфир и смена вайба: 4–10 треков · сейчас ${st.tracksSinceLastDj} / ${st.nextDjTarget}" +
-                if (nextSoon) " · на следующем переходе!" else ""
-        },
-        color = if (nextSoon && cfg.enabled) accent else Color.White.copy(alpha = 0.62f),
-        fontSize = 11.5.sp,
-        fontWeight = if (nextSoon) FontWeight.SemiBold else FontWeight.Normal,
-        modifier = Modifier.padding(bottom = 6.dp)
-    )
+    Row(
+        Modifier.fillMaxWidth().padding(top = 2.dp, bottom = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Text(
+            text = if (s.isEn) {
+                "Counter: ${st.tracksSinceLastDj} / ${st.nextDjTarget}" + if (nextSoon) " · next transition!" else ""
+            } else {
+                "Счётчик: ${st.tracksSinceLastDj} / ${st.nextDjTarget}" + if (nextSoon) " · на следующем переходе!" else ""
+            },
+            color = if (nextSoon && cfg.enabled) accent else Color.White.copy(alpha = 0.62f),
+            fontSize = 11.5.sp,
+            fontWeight = if (nextSoon) FontWeight.SemiBold else FontWeight.Normal,
+            modifier = Modifier.weight(1f).padding(end = 8.dp)
+        )
+        Text(
+            text = if (s.isEn) "Reset" else "Сброс",
+            color = accent,
+            fontSize = 11.5.sp,
+            fontWeight = FontWeight.Bold,
+            modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable { DjEngine.resetAiDjCounter() }.padding(horizontal = 6.dp, vertical = 2.dp)
+        )
+    }
 
     ToggleRow(s.speakVibeTitle, s.speakVibeSub, cfg.speakOnVibe, accent) { v ->
         AiDjStore.update { it.copy(speakOnVibe = v) }
