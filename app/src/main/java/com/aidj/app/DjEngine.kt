@@ -63,6 +63,7 @@ data class DjUiState(
     val orderMode: DjOrderMode = DjOrderMode.SMART_SHUFFLE,
     val discoveryMode: DjDiscoveryMode = DjDiscoveryMode.BALANCED,
     val mixLengthMode: MixLengthMode = MixLengthMode.FULL,
+    val mixFxProfile: MixFxProfile = MixFxProfile.SMOOTH,
     val activeMixStyleLabel: String = "",
     val activeMidOutMs: Long = 0L,
     val tempoMatch: Boolean = true,
@@ -372,6 +373,7 @@ object DjEngine {
                     orderMode = pr.getString("ord", null)?.let { runCatching { DjOrderMode.valueOf(it) }.getOrNull() } ?: if (pr.getBoolean("sdj", true)) DjOrderMode.SMART_SHUFFLE else DjOrderMode.SHUFFLE,
                     discoveryMode = pr.getString("disc_mode", null)?.let { runCatching { DjDiscoveryMode.valueOf(it) }.getOrNull() } ?: DjDiscoveryMode.BALANCED,
                     mixLengthMode = pr.getString("mix_len", null)?.let { runCatching { MixLengthMode.valueOf(it) }.getOrNull() } ?: MixLengthMode.FULL,
+                    mixFxProfile = pr.getString("mix_fx", null)?.let { runCatching { MixFxProfile.valueOf(it) }.getOrNull() } ?: MixFxProfile.SMOOTH,
                     tempoMatch = pr.getBoolean("tm", true),
                     lufsNorm = pr.getBoolean("ln", true),
                     lufsTarget = pr.getFloat("lufs_t", -11f).coerceIn(-16f, -8f),
@@ -977,7 +979,7 @@ object DjEngine {
         val st = _state.value
         appCtx?.getSharedPreferences("ai_dj_mixer", Context.MODE_PRIVATE)?.edit()
             ?.putFloat("cf", st.crossfadeSec)?.putInt("qf", st.quickFadeMs)
-            ?.putBoolean("amix", st.autoMix)?.putBoolean("bs", st.bassSwap)?.putBoolean("sdj", st.smartDj)?.putString("ord", st.orderMode.name)?.putString("disc_mode", st.discoveryMode.name)?.putString("mix_len", st.mixLengthMode.name)?.putBoolean("tm", st.tempoMatch)
+            ?.putBoolean("amix", st.autoMix)?.putBoolean("bs", st.bassSwap)?.putBoolean("sdj", st.smartDj)?.putString("ord", st.orderMode.name)?.putString("disc_mode", st.discoveryMode.name)?.putString("mix_len", st.mixLengthMode.name)?.putString("mix_fx", st.mixFxProfile.name)?.putBoolean("tm", st.tempoMatch)
             ?.putBoolean("ln", st.lufsNorm)?.putFloat("lufs_t", st.lufsTarget)?.putBoolean("pr", st.prevRewinds)?.putBoolean("auto_ana", st.autoAnalyze)?.apply()
     }
 
@@ -991,6 +993,7 @@ object DjEngine {
             .put("ord", st.orderMode.name)
             .put("disc_mode", st.discoveryMode.name)
             .put("mix_len", st.mixLengthMode.name)
+            .put("mix_fx", st.mixFxProfile.name)
             .put("tm", st.tempoMatch)
             .put("ln", st.lufsNorm)
             .put("lufs_t", st.lufsTarget.toDouble())
@@ -1003,6 +1006,7 @@ object DjEngine {
         val ord = runCatching { DjOrderMode.valueOf(o.optString("ord", cur.orderMode.name)) }.getOrDefault(cur.orderMode)
         val disc = runCatching { DjDiscoveryMode.valueOf(o.optString("disc_mode", cur.discoveryMode.name)) }.getOrDefault(cur.discoveryMode)
         val mLen = runCatching { MixLengthMode.valueOf(o.optString("mix_len", cur.mixLengthMode.name)) }.getOrDefault(cur.mixLengthMode)
+        val mFx = runCatching { MixFxProfile.valueOf(o.optString("mix_fx", cur.mixFxProfile.name)) }.getOrDefault(cur.mixFxProfile)
         _state.update {
             it.copy(
                 crossfadeSec = o.optDouble("cf", cur.crossfadeSec.toDouble()).toFloat().coerceIn(4f, 14f),
@@ -1013,6 +1017,7 @@ object DjEngine {
                 smartDj = ord == DjOrderMode.SMART_SHUFFLE,
                 discoveryMode = disc,
                 mixLengthMode = mLen,
+                mixFxProfile = mFx,
                 tempoMatch = o.optBoolean("tm", cur.tempoMatch),
                 lufsNorm = o.optBoolean("ln", cur.lufsNorm),
                 lufsTarget = o.optDouble("lufs_t", cur.lufsTarget.toDouble()).toFloat().coerceIn(-16f, -8f),
@@ -1229,6 +1234,11 @@ object DjEngine {
         }
         setMixLengthMode(nxt)
         return nxt
+    }
+    fun setMixFxProfile(profile: MixFxProfile) {
+        if (_state.value.mixFxProfile == profile) return
+        _state.update { it.copy(mixFxProfile = profile) }
+        saveMixer()
     }
     fun setTempoMatch(v: Boolean) { _state.update { it.copy(tempoMatch = v) }; saveMixer() }
     fun setLufsNorm(v: Boolean) { _state.update { it.copy(lufsNorm = v) }; saveMixer(); queue.getOrNull(queueIndex)?.let { setActiveLufsGain(lufsGain(it) )} }
@@ -1883,7 +1893,7 @@ object DjEngine {
                 val directive = if (!vibeShift) AiDjController.consumeMixDirective(cur.id, target.id) else null
                 val (_, plannedMidCut) = computeExitForTrack(_state.value, cur, target, outDur)
                 val isMidNow = !vibeShift && (plannedMidCut || (_state.value.mixLengthMode != MixLengthMode.FULL && outPosNow < (outDur * 0.74).toLong()))
-                val plan = AutoMixPlanner.plan(cur, target, _state.value.tempoMatch, directive, isMidNow)
+                val plan = AutoMixPlanner.plan(cur, target, _state.value.tempoMatch, directive, isMidNow, _state.value.mixFxProfile)
                 AutoMixPlanner.recordUsedStyle(plan.style)
                 _state.update { it.copy(activeMixStyleLabel = plan.styleLabel) }
                 val baseCue = AutoMixPlanner.resolveStartCueMs(target, plan.entryPoint, _state.value.mixLengthMode != MixLengthMode.FULL)
@@ -2073,7 +2083,7 @@ object DjEngine {
 
                     val directive = if (curTrack != null && nextTrack != null) AiDjController.peekMixDirective(curTrack.id, nextTrack.id) else null
                     val trigger = if (smartAuto && curTrack != null && nextTrack != null) {
-                        AutoMixPlanner.computeTriggerPosMs(curTrack, nextTrack, exitPointMs, isMidCut, directive)
+                        AutoMixPlanner.computeTriggerPosMs(curTrack, nextTrack, exitPointMs, isMidCut, directive, st.mixFxProfile)
                     } else {
                         (exitPointMs - (st.crossfadeSec * 1000L).toLong()).coerceAtLeast(5000L)
                     }
@@ -2103,7 +2113,7 @@ object DjEngine {
                             val speechDur = readyAuto?.durationMs ?: readyNextDur ?: 0L
                             if (speechDur > 0L) {
                                 val effTrigger = if (readyAuto != null) {
-                                    if (smartAuto) AutoMixPlanner.computeTriggerPosMs(curTrack, readyAuto.openingTrack, exitPointMs, isMidCut, readyAuto.directive)
+                                    if (smartAuto) AutoMixPlanner.computeTriggerPosMs(curTrack, readyAuto.openingTrack, exitPointMs, isMidCut, readyAuto.directive, st.mixFxProfile)
                                     else (exitPointMs - (st.crossfadeSec * 1000L).toLong()).coerceAtLeast(5000L)
                                 } else trigger
                                 val overlapMs = minOf(1800L, (speechDur * 0.30f).toLong())

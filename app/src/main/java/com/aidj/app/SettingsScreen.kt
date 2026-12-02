@@ -720,6 +720,25 @@ private fun MixerSettingsContent(st: DjUiState, accent: Color) {
                         fontSize = 11.sp,
                         modifier = Modifier.padding(top = 5.dp)
                     )
+                    Spacer(Modifier.height(10.dp))
+                    SectionLabel(if (s.isEn) "Transition character" else "Характер переходов")
+                    SegmentedChoice(
+                        options = listOf(
+                            MixFxProfile.SMOOTH to (if (s.isEn) "Smooth" else "Плавный"),
+                            MixFxProfile.CLUB_FX to (if (s.isEn) "Club FX" else "Клубный FX")
+                        ),
+                        selected = st.mixFxProfile,
+                        accent = accent
+                    ) { p -> Haptics.tick(ctx, view); DjEngine.setMixFxProfile(p) }
+                    Text(
+                        text = when (st.mixFxProfile) {
+                            MixFxProfile.SMOOTH -> if (s.isEn) "Musical blends, soft filters & airy echo — no abrupt tape stops" else "Мягкие музыкальные стыки и лёгкое эхо — без резких тормозов пластинки"
+                            MixFxProfile.CLUB_FX -> if (s.isEn) "Adds resonant sweeps, drop swaps & occasional tape stops" else "Добавляет резонансные фильтры, drop swap и редкий tape stop"
+                        },
+                        color = Color.White.copy(alpha = 0.52f),
+                        fontSize = 11.sp,
+                        modifier = Modifier.padding(top = 5.dp)
+                    )
                 }
             }
             ToggleRow(s.bassSwapTitle, s.bassSwapSub, st.bassSwap, accent) { DjEngine.setBassSwap(it) }
