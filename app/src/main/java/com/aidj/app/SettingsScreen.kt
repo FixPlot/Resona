@@ -742,6 +742,11 @@ private fun MixerSettingsContent(st: DjUiState, accent: Color) {
                 }
             }
             ToggleRow(s.bassSwapTitle, s.bassSwapSub, st.bassSwap, accent) { DjEngine.setBassSwap(it) }
+            ToggleRow(
+                if (s.isEn) "Duck outgoing vocals" else "Приглушать вокал на выходе",
+                if (s.isEn) "Softens center vocals on the outgoing deck to prevent vocal clash" else "Убирает центральный голос уходящего трека, чтобы вокалы не спорили",
+                st.vocalDuckMix, accent
+            ) { DjEngine.setVocalDuckMix(it) }
             ToggleRow(s.smartDjTitle, s.smartDjSub, st.smartDj, accent) { DjEngine.toggleSmartDj() }
             Spacer(Modifier.height(4.dp))
             SectionLabel(if (s.isEn) "Track selection balance" else "Подбор треков (баланс)")

@@ -58,6 +58,7 @@ data class DjUiState(
     val quickFadeMs: Int = 250,
     val autoMix: Boolean = true,
     val bassSwap: Boolean = true,
+    val vocalDuckMix: Boolean = true,
     val repeatMode: DjRepeatMode = DjRepeatMode.OFF,
     val smartDj: Boolean = true,
     val orderMode: DjOrderMode = DjOrderMode.SMART_SHUFFLE,
@@ -369,6 +370,7 @@ object DjEngine {
                     quickFadeMs = pr.getInt("qf", 250),
                     autoMix = pr.getBoolean("amix", true),
                     bassSwap = pr.getBoolean("bs", true),
+                    vocalDuckMix = pr.getBoolean("vduck", true),
                     smartDj = (pr.getString("ord", null)?.let { runCatching { DjOrderMode.valueOf(it) }.getOrNull() } ?: if (pr.getBoolean("sdj", true)) DjOrderMode.SMART_SHUFFLE else DjOrderMode.SHUFFLE) == DjOrderMode.SMART_SHUFFLE,
                     orderMode = pr.getString("ord", null)?.let { runCatching { DjOrderMode.valueOf(it) }.getOrNull() } ?: if (pr.getBoolean("sdj", true)) DjOrderMode.SMART_SHUFFLE else DjOrderMode.SHUFFLE,
                     discoveryMode = pr.getString("disc_mode", null)?.let { runCatching { DjDiscoveryMode.valueOf(it) }.getOrNull() } ?: DjDiscoveryMode.BALANCED,
@@ -979,7 +981,7 @@ object DjEngine {
         val st = _state.value
         appCtx?.getSharedPreferences("ai_dj_mixer", Context.MODE_PRIVATE)?.edit()
             ?.putFloat("cf", st.crossfadeSec)?.putInt("qf", st.quickFadeMs)
-            ?.putBoolean("amix", st.autoMix)?.putBoolean("bs", st.bassSwap)?.putBoolean("sdj", st.smartDj)?.putString("ord", st.orderMode.name)?.putString("disc_mode", st.discoveryMode.name)?.putString("mix_len", st.mixLengthMode.name)?.putString("mix_fx", st.mixFxProfile.name)?.putBoolean("tm", st.tempoMatch)
+            ?.putBoolean("amix", st.autoMix)?.putBoolean("bs", st.bassSwap)?.putBoolean("vduck", st.vocalDuckMix)?.putBoolean("sdj", st.smartDj)?.putString("ord", st.orderMode.name)?.putString("disc_mode", st.discoveryMode.name)?.putString("mix_len", st.mixLengthMode.name)?.putString("mix_fx", st.mixFxProfile.name)?.putBoolean("tm", st.tempoMatch)
             ?.putBoolean("ln", st.lufsNorm)?.putFloat("lufs_t", st.lufsTarget)?.putBoolean("pr", st.prevRewinds)?.putBoolean("auto_ana", st.autoAnalyze)?.apply()
     }
 
@@ -990,6 +992,7 @@ object DjEngine {
             .put("qf", st.quickFadeMs)
             .put("amix", st.autoMix)
             .put("bs", st.bassSwap)
+            .put("vduck", st.vocalDuckMix)
             .put("ord", st.orderMode.name)
             .put("disc_mode", st.discoveryMode.name)
             .put("mix_len", st.mixLengthMode.name)
@@ -1013,6 +1016,7 @@ object DjEngine {
                 quickFadeMs = o.optInt("qf", cur.quickFadeMs).coerceIn(0, 500),
                 autoMix = o.optBoolean("amix", cur.autoMix),
                 bassSwap = o.optBoolean("bs", cur.bassSwap),
+                vocalDuckMix = o.optBoolean("vduck", cur.vocalDuckMix),
                 orderMode = ord,
                 smartDj = ord == DjOrderMode.SMART_SHUFFLE,
                 discoveryMode = disc,
@@ -1033,6 +1037,7 @@ object DjEngine {
     fun setAutoMix(enabled: Boolean) { _state.update { it.copy(autoMix = enabled) }; saveMixer() }
     fun toggleAutoMix(): Boolean { val nxt = !_state.value.autoMix; setAutoMix(nxt); return nxt }
     fun setBassSwap(enabled: Boolean) { _state.update { it.copy(bassSwap = enabled) }; saveMixer() }
+    fun setVocalDuckMix(enabled: Boolean) { _state.update { it.copy(vocalDuckMix = enabled) }; saveMixer() }
     fun toggleRepeat(): DjRepeatMode {
         val nxt = if (_state.value.repeatMode == DjRepeatMode.OFF) DjRepeatMode.ONE else DjRepeatMode.OFF
         val rm = if (nxt == DjRepeatMode.ONE) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
@@ -1884,6 +1889,7 @@ object DjEngine {
             outP.resetTransition(); inP.resetTransition()
             setActiveLufsGain(lufsGain(cur)); setSpareLufsGain(lufsGain(target))
             val useBass = _state.value.bassSwap
+            val useVocalDuck = _state.value.vocalDuckMix
             val useAutoMix = _state.value.autoMix && _state.value.orderMode == DjOrderMode.SMART_SHUFFLE
             val outDur = outD.duration.takeIf { it > 0L } ?: cur.durationMs
             val outPosNow = outD.currentPosition.coerceAtLeast(0L)
@@ -1896,7 +1902,7 @@ object DjEngine {
                 val plan = AutoMixPlanner.plan(cur, target, _state.value.tempoMatch, directive, isMidNow, _state.value.mixFxProfile)
                 AutoMixPlanner.recordUsedStyle(plan.style)
                 _state.update { it.copy(activeMixStyleLabel = plan.styleLabel) }
-                val baseCue = AutoMixPlanner.resolveStartCueMs(target, plan.entryPoint, _state.value.mixLengthMode != MixLengthMode.FULL)
+                val baseCue = AutoMixPlanner.resolveStartCueMs(target, plan.entryPoint, _state.value.mixLengthMode != MixLengthMode.FULL, plan.isShortBreak)
                 inD.stop(); inD.setPlaybackParameters(PlaybackParameters(plan.matchSpeed))
                 inD.setMediaItem(MediaItem.fromUri(target.uri), baseCue); inD.playWhenReady = false; setDeckVol(inD, 0f); inD.prepare()
                 var waitMs = 0L
@@ -1907,7 +1913,7 @@ object DjEngine {
                 }
                 val remNow = ((outD.duration.takeIf { it > 0L } ?: cur.durationMs) - outD.currentPosition.coerceAtLeast(0L)).coerceAtLeast(1800L)
                 val fadeMs = plan.fadeMs.coerceAtMost((remNow - 180L).coerceAtLeast(1400L))
-                val (ov0, iv0) = AutoMixPlanner.applyAt(0f, plan, useBass, outP, inP)
+                val (ov0, iv0) = AutoMixPlanner.applyAt(0f, plan, useBass, outP, inP, useVocalDuck)
                 setDeckVol(outD, ov0); setDeckVol(inD, iv0)
                 var brakeTriggered = false
                 if (plan.useVinylBrake && plan.brakeStartP <= 0.03f && plan.brakeDurationMs > 0) {
@@ -1923,7 +1929,7 @@ object DjEngine {
                         outP.triggerBrake(plan.brakeDurationMs); brakeTriggered = true
                     }
                     if (!inStarted && p >= plan.inStartP) { inD.play(); broadcastEq(ctx, inD.audioSessionId); inStarted = true }
-                    val (ov, iv) = AutoMixPlanner.applyAt(p, plan, useBass, outP, inP)
+                    val (ov, iv) = AutoMixPlanner.applyAt(p, plan, useBass, outP, inP, useVocalDuck)
                     setDeckVol(outD, ov); setDeckVol(inD, iv); _mixProgress.value = p
                 }
                 if (!inStarted) { inD.play(); broadcastEq(ctx, inD.audioSessionId) }

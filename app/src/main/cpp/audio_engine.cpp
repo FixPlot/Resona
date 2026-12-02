@@ -951,7 +951,8 @@ JNIEXPORT void JNICALL Java_com_aidj_app_NativeAudioEngine_setLaneSpeed(JNIEnv*,
 
 JNIEXPORT void JNICALL Java_com_aidj_app_NativeAudioEngine_setLaneFx(
     JNIEnv*, jclass, jint lane, jfloat bass, jfloat mid, jfloat high, jfloat hpfHz, jfloat lpfHz,
-    jfloat dry, jfloat echoSend, jfloat echoWet, jfloat echoDelayMs, jfloat echoFb, jfloat filterQ
+    jfloat dry, jfloat echoSend, jfloat echoWet, jfloat echoDelayMs, jfloat echoFb, jfloat filterQ,
+    jfloat vocalDuck
 ) {
     const int32_t idx = (lane == 1) ? 1 : 0;
     auto& t = engine().lanes[idx].fxTargets;
@@ -966,6 +967,7 @@ JNIEXPORT void JNICALL Java_com_aidj_app_NativeAudioEngine_setLaneFx(
     t.echoDelayMs.store(echoDelayMs, std::memory_order_relaxed);
     t.echoFeedback.store(echoFb, std::memory_order_relaxed);
     t.filterQ.store(filterQ, std::memory_order_relaxed);
+    t.vocalDuck.store(vocalDuck, std::memory_order_relaxed);
 }
 
 JNIEXPORT void JNICALL Java_com_aidj_app_NativeAudioEngine_resetLaneFx(JNIEnv*, jclass, jint lane) {

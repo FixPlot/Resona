@@ -22,6 +22,7 @@ struct DeckFxTargets {
     std::atomic<float> echoDelayMs{250.0f};
     std::atomic<float> echoFeedback{0.40f};
     std::atomic<float> filterQ{0.7071f};
+    std::atomic<float> vocalDuck{0.0f};
     std::atomic<uint32_t> resetEpoch{0};
 
     void resetNeutral() {
@@ -35,6 +36,7 @@ struct DeckFxTargets {
         echoWet.store(0.0f, std::memory_order_relaxed);
         echoFeedback.store(0.40f, std::memory_order_relaxed);
         filterQ.store(0.7071f, std::memory_order_relaxed);
+        vocalDuck.store(0.0f, std::memory_order_relaxed);
         resetEpoch.fetch_add(1, std::memory_order_release);
     }
 };
@@ -49,6 +51,13 @@ public:
         tanLow_ = std::tan(kPi * 185.0 / fs_);
         tanMid_ = std::tan(kPi * 950.0 / fs_);
         tanHigh_ = std::tan(kPi * 3400.0 / fs_);
+
+        // Wide vocal presence band (fc=1250 Hz, Q=0.46 -> ~450 Hz..3.5 kHz)
+        constexpr double vocK = 2.1739130434782608;
+        const double gVoc = std::tan(kPi * std::min(1250.0, fs_ * 0.42) / fs_);
+        vocA1_ = 1.0 / (1.0 + gVoc * (gVoc + vocK));
+        vocA2_ = gVoc * vocA1_;
+        vocA3_ = gVoc * vocA2_;
 
         echoCap_ = std::clamp(static_cast<int32_t>(std::lround(fs_ * 1.08)), 8800, 110000);
         echoBufL_.assign(static_cast<size_t>(echoCap_), 0.0f);
@@ -87,11 +96,12 @@ public:
         const double tWet = std::clamp<double>(tgt.echoWet.load(std::memory_order_relaxed), 0.0, 1.35);
         const double fb = std::clamp<double>(tgt.echoFeedback.load(std::memory_order_relaxed), 0.0, 0.85);
         const double tFilterQ = std::clamp<double>(tgt.filterQ.load(std::memory_order_relaxed), 0.7071, 2.35);
+        const double tVoc = std::clamp<double>(tgt.vocalDuck.load(std::memory_order_relaxed), 0.0, 1.0);
 
         const bool targetNeutral =
             std::abs(tLow - 1.0) < 0.002 && std::abs(tMid - 1.0) < 0.002 && std::abs(tHigh - 1.0) < 0.002 &&
             tHpfHz <= 22.0 && tLpfHz >= std::min(19500.0, maxLpf - 100.0) &&
-            std::abs(tDry - 1.0) < 0.002 && tSend <= 0.002 && tWet <= 0.002;
+            std::abs(tDry - 1.0) < 0.002 && tSend <= 0.002 && tWet <= 0.002 && tVoc <= 0.002;
 
         if (!wasActive_ && targetNeutral) return;
 
@@ -99,7 +109,7 @@ public:
             targetNeutral && echoTailFrames_ <= 0 &&
             std::abs(curLow_ - 1.0) < 0.004 && std::abs(curMid_ - 1.0) < 0.004 && std::abs(curHigh_ - 1.0) < 0.004 &&
             curHpfLog_ <= std::log(23.0) && curLpfLog_ >= std::log(std::min(19000.0, fs_ * 0.435)) &&
-            std::abs(curDry_ - 1.0) < 0.004 && curWet_ < 0.003;
+            std::abs(curDry_ - 1.0) < 0.004 && curWet_ < 0.003 && curVocalDuck_ < 0.003;
 
         if (wasActive_ && settledNeutral) {
             wasActive_ = false;
@@ -128,6 +138,7 @@ public:
         const double tHpfLog = std::log(tHpfHz);
         const double tLpfLog = std::log(tLpfHz);
         constexpr double svfK = 1.4142135623730951;
+        constexpr double vocK = 2.1739130434782608;
 
         double lsA1 = 1.0, lsA2 = 0.0, lsA3 = 0.0, lsM1 = 0.0, lsM2 = 0.0;
         double mdA1 = 1.0, mdA2 = 0.0, mdA3 = 0.0, mdM1 = 0.0;
@@ -135,7 +146,7 @@ public:
         double hA1 = 1.0, hA2 = 0.0, hA3 = 0.0, hBlend = 0.0;
         double lA1 = 1.0, lA2 = 0.0, lA3 = 0.0, lBlend = 0.0;
         double filtK = svfK;
-        bool lsOn = false, mdOn = false, hsOn = false;
+        bool lsOn = false, mdOn = false, hsOn = false, vocOn = false;
 
         for (int32_t f = 0; f < nFrames; ++f) {
             curLow_ += paramSmooth_ * (tLow - curLow_);
@@ -147,6 +158,7 @@ public:
             curSend_ += paramSmooth_ * (tSend - curSend_);
             curWet_ += paramSmooth_ * (tWet - curWet_);
             curFilterQ_ += paramSmooth_ * (tFilterQ - curFilterQ_);
+            curVocalDuck_ += paramSmooth_ * (tVoc - curVocalDuck_);
 
             if ((f & 15) == 0) {
                 lsOn = std::abs(curLow_ - 1.0) > 0.002;
@@ -162,7 +174,7 @@ public:
                 }
                 mdOn = std::abs(curMid_ - 1.0) > 0.002;
                 if (mdOn) {
-                    const double gLin = std::clamp(curMid_, 0.20, 1.3);
+                    const double gLin = std::clamp(curMid_, 0.16, 1.3);
                     const double a = std::sqrt(gLin);
                     const double k = 1.0 / (0.65 * a);
                     mdA1 = 1.0 / (1.0 + tanMid_ * (tanMid_ + k));
@@ -199,6 +211,7 @@ public:
                     lA2 = g * lA1;
                     lA3 = g * lA2;
                 }
+                vocOn = curVocalDuck_ > 0.002;
             }
 
             double ch[2] = {bufL[f], bufR[f]};
@@ -247,6 +260,31 @@ public:
                 ch[c] = std::clamp(x, -2.5, 2.5);
             }
 
+            if (vocOn) {
+                double m = 0.5 * (ch[0] + ch[1]);
+                double s = 0.5 * (ch[0] - ch[1]);
+                const double mv3 = m - vocIc2_[0];
+                const double mv1 = vocA1_ * vocIc1_[0] + vocA2_ * mv3;
+                const double mv2 = vocIc2_[0] + vocA2_ * vocIc1_[0] + vocA3_ * mv3;
+                vocIc1_[0] = 2.0 * mv1 - vocIc1_[0];
+                vocIc2_[0] = 2.0 * mv2 - vocIc2_[0];
+                const double mBp = vocK * mv1;
+
+                const double sv3 = s - vocIc2_[1];
+                const double sv1 = vocA1_ * vocIc1_[1] + vocA2_ * sv3;
+                const double sv2 = vocIc2_[1] + vocA2_ * vocIc1_[1] + vocA3_ * sv3;
+                vocIc1_[1] = 2.0 * sv1 - vocIc1_[1];
+                vocIc2_[1] = 2.0 * sv2 - vocIc2_[1];
+                const double sBp = vocK * sv1;
+
+                const double mCut = std::clamp(curVocalDuck_ * 0.88, 0.0, 0.88);
+                const double sCut = std::clamp(curVocalDuck_ * 0.22, 0.0, 0.22);
+                m -= mCut * mBp;
+                s -= sCut * sBp;
+                ch[0] = std::clamp(m + s, -2.5, 2.5);
+                ch[1] = std::clamp(m - s, -2.5, 2.5);
+            }
+
             if (runEcho) {
                 int32_t rL = echoWrite_ - delayL;
                 if (rL < 0) rL += echoCap_;
@@ -281,6 +319,7 @@ public:
             hsIc1_[c] = flushDenormal(hsIc1_[c]); hsIc2_[c] = flushDenormal(hsIc2_[c]);
             hpfIc1_[c] = flushDenormal(hpfIc1_[c]); hpfIc2_[c] = flushDenormal(hpfIc2_[c]);
             lpfIc1_[c] = flushDenormal(lpfIc1_[c]); lpfIc2_[c] = flushDenormal(lpfIc2_[c]);
+            vocIc1_[c] = flushDenormal(vocIc1_[c]); vocIc2_[c] = flushDenormal(vocIc2_[c]);
         }
         echoLpL_ = flushDenormal(echoLpL_); echoLpR_ = flushDenormal(echoLpR_);
         echoHpL_ = flushDenormal(echoHpL_); echoHpR_ = flushDenormal(echoHpR_);
@@ -292,6 +331,7 @@ private:
         curHpfLog_ = std::log(20.0); curLpfLog_ = std::log(20000.0);
         curDry_ = 1.0; curSend_ = 0.0; curWet_ = 0.0;
         curFilterQ_ = 0.70710678;
+        curVocalDuck_ = 0.0;
         wasActive_ = false;
     }
 
@@ -305,6 +345,7 @@ private:
         curSend_ = std::clamp<double>(tgt.echoSend.load(std::memory_order_relaxed), 0.0, 1.25);
         curWet_ = std::clamp<double>(tgt.echoWet.load(std::memory_order_relaxed), 0.0, 1.35);
         curFilterQ_ = std::clamp<double>(tgt.filterQ.load(std::memory_order_relaxed), 0.7071, 2.35);
+        curVocalDuck_ = std::clamp<double>(tgt.vocalDuck.load(std::memory_order_relaxed), 0.0, 1.0);
     }
 
     void clearStates() {
@@ -313,6 +354,7 @@ private:
         std::memset(hsIc1_, 0, sizeof(hsIc1_)); std::memset(hsIc2_, 0, sizeof(hsIc2_));
         std::memset(hpfIc1_, 0, sizeof(hpfIc1_)); std::memset(hpfIc2_, 0, sizeof(hpfIc2_));
         std::memset(lpfIc1_, 0, sizeof(lpfIc1_)); std::memset(lpfIc2_, 0, sizeof(lpfIc2_));
+        std::memset(vocIc1_, 0, sizeof(vocIc1_)); std::memset(vocIc2_, 0, sizeof(vocIc2_));
         std::fill(echoBufL_.begin(), echoBufL_.end(), 0.0f);
         std::fill(echoBufR_.begin(), echoBufR_.end(), 0.0f);
         echoWrite_ = 0; echoTailFrames_ = 0;
@@ -323,12 +365,14 @@ private:
     double paramSmooth_ = 0.0014;
     double echoLpAlpha_ = 0.36, echoHpAlpha_ = 0.03;
     double tanLow_ = 0.012, tanMid_ = 0.062, tanHigh_ = 0.226;
+    double vocA1_ = 0.8, vocA2_ = 0.06, vocA3_ = 0.005;
 
     double lsIc1_[2] = {}, lsIc2_[2] = {};
     double mdIc1_[2] = {}, mdIc2_[2] = {};
     double hsIc1_[2] = {}, hsIc2_[2] = {};
     double hpfIc1_[2] = {}, hpfIc2_[2] = {};
     double lpfIc1_[2] = {}, lpfIc2_[2] = {};
+    double vocIc1_[2] = {}, vocIc2_[2] = {};
 
     int32_t echoCap_ = 0;
     std::vector<float> echoBufL_, echoBufR_;
@@ -340,6 +384,7 @@ private:
     double curHpfLog_ = 2.99573227, curLpfLog_ = 9.90348755;
     double curDry_ = 1.0, curSend_ = 0.0, curWet_ = 0.0;
     double curFilterQ_ = 0.70710678;
+    double curVocalDuck_ = 0.0;
     bool wasActive_ = false;
     uint32_t seenResetEpoch_ = 0;
 };

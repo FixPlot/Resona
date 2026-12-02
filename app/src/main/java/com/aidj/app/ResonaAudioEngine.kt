@@ -35,7 +35,7 @@ object NativeAudioEngine {
     external fun setLaneFx(
         lane: Int, bass: Float, mid: Float, high: Float, hpfHz: Float, lpfHz: Float,
         dry: Float, echoSend: Float, echoWet: Float, echoDelayMs: Float, echoFb: Float,
-        filterQ: Float
+        filterQ: Float, vocalDuck: Float
     )
     external fun resetLaneFx(lane: Int)
     external fun triggerLaneBrake(lane: Int, durationMs: Int)
@@ -81,6 +81,7 @@ class DeckFxBridge(val lane: Int) {
     private var _echoDelay = 250.0f
     private var _echoFb = 0.40f
     private var _filterQ = 0.7071f
+    private var _vocalDuck = 0.0f
 
     var bassGain: Float get() = _bass; set(v) { _bass = v; push() }
     var midGain: Float get() = _mid; set(v) { _mid = v; push() }
@@ -93,10 +94,11 @@ class DeckFxBridge(val lane: Int) {
     var echoDelayMs: Float get() = _echoDelay; set(v) { _echoDelay = v; push() }
     var echoFeedback: Float get() = _echoFb; set(v) { _echoFb = v; push() }
     var filterQ: Float get() = _filterQ; set(v) { _filterQ = v; push() }
+    var vocalDuck: Float get() = _vocalDuck; set(v) { _vocalDuck = v; push() }
 
     private fun push() {
         if (NativeAudioEngine.loaded) {
-            NativeAudioEngine.setLaneFx(lane, _bass, _mid, _high, _hpf, _lpf, _dry, _echoSend, _echoWet, _echoDelay, _echoFb, _filterQ)
+            NativeAudioEngine.setLaneFx(lane, _bass, _mid, _high, _hpf, _lpf, _dry, _echoSend, _echoWet, _echoDelay, _echoFb, _filterQ, _vocalDuck)
         }
     }
 
@@ -109,6 +111,7 @@ class DeckFxBridge(val lane: Int) {
         _hpf = 20.0f; _lpf = 20000.0f
         _dry = 1.0f; _echoSend = 0.0f; _echoWet = 0.0f; _echoFb = 0.40f
         _filterQ = 0.7071f
+        _vocalDuck = 0.0f
         if (NativeAudioEngine.loaded) NativeAudioEngine.resetLaneFx(lane)
     }
 }
