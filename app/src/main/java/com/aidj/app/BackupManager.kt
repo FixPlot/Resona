@@ -175,6 +175,11 @@ object BackupManager {
             .put("speakOnVibe", ai.speakOnVibe)
             .put("showSubtitles", ai.showSubtitles)
             .put("radioVoiceFx", ai.radioVoiceFx)
+            .put("frequencyMode", ai.frequencyMode.name)
+            .put("freqEveryN", ai.freqEveryN)
+            .put("freqMinTracks", ai.freqMinTracks)
+            .put("freqMaxTracks", ai.freqMaxTracks)
+            .put("transitionStyle", ai.transitionStyle.name)
 
         val rad = RadioStore.config.value
         val radioObj = JSONObject()
@@ -362,7 +367,12 @@ object BackupManager {
                         customPrompt = a.optString("customPrompt", cur.customPrompt),
                         speakOnVibe = a.optBoolean("speakOnVibe", cur.speakOnVibe),
                         showSubtitles = a.optBoolean("showSubtitles", cur.showSubtitles),
-                        radioVoiceFx = a.optBoolean("radioVoiceFx", cur.radioVoiceFx)
+                        radioVoiceFx = a.optBoolean("radioVoiceFx", cur.radioVoiceFx),
+                        frequencyMode = runCatching { DjFrequencyMode.valueOf(a.optString("frequencyMode", cur.frequencyMode.name)) }.getOrDefault(cur.frequencyMode),
+                        freqEveryN = a.optInt("freqEveryN", cur.freqEveryN).coerceIn(1, 20),
+                        freqMinTracks = a.optInt("freqMinTracks", cur.freqMinTracks).coerceIn(1, 20),
+                        freqMaxTracks = a.optInt("freqMaxTracks", cur.freqMaxTracks).coerceIn(a.optInt("freqMinTracks", cur.freqMinTracks).coerceIn(1, 20), 20),
+                        transitionStyle = runCatching { DjTransitionStyle.valueOf(a.optString("transitionStyle", cur.transitionStyle.name)) }.getOrDefault(cur.transitionStyle)
                     )
                 }
                 did = true

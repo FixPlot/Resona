@@ -48,7 +48,7 @@ data class AiDjUiState(
     val lastError: String? = null
 )
 
-data class PreparedAutoVibe(val sourceTrackId: Long, val plan: DjMoodPlan, val openingTrack: Track, val script: String, val file: File, val engine: String)
+data class PreparedAutoVibe(val sourceTrackId: Long, val plan: DjMoodPlan, val openingTrack: Track, val script: String, val file: File, val engine: String, val durationMs: Long = 0L)
 
 data class DjRequestSynthesis(
     val plan: DjMoodPlan,
@@ -78,7 +78,8 @@ object AiDjController {
         val targetTrackId: Long,
         val script: String,
         val file: File,
-        val engine: String
+        val engine: String,
+        val durationMs: Long = 0L
     )
 
     @Volatile private var prepared: PreparedSpeech? = null
@@ -96,6 +97,30 @@ object AiDjController {
     @Volatile private var androidTts: TextToSpeech? = null
     @Volatile private var ttsReadyDeferred: CompletableDeferred<Boolean>? = null
     private val ttsWaiters = ConcurrentHashMap<String, CompletableDeferred<Boolean>>()
+
+    private fun probeSpeechDurationMs(file: File, script: String): Long {
+        val mmr = android.media.MediaMetadataRetriever()
+        val probed = try {
+            mmr.setDataSource(file.absolutePath)
+            mmr.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
+        } catch (_: Exception) { 0L } finally { runCatching { mmr.release() } }
+        if (probed in 800L..45_000L) return probed
+        val words = script.trim().split(Regex("\\s+")).count { it.isNotEmpty() }.coerceAtLeast(4)
+        return (words * 380L).coerceIn(2200L, 18_000L)
+    }
+
+    fun peekPreparedDurationMs(targetTrackId: Long): Long? =
+        prepared?.takeIf { it.targetTrackId == targetTrackId && it.file.exists() }?.durationMs
+
+    fun peekPreparedAutoVibe(sourceTrackId: Long): PreparedAutoVibe? =
+        preparedAutoVibe?.takeIf { it.sourceTrackId == sourceTrackId && it.file.exists() }
+
+    fun playOverMix(file: File, script: String, engine: String) {
+        stopSpeaking(keepLoading = true, startPendingTrack = false)
+        pendingDropCallback = null
+        currentSpeechCued = false
+        startPlaybackOnDeckC(file, script, engine)
+    }
 
     private fun pruneSpeechCache(ctx: Context) {
         runCatching {
@@ -388,7 +413,8 @@ object AiDjController {
 
         val targetId = next?.id ?: current?.id ?: 0L
         val (outFile, usedEngine) = synthesizeSpeechFile(ctx, cfg, script, System.currentTimeMillis())
-        return PreparedSpeech(targetId, script, outFile, usedEngine)
+        val durMs = probeSpeechDurationMs(outFile, script)
+        return PreparedSpeech(targetId, script, outFile, usedEngine, durMs)
     }
 
     private suspend fun synthesizeSpeechFile(ctx: Context, cfg: AiDjConfig, script: String, stamp: Long): Pair<File, String> {
@@ -443,7 +469,8 @@ object AiDjController {
                     synchronized(recentScripts) { recentScripts.addLast(script); while (recentScripts.size > 5) recentScripts.removeFirst() }
                     pruneSpeechCache(ctx)
                     val (file, eng) = synthesizeSpeechFile(ctx, cfg, script, System.currentTimeMillis())
-                    PreparedAutoVibe(cur.id, plan, opener, script, file, eng)
+                    val durMs = probeSpeechDurationMs(file, script)
+                    PreparedAutoVibe(cur.id, plan, opener, script, file, eng, durMs)
                 }
                 if (res != null && preparingAutoSourceId == cur.id) {
                     preparedAutoVibe?.file?.let { old -> if (old != res.file) runCatching { old.delete() } }

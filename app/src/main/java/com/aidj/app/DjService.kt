@@ -43,7 +43,7 @@ class DjService : Service() {
     private val noisyReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             if (intent?.action == AudioManager.ACTION_AUDIO_BECOMING_NOISY && DjEngine.state.value.isPlaying) {
-                DjEngine.pause()
+                DjEngine.pause(smooth = false)
             }
         }
     }
@@ -90,7 +90,7 @@ class DjService : Service() {
             ACT_VIBE -> DjEngine.mixNow(true)
             ACT_SYNC, ACT_CONNECT_KEEPALIVE -> {}
             ACT_STOP -> {
-                DjEngine.pause()
+                DjEngine.pause(smooth = false)
                 PhoneConnectManager.stopLibraryServer(fromServiceStop = true)
                 stopForeground(STOP_FOREGROUND_REMOVE)
                 stopSelf()

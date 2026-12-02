@@ -19,6 +19,8 @@ enum class DjPersona(val label: String) {
 }
 
 enum class EconomyTtsEngine { EDGE, ANDROID }
+enum class DjFrequencyMode { EVERY_N, RANGE }
+enum class DjTransitionStyle { OVER_MIX, CLEAN_BREAK }
 
 enum class EdgeVoice(val shortName: String, val displayName: String, val lang: DjLanguage, val ml: Boolean, val hRu: String, val hEn: String) {
     RU_DMITRY("ru-RU-DmitryNeural", "Dmitry", DjLanguage.RU, false, "Ночной · Муж", "Warm · Male"),
@@ -71,7 +73,12 @@ data class AiDjConfig(
     val customPrompt: String = "",
     val speakOnVibe: Boolean = true,
     val showSubtitles: Boolean = true,
-    val radioVoiceFx: Boolean = true
+    val radioVoiceFx: Boolean = true,
+    val frequencyMode: DjFrequencyMode = DjFrequencyMode.RANGE,
+    val freqEveryN: Int = 5,
+    val freqMinTracks: Int = 4,
+    val freqMaxTracks: Int = 10,
+    val transitionStyle: DjTransitionStyle = DjTransitionStyle.OVER_MIX
 ) {
     val effectiveTtsKey: String get() = ttsApiKey.trim().ifEmpty { djApiKey.trim() }
     val effectiveDjKey: String get() = djApiKey.trim().ifEmpty { ttsApiKey.trim() }
@@ -105,7 +112,12 @@ object AiDjStore {
             customPrompt = p.getString("customPrompt", "") ?: "",
             speakOnVibe = p.getBoolean("speakOnVibe", true),
             showSubtitles = p.getBoolean("showSubtitles", true),
-            radioVoiceFx = p.getBoolean("radioVoiceFx", true)
+            radioVoiceFx = p.getBoolean("radioVoiceFx", true),
+            frequencyMode = runCatching { DjFrequencyMode.valueOf(p.getString("frequencyMode", "RANGE")!!) }.getOrDefault(DjFrequencyMode.RANGE),
+            freqEveryN = p.getInt("freqEveryN", 5).coerceIn(1, 20),
+            freqMinTracks = p.getInt("freqMinTracks", 4).coerceIn(1, 20),
+            freqMaxTracks = p.getInt("freqMaxTracks", 10).coerceIn(p.getInt("freqMinTracks", 4).coerceIn(1, 20), 20),
+            transitionStyle = runCatching { DjTransitionStyle.valueOf(p.getString("transitionStyle", "OVER_MIX")!!) }.getOrDefault(DjTransitionStyle.OVER_MIX)
         )
     }
 
@@ -129,6 +141,11 @@ object AiDjStore {
             ?.putBoolean("speakOnVibe", next.speakOnVibe)
             ?.putBoolean("showSubtitles", next.showSubtitles)
             ?.putBoolean("radioVoiceFx", next.radioVoiceFx)
+            ?.putString("frequencyMode", next.frequencyMode.name)
+            ?.putInt("freqEveryN", next.freqEveryN.coerceIn(1, 20))
+            ?.putInt("freqMinTracks", next.freqMinTracks.coerceIn(1, 20))
+            ?.putInt("freqMaxTracks", next.freqMaxTracks.coerceIn(next.freqMinTracks.coerceIn(1, 20), 20))
+            ?.putString("transitionStyle", next.transitionStyle.name)
             ?.apply()
     }
 }
