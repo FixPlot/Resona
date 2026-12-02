@@ -136,6 +136,7 @@ object LyricsLoader {
                 }
 
                 if (chosen != null && chosen.hasLyrics) {
+                    if (!chosen.isRichSynced) markMiss(app, track.id)
                     emptyIds.remove(track.id)
                     cache.put(track.id, chosen)
                     return@withContext chosen

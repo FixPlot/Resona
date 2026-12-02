@@ -656,7 +656,8 @@ object TrackAnalyzer {
             }
             val lufs = (-0.691 + 10.0 * log10(lufsMean.coerceAtLeast(1e-7))).coerceIn(-26.0, -3.0)
             val durSec = (track.durationMs / 1000.0).coerceAtLeast(totalMonoSamples.toDouble() / sampleRate)
-            val (cueInSec, cueOutSec) = estimateCues(env100ms.data, env100ms.size, durSec)
+            val (cueInSec, rawCueOut) = estimateCues(env100ms.data, env100ms.size, durSec)
+            val cueOutSec = if (durUs > MAX_DECODE_US) durSec else rawCueOut
 
             val hopRate = sampleRate.toDouble() / HOP_SAMPLES
             val hopN = minOf(hopLowE.size, hopFullE.size)

@@ -155,7 +155,7 @@ object DjRequestEngine {
         if (tokens.isNotEmpty()) {
             val hits = allTracks.mapNotNull { t ->
                 val g = GenreStore.genreFor(t, genreMap)
-                val hay = "${t.artist} ${t.title}${t.album} ${t.folderPath}$g".lowercase(Locale.ROOT)
+                val hay = "${t.artist} ${t.title} ${t.album} ${t.folderPath} $g".lowercase(Locale.ROOT)
                 val m = tokens.count { hay.contains(it) }
                 if (m > 0) m to t else null
             }.sortedByDescending { it.first }.take(25).map { it.second }
@@ -165,7 +165,7 @@ object DjRequestEngine {
                     val b = if (t.bpm > 0f) ", ${t.bpm.toInt()}bpm" else ""
                     val g = GenreStore.genreFor(t, genreMap).takeIf { it.isNotEmpty() }?.let { ", $it" }.orEmpty()
                     val alb = t.album.trim().takeIf { it.isNotEmpty() }?.let { " [$it]" }.orEmpty()
-                    sb.appendLine("[id=${t.id}] ${t.artist} —${t.title}$alb (e${(t.energy * 100).toInt()}$b$g)")
+                    sb.appendLine("[id=${t.id}] ${t.artist} — ${t.title}$alb (e${(t.energy * 100).toInt()}$b$g)")
                 }
             }
         }
@@ -383,7 +383,11 @@ object DjRequestEngine {
         val candidates = leadPool.ifEmpty { basePool }
         val lfm = LastFmStore.state.value.profile
         val lfmArt = buildSet { lfm?.topArtistsOverall?.forEach { add(it.name.lowercase(Locale.ROOT)) }; lfm?.topArtistsMonth?.forEach { add(it.name.lowercase(Locale.ROOT)) } }
-        val lfmTrk = buildSet { lfm?.topTracksOverall?.forEach { add("\${it.artist.lowercase(Locale.ROOT)}::\${it.title.lowercase(Locale.ROOT)}") } }
+        val lfmTrk = buildSet {
+            lfm?.topTracksOverall?.forEach { add("${it.artist.lowercase(Locale.ROOT)}::${it.title.lowercase(Locale.ROOT)}") }
+            lfm?.topTracksMonth?.forEach { add("${it.artist.lowercase(Locale.ROOT)}::${it.title.lowercase(Locale.ROOT)}") }
+            lfm?.lovedTracks?.forEach { add("${it.artist.lowercase(Locale.ROOT)}::${it.title.lowercase(Locale.ROOT)}") }
+        }
         val genreMap = GenreStore.artistGenres.value
         val scored = candidates.map { t ->
             val base = scoreTrack(t, plan, lfmArt, lfmTrk, genreMap)

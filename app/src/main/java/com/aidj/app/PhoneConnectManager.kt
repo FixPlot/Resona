@@ -432,10 +432,7 @@ object PhoneConnectManager {
         releaseWifiLocks()
         _state.update { it.copy(serverRunning = false) }
         if (!fromServiceStop) {
-            appCtx?.let { ctx ->
-                if (DjEngine.state.value.isPlaying) DjService.send(ctx, DjService.ACT_SYNC)
-                else runCatching { ctx.stopService(Intent(ctx, DjService::class.java)) }
-            }
+            appCtx?.let { ctx -> DjService.send(ctx, DjService.ACT_SYNC) }
         }
     }
 

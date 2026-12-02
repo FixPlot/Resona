@@ -106,6 +106,7 @@ class VoiceRadioProcessor : BaseAudioProcessor() {
                 else out.putFloat(y.toFloat())
             }
         }
+        if (inputBuffer.hasRemaining()) inputBuffer.position(inputBuffer.limit())
         out.flip()
     }
 

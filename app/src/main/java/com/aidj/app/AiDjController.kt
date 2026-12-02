@@ -148,7 +148,8 @@ object AiDjController {
 
     private fun pruneSpeechCache(ctx: Context) {
         runCatching {
-            ctx.cacheDir.listFiles { f -> f.name.startsWith("dj_speech_") }
+            val keep = setOfNotNull(prepared?.file?.name, preparedAutoVibe?.file?.name)
+            ctx.cacheDir.listFiles { f -> f.name.startsWith("dj_speech_") && f.name !in keep }
                 ?.sortedByDescending { it.lastModified() }?.drop(2)?.forEach { it.delete() }
         }
     }

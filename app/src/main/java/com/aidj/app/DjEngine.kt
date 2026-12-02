@@ -643,9 +643,10 @@ object DjEngine {
             val nxt = pickPoolTrack(last, activePool, recentIds, mode, orderedPool, recentArts = tailArts) ?: break
             queue.add(nxt); recentIds.add(nxt.id)
         }
+        val gen = ++queueGen
+        queueFillJob?.cancel()
         val need = 22 - (queue.size - queueIndex)
         if (need <= 0) return
-        val gen = ++queueGen
         val poolSnap = activePool
         val ordSnap = orderedPool
         val seedLast = queue.lastOrNull()
@@ -653,7 +654,6 @@ object DjEngine {
         val discSnap = _state.value.discoveryMode
         val ignoreTopSnap = activeMood?.let { it.preferLastFmTop || it.listFilter == "top" || it.listFilter == "favorites" } ?: false
         val artWindow = ArrayDeque<String>().apply { recentArtistChain(5, queue.lastIndex).asReversed().forEach { addLast(it) } }
-        queueFillJob?.cancel()
         queueFillJob = scope.launch {
             val extra = withContext(Dispatchers.Default) {
                 val res = ArrayList<Track>(need)

@@ -25,6 +25,7 @@ object PlaybackStatsStore {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var appCtx: Context? = null
     private var saveJob: Job? = null
+    private val statsLock = Any()
     @Volatile private var statsRev = 0
     @Volatile private var cachedTop100Rev = -1
     @Volatile private var cachedTop100Ranks: Map<Long, Int> = emptyMap()
@@ -43,7 +44,21 @@ object PlaybackStatsStore {
         appCtx = app
         scope.launch {
             val loaded = loadFile(app)
-            if (loaded.isNotEmpty()) { _stats.value = loaded; statsRev++ }
+            if (loaded.isNotEmpty()) {
+                synchronized(statsLock) {
+                    val merged = HashMap(loaded)
+                    _stats.value.forEach { (id, cur) ->
+                        val prev = merged[id]
+                        merged[id] = if (prev == null) cur else TrackPlayStat(
+                            playCount = maxOf(prev.playCount, cur.playCount),
+                            lastPlayedMs = maxOf(prev.lastPlayedMs, cur.lastPlayedMs),
+                            lastSkippedMs = maxOf(prev.lastSkippedMs, cur.lastSkippedMs)
+                        )
+                    }
+                    _stats.value = merged
+                    statsRev++
+                }
+            }
         }
     }
 
@@ -96,62 +111,78 @@ object PlaybackStatsStore {
     }
 
     fun importStats(entries: Map<Long, TrackPlayStat>, replace: Boolean) {
-        val next = if (replace) HashMap(entries) else HashMap(_stats.value).apply {
-            entries.forEach { (id, inc) ->
-                val prev = this[id]
-                this[id] = if (prev == null) inc else TrackPlayStat(
-                    playCount = maxOf(prev.playCount, inc.playCount),
-                    lastPlayedMs = maxOf(prev.lastPlayedMs, inc.lastPlayedMs),
-                    lastSkippedMs = maxOf(prev.lastSkippedMs, inc.lastSkippedMs)
-                )
+        val snap = synchronized(statsLock) {
+            val next = if (replace) HashMap(entries) else HashMap(_stats.value).apply {
+                entries.forEach { (id, inc) ->
+                    val prev = this[id]
+                    this[id] = if (prev == null) inc else TrackPlayStat(
+                        playCount = maxOf(prev.playCount, inc.playCount),
+                        lastPlayedMs = maxOf(prev.lastPlayedMs, inc.lastPlayedMs),
+                        lastSkippedMs = maxOf(prev.lastSkippedMs, inc.lastSkippedMs)
+                    )
+                }
             }
+            _stats.value = next
+            statsRev++
+            next
         }
-        _stats.value = next
-        statsRev++
-        scheduleSave(next)
+        scheduleSave(snap)
     }
 
     private fun updateStat(trackId: Long, incPlay: Boolean) {
         val now = System.currentTimeMillis()
-        val cur = _stats.value.toMutableMap()
-        val prev = cur[trackId] ?: TrackPlayStat()
-        cur[trackId] = prev.copy(
-            playCount = if (incPlay) prev.playCount + 1 else prev.playCount,
-            lastPlayedMs = now,
-            lastSkippedMs = if (incPlay) 0L else prev.lastSkippedMs
-        )
-        _stats.value = cur
-        statsRev++
-        scheduleSave(cur)
+        val snap = synchronized(statsLock) {
+            val cur = _stats.value.toMutableMap()
+            val prev = cur[trackId] ?: TrackPlayStat()
+            cur[trackId] = prev.copy(
+                playCount = if (incPlay) prev.playCount + 1 else prev.playCount,
+                lastPlayedMs = now,
+                lastSkippedMs = if (incPlay) 0L else prev.lastSkippedMs
+            )
+            _stats.value = cur
+            statsRev++
+            cur
+        }
+        scheduleSave(snap)
     }
 
     fun recordQuickSkip(track: Track) {
         if (track.isRadio) return
         val now = System.currentTimeMillis()
-        val cur = _stats.value.toMutableMap()
-        val prev = cur[track.id] ?: TrackPlayStat()
-        cur[track.id] = prev.copy(lastSkippedMs = now)
-        _stats.value = cur
-        statsRev++
+        val snap = synchronized(statsLock) {
+            val cur = _stats.value.toMutableMap()
+            val prev = cur[track.id] ?: TrackPlayStat()
+            cur[track.id] = prev.copy(lastSkippedMs = now)
+            _stats.value = cur
+            statsRev++
+            cur
+        }
         val primaryArt = splitTrackArtists(track.artist).firstOrNull()?.lowercase(java.util.Locale.ROOT)
         if (!primaryArt.isNullOrBlank() && primaryArt != "unknown") {
             sessionSkippedArtists[primaryArt] = now
         }
-        scheduleSave(cur)
+        scheduleSave(snap)
     }
 
     private fun top100RankMap(): Map<Long, Int> {
         val rev = statsRev
         if (rev == cachedTop100Rev) return cachedTop100Ranks
-        val ranked = _stats.value.entries
-            .filter { it.value.playCount > 0 }
-            .sortedWith(compareByDescending> { it.value.playCount }.thenByDescending { it.value.lastPlayedMs })
-            .take(100)
-        val map = HashMap<Long, Int>(ranked.size)
-        ranked.forEachIndexed { idx, e -> map[e.key] = idx }
-        cachedTop100Ranks = map
-        cachedTop100Rev = rev
-        return map
+        synchronized(statsLock) {
+            val r2 = statsRev
+            if (r2 == cachedTop100Rev) return cachedTop100Ranks
+            val ranked = _stats.value.entries
+                .filter { it.value.playCount > 0 }
+                .sortedWith { a, b ->
+                    val c = b.value.playCount.compareTo(a.value.playCount)
+                    if (c != 0) c else b.value.lastPlayedMs.compareTo(a.value.lastPlayedMs)
+                }
+                .take(100)
+            val map = HashMap<Long, Int>(ranked.size)
+            ranked.forEachIndexed { idx, e -> map[e.key] = idx }
+            cachedTop100Ranks = map
+            cachedTop100Rev = r2
+            return map
+        }
     }
 
     fun getRecentCooldownIds(pool: List<Track>, maxFraction: Float = 0.65f): Set<Long> {
