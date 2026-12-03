@@ -580,23 +580,29 @@ object RadioEngine {
         return bestM4a?.second ?: bestWebm?.second
     }
 
-    private suspend fun tryDownloadAudius(cand: RadioCandidate, outFile: File): Boolean = try {
-        val q = cand.artist.substringBefore(',').trim() + " " + cand.title
-        val body = httpGetText("https://api.audius.co/v1/tracks/search?query=" + enc(q) + "&app_name=AIDJ") ?: return@runCatching false
-        val arr = JSONObject(body).optJSONArray("data") ?: return@runCatching false
-        val wantT = RadioStore.normKey("", cand.title)
-        for (i in 0 until minOf(5, arr.length())) {
-            val o = arr.optJSONObject(i) ?: continue
-            val id = o.optString("id"); val dur = o.optLong("duration", 0L)
-            if (id.isBlank() || dur !in 70..540) continue
-            val nt = RadioStore.normKey("", o.optString("title"))
-            if (nt.contains(wantT) || wantT.contains(nt)) {
-                val streamUrl = "https://api.audius.co/v1/tracks/" + id + "/stream?app_name=AIDJ"
-                if (downloadStreamToFile(streamUrl, "Resona/5.2", outFile)) return@runCatching true
+    private suspend fun tryDownloadAudius(cand: RadioCandidate, outFile: File): Boolean {
+        return try {
+            val q = cand.artist.substringBefore(',').trim() + " " + cand.title
+            val body = httpGetText("https://api.audius.co/v1/tracks/search?query=" + enc(q) + "&app_name=AIDJ") ?: return false
+            val arr = JSONObject(body).optJSONArray("data") ?: return false
+            val wantT = RadioStore.normKey("", cand.title)
+            for (i in 0 until minOf(5, arr.length())) {
+                val o = arr.optJSONObject(i) ?: continue
+                val id = o.optString("id"); val dur = o.optLong("duration", 0L)
+                if (id.isBlank() || dur !in 70..540) continue
+                val nt = RadioStore.normKey("", o.optString("title"))
+                if (nt.contains(wantT) || wantT.contains(nt)) {
+                    val streamUrl = "https://api.audius.co/v1/tracks/" + id + "/stream?app_name=AIDJ"
+                    if (downloadStreamToFile(streamUrl, "Resona/5.2", outFile)) return true
+                }
             }
+            false
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            false
         }
-        false
-    } catch (e: CancellationException) { throw e } catch (_: Exception) { false }
+    }
 
     private suspend fun downloadStreamToFile(url: String, ua: String, outFile: File): Boolean {
         val tmp = File(outFile.parentFile, outFile.name + ".tmp")
