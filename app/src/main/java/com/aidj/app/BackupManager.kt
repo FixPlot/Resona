@@ -246,8 +246,6 @@ object BackupManager {
     fun restoreBackup(ctx: Context, raw: String, opts: BackupRestoreOptions): BackupRestoreReport {
         val app = ctx.applicationContext
         val root = JSONObject(raw)
-        val allTracks = DjEngine.state.value.allTracks
-        val matcher = TrackMatcher(allTracks)
 
         var applied = 0
         var matchedFavs = 0
@@ -256,6 +254,30 @@ object BackupManager {
         var plTracksMatched = 0
         var needRecreate = false
         var needRescan = false
+
+        if (opts.mixerFolders) {
+            var did = false
+            root.optJSONObject("mixer")?.let { m -> DjEngine.importMixerJson(m); did = true }
+            root.optJSONObject("folders")?.let { f ->
+                val mode = runCatching { FolderMode.valueOf(f.optString("mode", "AUTO")) }.getOrDefault(FolderMode.AUTO)
+                val sel = LinkedHashSet<String>()
+                f.optJSONArray("selected")?.let { arr ->
+                    for (i in 0 until arr.length()) arr.optString(i).takeIf { it.isNotBlank() }?.let { sel.add(it) }
+                }
+                TrackRepository.setFolders(app, mode, sel)
+                needRescan = true
+                did = true
+            }
+            if (did) applied++
+        }
+
+        val needMatch = opts.playlists || opts.favorites || opts.stats
+        val allTracks = if (needMatch && (needRescan || DjEngine.state.value.allTracks.isEmpty())) {
+            runCatching { TrackRepository.scanTracks(app) }.getOrElse { DjEngine.state.value.allTracks }
+        } else {
+            DjEngine.state.value.allTracks
+        }
+        val matcher = TrackMatcher(allTracks)
 
         if (opts.theme) {
             root.optJSONObject("theme")?.let { t ->

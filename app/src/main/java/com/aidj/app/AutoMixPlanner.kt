@@ -376,7 +376,7 @@ object AutoMixPlanner {
                     (barMs * if (isMidTrackMix) 2.25 else 2.75).roundToLong().coerceIn(3800L, 5400L)
                 }
                 TransitionPlan(
-                    isShortBreak = false, fadeMs = fadeMs, tailMs = 0L, matchSpeed = matchSp,
+                    isShortBreak = false, fadeMs = fadeMs, tailMs = (dubEchoMs * 2.2f).roundToLong().coerceIn(700L, 1200L), matchSpeed = matchSp,
                     bassSwapStart = 0.34f, bassSwapEnd = 0.56f, midDipOut = if (bothClub) 0.42f else 0.52f,
                     outHpfMaxHz = if (bothClub) (480f + rng.nextFloat() * 280f) else (380f + rng.nextFloat() * 200f),
                     outHpfStartP = 0.30f,

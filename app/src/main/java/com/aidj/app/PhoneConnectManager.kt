@@ -97,7 +97,7 @@ object PhoneConnectManager {
     private var multicastLock: WifiManager.MulticastLock? = null
     private var wifiLock: WifiManager.WifiLock? = null
     private var pollJob: Job? = null
-    private val pool = Executors.newFixedThreadPool(6) { r ->
+    private val pool = Executors.newFixedThreadPool(8) { r ->
         Thread(r, "resona-lan").apply { isDaemon = true }
     }
 
@@ -379,7 +379,7 @@ object PhoneConnectManager {
         _state.update { it.copy(serverRunning = true, localIp = detectLanIp()) }
         DjService.send(ctx, DjService.ACT_CONNECT_KEEPALIVE)
 
-        pool.execute {
+        Thread({
             runCatching {
                 val ss = ServerSocket().apply {
                     reuseAddress = true
@@ -388,7 +388,9 @@ object PhoneConnectManager {
                 serverSocket = ss
                 while (serverRunning.get() && !ss.isClosed) {
                     val sock = ss.accept()
-                    pool.execute { handleHttpClient(ctx, sock) }
+                    pool.execute {
+                        runCatching { handleHttpClient(ctx, sock) }.onFailure { runCatching { sock.close() } }
+                    }
                 }
             }.onFailure {
                 serverRunning.set(false)
@@ -396,9 +398,9 @@ object PhoneConnectManager {
                 releaseWifiLocks()
                 _state.update { st -> st.copy(serverRunning = false) }
             }
-        }
+        }, "resona-lan-accept").apply { isDaemon = true; start() }
 
-        pool.execute {
+        Thread({
             runCatching {
                 val ds = DatagramSocket(null).apply {
                     reuseAddress = true
@@ -422,7 +424,7 @@ object PhoneConnectManager {
                     }
                 }
             }
-        }
+        }, "resona-lan-udp").apply { isDaemon = true; start() }
     }
 
     fun stopLibraryServer(fromServiceStop: Boolean = false) {

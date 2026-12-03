@@ -433,7 +433,7 @@ object RadioEngine {
         } catch (_: Exception) { 0L } finally { runCatching { mmr.release() } }
     }
 
-    private fun downloadAudio(dir: File, absId: Long, cand: RadioCandidate): Pair<File, String>? {
+    private suspend fun downloadAudio(dir: File, absId: Long, cand: RadioCandidate): Pair<File, String>? {
         val videoIds = searchYouTubeVideoIds(cand)
         if (videoIds.isEmpty()) lastFailReason = "yt search=0 (VPN?)"
         for (vid in videoIds.take(4)) {
@@ -580,7 +580,7 @@ object RadioEngine {
         return bestM4a?.second ?: bestWebm?.second
     }
 
-    private fun tryDownloadAudius(cand: RadioCandidate, outFile: File): Boolean = runCatching {
+    private suspend fun tryDownloadAudius(cand: RadioCandidate, outFile: File): Boolean = try {
         val q = cand.artist.substringBefore(',').trim() + " " + cand.title
         val body = httpGetText("https://api.audius.co/v1/tracks/search?query=" + enc(q) + "&app_name=AIDJ") ?: return@runCatching false
         val arr = JSONObject(body).optJSONArray("data") ?: return@runCatching false
@@ -596,9 +596,9 @@ object RadioEngine {
             }
         }
         false
-    }.getOrDefault(false)
+    } catch (e: CancellationException) { throw e } catch (_: Exception) { false }
 
-    private fun downloadStreamToFile(url: String, ua: String, outFile: File): Boolean {
+    private suspend fun downloadStreamToFile(url: String, ua: String, outFile: File): Boolean {
         val tmp = File(outFile.parentFile, outFile.name + ".tmp")
         return try {
             val req = Request.Builder().url(url).header("User-Agent", ua).header("Accept", "*/*").build()
@@ -609,6 +609,7 @@ object RadioEngine {
                 body.byteStream().use { ins ->
                     FileOutputStream(tmp).use { fos ->
                         while (true) {
+                            currentCoroutineContext().ensureActive()
                             val n = ins.read(buf); if (n <= 0) break
                             fos.write(buf, 0, n); total += n
                             if (total > 26_000_000L) { tooLarge = true; break }
@@ -621,6 +622,9 @@ object RadioEngine {
             if (!tmp.renameTo(outFile)) { tmp.copyTo(outFile, overwrite = true); tmp.delete() }
             outFile.setLastModified(System.currentTimeMillis())
             true
+        } catch (e: CancellationException) {
+            runCatching { tmp.delete() }
+            throw e
         } catch (_: Exception) { runCatching { tmp.delete() }; false }
     }
 

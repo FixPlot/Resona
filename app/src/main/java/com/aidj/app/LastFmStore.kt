@@ -485,7 +485,7 @@ object LastFmStore {
         val fmt = SimpleDateFormat(when (range) { LbStatsRange.WEEK -> "EEE"; LbStatsRange.MONTH -> "d"; LbStatsRange.ALL_TIME -> "yyyy"; else -> "MMM" }, Locale.getDefault())
         return (0 until arr.length()).mapNotNull { i -> val o = arr.optJSONObject(i) ?: return@mapNotNull null; val ts = o.optLong("from_ts", 0L); LbActivityBucket(if (ts > 0L) fmt.format(Date(ts * 1000L)).replaceFirstChar { it.uppercase() }.take(4) else o.optString("time_range").take(4), o.optInt("listen_count", 0), ts) }
     }
-    private fun savePendingScrobbles(ctx: Context, list: List<PendingScrobble>) { runCatching { File(ctx.filesDir, "lb_pending.json").writeText(JSONArray().apply { list.forEach { put(JSONObject().put("a", it.artist).put("t", it.title).put("al", it.album).put("ts", it.timestampSec).put("d", it.durationSec)) } }.toString()) } }
+    private fun savePendingScrobbles(ctx: Context, list: List<PendingScrobble>) { runCatching { val f = File(ctx.filesDir, "lb_pending.json"); val tmp = File(ctx.filesDir, "lb_pending.json.tmp"); tmp.writeText(JSONArray().apply { list.forEach { put(JSONObject().put("a", it.artist).put("t", it.title).put("al", it.album).put("ts", it.timestampSec).put("d", it.durationSec)) } }.toString()); if (!tmp.renameTo(f)) { tmp.copyTo(f, true); tmp.delete() } } }
     private fun loadPendingScrobbles(ctx: Context): List<PendingScrobble> = runCatching {
         val f = File(ctx.filesDir, "lb_pending.json"); if (!f.exists()) return emptyList()
         val arr = JSONArray(f.readText())

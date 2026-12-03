@@ -43,6 +43,7 @@ object NativeAudioEngine {
     external fun writePcmBuffer(handle: Long, directBuf: ByteBuffer, byteOffset: Int, frames: Int, encId: Int): Int
     external fun writePcmBytes(handle: Long, data: ByteArray, byteOffset: Int, frames: Int, encId: Int): Int
     external fun getBufferedInputFrames(handle: Long): Long
+    external fun getQueuedInputFrames(handle: Long): Long
     external fun getHwLatencyMs(): Int
     external fun getActualSampleRate(): Int
     external fun getSessionId(): Int

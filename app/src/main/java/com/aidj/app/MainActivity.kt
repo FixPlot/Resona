@@ -508,15 +508,25 @@ private fun DjScreen(
     val pageCount = st.queue.size.coerceAtLeast(1)
     val pagerState = rememberPagerState(initialPage = st.queueIndex.coerceIn(0, pageCount - 1), pageCount = { pageCount })
     var syncing by remember { mutableStateOf(false) }
-    LaunchedEffect(st.allTracks) { if (st.allTracks.isNotEmpty()) { PlaylistStore.refresh(ctx, st.allTracks); GenreStore.ensureResolved(ctx, st.allTracks) } }
+    var userSwiped by remember { mutableStateOf(false) }
+    LaunchedEffect(st.libraryRev) { if (st.allTracks.isNotEmpty()) { PlaylistStore.refresh(ctx, st.allTracks); GenreStore.ensureResolved(ctx, st.allTracks) } }
     val hasQueue = st.queue.isNotEmpty()
     val curScreenState by rememberUpdatedState(activeScreen)
+
+    LaunchedEffect(pagerState.interactionSource) {
+        pagerState.interactionSource.interactions.collect { inter ->
+            if (inter is androidx.compose.foundation.interaction.DragInteraction.Start) {
+                userSwiped = true
+            }
+        }
+    }
 
     LaunchedEffect(st.queueIndex, hasQueue, activeScreen) {
         if (hasQueue && st.queueIndex in st.queue.indices &&
             (pagerState.currentPage != st.queueIndex || abs(pagerState.currentPageOffsetFraction) > 0.001f)
         ) {
             syncing = true
+            userSwiped = false
             try {
                 if (activeScreen != ActiveScreen.PLAYER || abs(pagerState.currentPage - st.queueIndex) > 2) {
                     pagerState.scrollToPage(st.queueIndex)
@@ -530,12 +540,15 @@ private fun DjScreen(
     }
 
     LaunchedEffect(pagerState) {
-        snapshotFlow { pagerState.settledPage }.collect { page ->
-            if (!syncing && curScreenState == ActiveScreen.PLAYER) {
-                val cur = DjEngine.state.value
-                if (cur.queue.isNotEmpty() && page in cur.queue.indices && page != cur.queueIndex) {
-                    Haptics.snap(ctx, view)
-                    DjEngine.skipToIndex(page)
+        snapshotFlow { pagerState.isScrollInProgress to pagerState.settledPage }.collect { (scrolling, page) ->
+            if (!scrolling && userSwiped) {
+                userSwiped = false
+                if (!syncing && curScreenState == ActiveScreen.PLAYER) {
+                    val cur = DjEngine.state.value
+                    if (cur.queue.isNotEmpty() && page in cur.queue.indices && page != cur.queueIndex) {
+                        Haptics.snap(ctx, view)
+                        DjEngine.skipToIndex(page)
+                    }
                 }
             }
         }

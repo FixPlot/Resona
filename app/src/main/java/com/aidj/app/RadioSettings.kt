@@ -174,7 +174,10 @@ object RadioStore {
             runCatching {
                 val arr = JSONArray()
                 set.forEach { arr.put(it) }
-                File(ctx.filesDir, fileName).writeText(arr.toString())
+                val f = File(ctx.filesDir, fileName)
+                val tmp = File(ctx.filesDir, "$fileName.tmp")
+                tmp.writeText(arr.toString())
+                if (!tmp.renameTo(f)) { tmp.copyTo(f, overwrite = true); tmp.delete() }
             }
         }
     }
@@ -208,7 +211,10 @@ object RadioStore {
                         .put("sp", it.addToSpotify).put("ts", it.createdAtMs)
                 )
             }
-            File(ctx.filesDir, "radio_pending_likes.json").writeText(arr.toString())
+            val f = File(ctx.filesDir, "radio_pending_likes.json")
+            val tmp = File(ctx.filesDir, "radio_pending_likes.json.tmp")
+            tmp.writeText(arr.toString())
+            if (!tmp.renameTo(f)) { tmp.copyTo(f, overwrite = true); tmp.delete() }
         }
     }
 }

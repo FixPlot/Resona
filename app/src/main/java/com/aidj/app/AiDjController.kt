@@ -1079,34 +1079,37 @@ object AiDjController {
         }
         val def = CompletableDeferred<Boolean>()
         ttsReadyDeferred = def
+        var created: TextToSpeech? = null
         withContext(Dispatchers.Main) {
-            androidTts = TextToSpeech(ctx.applicationContext) { status ->
-                val ok = status == TextToSpeech.SUCCESS
-                if (ok) {
-                    androidTts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-                        override fun onStart(utteranceId: String?) {}
-                        override fun onDone(utteranceId: String?) {
-                            utteranceId?.let { ttsWaiters.remove(it)?.complete(true) }
-                        }
-                        @Deprecated("Deprecated in Java")
-                        override fun onError(utteranceId: String?) {
-                            utteranceId?.let { ttsWaiters.remove(it)?.complete(false) }
-                        }
-                        override fun onError(utteranceId: String?, errorCode: Int) {
-                            utteranceId?.let { ttsWaiters.remove(it)?.complete(false) }
-                        }
-                    })
-                }
-                def.complete(ok)
+            created = TextToSpeech(ctx.applicationContext) { status ->
+                def.complete(status == TextToSpeech.SUCCESS)
             }
+            androidTts = created
         }
         val ok = withTimeoutOrNull(5_000L) { def.await() } ?: false
-        if (!ok) {
+        if (ok && created != null) {
+            withContext(Dispatchers.Main) {
+                created?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                    override fun onStart(utteranceId: String?) {}
+                    override fun onDone(utteranceId: String?) {
+                        utteranceId?.let { ttsWaiters.remove(it)?.complete(true) }
+                    }
+                    @Deprecated("Deprecated in Java")
+                    override fun onError(utteranceId: String?) {
+                        utteranceId?.let { ttsWaiters.remove(it)?.complete(false) }
+                    }
+                    override fun onError(utteranceId: String?, errorCode: Int) {
+                        utteranceId?.let { ttsWaiters.remove(it)?.complete(false) }
+                    }
+                })
+            }
+            true
+        } else {
             ttsReadyDeferred = null
-            runCatching { androidTts?.shutdown() }
+            runCatching { created?.shutdown() }
             androidTts = null
+            false
         }
-        ok
     }
 
     private fun fmtTrackMeta(t: Track): String = buildList {

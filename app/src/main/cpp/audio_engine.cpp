@@ -116,6 +116,7 @@ struct DeckLane {
 
     std::atomic<float> targetVolume{1.0f};
     std::atomic<float> targetLufsGain{1.0f};
+    std::atomic<bool> snapGainOnStart{false};
     std::atomic<float> speed{1.0f};
     std::atomic<int32_t> brakeDurationMs{0};
     std::atomic<uint32_t> brakeTriggerEpoch{0};
@@ -161,6 +162,7 @@ struct DeckLane {
         fadeInPos = 0;
         curVolume = static_cast<double>(targetVolume.load(std::memory_order_relaxed));
         curLufsGain = static_cast<double>(targetLufsGain.load(std::memory_order_relaxed));
+        snapGainOnStart.store(false, std::memory_order_relaxed);
         seenBrakeEpoch = brakeTriggerEpoch.load(std::memory_order_relaxed);
         braking = false;
         brakePhase = 0.0;
@@ -331,6 +333,10 @@ struct MasterAudioEngine {
 
         uint64_t r = ln.readFrame.load(std::memory_order_relaxed);
         const uint64_t w = ln.writeFrame.load(std::memory_order_acquire);
+        if (ln.snapGainOnStart.exchange(false, std::memory_order_acq_rel)) {
+            ln.curVolume = tgtVol;
+            ln.curLufsGain = tgtLufs;
+        }
         double vol = ln.curVolume;
         double lufs = ln.curLufsGain;
         const double volStep = 1.0 / std::max(64.0, 0.012 * static_cast<double>(outSr));
@@ -467,9 +473,11 @@ struct MasterAudioEngine {
         if (rtPreparedRate != outSr) {
             rtPreparedRate = outSr;
             masterDsp.prepare(outSr);
-            snapDirty.store(true, std::memory_order_release);
-        }
-        if (snapDirty.exchange(false, std::memory_order_acq_rel)) {
+            if (snapDirty.exchange(false, std::memory_order_acq_rel)) {
+                rtSlot = sharedSlot.exchange(rtSlot, std::memory_order_acq_rel);
+            }
+            masterDsp.applySnapshot(snapSlots[rtSlot]);
+        } else if (snapDirty.exchange(false, std::memory_order_acq_rel)) {
             rtSlot = sharedSlot.exchange(rtSlot, std::memory_order_acq_rel);
             masterDsp.applySnapshot(snapSlots[rtSlot]);
         }
@@ -603,7 +611,12 @@ struct MasterAudioEngine {
             }
 
             stream = s;
-            actualSampleRate.store(AAudioStream_getSampleRate(s), std::memory_order_release);
+            const int32_t openedSr = AAudioStream_getSampleRate(s);
+            actualSampleRate.store(openedSr, std::memory_order_release);
+            if (rtPreparedRate != openedSr) {
+                rtPreparedRate = openedSr;
+                masterDsp.prepare(openedSr);
+            }
             isFloat.store(AAudioStream_getFormat(s) == AAUDIO_FORMAT_PCM_FLOAT, std::memory_order_release);
             isExclusive.store(gotExcl, std::memory_order_release);
             if (auto fn = reinterpret_cast<GetSessionIdFn>(dlsym(RTLD_DEFAULT, "AAudioStream_getSessionId"))) {
@@ -746,10 +759,12 @@ struct MasterAudioEngine {
         std::lock_guard<std::mutex> g(ctrlMtx);
         const int32_t safeSr = std::max(8000, sr);
         const bool changed = (actualSampleRate.load(std::memory_order_acquire) != safeSr);
-        actualSampleRate.store(safeSr, std::memory_order_release);
         isFloat.store(flt, std::memory_order_release);
         isExclusive.store(false, std::memory_order_release);
-        if (changed) syncRateDependentLocked(safeSr);
+        if (changed) {
+            syncRateDependentLocked(safeSr);
+            actualSampleRate.store(safeSr, std::memory_order_release);
+        }
     }
 
     bool reopenIfDisconnected(int32_t idx) {
@@ -932,7 +947,7 @@ JNIEXPORT void JNICALL Java_com_aidj_app_NativeAudioEngine_setLaneVolume(JNIEnv*
     auto& ln = engine().lanes[idx];
     const float v = std::clamp(vol, 0.0f, 1.0f);
     ln.targetVolume.store(v, std::memory_order_relaxed);
-    if (!ln.playing.load(std::memory_order_acquire)) ln.curVolume = static_cast<double>(v);
+    if (!ln.playing.load(std::memory_order_acquire)) ln.snapGainOnStart.store(true, std::memory_order_release);
 }
 
 JNIEXPORT void JNICALL Java_com_aidj_app_NativeAudioEngine_setLaneLufsGain(JNIEnv*, jclass, jlong handle, jfloat gain) {
@@ -941,7 +956,7 @@ JNIEXPORT void JNICALL Java_com_aidj_app_NativeAudioEngine_setLaneLufsGain(JNIEn
     auto& ln = engine().lanes[idx];
     const float g = std::clamp(gain, 0.1f, 2.0f);
     ln.targetLufsGain.store(g, std::memory_order_relaxed);
-    if (!ln.playing.load(std::memory_order_acquire)) ln.curLufsGain = static_cast<double>(g);
+    if (!ln.playing.load(std::memory_order_acquire)) ln.snapGainOnStart.store(true, std::memory_order_release);
 }
 
 JNIEXPORT void JNICALL Java_com_aidj_app_NativeAudioEngine_setLaneSpeed(JNIEnv*, jclass, jlong handle, jfloat sp) {
@@ -1036,6 +1051,15 @@ JNIEXPORT jlong JNICALL Java_com_aidj_app_NativeAudioEngine_getBufferedInputFram
         tailInput = static_cast<int64_t>((hwMs * static_cast<double>(ln.inputSampleRate) * sp) / 1000.0);
     }
     return queued + tailInput;
+}
+
+JNIEXPORT jlong JNICALL Java_com_aidj_app_NativeAudioEngine_getQueuedInputFrames(JNIEnv*, jclass, jlong handle) {
+    const int32_t idx = laneFromHandle(handle);
+    if (idx < 0) return 0L;
+    const auto& ln = engine().lanes[idx];
+    const uint64_t w = ln.writeFrame.load(std::memory_order_relaxed);
+    const uint64_t r = ln.effectiveReadFrame();
+    return (w >= r) ? static_cast<jlong>(w - r) : 0L;
 }
 
 JNIEXPORT jint JNICALL Java_com_aidj_app_NativeAudioEngine_getHwLatencyMs(JNIEnv*, jclass) {

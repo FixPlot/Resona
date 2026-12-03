@@ -30,6 +30,7 @@ class ResonaAudioSink(
     private var isPlaying = false
     private var streamStarted = false
     private var draining = false
+    private var drainEmptyAtMs = 0L
 
     private var startPtsUs = C.TIME_UNSET
     private var submittedInputFrames = 0L
@@ -182,7 +183,9 @@ class ResonaAudioSink(
             return true
         }
 
-        if (NativeAudioEngine.getFreeInputFrames(h) < inFrames) return false
+        val freeFrames = NativeAudioEngine.getFreeInputFrames(h)
+        if (freeFrames <= 0) return false
+        val framesToWrite = minOf(inFrames, freeFrames)
 
         if (startPtsUs == C.TIME_UNSET) {
             startPtsUs = presentationTimeUs
@@ -191,14 +194,14 @@ class ResonaAudioSink(
         }
 
         val written = if (buffer.isDirect) {
-            NativeAudioEngine.writePcmBuffer(h, buffer, buffer.position(), inFrames, encId)
+            NativeAudioEngine.writePcmBuffer(h, buffer, buffer.position(), framesToWrite, encId)
         } else {
-            val needBytes = inFrames * frameBytes
+            val needBytes = framesToWrite * frameBytes
             if (byteScratch.size < needBytes) byteScratch = ByteArray(needBytes)
             val savedPos = buffer.position()
             buffer.get(byteScratch, 0, needBytes)
             buffer.position(savedPos)
-            NativeAudioEngine.writePcmBytes(h, byteScratch, 0, inFrames, encId)
+            NativeAudioEngine.writePcmBytes(h, byteScratch, 0, framesToWrite, encId)
         }
 
         if (written > 0) {
@@ -239,13 +242,26 @@ class ResonaAudioSink(
         if (!useNative) return super.isEnded()
         if (!draining) return false
         val h = nativeHandle
-        return h == 0L || NativeAudioEngine.getBufferedInputFrames(h) <= 128L
+        if (h == 0L) return true
+        if (NativeAudioEngine.getQueuedInputFrames(h) > 64L) {
+            drainEmptyAtMs = 0L
+            return false
+        }
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (drainEmptyAtMs == 0L) {
+            drainEmptyAtMs = now
+            return false
+        }
+        val waitMs = NativeAudioEngine.getHwLatencyMs().coerceIn(20, 260) + 25L
+        return (now - drainEmptyAtMs) >= waitMs
     }
 
     override fun hasPendingData(): Boolean {
         if (!useNative) return super.hasPendingData()
         val h = nativeHandle
-        return h != 0L && NativeAudioEngine.getBufferedInputFrames(h) > 64L
+        if (h == 0L) return false
+        if (NativeAudioEngine.getQueuedInputFrames(h) > 64L) return true
+        return draining && !isEnded()
     }
 
     override fun setPlaybackParameters(playbackParameters: PlaybackParameters) {
@@ -292,6 +308,7 @@ class ResonaAudioSink(
         submittedInputFrames = 0L
         lastReportedPosUs = C.TIME_UNSET
         draining = false
+        drainEmptyAtMs = 0L
     }
 
     private fun destroyNative() {

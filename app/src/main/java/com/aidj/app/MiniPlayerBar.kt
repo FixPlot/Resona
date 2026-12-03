@@ -47,14 +47,24 @@ fun MiniPlayerBar(
         pageCount = { pageCount }
     )
     var syncing by remember { mutableStateOf(false) }
+    var userSwiped by remember { mutableStateOf(false) }
     val hasQueue = st.queue.isNotEmpty()
     val curExpand by rememberUpdatedState(onExpand)
+
+    LaunchedEffect(pagerState.interactionSource) {
+        pagerState.interactionSource.interactions.collect { inter ->
+            if (inter is androidx.compose.foundation.interaction.DragInteraction.Start) {
+                userSwiped = true
+            }
+        }
+    }
 
     LaunchedEffect(st.queueIndex, hasQueue) {
         if (hasQueue && st.queueIndex in st.queue.indices &&
             (pagerState.currentPage != st.queueIndex || abs(pagerState.currentPageOffsetFraction) > 0.001f)
         ) {
             syncing = true
+            userSwiped = false
             try {
                 if (abs(pagerState.currentPage - st.queueIndex) > 2) pagerState.scrollToPage(st.queueIndex)
                 else pagerState.animateScrollToPage(st.queueIndex)
@@ -65,12 +75,15 @@ fun MiniPlayerBar(
     }
 
     LaunchedEffect(pagerState) {
-        snapshotFlow { pagerState.settledPage }.collect { page ->
-            if (!syncing) {
-                val cur = DjEngine.state.value
-                if (cur.queue.isNotEmpty() && page in cur.queue.indices && page != cur.queueIndex) {
-                    Haptics.snap(ctx, view)
-                    DjEngine.skipToIndex(page)
+        snapshotFlow { pagerState.isScrollInProgress to pagerState.settledPage }.collect { (scrolling, page) ->
+            if (!scrolling && userSwiped) {
+                userSwiped = false
+                if (!syncing) {
+                    val cur = DjEngine.state.value
+                    if (cur.queue.isNotEmpty() && page in cur.queue.indices && page != cur.queueIndex) {
+                        Haptics.snap(ctx, view)
+                        DjEngine.skipToIndex(page)
+                    }
                 }
             }
         }

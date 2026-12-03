@@ -44,6 +44,7 @@ data class SleepTimerState(
 data class DjUiState(
     val tracksCount: Int = 0,
     val allTracks: List<Track> = emptyList(),
+    val libraryRev: Int = 0,
     val indexedCount: Int = 0,
     val queue: List<Track> = emptyList(),
     val queueIndex: Int = 0,
@@ -767,7 +768,7 @@ object DjEngine {
 
     fun onBatchAnalysisFinished() {
         scope.launch {
-            val idxCnt = tracks.count { it.bpm > 0f && it.beatMs >= 0L && it.peak > 0f && it.wfVer >= 2 }
+            val idxCnt = tracks.count { it.bpm > 0f && it.beatMs >= 0L && it.peak > 0f && it.wfVer >= TrackAnalyzer.WAVE_VER && it.structVer >= TrackAnalyzer.STRUCT_VER }
             if (queueBuiltWithoutBpm && idxCnt >= 4) {
                 queueBuiltWithoutBpm = false
                 rebuildQueueTailForSmartDj()
@@ -885,6 +886,7 @@ object DjEngine {
                 val stillPlaying = if (resetQueue && cur?.id != it.current?.id) false else it.isPlaying
                 it.copy(
                     tracksCount = list.size, indexedCount = idxCnt, allTracks = list,
+                    libraryRev = it.libraryRev + 1,
                     queue = queue.toList(), queueIndex = queueIndex,
                     current = activeTrack, next = queue.getOrNull(queueIndex + 1),
                     isPlaying = stillPlaying,
@@ -947,6 +949,7 @@ object DjEngine {
                     tracksCount = merged.size,
                     indexedCount = idxCnt,
                     allTracks = merged,
+                    libraryRev = it.libraryRev + 1,
                     queue = queue.toList(),
                     current = it.current ?: cur,
                     next = queue.getOrNull(queueIndex + 1)
@@ -1389,6 +1392,9 @@ object DjEngine {
             startDirect(cur)
         } else {
             fadeActionJob?.cancel(); fadeActionJob = null
+            cancelTail()
+            procA.resetTransition(); procB.resetTransition()
+            d.setPlaybackParameters(PlaybackParameters.DEFAULT)
             if (!requestAudioFocus()) return
             setActiveLufsGain(lufsGain(cur)); setDeckVol(d, 1f)
             val startM = if (d.isPlaying) pauseFadeMultiplier else 0f

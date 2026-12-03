@@ -668,7 +668,10 @@ object EqStore {
                         .put("pb", bandsToJson(p.parametricBands))
                 )
             }
-            File(ctx.filesDir, "eq_presets.json").writeText(arr.toString())
+            val f = File(ctx.filesDir, "eq_presets.json")
+            val tmp = File(ctx.filesDir, "eq_presets.json.tmp")
+            tmp.writeText(arr.toString())
+            if (!tmp.renameTo(f)) { tmp.copyTo(f, overwrite = true); tmp.delete() }
         }
     }
 
