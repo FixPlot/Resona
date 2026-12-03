@@ -320,22 +320,6 @@ object BackupManager {
             }
         }
 
-        if (opts.mixerFolders) {
-            var did = false
-            root.optJSONObject("mixer")?.let { m -> DjEngine.importMixerJson(m); did = true }
-            root.optJSONObject("folders")?.let { f ->
-                val mode = runCatching { FolderMode.valueOf(f.optString("mode", "AUTO")) }.getOrDefault(FolderMode.AUTO)
-                val sel = LinkedHashSet<String>()
-                f.optJSONArray("selected")?.let { arr ->
-                    for (i in 0 until arr.length()) arr.optString(i).takeIf { it.isNotBlank() }?.let { sel.add(it) }
-                }
-                TrackRepository.setFolders(app, mode, sel)
-                needRescan = true
-                did = true
-            }
-            if (did) applied++
-        }
-
         if (opts.playlists) {
             root.optJSONArray("playlists")?.let { arr ->
                 val (pc, tm) = PlaylistStore.importCustomPlaylistsJson(app, arr, allTracks, replace = opts.replaceLists)

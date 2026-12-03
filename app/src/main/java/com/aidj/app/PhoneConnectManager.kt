@@ -144,6 +144,26 @@ object PhoneConnectManager {
         startPollingPc(norm, silent)
     }
 
+    fun connectPcAndHandoff(rawAddr: String) {
+        val norm = normalizePcAddr(rawAddr)
+        if (norm.isBlank()) return
+        connectPc(norm, silent = false)
+        scope.launch {
+            val deadline = System.currentTimeMillis() + 5_000L
+            while (System.currentTimeMillis() < deadline) {
+                val st = _state.value
+                if (st.pcConnected && st.pcAddress == norm) {
+                    withContext(Dispatchers.Main) {
+                        if (DjEngine.state.value.current != null) sendHandoffToPc()
+                        else setControlPcMode(true)
+                    }
+                    return@launch
+                }
+                delay(180L)
+            }
+        }
+    }
+
     fun disconnectPc() {
         pollJob?.cancel(); pollJob = null
         appCtx?.getSharedPreferences("ai_dj_connect", Context.MODE_PRIVATE)?.edit()?.remove("pc_addr")?.apply()

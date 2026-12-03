@@ -216,6 +216,12 @@ object AiDjController {
         if (appCtx == null) appCtx = ctx.applicationContext
     }
 
+    fun setPreferredAudioDevice(device: android.media.AudioDeviceInfo?) {
+        scope.launch {
+            runCatching { deckC?.setPreferredAudioDevice(device) }
+        }
+    }
+
     private fun ensureDeckC(ctx: Context): ExoPlayer {
         deckC?.let { return it }
         val attrs = AudioAttributes.Builder()
@@ -229,6 +235,7 @@ object AiDjController {
         return ExoPlayer.Builder(ctx, rf).build().apply {
             setAudioAttributes(attrs, false)
             setWakeMode(C.WAKE_MODE_LOCAL)
+            AudioProfileManager.activeDeviceInfo()?.let { dev -> runCatching { setPreferredAudioDevice(dev) } }
             addListener(object : Player.Listener {
                 private fun scheduleCueDrop() {
                     if (currentSpeechCued || pendingDropCallback == null) return

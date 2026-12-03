@@ -51,6 +51,8 @@ object NativeAudioEngine {
     external fun isExclusive(): Boolean
     external fun isResampling(handle: Long): Boolean
     external fun reopenIfDisconnected(handle: Long): Boolean
+    external fun setPreferredDevice(deviceId: Int, allowExclusive: Boolean, forceReopen: Boolean): Boolean
+    external fun getActiveDeviceId(): Int
     external fun hasActivePlayingLane(): Boolean
     external fun configureExternalOutput(sr: Int, isFlt: Boolean)
     external fun setExternalHwLatencyMs(ms: Int)
@@ -130,7 +132,15 @@ object AudioTrackRunner {
     @Volatile var sessionId: Int = 0
         private set
     @Volatile private var fxBypassMode: Boolean = false
+    @Volatile private var preferredDevice: android.media.AudioDeviceInfo? = null
     private var worker: Thread? = null
+
+    fun setPreferredDevice(device: android.media.AudioDeviceInfo?) {
+        preferredDevice = device
+        synchronized(lifecycleLock) {
+            runCatching { track?.setPreferredDevice(device) }
+        }
+    }
 
     fun ensurePrepared(requestedRate: Int, fxBypass: Boolean = false) {
         val targetSr = if (requestedRate > 0) requestedRate else 48000
@@ -197,6 +207,7 @@ object AudioTrackRunner {
             .setSessionId(AudioManager.AUDIO_SESSION_ID_GENERATE)
             .build()
         if (at.state != AudioTrack.STATE_INITIALIZED) { at.release(); return null }
+        preferredDevice?.let { dev -> runCatching { at.setPreferredDevice(dev) } }
         Triple(at, tryFloat, sr)
     }.getOrNull()
 

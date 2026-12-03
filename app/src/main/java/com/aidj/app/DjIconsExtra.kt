@@ -460,3 +460,49 @@ fun IconOrderList(tint: Color, size: Dp = 20.dp) {
         }
     }
 }
+
+@Composable
+fun IconHeadphones(tint: Color, size: Dp = 18.dp) {
+    Canvas(Modifier.size(size)) {
+        val w = this.size.width; val h = this.size.height; val sw = w * 0.095f
+        drawArc(
+            color = tint, startAngle = 180f, sweepAngle = 180f, useCenter = false,
+            topLeft = Offset(w * 0.16f, h * 0.16f), size = Size(w * 0.68f, h * 0.68f),
+            style = Stroke(sw, cap = StrokeCap.Round)
+        )
+        drawRoundRect(tint, Offset(w * 0.12f, h * 0.50f), Size(w * 0.20f, h * 0.34f), CornerRadius(w * 0.09f), style = Stroke(sw))
+        drawRoundRect(tint, Offset(w * 0.68f, h * 0.50f), Size(w * 0.20f, h * 0.34f), CornerRadius(w * 0.09f), style = Stroke(sw))
+    }
+}
+
+@Composable
+fun IconUsbAudio(tint: Color, size: Dp = 18.dp) {
+    Canvas(Modifier.size(size)) {
+        val w = this.size.width; val h = this.size.height; val sw = w * 0.095f
+        drawRoundRect(tint, Offset(w * 0.28f, h * 0.14f), Size(w * 0.44f, h * 0.24f), CornerRadius(w * 0.05f), style = Stroke(sw))
+        drawRoundRect(tint, Offset(w * 0.22f, h * 0.38f), Size(w * 0.56f, h * 0.32f), CornerRadius(w * 0.09f), style = Stroke(sw))
+        drawLine(tint, Offset(w * 0.50f, h * 0.70f), Offset(w * 0.50f, h * 0.90f), sw, StrokeCap.Round)
+    }
+}
+
+@Composable
+fun IconPhoneDevice(tint: Color, size: Dp = 18.dp) {
+    Canvas(Modifier.size(size)) {
+        val w = this.size.width; val h = this.size.height; val sw = w * 0.095f
+        drawRoundRect(tint, Offset(w * 0.25f, h * 0.12f), Size(w * 0.50f, h * 0.76f), CornerRadius(w * 0.11f), style = Stroke(sw))
+        drawLine(tint, Offset(w * 0.42f, h * 0.76f), Offset(w * 0.58f, h * 0.76f), sw, StrokeCap.Round)
+    }
+}
+
+@Composable
+fun IconBluetooth(tint: Color, size: Dp = 16.dp) {
+    Canvas(Modifier.size(size)) {
+        val w = this.size.width; val h = this.size.height; val sw = w * 0.10f
+        val p = Path().apply {
+            moveTo(w * 0.28f, h * 0.32f); lineTo(w * 0.74f, h * 0.68f)
+            lineTo(w * 0.50f, h * 0.88f); lineTo(w * 0.50f, h * 0.12f)
+            lineTo(w * 0.74f, h * 0.32f); lineTo(w * 0.28f, h * 0.68f)
+        }
+        drawPath(p, tint, style = Stroke(sw, cap = StrokeCap.Round, join = StrokeJoin.Round))
+    }
+}

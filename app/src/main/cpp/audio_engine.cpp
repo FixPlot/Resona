@@ -204,6 +204,8 @@ struct MasterAudioEngine {
 
     AAudioStream* stream = nullptr;
     std::atomic<int32_t> driverMode{0}; // 0=AAudio, 1=AudioTrack pull
+    std::atomic<int32_t> preferredDeviceId{0};
+    std::atomic<int32_t> activeDeviceId{0};
     std::atomic<int32_t> actualSampleRate{48000};
     std::atomic<int32_t> sessionId{0};
     std::atomic<bool> isFloat{true};
@@ -562,6 +564,7 @@ struct MasterAudioEngine {
             AAudioStream_close(stream);
             stream = nullptr;
         }
+        activeDeviceId.store(0, std::memory_order_release);
         isExclusive.store(false, std::memory_order_release);
         disconnected.store(false, std::memory_order_release);
     }
@@ -573,10 +576,11 @@ struct MasterAudioEngine {
         reqOutRate = nextOutRate;
         burstMult = nextBurstMult;
 
-        auto tryOpen = [&](int32_t sr, aaudio_format_t fmt, bool useExcl) -> bool {
+        auto tryOpen = [&](int32_t sr, aaudio_format_t fmt, bool useExcl, int32_t devId, bool allowGameBypass) -> bool {
             AAudioStreamBuilder* builder = nullptr;
             if (AAudio_createStreamBuilder(&builder) != AAUDIO_OK || !builder) return false;
             AAudioStreamBuilder_setDirection(builder, AAUDIO_DIRECTION_OUTPUT);
+            if (devId > 0) AAudioStreamBuilder_setDeviceId(builder, devId);
             AAudioStreamBuilder_setSharingMode(builder, useExcl ? AAUDIO_SHARING_MODE_EXCLUSIVE : AAUDIO_SHARING_MODE_SHARED);
             AAudioStreamBuilder_setPerformanceMode(builder, useExcl ? AAUDIO_PERFORMANCE_MODE_LOW_LATENCY : AAUDIO_PERFORMANCE_MODE_NONE);
             AAudioStreamBuilder_setChannelCount(builder, 2);
@@ -584,7 +588,7 @@ struct MasterAudioEngine {
             if (sr > 0) AAudioStreamBuilder_setSampleRate(builder, sr);
 
             const bool bypass = fxBypass.load(std::memory_order_relaxed);
-            const bool gameBypass = bypass && !useExcl;
+            const bool gameBypass = bypass && !useExcl && allowGameBypass;
             if (auto fn = reinterpret_cast<SetUsageFn>(dlsym(RTLD_DEFAULT, "AAudioStreamBuilder_setUsage"))) {
                 fn(builder, gameBypass ? kUsageGame : kUsageMedia);
             }
@@ -611,6 +615,7 @@ struct MasterAudioEngine {
             }
 
             stream = s;
+            activeDeviceId.store(AAudioStream_getDeviceId(s), std::memory_order_release);
             const int32_t openedSr = AAudioStream_getSampleRate(s);
             actualSampleRate.store(openedSr, std::memory_order_release);
             if (rtPreparedRate != openedSr) {
@@ -634,31 +639,75 @@ struct MasterAudioEngine {
             return true;
         };
 
-        bool ok = false;
-        if (reqOutRate > 0) {
-            if (wantExclusive) {
-                ok = tryOpen(reqOutRate, AAUDIO_FORMAT_PCM_FLOAT, true)
-                  || tryOpen(AAUDIO_UNSPECIFIED, AAUDIO_FORMAT_PCM_FLOAT, true);
+        auto tryOpenSequence = [&](int32_t devId, bool allowExcl, bool allowGameBypass) -> bool {
+            bool ok = false;
+            if (reqOutRate > 0) {
+                if (allowExcl) {
+                    ok = tryOpen(reqOutRate, AAUDIO_FORMAT_PCM_FLOAT, true, devId, allowGameBypass)
+                      || tryOpen(AAUDIO_UNSPECIFIED, AAUDIO_FORMAT_PCM_FLOAT, true, devId, allowGameBypass);
+                }
+                if (!ok) {
+                    ok = tryOpen(reqOutRate, AAUDIO_FORMAT_PCM_FLOAT, false, devId, allowGameBypass)
+                      || tryOpen(AAUDIO_UNSPECIFIED, AAUDIO_FORMAT_PCM_FLOAT, false, devId, allowGameBypass)
+                      || tryOpen(reqOutRate, AAUDIO_FORMAT_PCM_I16, false, devId, allowGameBypass)
+                      || tryOpen(AAUDIO_UNSPECIFIED, AAUDIO_FORMAT_PCM_I16, false, devId, allowGameBypass);
+                }
+            } else {
+                if (allowExcl) {
+                    ok = tryOpen(hintInRate, AAUDIO_FORMAT_PCM_FLOAT, true, devId, allowGameBypass)
+                      || tryOpen(AAUDIO_UNSPECIFIED, AAUDIO_FORMAT_PCM_FLOAT, true, devId, allowGameBypass);
+                }
+                if (!ok) {
+                    ok = tryOpen(AAUDIO_UNSPECIFIED, AAUDIO_FORMAT_PCM_FLOAT, false, devId, allowGameBypass)
+                      || tryOpen(hintInRate, AAUDIO_FORMAT_PCM_FLOAT, false, devId, allowGameBypass)
+                      || tryOpen(AAUDIO_UNSPECIFIED, AAUDIO_FORMAT_PCM_I16, false, devId, allowGameBypass)
+                      || tryOpen(hintInRate, AAUDIO_FORMAT_PCM_I16, false, devId, allowGameBypass);
+                }
             }
-            if (!ok) {
-                ok = tryOpen(reqOutRate, AAUDIO_FORMAT_PCM_FLOAT, false)
-                  || tryOpen(AAUDIO_UNSPECIFIED, AAUDIO_FORMAT_PCM_FLOAT, false)
-                  || tryOpen(reqOutRate, AAUDIO_FORMAT_PCM_I16, false)
-                  || tryOpen(AAUDIO_UNSPECIFIED, AAUDIO_FORMAT_PCM_I16, false);
-            }
-        } else {
-            if (wantExclusive) {
-                ok = tryOpen(hintInRate, AAUDIO_FORMAT_PCM_FLOAT, true)
-                  || tryOpen(AAUDIO_UNSPECIFIED, AAUDIO_FORMAT_PCM_FLOAT, true);
-            }
-            if (!ok) {
-                ok = tryOpen(AAUDIO_UNSPECIFIED, AAUDIO_FORMAT_PCM_FLOAT, false)
-                  || tryOpen(hintInRate, AAUDIO_FORMAT_PCM_FLOAT, false)
-                  || tryOpen(AAUDIO_UNSPECIFIED, AAUDIO_FORMAT_PCM_I16, false)
-                  || tryOpen(hintInRate, AAUDIO_FORMAT_PCM_I16, false);
-            }
+            return ok;
+        };
+
+        const int32_t targetDev = preferredDeviceId.load(std::memory_order_acquire);
+        bool ok = tryOpenSequence(targetDev, wantExclusive, true);
+        if (!ok && targetDev > 0 && fxBypass.load(std::memory_order_relaxed)) {
+            ok = tryOpenSequence(targetDev, false, false);
+        }
+        if (!ok && targetDev > 0) {
+            ok = tryOpenSequence(AAUDIO_UNSPECIFIED, wantExclusive, true);
         }
         return ok;
+    }
+
+    bool setPreferredDevice(int32_t devId, bool allowExclusive, bool forceReopen) {
+        std::lock_guard<std::mutex> g(ctrlMtx);
+        const int32_t cleanId = (devId > 0) ? devId : 0;
+        const int32_t prevPref = preferredDeviceId.exchange(cleanId, std::memory_order_acq_rel);
+        const bool prevExcl = wantExclusive;
+        wantExclusive = allowExclusive;
+        if (driverMode.load(std::memory_order_acquire) != 0 || stream == nullptr) {
+            return false;
+        }
+        const int32_t curAct = activeDeviceId.load(std::memory_order_acquire);
+        const bool needSwitch = forceReopen ||
+            (cleanId > 0 && curAct != cleanId) ||
+            (cleanId == 0 && prevPref != 0) ||
+            (prevExcl != allowExclusive && isExclusive.load(std::memory_order_acquire) != allowExclusive) ||
+            disconnected.load(std::memory_order_acquire);
+        if (!needSwitch) return false;
+
+        const bool anyPlaying = lanes[0].playing.load(std::memory_order_acquire) || lanes[1].playing.load(std::memory_order_acquire);
+        const int32_t hintRate = lanes[0].configured.load(std::memory_order_acquire)
+            ? lanes[0].inputSampleRate
+            : (lanes[1].configured.load(std::memory_order_acquire) ? lanes[1].inputSampleRate : 48000);
+        if (!openAAudioStreamLocked(hintRate, fxBypass.load(std::memory_order_relaxed), allowExclusive, reqOutRate, burstMult)) {
+            return false;
+        }
+        const int32_t srNow = actualSampleRate.load(std::memory_order_acquire);
+        syncRateDependentLocked(srNow);
+        if (anyPlaying && stream) {
+            AAudioStream_requestStart(stream);
+        }
+        return true;
     }
 
     void syncRateDependentLocked(int32_t srNow) {
@@ -1093,6 +1142,16 @@ JNIEXPORT jboolean JNICALL Java_com_aidj_app_NativeAudioEngine_isResampling(JNIE
 JNIEXPORT jboolean JNICALL Java_com_aidj_app_NativeAudioEngine_reopenIfDisconnected(JNIEnv*, jclass, jlong handle) {
     const int32_t idx = laneFromHandle(handle);
     return (idx >= 0 && engine().reopenIfDisconnected(idx)) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL Java_com_aidj_app_NativeAudioEngine_setPreferredDevice(
+    JNIEnv*, jclass, jint deviceId, jboolean allowExclusive, jboolean forceReopen
+) {
+    return engine().setPreferredDevice(deviceId, allowExclusive == JNI_TRUE, forceReopen == JNI_TRUE) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jint JNICALL Java_com_aidj_app_NativeAudioEngine_getActiveDeviceId(JNIEnv*, jclass) {
+    return engine().activeDeviceId.load(std::memory_order_acquire);
 }
 
 JNIEXPORT jboolean JNICALL Java_com_aidj_app_NativeAudioEngine_hasActivePlayingLane(JNIEnv*, jclass) {

@@ -87,13 +87,16 @@ class ResonaAudioSink(
             ResonaAudioEngine.pushMasterDsp(cfg)
             driverMode = if (cfg.driver == AudioDriver.AAUDIO) 0 else 1
 
+            val targetDev = AudioProfileManager.activeDeviceInfo()
+            val targetRoute = AudioProfileManager.state.value.activeRoute
+            val tryExcl = cfg.aaudioExclusive && targetRoute != AudioOutputRoute.BLUETOOTH
             if (driverMode == 1) {
+                AudioTrackRunner.setPreferredDevice(targetDev)
                 AudioTrackRunner.ensurePrepared(cfg.outputSampleRate.hz, cfg.dvcEnabled)
             } else {
                 AudioTrackRunner.stopAndRelease()
+                NativeAudioEngine.setPreferredDevice(targetDev?.id ?: 0, tryExcl, false)
             }
-
-            val tryExcl = cfg.aaudioExclusive && EqStore.activeRoute.value != AudioOutputRoute.BLUETOOTH
             val h = NativeAudioEngine.openLane(
                 deckLane, driverMode, inSampleRate, cfg.outputSampleRate.hz, inChannels,
                 cfg.dvcEnabled, tryExcl, cfg.resamplerQuality == ResamplerQuality.SOX_HIGH,
@@ -114,6 +117,11 @@ class ResonaAudioSink(
         useNative = false
         onOutputInfo("FALLBACK · ${fmtKhz(inputFormat.sampleRate.coerceAtLeast(8000))}", 0)
         super.configure(inputFormat, specifiedBufferSize, outputChannels)
+    }
+
+    fun refreshOutputSpec() {
+        val h = nativeHandle
+        if (useNative && h != 0L) publishSpec(h)
     }
 
     private fun publishSpec(h: Long) {

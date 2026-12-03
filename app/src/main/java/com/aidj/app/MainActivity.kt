@@ -469,6 +469,7 @@ private fun DjScreen(
     val theme by ThemeStore.config.collectAsState()
     val eqCfg by EqStore.config.collectAsState()
     val conn by PhoneConnectManager.state.collectAsState()
+    val outState by AudioProfileManager.state.collectAsState()
     val radioCfg by RadioStore.config.collectAsState()
     val radioUi by RadioEngine.uiState.collectAsState()
     val s = remember(theme.appLanguage) { stringsFor(theme.appLanguage) }
@@ -485,6 +486,7 @@ private fun DjScreen(
     var showQueueSheet by remember { mutableStateOf(false) }
     var showOrderMenu by remember { mutableStateOf(false) }
     var showSleepTimer by remember { mutableStateOf(false) }
+    var showOutputSheet by remember { mutableStateOf(false) }
     var showOnboarding by remember { mutableStateOf(initialOnboarding) }
     var showSpotlightTour by remember { mutableStateOf(false) }
     var showUpdateSheet by remember { mutableStateOf(false) }
@@ -628,7 +630,14 @@ private fun DjScreen(
                     ) { screen ->
                         when (screen) {
                             ActiveScreen.PLAYER -> if (conn.controlPcMode && conn.pcConnected) {
-                                PcRemotePlayerView(conn, theme, accent) { openSettings(SettingsSection.PC_CONNECT) }
+                                PcRemotePlayerView(
+                                    conn = conn,
+                                    outState = outState,
+                                    theme = theme,
+                                    accent = accent,
+                                    onOpenOutputSheet = { Haptics.tick(ctx, view); showOutputSheet = true },
+                                    onOpenConnectSettings = { openSettings(SettingsSection.PC_CONNECT) }
+                                )
                             } else {
                                 BoxWithConstraints(
                                     Modifier.fillMaxSize().statusBarsPadding().padding(top = 6.dp, bottom = 6.dp)
@@ -1077,7 +1086,24 @@ private fun DjScreen(
                                             }
                                         }
 
-
+                                        AnimatedVisibility(
+                                            visible = outState.hasExternalDevices || conn.pcConnected,
+                                            enter = fadeIn(tween(200)) + expandVertically(tween(200)),
+                                            exit = fadeOut(tween(150)) + shrinkVertically(tween(150))
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp).padding(top = 2.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.Start
+                                            ) {
+                                                PlayerOutputPill(
+                                                    outState = outState,
+                                                    conn = conn,
+                                                    accent = accent,
+                                                    onClick = { Haptics.tick(ctx, view); showOutputSheet = true }
+                                                )
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -1294,6 +1320,16 @@ private fun DjScreen(
             )
         }
 
+        if (showOutputSheet) {
+            AudioOutputModalSheet(
+                st = st,
+                outState = outState,
+                conn = conn,
+                accent = accent,
+                onOpenPcSettings = { showOutputSheet = false; openSettings(SettingsSection.PC_CONNECT) },
+                onDismiss = { showOutputSheet = false }
+            )
+        }
         if (showQueueSheet) {
             QueueModalSheet(
                 st = st, accent = accent,

@@ -421,6 +421,29 @@ object DjEngine {
     }
 
 
+    fun applyPreferredAudioDevice(dev: android.media.AudioDeviceInfo?, forceReopen: Boolean) {
+        scope.launch {
+            val cfg = EqStore.config.value
+            val targetRoute = AudioProfileManager.state.value.activeRoute
+            val tryExcl = cfg.aaudioExclusive && targetRoute != AudioOutputRoute.BLUETOOTH
+            if (NativeAudioEngine.loaded) {
+                if (cfg.driver == AudioDriver.AUDIOTRACK) {
+                    AudioTrackRunner.setPreferredDevice(dev)
+                } else {
+                    val reopened = withContext(Dispatchers.IO) {
+                        NativeAudioEngine.setPreferredDevice(dev?.id ?: 0, tryExcl, forceReopen)
+                    }
+                    if (reopened) {
+                        (if (activeIsA) sinkA else sinkB)?.refreshOutputSpec()
+                    }
+                }
+            }
+            runCatching { deckA?.setPreferredAudioDevice(dev) }
+            runCatching { deckB?.setPreferredAudioDevice(dev) }
+            AiDjController.setPreferredAudioDevice(dev)
+        }
+    }
+
     fun recreateDecksForAudioConfig() {
         val ctx = appCtx ?: return
         val wasPlaying = _state.value.isPlaying
@@ -495,6 +518,7 @@ object DjEngine {
         val attrs = AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build()
         val player = ExoPlayer.Builder(ctx, rf).build()
         player.setAudioAttributes(attrs, false)
+        AudioProfileManager.activeDeviceInfo()?.let { dev -> runCatching { player.setPreferredAudioDevice(dev) } }
         player.setWakeMode(C.WAKE_MODE_LOCAL)
         player.repeatMode = if (_state.value.repeatMode == DjRepeatMode.ONE) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
         player.addListener(object : Player.Listener {

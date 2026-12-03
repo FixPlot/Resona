@@ -29,3 +29,5 @@
 # FFmpeg Media3 decoder & NativeAudioEngine JNI
 -keep class androidx.media3.decoder.ffmpeg.** { *; }
 -keep class com.aidj.app.NativeAudioEngine { *; }
+-keep class com.aidj.app.OutputDeviceItem { *; }
+-keep class com.aidj.app.AudioOutputUiState { *; }

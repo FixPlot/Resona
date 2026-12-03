@@ -168,8 +168,10 @@ fun ConnectSettingsTab(st: DjUiState, accent: Color) {
 @Composable
 fun PcRemotePlayerView(
     conn: PhoneConnectUiState,
+    outState: AudioOutputUiState = AudioProfileManager.state.value,
     theme: ThemeConfig,
     accent: Color,
+    onOpenOutputSheet: () -> Unit = {},
     onOpenConnectSettings: () -> Unit
 ) {
     val en = LocalStrings.current.isEn
@@ -208,7 +210,7 @@ fun PcRemotePlayerView(
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
-                modifier = Modifier.weight(1f).clickable { onOpenConnectSettings() }
+                modifier = Modifier.weight(1f).clickable { onOpenOutputSheet() }
             ) {
                 Box(Modifier.size(8.dp).clip(CircleShape).background(Color(0xFF34D399)))
                 Text("PC · ${pc.deviceName}", color = accent, fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -336,6 +338,23 @@ fun PcRemotePlayerView(
                     }
                 }
             }
+        } else {
+            Spacer(Modifier.weight(1f))
+        }
+
+        Row(
+            Modifier.fillMaxWidth().padding(top = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            PlayerOutputPill(outState = outState, conn = conn, accent = accent, onClick = onOpenOutputSheet)
+            Text(
+                if (en) "PC Settings" else "Настройки ПК",
+                color = Color.White.copy(alpha = 0.52f),
+                fontSize = 11.5.sp,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable { onOpenConnectSettings() }.padding(horizontal = 8.dp, vertical = 4.dp)
+            )
         }
     }
 }
