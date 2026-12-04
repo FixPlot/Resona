@@ -907,7 +907,7 @@ fun SearchScreenContent(
     allTracks: List<Track>, currentId: Long?, accent: Color,
     onPlayTrack: (Track) -> Unit, onEnqueueNext: (Track) -> Unit, onOpenPlayer: () -> Unit,
     onOpenArtist: (String) -> Unit = {},
-    onOpenAlbum: (String, String) -> Unit = {}
+    onOpenAlbum: (String, String) -> Unit = { _, _ -> }
 ) {
     val s = LocalStrings.current; val en = s.isEn
     val ctx = LocalContext.current
