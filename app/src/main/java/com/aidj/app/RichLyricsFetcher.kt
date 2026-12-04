@@ -1,13 +1,12 @@
 package com.aidj.app
 
-import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONArray
 import org.json.JSONObject
 import java.net.URLEncoder
+import java.text.Normalizer
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.TimeUnit
 import kotlin.math.abs
 
 object RichLyricsFetcher {
@@ -25,6 +24,15 @@ object RichLyricsFetcher {
     private const val ITUNES_HOST = "itunes.apple.com"
     private const val PAX_HOST = "lyrics.paxsenix.org"
     private const val LRCLIB_HOST = "lrclib.net"
+
+    private val BAD_LYRIC_TAGS = listOf(
+        "karaoke", "instrumental", "tribute", "originally performed", "lullaby", "8-bit"
+    )
+    private val DIACRITICS_RX = Regex("""\p{Mn}+""")
+    private val ARTIST_SPLIT_RX = Regex(
+        """\s*(?:,(?!\s*(?:The\s+Creator|Jr\.?)\b)|;|\s/\s|\s×\s|\s&\s|[\(\[]?\b(?:feat\.?|ft\.?|featuring|with)\b)\s*""",
+        RegexOption.IGNORE_CASE
+    )
 
     private data class AppleMeta(
         val trackId: String,
@@ -103,32 +111,152 @@ object RichLyricsFetcher {
         }
     }
 
-    private fun splitArtists(raw: String): List<String> =
-        raw.split(Regex("""\s*(?:,|&|;|/|\+|×|\bfeat\.?\b|\bft\.?\b|\bwith\b|\bx\b)\s*""", RegexOption.IGNORE_CASE))
-            .map { it.trim() }
-            .filter { it.isNotEmpty() && !it.equals("Unknown", true) }
-            .distinct()
+    private fun splitArtists(raw: String): List<String> {
+        val clean = raw.trim()
+        if (clean.isEmpty()) return emptyList()
+        val seen = HashSet<String>()
+        return ARTIST_SPLIT_RX.split(clean).mapNotNull { seg ->
+            var s = seg.trim()
+            if (s.endsWith(")") && !s.contains("(")) s = s.dropLast(1).trim()
+            if (s.endsWith("]") && !s.contains("[")) s = s.dropLast(1).trim()
+            if (s.startsWith("(") && !s.contains(")")) s = s.drop(1).trim()
+            if (s.startsWith("[") && !s.contains("]")) s = s.drop(1).trim()
+            s.takeIf { it.isNotEmpty() && !it.equals("Unknown", true) && seen.add(it.lowercase(Locale.ROOT)) }
+        }
+    }
+
+    private fun normMatch(s: String): String {
+        val nfd = Normalizer.normalize(s, Normalizer.Form.NFD)
+        val noMarks = DIACRITICS_RX.replace(nfd, "")
+        return noMarks.lowercase(Locale.ROOT)
+            .replace('ё', 'е')
+            .filter { it.isLetterOrDigit() }
+    }
+
+    private fun stripLeadingThe(raw: String): String =
+        raw.trim().replace(Regex("""^the\s+""", RegexOption.IGNORE_CASE), "")
+
+    private fun translitRuToLat(s: String): String {
+        if (s.none { it in '\u0400'..'\u04FF' }) return s
+        val sb = StringBuilder(s.length + 8)
+        for (ch in s) {
+            when (ch) {
+                'а' -> sb.append('a'); 'б' -> sb.append('b'); 'в' -> sb.append('v')
+                'г' -> sb.append('g'); 'д' -> sb.append('d'); 'е', 'ё' -> sb.append('e')
+                'ж' -> sb.append("zh"); 'з' -> sb.append('z'); 'и', 'й' -> sb.append('i')
+                'к' -> sb.append('k'); 'л' -> sb.append('l'); 'м' -> sb.append('m')
+                'н' -> sb.append('n'); 'о' -> sb.append('o'); 'п' -> sb.append('p')
+                'р' -> sb.append('r'); 'с' -> sb.append('s'); 'т' -> sb.append('t')
+                'у' -> sb.append('u'); 'ф' -> sb.append('f'); 'х' -> sb.append("kh")
+                'ц' -> sb.append("ts"); 'ч' -> sb.append("ch"); 'ш' -> sb.append("sh")
+                'щ' -> sb.append("shch"); 'ы' -> sb.append('y'); 'э' -> sb.append('e')
+                'ю' -> sb.append("yu"); 'я' -> sb.append("ya")
+                'ъ', 'ь' -> {}
+                else -> sb.append(ch)
+            }
+        }
+        return sb.toString()
+    }
+
+    private fun safePartMatch(a: String, b: String): Boolean {
+        if (a.isEmpty() || b.isEmpty()) return false
+        if (a == b) return true
+        val la = translitRuToLat(a)
+        val lb = translitRuToLat(b)
+        if (la == lb) return true
+        val minLen = minOf(la.length, lb.length)
+        val maxLen = maxOf(la.length, lb.length)
+        return minLen >= 4 && maxLen <= minLen * 2 && (la.contains(lb) || lb.contains(la))
+    }
 
     private fun artistMatchScore(wantRaw: String, wantParts: List<String>, gotArtist: String): Int {
-        val wantNorm = normMatch(wantRaw)
-        val gotNorm = normMatch(gotArtist)
-        if (wantNorm.isEmpty() || gotNorm.isEmpty()) return 0
-        if (gotNorm == wantNorm) return 50
-        val gotParts = splitArtists(gotArtist).map { normMatch(it) }.filter { it.isNotEmpty() }
-        val wantNormParts = wantParts.map { normMatch(it) }.filter { it.isNotEmpty() }
-        if (wantNormParts.isEmpty()) return 0
+        val wantNorm = normMatch(stripLeadingThe(wantRaw))
+        val gotNorm = normMatch(stripLeadingThe(gotArtist))
+        if (wantNorm.isEmpty() || gotNorm.isEmpty()) return -100
+        if (gotNorm == wantNorm) return 55
+        if (translitRuToLat(gotNorm) == translitRuToLat(wantNorm)) return 52
+
+        val gotParts = splitArtists(gotArtist).map { normMatch(stripLeadingThe(it)) }.filter { it.isNotEmpty() }
+            .ifEmpty { listOf(gotNorm) }
+        val wantNormParts = wantParts.map { normMatch(stripLeadingThe(it)) }.filter { it.isNotEmpty() }
+            .ifEmpty { listOf(wantNorm) }
 
         var matched = 0
-        for (wp in wantNormParts) {
-            if (gotNorm.contains(wp) || gotParts.any { gp -> gp == wp || gp.contains(wp) || wp.contains(gp) }) {
+        var primaryMatched = false
+        wantNormParts.forEachIndexed { idx, wp ->
+            val hit = gotParts.any { gp -> safePartMatch(wp, gp) } || safePartMatch(wp, gotNorm)
+            if (hit) {
                 matched++
+                if (idx == 0) primaryMatched = true
             }
         }
         return when {
-            matched == wantNormParts.size -> 46
+            matched == wantNormParts.size -> 50
+            primaryMatched -> 40
             matched > 0 -> 30
-            else -> -18
+            else -> -100
         }
+    }
+
+    private fun hasBadTagMismatch(wantRaw: String, gotTitle: String, gotArtist: String = ""): Boolean {
+        val wLow = wantRaw.lowercase(Locale.ROOT)
+        val gLow = (gotTitle + " " + gotArtist).lowercase(Locale.ROOT)
+        return BAD_LYRIC_TAGS.any { tag -> tag in gLow && tag !in wLow }
+    }
+
+    private fun titleMatchScore(wantRaw: String, gotRaw: String, gotArtist: String = ""): Int {
+        if (hasBadTagMismatch(wantRaw, gotRaw, gotArtist)) return -100
+        val wantFull = normMatch(wantRaw)
+        val wantClean = normMatch(cleanTitle(wantRaw))
+        val gotFull = normMatch(gotRaw)
+        val gotClean = normMatch(cleanTitle(gotRaw))
+        if (wantClean.isEmpty() || gotClean.isEmpty()) return -100
+        if (gotFull == wantFull) return 75
+        if (gotClean == wantClean) return 66
+        val wantLat = translitRuToLat(wantClean)
+        val gotLat = translitRuToLat(gotClean)
+        if (wantLat.isNotEmpty() && wantLat == gotLat) return 62
+        val minLen = minOf(wantLat.length, gotLat.length)
+        val maxLen = maxOf(wantLat.length, gotLat.length)
+        if (minLen >= 5 && maxLen <= minLen * 2 && (gotLat.startsWith(wantLat) || wantLat.startsWith(gotLat))) {
+            return 42
+        }
+        return -100
+    }
+
+    private fun validateJsonMetadata(body: String, track: Track): Boolean {
+        val t = body.trimStart()
+        if (!t.startsWith("{")) return true
+        val root = runCatching { JSONObject(t) }.getOrNull() ?: return true
+        val meta = root.optJSONObject("metadata")
+        val gotArtist = (meta?.optString("artist")?.ifBlank { null }
+            ?: meta?.optString("artistName")?.ifBlank { null }
+            ?: root.optString("artist").ifBlank { null }
+            ?: root.optString("artistName").ifBlank { null })?.trim().orEmpty()
+        val gotTitle = (meta?.optString("title")?.ifBlank { null }
+            ?: meta?.optString("trackName")?.ifBlank { null }
+            ?: meta?.optString("song")?.ifBlank { null }
+            ?: root.optString("title").ifBlank { null }
+            ?: root.optString("trackName").ifBlank { null }
+            ?: root.optString("song").ifBlank { null })?.trim().orEmpty()
+
+        val rawArtist = track.artist.trim()
+        val artists = splitArtists(rawArtist)
+        if (gotArtist.isNotEmpty() && !rawArtist.equals("Unknown", true)) {
+            if (artistMatchScore(rawArtist, artists, gotArtist) <= 0) return false
+        }
+        if (gotTitle.isNotEmpty() && titleMatchScore(track.title, gotTitle, gotArtist) <= 0) {
+            return false
+        }
+        return true
+    }
+
+    private fun isLyricsDurationPlausible(lyrics: TrackLyrics, trackDurMs: Long): Boolean {
+        if (trackDurMs < 30_000L || !lyrics.isSynced) return true
+        val maxStart = lyrics.lines
+            .filter { !it.isInterlude && it.text.isNotBlank() }
+            .maxOfOrNull { it.startMs } ?: return true
+        return maxStart <= trackDurMs + 22_000L
     }
 
     private fun hasCyrillic(track: Track): Boolean =
@@ -147,15 +275,12 @@ object RichLyricsFetcher {
 
         val countries = if (hasCyrillic(track)) listOf("RU", "US") else listOf("US")
         val terms = LinkedHashSet<String>().apply {
-            add("$rawArtist $rawTitle")
-            add("$firstArtist $clTitle")
-            if (artists.size >= 2) add("${artists[1]} $clTitle")
+            add("$rawArtist$rawTitle")
+            add("$firstArtist$clTitle")
+            if (artists.size >= 2) add("${artists[1]}$clTitle")
         }
 
-        val wantRawTitle = normMatch(rawTitle)
-        val wantTitle = normMatch(clTitle)
         val wantDurSec = (track.durationMs / 1000L).toInt()
-
         var bestScore = 0
         var bestMeta: AppleMeta? = null
 
@@ -174,35 +299,33 @@ object RichLyricsFetcher {
                     val sUrl = o.optString("trackViewUrl", "").trim()
                     val dSec = (o.optLong("trackTimeMillis", 0L) / 1000L).toInt()
 
-                    val sRawNorm = normMatch(sName)
-                    val sCleanNorm = normMatch(cleanTitle(sName))
-                    var score = when {
-                        sRawNorm == wantRawTitle -> 75
-                        sCleanNorm == wantTitle -> 62
-                        sCleanNorm.contains(wantTitle) || wantTitle.contains(sCleanNorm) -> 36
-                        else -> continue
-                    }
-                    score += artistMatchScore(rawArtist, artists, sArtist)
+                    val titScore = titleMatchScore(rawTitle, sName, sArtist)
+                    if (titScore <= 0) continue
+                    val artScore = artistMatchScore(rawArtist, artists, sArtist)
+                    if (artScore <= 0) continue
+
+                    var durScore = 0
                     if (wantDurSec > 20 && dSec > 20) {
                         val diff = abs(dSec - wantDurSec)
-                        score += when {
+                        if (diff > 18) continue
+                        durScore = when {
                             diff <= 3 -> 28
                             diff <= 8 -> 14
-                            diff <= 16 -> 0
-                            else -> -45
+                            else -> 0
                         }
                     }
+                    val score = titScore + artScore + durScore
                     if (score > bestScore) {
                         bestScore = score
                         bestMeta = AppleMeta(tid, sName, sArtist, sAlbum, dSec, sUrl)
                     }
                 }
-                if (bestScore >= 120) break
+                if (bestScore >= 135) break
             }
-            if (bestScore >= 100) break
+            if (bestScore >= 115) break
         }
 
-        return if (bestMeta != null && bestScore >= 65) {
+        return if (bestMeta != null && bestScore >= 80) {
             appleMetaCache[track.id] = bestMeta
             bestMeta
         } else {
@@ -241,8 +364,6 @@ object RichLyricsFetcher {
             add("$rawArtist $rawTitle")
         }
 
-        val wantRawTitle = normMatch(rawTitle)
-        val wantTitle = normMatch(clTitle)
         val wantDurSec = (track.durationMs / 1000L).toInt()
         val headers = mapOf("Authorization" to "Bearer $apiKey")
         val scored = ArrayList<Pair<Int, String>>()
@@ -274,27 +395,25 @@ object RichLyricsFetcher {
                 val rawD = o.optLong("duration_ms", o.optLong("durationMs", o.optLong("duration", 0L)))
                 val dSec = if (rawD > 10_000L) (rawD / 1000L).toInt() else rawD.toInt()
 
-                var score = 0
-                val sRawNorm = normMatch(sName)
-                val sCleanNorm = normMatch(cleanTitle(sName))
-                if (sRawNorm == wantRawTitle) score += 75
-                else if (sCleanNorm == wantTitle) score += 60
-                else if (sCleanNorm.contains(wantTitle) || wantTitle.contains(sCleanNorm)) score += 35
-                else continue
+                val titScore = titleMatchScore(rawTitle, sName, sArtist)
+                if (titScore <= 0) continue
+                val artScore = artistMatchScore(rawArtist, artists, sArtist)
+                if (artScore <= 0) continue
 
-                score += artistMatchScore(rawArtist, artists, sArtist)
+                var durScore = 0
                 if (wantDurSec > 20 && dSec > 20) {
                     val diff = abs(dSec - wantDurSec)
-                    score += when {
+                    if (diff > 18) continue
+                    durScore = when {
                         diff <= 3 -> 25
                         diff <= 8 -> 12
-                        diff <= 16 -> 0
-                        else -> -40
+                        else -> 0
                     }
                 }
-                if (score > 25) scored.add(score to spId)
+                val score = titScore + artScore + durScore
+                if (score >= 70) scored.add(score to spId)
             }
-            if (scored.any { it.first >= 100 }) break
+            if (scored.any { it.first >= 120 }) break
         }
         return scored.sortedByDescending { it.first }.map { it.second }.distinct().take(2)
     }
@@ -322,7 +441,7 @@ object RichLyricsFetcher {
             if (res.code == 401 || res.code == 403) return TrackLyrics(source = "__AUTH_${res.code}__")
             val body = res.body?.trim() ?: return null
             val parsed = LyricsParsers.parseSpicyLyricsJson(body, "Spicy Lyrics")
-            if (parsed.hasLyrics) {
+            if (parsed.hasLyrics && isLyricsDurationPlausible(parsed, track.durationMs)) {
                 if (parsed.isRichSynced) return parsed
                 if (!richOnly) {
                     if (parsed.isSynced && bestLine == null) bestLine = parsed
@@ -379,7 +498,7 @@ object RichLyricsFetcher {
         }
         if (appleMeta != null) addQs(appleMeta.title, appleMeta.artist, appleMeta.album, appleMeta.durationSec.takeIf { it > 10 } ?: durSec)
         addQs(rawTitle, rawArtist, track.album.trim(), durSec)
-        addQs(clTitle, firstArtist, "", null)
+        addQs(clTitle, firstArtist, "", durSec)
 
         var bestLine: TrackLyrics? = null
         var lastCode = 0
@@ -393,8 +512,9 @@ object RichLyricsFetcher {
                     if (res.code == 404) break
                     continue
                 }
+                if (!validateJsonMetadata(body, track)) break
                 val parsed = LyricsParsers.parseAuto(body, "Better Lyrics")
-                if (parsed.hasLyrics) {
+                if (parsed.hasLyrics && isLyricsDurationPlausible(parsed, track.durationMs)) {
                     if (parsed.isRichSynced) return parsed
                     if (!richOnly && parsed.isSynced && bestLine == null) bestLine = parsed
                 }
@@ -419,7 +539,6 @@ object RichLyricsFetcher {
         if (firstArtist.isBlank() || clTitle.isBlank()) return null
 
         val durSec = (track.durationMs / 1000L).toInt().takeIf { it > 10 }
-        val wantTitle = normMatch(clTitle)
         var bestLine: TrackLyrics? = null
         var lastCode = 0
 
@@ -433,7 +552,10 @@ object RichLyricsFetcher {
                 if (durSec != null) append("&duration=").append(durSec)
             })
             if (!firstArtist.equals(a, true) || !clTitle.equals(t, true)) {
-                add("/lyrics?song=" + enc(clTitle) + "&artist=" + enc(firstArtist))
+                add(buildString {
+                    append("/lyrics?song=").append(enc(clTitle)).append("&artist=").append(enc(firstArtist))
+                    if (durSec != null) append("&duration=").append(durSec)
+                })
             }
         }
 
@@ -447,8 +569,9 @@ object RichLyricsFetcher {
                     if (res.code == 404) break
                     continue
                 }
+                if (!validateJsonMetadata(body, track)) break
                 val parsed = LyricsParsers.parseAuto(body, "Unison")
-                if (parsed.hasLyrics) {
+                if (parsed.hasLyrics && isLyricsDurationPlausible(parsed, track.durationMs)) {
                     if (parsed.isRichSynced) return parsed
                     if (!richOnly && parsed.isSynced && bestLine == null) bestLine = parsed
                 }
@@ -456,7 +579,6 @@ object RichLyricsFetcher {
             }
         }
 
-        // Unison search endpoint for community TTML entries
         val searchQ = enc("$firstArtist $clTitle")
         for (host in UNISON_HOSTS) {
             val res = httpGet(host, "/lyrics/search?q=$searchQ")
@@ -472,14 +594,14 @@ object RichLyricsFetcher {
             }.getOrNull() ?: break
             for (i in 0 until minOf(arr.length(), 8)) {
                 val o = arr.optJSONObject(i) ?: continue
-                val sTitle = normMatch(cleanTitle(o.optString("song", o.optString("title", o.optString("name", "")))))
-                val sArtist = o.optString("artist", o.optString("artistName", ""))
-                if (!(sTitle == wantTitle || sTitle.contains(wantTitle) || wantTitle.contains(sTitle))) continue
-                if (artistMatchScore(rawArtist, artists, sArtist) < 20) continue
+                val sTitle = o.optString("song", o.optString("title", o.optString("name", ""))).trim()
+                val sArtist = o.optString("artist", o.optString("artistName", "")).trim()
+                if (titleMatchScore(rawTitle, sTitle, sArtist) <= 0) continue
+                if (artistMatchScore(rawArtist, artists, sArtist) <= 0) continue
                 val rawLyr = o.optString("ttml", o.optString("lyrics", o.optString("syncedLyrics", ""))).trim()
                 if (rawLyr.isEmpty()) continue
                 val parsed = LyricsParsers.parseAuto(rawLyr, "Unison · Community")
-                if (parsed.hasLyrics) {
+                if (parsed.hasLyrics && isLyricsDurationPlausible(parsed, track.durationMs)) {
                     if (parsed.isRichSynced) return parsed
                     if (!richOnly && parsed.isSynced && bestLine == null) bestLine = parsed
                 }
@@ -527,7 +649,7 @@ object RichLyricsFetcher {
         if (artists.size >= 2) {
             out.add(qs(appleMeta?.title ?: clTitle, artists[1], "", rawDurSec))
         }
-        out.add(qs(appleMeta?.title ?: clTitle, clArtist, "", null))
+        out.add(qs(appleMeta?.title ?: clTitle, clArtist, "", rawDurSec))
         return out.take(maxQueries)
     }
 
@@ -542,7 +664,6 @@ object RichLyricsFetcher {
             return cachedMeta
         }
 
-        // 1. Official Spicy Lyrics API v1 (Community -> Apple -> Spotify hierarchy)
         if (hasSpicyKey) {
             querySpicyLyricsV1(track, ::getApple, spotifyIdHint, richOnly = true, log = log)?.let {
                 lastDiagnostic = "${it.syncType.name} · ${it.source}"
@@ -550,7 +671,6 @@ object RichLyricsFetcher {
             }
         }
 
-        // 2. Better Lyrics & Unison (free keyless syllable/community TTML)
         val meta = getApple()
         queryBetterLyrics(track, meta, richOnly = true, log = log)?.let {
             lastDiagnostic = "${it.syncType.name} · ${it.source}"
@@ -561,7 +681,6 @@ object RichLyricsFetcher {
             return it
         }
 
-        // 3. KPoe (Apple / LyricsPlus / Musixmatch-word)
         if (System.currentTimeMillis() < deadline && anyKpoeAlive()) {
             queryKpoe(track, meta, "apple,lyricsplus,musixmatch-word", richOnly = true, maxQueries = 3, log = log, tag = "KPoe")?.let {
                 lastDiagnostic = "${it.syncType.name} · ${it.source}"
@@ -569,7 +688,6 @@ object RichLyricsFetcher {
             }
         }
 
-        // 4. Paxsenix Apple Music
         if (System.currentTimeMillis() < deadline) queryPaxsenixApple(track, meta, richOnly = true, log = log)?.let {
             lastDiagnostic = "${it.syncType.name} · ${it.source}"
             return it
@@ -605,25 +723,20 @@ object RichLyricsFetcher {
             return cachedMeta
         }
 
-        // 1. Official Spicy Lyrics API v1 (Community -> Apple -> Spotify)
         if (hasSpicyKey) {
             consider(querySpicyLyricsV1(track, ::getApple, spotifyIdHint, richOnly = false, log = log))?.let { return it }
         }
 
         val appleMeta = getApple()
-        // 2. Better Lyrics & Unison (free keyless syllable/community TTML)
         consider(queryBetterLyrics(track, appleMeta, richOnly = false, log = log))?.let { return it }
         if (System.currentTimeMillis() < deadline) consider(queryUnison(track, appleMeta, richOnly = false, log = log))?.let { return it }
 
-        // 3. KPoe rich providers
         if (System.currentTimeMillis() < deadline && anyKpoeAlive()) {
             consider(queryKpoe(track, appleMeta, "apple,lyricsplus,musixmatch-word", richOnly = false, maxQueries = 3, log = log, tag = "KPoe"))?.let { return it }
         }
 
-        // 4. Paxsenix Apple Music
         if (System.currentTimeMillis() < deadline) consider(queryPaxsenixApple(track, appleMeta, richOnly = false, log = log))?.let { return it }
 
-        // 5. KPoe line-sync fallback
         if (bestLine == null && System.currentTimeMillis() < deadline && anyKpoeAlive()) {
             consider(queryKpoe(track, appleMeta, "musixmatch,spotify", richOnly = false, maxQueries = 2, log = log, tag = "MXLine"))?.let { return it }
         }
@@ -634,13 +747,12 @@ object RichLyricsFetcher {
             return bestLine
         }
 
-        // 6. LRCLIB fallback
         val durSec = (track.durationMs / 1000L).toInt().takeIf { it > 10 }
-        val lrcRaw = (if (appleMeta != null) fetchLrclib(cleanArtist(appleMeta.artist), cleanTitle(appleMeta.title), appleMeta.album, appleMeta.durationSec.takeIf { it > 10 } ?: durSec) else null)
-            ?: fetchLrclib(cleanArtist(track.artist), cleanTitle(track.title), track.album.trim(), durSec)
+        val lrcRaw = (if (appleMeta != null) fetchLrclib(track, cleanArtist(appleMeta.artist), cleanTitle(appleMeta.title), appleMeta.album, appleMeta.durationSec.takeIf { it > 10 } ?: durSec) else null)
+            ?: fetchLrclib(track, cleanArtist(track.artist), cleanTitle(track.title), track.album.trim(), durSec)
         if (lrcRaw != null) {
             val parsedLrc = LyricsParsers.parseLrc(lrcRaw, "LRCLIB")
-            if (parsedLrc.hasLyrics && (parsedLrc.isSynced || bestPlain == null)) {
+            if (parsedLrc.hasLyrics && isLyricsDurationPlausible(parsedLrc, track.durationMs) && (parsedLrc.isSynced || bestPlain == null)) {
                 lastDiagnostic = log.joinToString(" | ").ifEmpty { "no rich" }
                 return parsedLrc
             }
@@ -687,8 +799,9 @@ object RichLyricsFetcher {
                 val body = res.body ?: continue
                 validMirrors++
                 any200 = true
+                if (!validateJsonMetadata(body, track)) continue
                 val parsed = LyricsParsers.parseAuto(body, "LyricsPlus")
-                if (parsed.hasLyrics) {
+                if (parsed.hasLyrics && isLyricsDurationPlausible(parsed, track.durationMs)) {
                     if (parsed.isRichSynced) {
                         preferredKpoeHost = host
                         return parsed
@@ -724,7 +837,7 @@ object RichLyricsFetcher {
             val body = lyrRes.body?.trim()
             if (!body.isNullOrEmpty()) {
                 val parsed = LyricsParsers.parseAuto(body, "Apple Music")
-                if (parsed.hasLyrics) {
+                if (parsed.hasLyrics && isLyricsDurationPlausible(parsed, track.durationMs)) {
                     if (parsed.isRichSynced) return parsed
                     if (!richOnly && parsed.isSynced) bestLine = parsed
                 }
@@ -769,40 +882,34 @@ object RichLyricsFetcher {
             return null
         }
 
-        val wantRawTitle = normMatch(rawTitle)
-        val wantTitle = normMatch(title)
         val wantDurSec = (track.durationMs / 1000L).toInt()
-
         val scoredIds = ArrayList<Pair<Int, String>>()
         for (i in 0 until minOf(items.length(), 10)) {
             val o = items.optJSONObject(i) ?: continue
             val id = o.optString("id", "").trim()
             if (id.isEmpty()) continue
-            val origSongName = o.optString("songName", o.optString("trackName", o.optString("name", "")))
-            val sRawTitle = normMatch(origSongName)
-            val sTitle = normMatch(cleanTitle(origSongName))
-            val sArtist = o.optString("artistName", o.optString("artist", ""))
+            val origSongName = o.optString("songName", o.optString("trackName", o.optString("name", ""))).trim()
+            val sArtist = o.optString("artistName", o.optString("artist", "")).trim()
             val rawD = o.optLong("duration", o.optLong("durationInMillis", 0L))
             val dSec = if (rawD > 10_000L) (rawD / 1000L).toInt() else rawD.toInt()
 
-            var score = 0
-            if (sRawTitle == wantRawTitle) score += 75
-            else if (sTitle == wantTitle) score += 55
-            else if (sTitle.contains(wantTitle) || wantTitle.contains(sTitle)) score += 35
-            else continue
+            val titScore = titleMatchScore(rawTitle, origSongName, sArtist)
+            if (titScore <= 0) continue
+            val artScore = artistMatchScore(rawArtist, artists, sArtist)
+            if (artScore <= 0) continue
 
-            score += artistMatchScore(rawArtist, artists, sArtist)
-
+            var durScore = 0
             if (wantDurSec > 20 && dSec > 20) {
                 val diff = abs(dSec - wantDurSec)
-                score += when {
+                if (diff > 18) continue
+                durScore = when {
                     diff <= 3 -> 25
                     diff <= 8 -> 12
-                    diff <= 16 -> 0
-                    else -> -40
+                    else -> 0
                 }
             }
-            if (score > 20) scoredIds.add(score to id)
+            val score = titScore + artScore + durScore
+            if (score >= 70) scoredIds.add(score to id)
         }
 
         scoredIds.sortByDescending { it.first }
@@ -819,7 +926,7 @@ object RichLyricsFetcher {
                 continue
             }
             val parsed = LyricsParsers.parseAuto(body, "Apple Music")
-            if (parsed.hasLyrics) {
+            if (parsed.hasLyrics && isLyricsDurationPlausible(parsed, track.durationMs)) {
                 if (parsed.isRichSynced) return parsed
                 if (!richOnly && parsed.isSynced && bestLine == null) bestLine = parsed
             }
@@ -828,7 +935,11 @@ object RichLyricsFetcher {
         return if (richOnly) null else bestLine
     }
 
-    private fun fetchLrclib(artist: String, title: String, album: String, durSec: Int?): String? {
+    private fun fetchLrclib(track: Track, artist: String, title: String, album: String, durSec: Int?): String? {
+        if (artist.isBlank() || title.isBlank() || artist.equals("Unknown", true)) return null
+        val rawArtist = track.artist.trim()
+        val artists = splitArtists(rawArtist).ifEmpty { listOf(artist) }
+
         val getPath = buildString {
             append("/api/get?artist_name=").append(enc(artist))
             append("&track_name=").append(enc(title))
@@ -838,6 +949,11 @@ object RichLyricsFetcher {
         httpGet(LRCLIB_HOST, getPath).body?.let { body ->
             runCatching {
                 val o = JSONObject(body)
+                if (o.optBoolean("instrumental", false)) return@runCatching
+                val gArt = o.optString("artistName", "").trim()
+                val gTit = o.optString("trackName", "").trim()
+                if (gArt.isNotEmpty() && artistMatchScore(rawArtist, artists, gArt) <= 0) return@runCatching
+                if (gTit.isNotEmpty() && titleMatchScore(track.title, gTit, gArt) <= 0) return@runCatching
                 val sy = o.optString("syncedLyrics").trim()
                 if (sy.length > 20) return sy
                 val pl = o.optString("plainLyrics").trim()
@@ -848,33 +964,55 @@ object RichLyricsFetcher {
         val searchBody = httpGet(LRCLIB_HOST, "/api/search?q=" + enc("$artist $title")).body ?: return null
         return runCatching {
             val arr = JSONArray(searchBody)
-            var plainFallback: String? = null
-            for (i in 0 until minOf(arr.length(), 6)) {
+            var bestScore = Int.MIN_VALUE
+            var bestText: String? = null
+            for (i in 0 until minOf(arr.length(), 10)) {
                 val o = arr.optJSONObject(i) ?: continue
+                if (o.optBoolean("instrumental", false)) continue
+                val gArt = o.optString("artistName", "").trim()
+                val gTit = o.optString("trackName", "").trim()
+                val titScore = titleMatchScore(track.title, gTit, gArt)
+                if (titScore <= 0) continue
+                val artScore = artistMatchScore(rawArtist, artists, gArt)
+                if (artScore <= 0) continue
+
                 val d = o.optDouble("duration", 0.0).toInt()
-                if (durSec != null && d > 15 && abs(d - durSec) > 12) continue
+                var durScore = 0
+                if (durSec != null && durSec > 15 && d > 15) {
+                    val diff = abs(d - durSec)
+                    if (diff > 15) continue
+                    durScore = when {
+                        diff <= 3 -> 24
+                        diff <= 8 -> 12
+                        else -> 0
+                    }
+                }
                 val sy = o.optString("syncedLyrics").trim()
-                if (sy.contains("[")) return sy
-                if (plainFallback == null) {
-                    val pl = o.optString("plainLyrics").trim()
-                    if (pl.length > 20) plainFallback = pl
+                val pl = o.optString("plainLyrics").trim()
+                val (txt, syncBonus) = when {
+                    sy.contains("[") && sy.length > 20 -> sy to 30
+                    pl.length > 20 -> pl to 0
+                    else -> continue
+                }
+                val total = titScore + artScore + durScore + syncBonus
+                if (total > bestScore) {
+                    bestScore = total
+                    bestText = txt
                 }
             }
-            plainFallback
+            bestText
         }.getOrNull()
     }
-
-    private fun normMatch(s: String): String =
-        s.lowercase(Locale.ROOT)
-            .replace('ё', 'е')
-            .filter { it.isLetterOrDigit() }
 
     private fun cleanArtist(raw: String): String =
         splitArtists(raw).firstOrNull() ?: raw.trim()
 
     private fun cleanTitle(raw: String): String =
-        raw.replace(Regex("""\s*[\(\[](?:feat\.?|ft\.?|with\s|official|audio|lyrics|video|remaster(?:ed)?).*?[\)\]]""", RegexOption.IGNORE_CASE), "")
-            .replace(Regex("""\s*[-–—]\s*(?:feat\.?|ft\.?|with\s).*$""", RegexOption.IGNORE_CASE), "")
+        raw.replace(
+            Regex("""\s*[\(\[](?:feat\.?|ft\.?|with\s|official|audio|lyrics|video|remaster(?:ed)?|radio\s+edit|explicit|clean|bonus\s+track|single\s+version|album\s+version).*?[\)\]]""", RegexOption.IGNORE_CASE),
+            ""
+        )
+            .replace(Regex("""\s*[-–—]\s*(?:feat\.?|ft\.?|with\s|remaster(?:ed)?|radio\s+edit).*$""", RegexOption.IGNORE_CASE), "")
             .replace(Regex("""\s+(?:feat\.?|ft\.?)\s+.*$""", RegexOption.IGNORE_CASE), "")
             .trim()
             .ifEmpty { raw.trim() }

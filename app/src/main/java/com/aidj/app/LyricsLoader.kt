@@ -22,13 +22,14 @@ object LyricsLoader {
     private val bgScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     private const val MISS_TTL_MS = 24L * 60L * 60L * 1000L
+    private const val RICH_CACHE_VER = 7
 
     private val _revision = MutableStateFlow(0)
     val revision = _revision.asStateFlow()
 
     private fun richDir(ctx: Context): File = File(ctx.filesDir, "lyrics_rich").apply { mkdirs() }
     private fun richFile(ctx: Context, trackId: Long): File = File(richDir(ctx), "$trackId.json")
-    private fun missFile(ctx: Context, trackId: Long): File = File(richDir(ctx), "$trackId.miss_v6")
+    private fun missFile(ctx: Context, trackId: Long): File = File(richDir(ctx), "$trackId.miss_v7")
 
     private fun qualityRank(l: TrackLyrics?): Int = when {
         l == null || !l.hasLyrics -> 0
@@ -250,14 +251,18 @@ object LyricsLoader {
     private fun readRichCache(ctx: Context, trackId: Long): TrackLyrics? {
         val f = richFile(ctx, trackId)
         if (!f.exists() || f.length() < 16L) return null
-        return runCatching { TrackLyrics.fromJson(f.readText(Charsets.UTF_8)) }.getOrNull()?.takeIf { it.hasLyrics }
+        return runCatching {
+            val raw = f.readText(Charsets.UTF_8)
+            if (org.json.JSONObject(raw).optInt("ver", 0) < RICH_CACHE_VER) return null
+            TrackLyrics.fromJson(raw)
+        }.getOrNull()?.takeIf { it.hasLyrics }
     }
 
     private fun saveRichCache(ctx: Context, trackId: Long, lyrics: TrackLyrics) {
         runCatching {
             val f = richFile(ctx, trackId)
             val tmp = File(f.parentFile, f.name + ".tmp")
-            tmp.writeText(lyrics.toJson().toString(), Charsets.UTF_8)
+            tmp.writeText(lyrics.toJson().put("ver", RICH_CACHE_VER).toString(), Charsets.UTF_8)
             if (!tmp.renameTo(f)) { tmp.copyTo(f, overwrite = true); tmp.delete() }
             missFile(ctx, trackId).delete()
         }

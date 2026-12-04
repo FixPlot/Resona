@@ -652,8 +652,16 @@ object RadioEngine {
                 ?: httpGetText("https://lrclib.net/api/search?q=" + enc(title + " " + primary)) ?: return@runCatching
             val lrc = if (body.trimStart().startsWith("[")) {
                 val arr = JSONArray(body); var found = ""
+                val wantArt = RadioStore.normKey(primary, "")
+                val wantTit = RadioStore.normKey("", title)
                 for (i in 0 until arr.length()) {
                     val o = arr.optJSONObject(i) ?: continue
+                    if (o.optBoolean("instrumental", false)) continue
+                    val gotArt = RadioStore.normKey(o.optString("artistName"), "")
+                    val gotTit = RadioStore.normKey("", o.optString("trackName"))
+                    val artOk = wantArt.isNotEmpty() && gotArt.isNotEmpty() && (gotArt == wantArt || (minOf(gotArt.length, wantArt.length) >= 4 && (gotArt.contains(wantArt) || wantArt.contains(gotArt))))
+                    val titOk = wantTit.isNotEmpty() && gotTit.isNotEmpty() && (gotTit == wantTit || (minOf(gotTit.length, wantTit.length) >= 5 && (gotTit.startsWith(wantTit) || wantTit.startsWith(gotTit))))
+                    if (!artOk || !titOk) continue
                     val sy = o.optString("syncedLyrics").trim()
                     if (sy.contains("[")) { found = sy; break }
                     if (found.isEmpty()) found = o.optString("plainLyrics").trim()

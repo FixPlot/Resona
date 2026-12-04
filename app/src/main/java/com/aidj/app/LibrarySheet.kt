@@ -20,7 +20,11 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -189,7 +193,8 @@ fun LibraryScreenContent(
     onJumpQueue: (Int) -> Unit, onRemoveQueue: (Int) -> Unit, onPlayTrack: (Track) -> Unit,
     onPlayFromList: (List<Track>, Int, String) -> Unit,
     onEnqueueNext: (Track) -> Unit, onVibe: () -> Unit, onRegenQueue: () -> Unit,
-    onAddPlaylistFolder: () -> Unit, onAddPlaylistFile: () -> Unit, onOpenPlayer: () -> Unit
+    onAddPlaylistFolder: () -> Unit, onAddPlaylistFile: () -> Unit, onOpenPlayer: () -> Unit,
+    onBackToSearch: () -> Unit = {}
 ) {
     val s = LocalStrings.current; val en = s.isEn; val ctx = LocalContext.current; val view = LocalView.current
     val th by ThemeStore.config.collectAsState()
@@ -230,7 +235,7 @@ fun LibraryScreenContent(
                     LibCategory.PLAYLISTS -> if (playlists.isNotEmpty()) " (${playlists.size})" else ""
                     else -> ""
                 }
-                Box(Modifier.clip(RoundedCornerShape(50)).background(if (sel) accent else Color.White.copy(alpha = 0.08f)).clickable { drill = null; cat = c }.padding(horizontal = 13.dp, vertical = 7.dp)) {
+                Box(Modifier.clip(RoundedCornerShape(50)).background(if (sel) accent else Color.White.copy(alpha = 0.08f)).clickable { UiSessionState.libReturnToSearch = false; drill = null; cat = c }.padding(horizontal = 13.dp, vertical = 7.dp)) {
                     Text((if (en) c.en else c.ru) + suf, color = if (sel) Color(0xFF0A0B0F) else Color.White.copy(alpha = 0.86f), fontSize = 12.sp, fontWeight = FontWeight.Bold)
                 }
             }
@@ -267,7 +272,16 @@ fun LibraryScreenContent(
             val drillCtxLabel = if (curDrill is LibDrillDown.TracksHubView && curDrill.kind == TracksSmartKind.ALL) "" else hdrTitle
 
             Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Box(Modifier.size(34.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.08f)).clickable { drill = null }, contentAlignment = Alignment.Center) { IconBack(Color.White, 18.dp) }
+                Box(
+                    Modifier.size(34.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.08f)).clickable {
+                        drill = null
+                        if (UiSessionState.libReturnToSearch) {
+                            UiSessionState.libReturnToSearch = false
+                            onBackToSearch()
+                        }
+                    },
+                    contentAlignment = Alignment.Center
+                ) { IconBack(Color.White, 18.dp) }
                 if (curDrill is LibDrillDown.ArtistView) ArtistAvatarThumb(curDrill.name, list.firstOrNull(), accent, 40.dp)
                 Column(Modifier.weight(1f)) {
                     Text(hdrTitle, color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -891,9 +905,15 @@ private fun TrackListRow(tr: Track, isCur: Boolean, isFav: Boolean, accent: Colo
 @Composable
 fun SearchScreenContent(
     allTracks: List<Track>, currentId: Long?, accent: Color,
-    onPlayTrack: (Track) -> Unit, onEnqueueNext: (Track) -> Unit, onOpenPlayer: () -> Unit
+    onPlayTrack: (Track) -> Unit, onEnqueueNext: (Track) -> Unit, onOpenPlayer: () -> Unit,
+    onOpenArtist: (String) -> Unit = {},
+    onOpenAlbum: (String, String) -> Unit = {}
 ) {
     val s = LocalStrings.current; val en = s.isEn
+    val ctx = LocalContext.current
+    val view = LocalView.current
+    val density = LocalDensity.current
+    val keyboard = LocalSoftwareKeyboardController.current
     val th by ThemeStore.config.collectAsState()
     val favIds by FavoritesStore.ids.collectAsState()
     val genreMap by GenreStore.artistGenres.collectAsState()
@@ -902,7 +922,19 @@ fun SearchScreenContent(
     val focusReq = remember { FocusRequester() }
     LaunchedEffect(Unit) { if (query.isEmpty()) { delay(140); runCatching { focusReq.requestFocus() } } }
 
+    var listBottomInRoot by remember { mutableFloatStateOf(0f) }
+    val imeBottomPx = WindowInsets.ime.getBottom(density)
+    val extraImePadDp = remember(imeBottomPx, listBottomInRoot, view.height) {
+        if (imeBottomPx <= 0 || listBottomInRoot <= 0f) 0.dp
+        else {
+            val belowListPx = (view.height - listBottomInRoot).coerceAtLeast(0f)
+            val overlapPx = (imeBottomPx - belowListPx).coerceAtLeast(0f)
+            with(density) { overlapPx.toDp() }
+        }
+    }
+
     val q = query.trim()
+    val tracksWord = if (en) "tracks" else "треков"
     val filteredTracks = remember(q, smartFilter, allTracks, favIds, genreMap) {
         allTracks.filter { t ->
             val matchChip = when (smartFilter) { "fav" -> t.id in favIds; "dnb" -> t.bpm >= 160f; "chill" -> t.energy < 0.45f; "drive" -> t.energy >= 0.68f; else -> true }
@@ -912,14 +944,42 @@ fun SearchScreenContent(
         }
     }
     val matchedArtists = remember(q, allTracks) {
-        if (q.length < 2) emptyList()
+        if (q.isEmpty()) emptyList()
         else {
-            val map = LinkedHashMap<String, Pair<String, Track>>()
-            for (t in allTracks) for (art in splitTrackArtists(t.artist)) if (art.contains(q, true)) map.putIfAbsent(art.lowercase(), art to t)
-            map.values.take(8)
+            val map = LinkedHashMap<String, Triple<String, Track, Int>>()
+            for (t in allTracks) {
+                for (art in splitTrackArtists(t.artist)) {
+                    if (art.equals("Unknown", true)) continue
+                    val match = if (q.length >= 2) art.contains(q, true) else art.equals(q, true)
+                    if (!match) continue
+                    val k = art.lowercase()
+                    val prev = map[k]
+                    map[k] = if (prev == null) Triple(art, t, 1) else prev.copy(third = prev.third + 1)
+                }
+            }
+            map.values.sortedWith(compareByDescending<Triple<String, Track, Int>> { it.first.equals(q, true) }.thenByDescending { it.third }).take(10)
         }
     }
-    val matchedAlbums = remember(q, allTracks) { if (q.length < 2) emptyList() else allTracks.filter { it.album.isNotBlank() && it.album.contains(q, true) }.groupBy { it.album }.entries.take(8).map { it.key to it.value.first() } }
+    val matchedAlbums = remember(q, allTracks, en) {
+        if (q.length < 2) emptyList()
+        else {
+            val map = LinkedHashMap<String, MutableList<Track>>()
+            val canon = HashMap<String, String>()
+            for (t in allTracks) {
+                val raw = t.album.trim()
+                if (raw.isEmpty() || !raw.contains(q, true)) continue
+                val k = raw.lowercase()
+                canon.putIfAbsent(k, raw)
+                map.getOrPut(k) { ArrayList() }.add(t)
+            }
+            map.entries.take(10).map { (k, list) ->
+                val name = canon[k] ?: k
+                val arts = list.flatMap { splitTrackArtists(it.artist) }.distinctBy { it.lowercase() }
+                val artStr = if (arts.size <= 2) arts.joinToString(", ") else arts.take(2).joinToString(", ") + " +${arts.size - 2}"
+                Triple(name, "$artStr · ${list.size} $tracksWord", list.first())
+            }
+        }
+    }
 
     Column(Modifier.fillMaxSize().background(Color(0xFF0A0D14).copy(alpha = if (th.bottomGradStrength > 0 && th.bottomGradForLists) 0.46f else 0.74f)).statusBarsPadding().padding(horizontal = 16.dp).padding(top = 12.dp, bottom = 6.dp)) {
         OutlinedTextField(
@@ -940,14 +1000,42 @@ fun SearchScreenContent(
                 }
             }
         }
-        LazyColumn(Modifier.fillMaxWidth().weight(1f).imePadding(), state = rememberSessionLazyListState("search_list"), contentPadding = PaddingValues(bottom = 10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f)
+                .onGloballyPositioned { coords ->
+                    if (coords.isAttached) listBottomInRoot = coords.boundsInRoot().bottom
+                },
+            state = rememberSessionLazyListState("search_list"),
+            contentPadding = PaddingValues(bottom = 10.dp + extraImePadDp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
             if (matchedArtists.isNotEmpty()) {
                 item(key = "hdr_art") { Text(if (en) "Artists" else "Артисты", color = Color.White.copy(alpha = 0.55f), fontSize = 11.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(vertical = 4.dp)) }
                 item(key = "row_art") {
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(bottom = 6.dp)) {
-                        items(matchedArtists, key = { "a_${it.first}" }) { (artName, sample) ->
-                            Row(Modifier.clip(RoundedCornerShape(12.dp)).background(Color.White.copy(alpha = 0.06f)).clickable { query = artName }.padding(horizontal = 10.dp, vertical = 7.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                ArtistAvatarThumb(artName, sample, accent, 30.dp); Text(artName, color = Color.White, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                        items(matchedArtists, key = { "a_${it.first}" }) { (artName, sample, cnt) ->
+                            Row(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(Color.White.copy(alpha = 0.06f))
+                                    .border(0.6.dp, Color.White.copy(alpha = 0.10f), RoundedCornerShape(12.dp))
+                                    .clickable {
+                                        Haptics.tick(ctx, view)
+                                        keyboard?.hide()
+                                        onOpenArtist(artName)
+                                    }
+                                    .padding(horizontal = 10.dp, vertical = 7.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                ArtistAvatarThumb(artName, sample, accent, 32.dp)
+                                Column {
+                                    Text(artName, color = Color.White, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                                    Text("$cnt $tracksWord", color = Color.White.copy(alpha = 0.52f), fontSize = 10.sp, maxLines = 1)
+                                }
+                                IconChevronRight(Color.White.copy(alpha = 0.45f), 13.dp)
                             }
                         }
                     }
@@ -957,9 +1045,27 @@ fun SearchScreenContent(
                 item(key = "hdr_alb") { Text(if (en) "Albums" else "Альбомы", color = Color.White.copy(alpha = 0.55f), fontSize = 11.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(vertical = 4.dp)) }
                 item(key = "row_alb") {
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(bottom = 6.dp)) {
-                        items(matchedAlbums, key = { "al_${it.first}" }) { (albName, sample) ->
-                            Row(Modifier.clip(RoundedCornerShape(12.dp)).background(Color.White.copy(alpha = 0.06f)).clickable { query = albName }.padding(horizontal = 10.dp, vertical = 7.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                TrackThumb(sample, accent, 30.dp); Text(albName, color = Color.White, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                        items(matchedAlbums, key = { "al_${it.first}" }) { (albName, albSub, sample) ->
+                            Row(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(Color.White.copy(alpha = 0.06f))
+                                    .border(0.6.dp, Color.White.copy(alpha = 0.10f), RoundedCornerShape(12.dp))
+                                    .clickable {
+                                        Haptics.tick(ctx, view)
+                                        keyboard?.hide()
+                                        onOpenAlbum(albName, albSub)
+                                    }
+                                    .padding(horizontal = 10.dp, vertical = 7.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                TrackThumb(sample, accent, 32.dp)
+                                Column(Modifier.widthIn(max = 170.dp)) {
+                                    Text(albName, color = Color.White, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text(albSub, color = Color.White.copy(alpha = 0.52f), fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
+                                IconChevronRight(Color.White.copy(alpha = 0.45f), 13.dp)
                             }
                         }
                     }
@@ -969,7 +1075,12 @@ fun SearchScreenContent(
             val shownList = if (q.isBlank() && smartFilter == null) filteredTracks.take(80) else filteredTracks
             items(shownList, key = { it.id }, contentType = { "track" }) { tr ->
                 val isCur = tr.id == currentId
-                TrackListRow(tr, isCur, tr.id in favIds, accent, { if (isCur) onOpenPlayer() else onPlayTrack(tr) }, { FavoritesStore.toggle(tr.id) }, { onEnqueueNext(tr) })
+                TrackListRow(
+                    tr, isCur, tr.id in favIds, accent,
+                    { keyboard?.hide(); if (isCur) onOpenPlayer() else onPlayTrack(tr) },
+                    { FavoritesStore.toggle(tr.id) },
+                    { onEnqueueNext(tr) }
+                )
             }
         }
     }

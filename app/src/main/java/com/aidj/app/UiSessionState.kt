@@ -7,6 +7,7 @@ import androidx.compose.runtime.*
 internal object UiSessionState {
     val libCategoryState = mutableStateOf(LibCategory.TRACKS)
     val libDrillState = mutableStateOf<LibDrillDown?>(null)
+    var libReturnToSearch by mutableStateOf(false)
     val libSortByState = mutableStateOf(TrackSort.TITLE)
     val libSortAscState = mutableStateOf(true)
 

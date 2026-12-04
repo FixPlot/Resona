@@ -502,7 +502,13 @@ private fun DjScreen(
             showOnboarding -> {} // block accidental back navigation into underlying UI
             showSpotlightTour -> { showSpotlightTour = false; activeScreen = ActiveScreen.PLAYER }
             activeScreen == ActiveScreen.SETTINGS && settingsSection != null -> settingsSection = null
-            activeScreen == ActiveScreen.LIBRARY && UiSessionState.libDrillState.value != null -> UiSessionState.libDrillState.value = null
+            activeScreen == ActiveScreen.LIBRARY && UiSessionState.libDrillState.value != null -> {
+                UiSessionState.libDrillState.value = null
+                if (UiSessionState.libReturnToSearch) {
+                    UiSessionState.libReturnToSearch = false
+                    activeScreen = ActiveScreen.SEARCH
+                }
+            }
             else -> activeScreen = ActiveScreen.PLAYER
         }
     }
@@ -1126,7 +1132,8 @@ private fun DjScreen(
                                     onRegenQueue = { DjEngine.regenerateQueue() },
                                     onAddPlaylistFolder = onAddPlaylistFolder,
                                     onAddPlaylistFile = onAddPlaylistFile,
-                                    onOpenPlayer = { activeScreen = ActiveScreen.PLAYER }
+                                    onOpenPlayer = { activeScreen = ActiveScreen.PLAYER },
+                                    onBackToSearch = { activeScreen = ActiveScreen.SEARCH }
                                 )
                             }
 
@@ -1150,7 +1157,19 @@ private fun DjScreen(
                                         DjEngine.enqueueNext(tr)
                                         AppToast.show("${s.upNextPrefix}${tr.title}")
                                     },
-                                    onOpenPlayer = { activeScreen = ActiveScreen.PLAYER }
+                                    onOpenPlayer = { activeScreen = ActiveScreen.PLAYER },
+                                    onOpenArtist = { artName ->
+                                        UiSessionState.libCategoryState.value = LibCategory.ARTISTS
+                                        UiSessionState.libDrillState.value = LibDrillDown.ArtistView(artName)
+                                        UiSessionState.libReturnToSearch = true
+                                        activeScreen = ActiveScreen.LIBRARY
+                                    },
+                                    onOpenAlbum = { albName, albSub ->
+                                        UiSessionState.libCategoryState.value = LibCategory.ALBUMS
+                                        UiSessionState.libDrillState.value = LibDrillDown.AlbumView(albName, albSub)
+                                        UiSessionState.libReturnToSearch = true
+                                        activeScreen = ActiveScreen.LIBRARY
+                                    }
                                 )
                             }
 
@@ -1228,6 +1247,7 @@ private fun DjScreen(
                             accent = accent,
                             modifier = Modifier.weight(1f),
                             onClick = {
+                                UiSessionState.libReturnToSearch = false
                                 if (activeScreen == ActiveScreen.LIBRARY) {
                                     activeScreen = ActiveScreen.PLAYER
                                 } else {
