@@ -187,6 +187,7 @@ fun LyricsOverlay(
     onImportLrc: () -> Unit,
     onRefresh: () -> Unit,
     onHardRefresh: () -> Unit = onRefresh,
+    onOpenEditor: () -> Unit = {},
     onClose: () -> Unit
 ) {
     val curClose by rememberUpdatedState(onClose)
@@ -292,6 +293,7 @@ fun LyricsOverlay(
         Column(modifier = Modifier.fillMaxSize().statusBarsPadding()) {
             // 2. Top drag handle + Compact Spicy Header
             SpicyLyricsHeader(
+                onOpenEditor = onOpenEditor,
                 track = track,
                 visuals = visuals,
                 lyrics = lyrics,
@@ -343,6 +345,7 @@ fun LyricsOverlay(
                             artist = track.artist,
                             accent = accent,
                             onImportLrc = onImportLrc,
+                            onOpenEditor = onOpenEditor,
                             onRefresh = {
                                 pendingRefreshToast = true
                                 onRefresh()
@@ -472,6 +475,7 @@ private fun FluidLyricsBackground(
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun SpicyLyricsHeader(
+    onOpenEditor: () -> Unit = {},
     track: Track,
     visuals: TrackVisuals,
     lyrics: TrackLyrics?,
@@ -607,6 +611,13 @@ private fun SpicyLyricsHeader(
                     .combinedClickable(onClick = onRefresh, onLongClick = onHardRefresh),
                 contentAlignment = Alignment.Center
             ) { IconRefresh(Color.White.copy(alpha = 0.88f), 16.dp) }
+
+            Box(
+                modifier = Modifier.size(34.dp).clip(CircleShape)
+                    .background(Color.White.copy(alpha = 0.10f))
+                    .clickable { onOpenEditor() },
+                contentAlignment = Alignment.Center
+            ) { IconGenreTag(Color.White.copy(alpha = 0.88f), 16.dp) }
 
             Box(
                 modifier = Modifier.size(34.dp).clip(CircleShape)
@@ -1613,6 +1624,7 @@ private fun SpicyLyricsSkeleton(onSwipeClose: () -> Unit) {
 
 @Composable
 private fun LyricsEmptyState(
+    onOpenEditor: () -> Unit = {},
     title: String,
     artist: String,
     accent: Color,
@@ -1677,6 +1689,12 @@ private fun LyricsEmptyState(
                     contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp)
                 ) {
                     Text(if (en) "Import .lrc" else "Выбрать .lrc", color = Color(0xFF0A0B0F), fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
+                }
+                OutlinedButton(
+                    onClick = onOpenEditor,
+                    shape = RoundedCornerShape(12.dp)
+                ) {
+                    Text(if (en) "Create" else "Создать", color = Color.White, fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
                 }
             }
             Spacer(Modifier.height(8.dp))

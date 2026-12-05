@@ -190,6 +190,19 @@ object DjEngine {
     private fun setSpareLufsGain(g: Float) {
         if (activeIsA) { lufsGainB = g; sinkB?.setLufsGain(g) } else { lufsGainA = g; sinkA?.setLufsGain(g) }
     }
+    @Volatile private var editorPlaybackSpeed: Float = 1.0f
+
+    fun setEditorPlaybackSpeed(speed: Float) {
+        val s = speed.coerceIn(0.5f, 1.5f)
+        editorPlaybackSpeed = s
+        scope.launch {
+            activeDeck()?.setPlaybackParameters(
+                if (kotlin.math.abs(s - 1f) < 0.01f) PlaybackParameters.DEFAULT
+                else PlaybackParameters(s, 1f)
+            )
+        }
+    }
+
     fun activeAudioSessionId(): Int =
         (if (activeIsA) nativeSessionA else nativeSessionB).takeIf { it > 0 } ?: (activeDeck()?.audioSessionId ?: 0)
 
@@ -1419,7 +1432,7 @@ object DjEngine {
             fadeActionJob?.cancel(); fadeActionJob = null
             cancelTail()
             procA.resetTransition(); procB.resetTransition()
-            d.setPlaybackParameters(PlaybackParameters.DEFAULT)
+            val spd = editorPlaybackSpeed; d.setPlaybackParameters(if (kotlin.math.abs(spd - 1f) < 0.01f) PlaybackParameters.DEFAULT else PlaybackParameters(spd, 1f))
             if (!requestAudioFocus()) return
             setActiveLufsGain(lufsGain(cur)); setDeckVol(d, 1f)
             val startM = if (d.isPlaying) pauseFadeMultiplier else 0f

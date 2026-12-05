@@ -31,6 +31,44 @@ object LyricsLoader {
     private fun richFile(ctx: Context, trackId: Long): File = File(richDir(ctx), "$trackId.json")
     private fun missFile(ctx: Context, trackId: Long): File = File(richDir(ctx), "$trackId.miss_v7")
 
+    fun hasCustomLyrics(ctx: Context, trackId: Long): Boolean {
+        val dir = File(ctx.applicationContext.filesDir, "lyrics")
+        val f1 = File(dir, "$trackId.ttml")
+        val f2 = File(dir, "$trackId.lrc")
+        return (f1.exists() && f1.length() > 4L) || (f2.exists() && f2.length() > 4L)
+    }
+
+    suspend fun saveEditedLyrics(ctx: Context, trackId: Long, ttml: String, fallbackLrc: String): Boolean = withContext(Dispatchers.IO) {
+        val app = ctx.applicationContext
+        val pTtml = LyricsParsers.parseAuto(ttml, "Lyrics Studio")
+        val useTtml = pTtml.hasLyrics
+        val parsed = if (useTtml) pTtml else LyricsParsers.parseLrc(fallbackLrc, "Lyrics Studio")
+        if (!parsed.hasLyrics) return@withContext false
+        runCatching {
+            val dir = File(app.filesDir, "lyrics").apply { mkdirs() }
+            File(dir, "$trackId.lrc").delete()
+            File(dir, "$trackId.ttml").delete()
+            File(dir, if (useTtml) "$trackId.ttml" else "$trackId.lrc").writeText(if (useTtml) ttml else fallbackLrc, Charsets.UTF_8)
+            richFile(app, trackId).delete()
+            missFile(app, trackId).delete()
+        }
+        prevBeforeRefresh.remove(trackId)
+        emptyIds.remove(trackId)
+        cache.put(trackId, parsed)
+        _revision.value += 1
+        true
+    }
+
+    fun resetCustomLyrics(ctx: Context, trackId: Long) {
+        val app = ctx.applicationContext
+        runCatching {
+            val dir = File(app.filesDir, "lyrics")
+            File(dir, "$trackId.lrc").delete()
+            File(dir, "$trackId.ttml").delete()
+        }
+        invalidateForRefresh(app, trackId, hardClear = true)
+    }
+
     private fun qualityRank(l: TrackLyrics?): Int = when {
         l == null || !l.hasLyrics -> 0
         l.syncType == LyricSyncType.UNSYNCED -> 1
@@ -87,7 +125,7 @@ object LyricsLoader {
         val force = forceRefreshIds.remove(track.id)
         if (!force) {
             getCached(track.id)?.let { existing ->
-                if (allowOnline && !existing.isRichSynced) {
+                if (allowOnline && !existing.isRichSynced && !hasCustomLyrics(app, track.id)) {
                     scheduleBackgroundRichUpgrade(app, track, existing.hasLyrics)
                 }
                 return existing
@@ -97,6 +135,14 @@ object LyricsLoader {
         return withContext(Dispatchers.IO) {
             if (!force) {
                 cache.get(track.id)?.let { return@withContext it }
+                if (hasCustomLyrics(app, track.id)) {
+                    val custom = loadLocalParsed(app, track)
+                    if (custom.hasLyrics) {
+                        emptyIds.remove(track.id)
+                        cache.put(track.id, custom)
+                        return@withContext custom
+                    }
+                }
                 readRichCache(app, track.id)?.let { cached ->
                     emptyIds.remove(track.id)
                     cache.put(track.id, cached)
@@ -151,7 +197,7 @@ object LyricsLoader {
             if (local.hasLyrics) {
                 emptyIds.remove(track.id)
                 cache.put(track.id, local)
-                if (allowOnline && !local.isRichSynced) {
+                if (allowOnline && !local.isRichSynced && !hasCustomLyrics(app, track.id)) {
                     scheduleBackgroundRichUpgrade(app, track)
                 }
                 return@withContext local

@@ -189,6 +189,22 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private var pendingLyricsExportText: String = ""
+    private val lyricsExportLauncher = registerForActivityResult(ActivityResultContracts.CreateDocument("*/*")) { uri ->
+        val txt = pendingLyricsExportText
+        if (uri != null && txt.isNotEmpty()) {
+            lifecycleScope.launch {
+                val ok = withContext(Dispatchers.IO) {
+                    runCatching {
+                        contentResolver.openOutputStream(uri)?.use { it.write(txt.toByteArray(Charsets.UTF_8)) } != null
+                    }.getOrDefault(false)
+                }
+                val en = AppStrings.current().isEn
+                AppToast.show(if (ok) (if (en) "Lyrics exported" else "Текст экспортирован") else (if (en) "Export failed" else "Ошибка экспорта"), isError = !ok)
+            }
+        }
+    }
+
     private var lrcTargetTrackId: Long = -1L
 
     private val lrcPicker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -317,7 +333,8 @@ class MainActivity : ComponentActivity() {
                     onAddPlaylistFile = { playlistFilePicker.launch(arrayOf("audio/x-mpegurl", "application/vnd.apple.mpegurl", "text/*", "*/*")) },
                     onRequestFileWrite = { u, cb -> requestMediaWrite(u, cb) },
                     onRequestFileDelete = { u, cb -> requestMediaDelete(u, cb) },
-                    onPickCoverImage = { cb -> pendingCoverPickCallback = cb; coverImagePicker.launch(arrayOf("image/*")) }
+                    onPickCoverImage = { cb -> pendingCoverPickCallback = cb; coverImagePicker.launch(arrayOf("image/*")) },
+                    onExportLyricsFile = { name, body -> pendingLyricsExportText = body; lyricsExportLauncher.launch(name) }
                 )
             }
         }
@@ -511,7 +528,8 @@ private fun DjScreen(
     onAddPlaylistFolder: () -> Unit, onAddPlaylistFile: () -> Unit,
     onRequestFileWrite: (Uri, (Boolean) -> Unit) -> Unit = { _, cb -> cb(false) },
     onRequestFileDelete: (Uri, (Boolean) -> Unit) -> Unit = { _, cb -> cb(false) },
-    onPickCoverImage: ((Uri) -> Unit) -> Unit = {}
+    onPickCoverImage: ((Uri) -> Unit) -> Unit = {},
+    onExportLyricsFile: (String, String) -> Unit = { _, _ -> }
 ) {
     val st by DjEngine.state.collectAsState()
     val sleepTimer by DjEngine.sleepTimer.collectAsState()
@@ -532,6 +550,7 @@ private fun DjScreen(
     var libraryTab by remember { mutableIntStateOf(1) }
     var settingsSection by UiSessionState.settingsSectionState
     var trackModal by remember { mutableStateOf<Pair<Track, TrackModalKind>?>(null) }
+    var showLyricsEditor by remember { mutableStateOf(false) }
     var showFolders by remember { mutableStateOf(false) }
     var showDjRequest by remember { mutableStateOf(false) }
     var showQueueSheet by remember { mutableStateOf(false) }
@@ -548,8 +567,9 @@ private fun DjScreen(
         activeScreen = ActiveScreen.SETTINGS
     }
 
-    BackHandler(enabled = showOnboarding || showSpotlightTour || activeScreen != ActiveScreen.PLAYER) {
+    BackHandler(enabled = showLyricsEditor || showOnboarding || showSpotlightTour || activeScreen != ActiveScreen.PLAYER) {
         when {
+            showLyricsEditor -> showLyricsEditor = false
             showOnboarding -> {} // block accidental back navigation into underlying UI
             showSpotlightTour -> { showSpotlightTour = false; activeScreen = ActiveScreen.PLAYER }
             activeScreen == ActiveScreen.SETTINGS && settingsSection != null -> settingsSection = null
@@ -1242,6 +1262,7 @@ private fun DjScreen(
                                         onImportLrc = { onImportLrc(tr) },
                                         onRefresh = { LyricsLoader.invalidateForRefresh(ctx, tr.id, hardClear = false) },
                                         onHardRefresh = { LyricsLoader.invalidateForRefresh(ctx, tr.id, hardClear = true) },
+                                        onOpenEditor = { showLyricsEditor = true },
                                         onClose = { activeScreen = ActiveScreen.PLAYER }
                                     )
                                 }
@@ -1470,6 +1491,23 @@ private fun DjScreen(
                 onDismiss = { showDjRequest = false }
             )
         }
+        if (showLyricsEditor) {
+            val edTr = shownTrack ?: st.current
+            if (edTr != null) {
+                LyricsEditorScreen(
+                    track = edTr,
+                    visuals = visuals,
+                    initialLyrics = lyrics,
+                    theme = theme,
+                    bgTop = bgTop,
+                    bgMid = bgMid,
+                    accent = accent,
+                    onExportFile = onExportLyricsFile,
+                    onClose = { showLyricsEditor = false }
+                )
+            } else { showLyricsEditor = false }
+        }
+
         trackModal?.let { (rawTr, modalKind) ->
             val liveTr = st.allTracks.firstOrNull { it.id == rawTr.id } ?: rawTr
             fun openLibDrill(cat: LibCategory, drill: LibDrillDown) {
