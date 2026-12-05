@@ -1178,8 +1178,6 @@ private fun DjScreen(
                     }
                 }
 
-            }
-
             if (isLand) {
                 Row(Modifier.fillMaxSize()) {
                     if (activeScreen != ActiveScreen.LYRICS) {
