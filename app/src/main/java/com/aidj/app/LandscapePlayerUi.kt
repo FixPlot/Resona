@@ -9,6 +9,8 @@ import android.view.WindowManager
 import androidx.compose.animation.*
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.*
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
@@ -33,6 +35,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -63,6 +66,37 @@ private tailrec fun Context.findActivity(): Activity? = when (this) {
     is Activity -> this
     is ContextWrapper -> baseContext.findActivity()
     else -> null
+}
+
+@Composable
+internal fun SyncSystemBarsForMode(isLand: Boolean, isDeskMode: Boolean) {
+    val ctx = LocalContext.current
+    val view = LocalView.current
+    val activity = remember(ctx) { ctx.findActivity() }
+    val windowFocused = LocalWindowInfo.current.isWindowFocused
+
+    fun applyBars() {
+        val win = activity?.window ?: return
+        val controller = WindowCompat.getInsetsController(win, view)
+        controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        when {
+            isDeskMode -> {
+                controller.hide(WindowInsetsCompat.Type.systemBars())
+            }
+            isLand -> {
+                controller.hide(WindowInsetsCompat.Type.statusBars())
+                controller.show(WindowInsetsCompat.Type.navigationBars())
+            }
+            else -> {
+                controller.show(WindowInsetsCompat.Type.systemBars())
+            }
+        }
+    }
+
+    SideEffect { applyBars() }
+    LaunchedEffect(isLand, isDeskMode, windowFocused) {
+        applyBars()
+    }
 }
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -439,6 +473,11 @@ internal fun LandscapePlayerView(
     artRev: Int,
     bgTop: Color,
     accent: Color,
+    showInlineLyrics: Boolean,
+    onToggleInlineLyrics: () -> Unit,
+    onImportLrc: (Track) -> Unit,
+    onRefreshLyrics: (Track, Boolean) -> Unit,
+    onOpenLyricsEditor: () -> Unit,
     onToggle: () -> Unit,
     onPrev: () -> Unit,
     onNextQuick: () -> Unit,
@@ -446,7 +485,6 @@ internal fun LandscapePlayerView(
     onVibe: () -> Unit,
     onSeek: (Long) -> Unit,
     onOpenLibrary: () -> Unit,
-    onOpenLyrics: () -> Unit,
     onOpenTrackMenu: (Track) -> Unit,
     onOpenDjRequest: () -> Unit,
     onOpenAddToPlaylist: (Track) -> Unit,
@@ -463,7 +501,7 @@ internal fun LandscapePlayerView(
         modifier = Modifier
             .fillMaxSize()
             .statusBarsPadding()
-            .padding(start = 10.dp, end = 12.dp, top = 2.dp, bottom = 8.dp)
+            .padding(start = 10.dp, end = 12.dp, top = 10.dp, bottom = 10.dp)
     ) {
         val coverSize = maxHeight.coerceAtMost(maxWidth * 0.46f).coerceAtLeast(150.dp)
         val compactH = maxHeight < 325.dp
@@ -548,16 +586,24 @@ internal fun LandscapePlayerView(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             AnimatedVisibility(
-                                visible = page == pagerState.currentPage && lyrics?.hasLyrics == true,
+                                visible = page == pagerState.currentPage && (lyrics?.hasLyrics == true || showInlineLyrics),
                                 enter = fadeIn(tween(180)) + scaleIn(tween(180), initialScale = 0.85f),
                                 exit = fadeOut(tween(120)) + scaleOut(tween(120), targetScale = 0.85f)
                             ) {
+                                val lyrBg by animateColorAsState(
+                                    if (showInlineLyrics) accent else Color.Black.copy(alpha = 0.36f),
+                                    tween(180), label = "landLyrBtnBg"
+                                )
+                                val lyrTint by animateColorAsState(
+                                    if (showInlineLyrics) Color(0xFF0A0B0F) else Color.White,
+                                    tween(180), label = "landLyrBtnTint"
+                                )
                                 Box(
                                     modifier = Modifier.size(34.dp).clip(CircleShape)
-                                        .background(Color.Black.copy(alpha = 0.36f))
-                                        .clickable { Haptics.tick(ctx, view); onOpenLyrics() },
+                                        .background(lyrBg)
+                                        .clickable { Haptics.tick(ctx, view); onToggleInlineLyrics() },
                                     contentAlignment = Alignment.Center
-                                ) { IconLyrics(Color.White, 16.dp) }
+                                ) { IconLyrics(lyrTint, 16.dp) }
                             }
                             Box(
                                 modifier = Modifier.size(34.dp).clip(CircleShape)
@@ -570,180 +616,209 @@ internal fun LandscapePlayerView(
                 }
             }
 
-            // Right: Track Meta + Controls + Wide Waveform
-            Column(
+            // Right: Track Meta + Controls + Wide Waveform OR Inline Lyrics
+            AnimatedContent(
+                targetState = showInlineLyrics && shownTrack != null,
+                transitionSpec = {
+                    (fadeIn(tween(220, easing = FastOutSlowInEasing)) +
+                        slideInVertically(tween(220, easing = FastOutSlowInEasing)) { if (targetState) it / 16 else -it / 16 }) togetherWith
+                        (fadeOut(tween(140, easing = FastOutSlowInEasing)) +
+                            slideOutVertically(tween(150, easing = FastOutSlowInEasing)) { if (targetState) -it / 20 else it / 20 })
+                },
                 modifier = Modifier
                     .weight(1f)
-                    .fillMaxHeight()
-                    .padding(top = 6.dp, bottom = 2.dp),
-                verticalArrangement = Arrangement.SpaceBetween
-            ) {
-                // Clean Top Track Meta (Output & Desk moved to right Navigation Rail)
-                Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text(
-                            shownTrack?.title ?: s.readyToPlay,
-                            color = Color.White,
-                            fontSize = if (compactH) 21.sp else 24.sp,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Spacer(Modifier.height(3.dp))
-                        Text(
-                            buildString {
-                                append(shownTrack?.artist ?: st.status)
-                                if (shownTrack != null && shownTrack.bpm > 0f) append(" · ${shownTrack.bpm.toInt()} BPM")
-                                if (shownTrack != null && shownTrack.key.isNotEmpty()) append(" · ${shownTrack.key}")
-                            },
-                            color = Color.White.copy(alpha = 0.78f),
-                            fontSize = 14.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                    if (shownTrack?.isRadio == true) {
-                        val isLiked = RadioStore.normKey(shownTrack.artist, shownTrack.title) in radioUi.likedKeys
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(start = 8.dp)) {
-                            Box(Modifier.size(36.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.09f)).clickable { Haptics.snap(ctx, view); RadioEngine.dislikeTrack(ctx, shownTrack); AppToast.show(if (s.isEn) "Skipped & hidden" else "Пропущено и скрыто") }, contentAlignment = Alignment.Center) { IconThumbDown(Color.White.copy(alpha = 0.84f), 16.dp) }
-                            Box(Modifier.size(36.dp).clip(CircleShape).background(if (isLiked) Color(0xFFF43F5E).copy(alpha = 0.22f) else Color.White.copy(alpha = 0.09f)).clickable { Haptics.snap(ctx, view); RadioEngine.likeTrack(ctx, shownTrack) }, contentAlignment = Alignment.Center) { IconHeart(if (isLiked) Color(0xFFF43F5E) else Color.White.copy(alpha = 0.90f), filled = isLiked, size = 17.dp) }
-                        }
-                    }
-                }
-
-                // Action Row
-                Row(
-                    Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    val moodActive = st.activeMoodLabel.isNotEmpty() || radioCfg.mode != RadioMode.OFF
-                    Box(
-                        modifier = Modifier.size(42.dp).clip(CircleShape)
-                            .then(if (moodActive) Modifier.background(accent.copy(alpha = 0.18f)).border(0.8.dp, accent.copy(alpha = 0.52f), CircleShape) else Modifier)
-                            .combinedClickable(onClick = onVibe, onLongClick = { Haptics.snap(ctx, view); onOpenDjRequest() }),
-                        contentAlignment = Alignment.Center
-                    ) { IconSparkle(accent, 21.dp) }
-
-                    val likeTarget = shownTrack
-                    val isFavNow = when {
-                        likeTarget == null -> false
-                        likeTarget.isRadio -> RadioStore.normKey(likeTarget.artist, likeTarget.title) in radioUi.likedKeys
-                        else -> likeTarget.id in favIds
-                    }
-                    Box(
-                        modifier = Modifier.size(42.dp).clip(CircleShape).combinedClickable(
-                            enabled = likeTarget != null,
-                            onClick = {
-                                val tr = likeTarget ?: return@combinedClickable
-                                Haptics.snap(ctx, view)
-                                if (tr.isRadio) RadioEngine.likeTrack(ctx, tr)
-                                else {
-                                    val added = FavoritesStore.toggle(tr.id)
-                                    AppToast.show(if (added) (if (s.isEn) "Added to Favorites" else "Добавлено в избранное") else (if (s.isEn) "Removed from Favorites" else "Убрано из избранного"))
-                                }
-                            },
-                            onLongClick = { val tr = likeTarget ?: return@combinedClickable; if (!tr.isRadio) { Haptics.snap(ctx, view); onOpenAddToPlaylist(tr) } }
-                        ),
-                        contentAlignment = Alignment.Center
+                    .fillMaxHeight(),
+                label = "landRightPanel"
+            ) { lyricsOpen ->
+                if (lyricsOpen && shownTrack != null) {
+                    InlineLyricsPanel(
+                        track = shownTrack,
+                        lyrics = lyrics,
+                        theme = theme,
+                        isPlaying = st.isPlaying,
+                        accent = accent,
+                        onSeek = onSeek,
+                        onImportLrc = { onImportLrc(shownTrack) },
+                        onRefresh = { onRefreshLyrics(shownTrack, false) },
+                        onHardRefresh = { onRefreshLyrics(shownTrack, true) },
+                        onOpenEditor = onOpenLyricsEditor,
+                        onClose = onToggleInlineLyrics
+                    )
+                } else {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(top = 4.dp, bottom = 2.dp),
+                        verticalArrangement = Arrangement.SpaceBetween
                     ) {
-                        IconHeart(
-                            tint = when { likeTarget == null -> Color.White.copy(alpha = 0.28f); isFavNow -> Color(0xFFF43F5E); else -> Color.White.copy(alpha = 0.70f) },
-                            filled = isFavNow,
-                            size = 20.dp
-                        )
-                    }
-
-                    Box(Modifier.clip(RoundedCornerShape(50)).clickable { onOpenQueue() }.padding(horizontal = 10.dp, vertical = 4.dp)) {
-                        val ctxCnt = st.activeContextCount
-                        val cntText = if (ctxCnt > 0) "${(st.queueIndex % ctxCnt) + 1} / $ctxCnt" else "${st.queueIndex + 1} / ${st.tracksCount}"
-                        Text(cntText, color = Color.White.copy(alpha = 0.9f), fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                    }
-
-                    Box(
-                        modifier = Modifier.size(42.dp).clip(CircleShape)
-                            .then(if (sleepTimer.isActive) Modifier.background(accent.copy(alpha = 0.18f)).border(0.8.dp, accent.copy(alpha = 0.52f), CircleShape) else Modifier)
-                            .combinedClickable(
-                                onClick = { Haptics.tick(ctx, view); onOpenSleepTimer() },
-                                onLongClick = {
-                                    if (sleepTimer.isActive) { Haptics.snap(ctx, view); DjEngine.cancelSleepTimer(); AppToast.show(if (s.isEn) "Sleep timer off" else "Таймер сна отключён") }
-                                    else { Haptics.tick(ctx, view); onOpenSleepTimer() }
-                                }
-                            ),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        if (sleepTimer.isActive) {
-                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                IconClock(accent, 14.dp)
-                                Text(formatSleepBadge(sleepTimer), color = accent, fontSize = 8.sp, fontWeight = FontWeight.ExtraBold, lineHeight = 9.sp, maxLines = 1)
+                        // Clean Top Track Meta (Output & Desk moved to right Navigation Rail)
+                        Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text(
+                                    shownTrack?.title ?: s.readyToPlay,
+                                    color = Color.White,
+                                    fontSize = if (compactH) 21.sp else 24.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Spacer(Modifier.height(3.dp))
+                                Text(
+                                    buildString {
+                                        append(shownTrack?.artist ?: st.status)
+                                        if (shownTrack != null && shownTrack.bpm > 0f) append(" · ${shownTrack.bpm.toInt()} BPM")
+                                        if (shownTrack != null && shownTrack.key.isNotEmpty()) append(" · ${shownTrack.key}")
+                                    },
+                                    color = Color.White.copy(alpha = 0.78f),
+                                    fontSize = 14.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
                             }
-                        } else IconClock(Color.White.copy(alpha = 0.65f), 20.dp)
-                    }
+                            if (shownTrack?.isRadio == true) {
+                                val isLiked = RadioStore.normKey(shownTrack.artist, shownTrack.title) in radioUi.likedKeys
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(start = 8.dp)) {
+                                    Box(Modifier.size(36.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.09f)).clickable { Haptics.snap(ctx, view); RadioEngine.dislikeTrack(ctx, shownTrack); AppToast.show(if (s.isEn) "Skipped & hidden" else "Пропущено и скрыто") }, contentAlignment = Alignment.Center) { IconThumbDown(Color.White.copy(alpha = 0.84f), 16.dp) }
+                                    Box(Modifier.size(36.dp).clip(CircleShape).background(if (isLiked) Color(0xFFF43F5E).copy(alpha = 0.22f) else Color.White.copy(alpha = 0.09f)).clickable { Haptics.snap(ctx, view); RadioEngine.likeTrack(ctx, shownTrack) }, contentAlignment = Alignment.Center) { IconHeart(if (isLiked) Color(0xFFF43F5E) else Color.White.copy(alpha = 0.90f), filled = isLiked, size = 17.dp) }
+                                }
+                            }
+                        }
 
-                    Box {
-                        Box(
-                            modifier = Modifier.size(42.dp).clip(CircleShape).combinedClickable(
-                                onClick = {
-                                    Haptics.tick(ctx, view)
-                                    val m = DjEngine.cycleOrderMode()
-                                    val lbl = when (m) {
-                                        DjOrderMode.SEQUENTIAL -> if (s.isEn) "Play in order" else "По порядку"
-                                        DjOrderMode.SHUFFLE -> if (s.isEn) "Standard Shuffle" else "Обычный шафл"
-                                        DjOrderMode.SMART_SHUFFLE -> if (s.isEn) "Smart Shuffle" else "Умный шафл"
-                                    }
-                                    AppToast.show(lbl)
-                                },
-                                onLongClick = { Haptics.snap(ctx, view); showOrderMenu = true }
-                            ),
-                            contentAlignment = Alignment.Center
+                        // Action Row
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
                         ) {
-                            when (st.orderMode) {
-                                DjOrderMode.SEQUENTIAL -> IconShuffle(Color.White.copy(alpha = 0.42f), 20.dp)
-                                DjOrderMode.SHUFFLE -> IconShuffle(accent, 20.dp)
-                                DjOrderMode.SMART_SHUFFLE -> IconSmartShuffle(accent, 21.dp)
+                            val moodActive = st.activeMoodLabel.isNotEmpty() || radioCfg.mode != RadioMode.OFF
+                            Box(
+                                modifier = Modifier.size(42.dp).clip(CircleShape)
+                                    .then(if (moodActive) Modifier.background(accent.copy(alpha = 0.18f)).border(0.8.dp, accent.copy(alpha = 0.52f), CircleShape) else Modifier)
+                                    .combinedClickable(onClick = onVibe, onLongClick = { Haptics.snap(ctx, view); onOpenDjRequest() }),
+                                contentAlignment = Alignment.Center
+                            ) { IconSparkle(accent, 21.dp) }
+
+                            val likeTarget = shownTrack
+                            val isFavNow = when {
+                                likeTarget == null -> false
+                                likeTarget.isRadio -> RadioStore.normKey(likeTarget.artist, likeTarget.title) in radioUi.likedKeys
+                                else -> likeTarget.id in favIds
                             }
-                            if (st.repeatMode == DjRepeatMode.ONE) {
-                                Box(Modifier.align(Alignment.BottomEnd).padding(6.dp).size(7.dp).clip(CircleShape).background(accent))
+                            Box(
+                                modifier = Modifier.size(42.dp).clip(CircleShape).combinedClickable(
+                                    enabled = likeTarget != null,
+                                    onClick = {
+                                        val tr = likeTarget ?: return@combinedClickable
+                                        Haptics.snap(ctx, view)
+                                        if (tr.isRadio) RadioEngine.likeTrack(ctx, tr)
+                                        else {
+                                            val added = FavoritesStore.toggle(tr.id)
+                                            AppToast.show(if (added) (if (s.isEn) "Added to Favorites" else "Добавлено в избранное") else (if (s.isEn) "Removed from Favorites" else "Убрано из избранного"))
+                                        }
+                                    },
+                                    onLongClick = { val tr = likeTarget ?: return@combinedClickable; if (!tr.isRadio) { Haptics.snap(ctx, view); onOpenAddToPlaylist(tr) } }
+                                ),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                IconHeart(
+                                    tint = when { likeTarget == null -> Color.White.copy(alpha = 0.28f); isFavNow -> Color(0xFFF43F5E); else -> Color.White.copy(alpha = 0.70f) },
+                                    filled = isFavNow,
+                                    size = 20.dp
+                                )
+                            }
+
+                            Box(Modifier.clip(RoundedCornerShape(50)).clickable { onOpenQueue() }.padding(horizontal = 10.dp, vertical = 4.dp)) {
+                                val ctxCnt = st.activeContextCount
+                                val cntText = if (ctxCnt > 0) "${(st.queueIndex % ctxCnt) + 1} / $ctxCnt" else "${st.queueIndex + 1} / ${st.tracksCount}"
+                                Text(cntText, color = Color.White.copy(alpha = 0.9f), fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            }
+
+                            Box(
+                                modifier = Modifier.size(42.dp).clip(CircleShape)
+                                    .then(if (sleepTimer.isActive) Modifier.background(accent.copy(alpha = 0.18f)).border(0.8.dp, accent.copy(alpha = 0.52f), CircleShape) else Modifier)
+                                    .combinedClickable(
+                                        onClick = { Haptics.tick(ctx, view); onOpenSleepTimer() },
+                                        onLongClick = {
+                                            if (sleepTimer.isActive) { Haptics.snap(ctx, view); DjEngine.cancelSleepTimer(); AppToast.show(if (s.isEn) "Sleep timer off" else "Таймер сна отключён") }
+                                            else { Haptics.tick(ctx, view); onOpenSleepTimer() }
+                                        }
+                                    ),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                if (sleepTimer.isActive) {
+                                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                        IconClock(accent, 14.dp)
+                                        Text(formatSleepBadge(sleepTimer), color = accent, fontSize = 8.sp, fontWeight = FontWeight.ExtraBold, lineHeight = 9.sp, maxLines = 1)
+                                    }
+                                } else IconClock(Color.White.copy(alpha = 0.65f), 20.dp)
+                            }
+
+                            Box {
+                                Box(
+                                    modifier = Modifier.size(42.dp).clip(CircleShape).combinedClickable(
+                                        onClick = {
+                                            Haptics.tick(ctx, view)
+                                            val m = DjEngine.cycleOrderMode()
+                                            val lbl = when (m) {
+                                                DjOrderMode.SEQUENTIAL -> if (s.isEn) "Play in order" else "По порядку"
+                                                DjOrderMode.SHUFFLE -> if (s.isEn) "Standard Shuffle" else "Обычный шафл"
+                                                DjOrderMode.SMART_SHUFFLE -> if (s.isEn) "Smart Shuffle" else "Умный шафл"
+                                            }
+                                            AppToast.show(lbl)
+                                        },
+                                        onLongClick = { Haptics.snap(ctx, view); showOrderMenu = true }
+                                    ),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    when (st.orderMode) {
+                                        DjOrderMode.SEQUENTIAL -> IconShuffle(Color.White.copy(alpha = 0.42f), 20.dp)
+                                        DjOrderMode.SHUFFLE -> IconShuffle(accent, 20.dp)
+                                        DjOrderMode.SMART_SHUFFLE -> IconSmartShuffle(accent, 21.dp)
+                                    }
+                                    if (st.repeatMode == DjRepeatMode.ONE) {
+                                        Box(Modifier.align(Alignment.BottomEnd).padding(6.dp).size(7.dp).clip(CircleShape).background(accent))
+                                    }
+                                }
+                                OrderOptionsDropdownMenu(
+                                    expanded = showOrderMenu,
+                                    st = st,
+                                    accent = accent,
+                                    onDismiss = { showOrderMenu = false },
+                                    onMix = onMix,
+                                    onOpenDeskMode = onOpenDeskMode
+                                )
                             }
                         }
-                        OrderOptionsDropdownMenu(
-                            expanded = showOrderMenu,
-                            st = st,
-                            accent = accent,
-                            onDismiss = { showOrderMenu = false },
-                            onMix = onMix,
-                            onOpenDeskMode = onOpenDeskMode
-                        )
-                    }
-                }
 
-                // Wide Waveform
-                Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                    if (theme.waveformStyle == WaveformStyle.TAPE) {
-                        PowerampTapeWaveform(
-                            trackId = st.current?.id ?: 0L,
-                            peaks = st.current?.waveform ?: "",
-                            durationMs = st.durationMs,
-                            isPlaying = st.isPlaying,
-                            isMixing = st.isMixing,
-                            accent = accent,
-                            showRemaining = theme.showRemaining,
-                            mixMarkerMs = st.activeMidOutMs,
-                            heightDp = if (compactH) 118.dp else 138.dp,
-                            onToggle = onToggle, onPrev = onPrev, onNext = onNextQuick, onSeek = onSeek
-                        )
-                    } else {
-                        StaticWaveformControls(
-                            trackId = st.current?.id ?: 0L,
-                            peaks = st.current?.waveform ?: "",
-                            durationMs = st.durationMs,
-                            isPlaying = st.isPlaying,
-                            isMixing = st.isMixing,
-                            accent = accent,
-                            showRemaining = theme.showRemaining,
-                            mixMarkerMs = st.activeMidOutMs,
-                            onToggle = onToggle, onPrev = onPrev, onNext = onNextQuick, onSeek = onSeek
-                        )
+                        // Wide Waveform
+                        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                            if (theme.waveformStyle == WaveformStyle.TAPE) {
+                                PowerampTapeWaveform(
+                                    trackId = st.current?.id ?: 0L,
+                                    peaks = st.current?.waveform ?: "",
+                                    durationMs = st.durationMs,
+                                    isPlaying = st.isPlaying,
+                                    isMixing = st.isMixing,
+                                    accent = accent,
+                                    showRemaining = theme.showRemaining,
+                                    mixMarkerMs = st.activeMidOutMs,
+                                    heightDp = if (compactH) 118.dp else 138.dp,
+                                    onToggle = onToggle, onPrev = onPrev, onNext = onNextQuick, onSeek = onSeek
+                                )
+                            } else {
+                                StaticWaveformControls(
+                                    trackId = st.current?.id ?: 0L,
+                                    peaks = st.current?.waveform ?: "",
+                                    durationMs = st.durationMs,
+                                    isPlaying = st.isPlaying,
+                                    isMixing = st.isMixing,
+                                    accent = accent,
+                                    showRemaining = theme.showRemaining,
+                                    mixMarkerMs = st.activeMidOutMs,
+                                    onToggle = onToggle, onPrev = onPrev, onNext = onNextQuick, onSeek = onSeek
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -788,19 +863,15 @@ internal fun DeskModeOverlay(
     var nightDim by remember { mutableStateOf(false) }
     var hudVisible by remember { mutableStateOf(true) }
 
-    // Keep screen awake + immersive system bars while in Desk Mode
+    // Keep screen awake while in Desk Mode (system bars are managed by SyncSystemBarsForMode)
     val activity = remember(ctx) { ctx.findActivity() }
-    DisposableEffect(activity, view) {
+    DisposableEffect(activity) {
         val win = activity?.window
         win?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        val controller = win?.let { WindowCompat.getInsetsController(it, view) }
-        controller?.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-        controller?.hide(WindowInsetsCompat.Type.systemBars())
         AudioSpectrumBus.registerObserver()
         onDispose {
             AudioSpectrumBus.unregisterObserver()
             win?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-            controller?.show(WindowInsetsCompat.Type.systemBars())
         }
     }
 
@@ -1175,17 +1246,21 @@ internal fun DeskModeOverlay(
                         }
                     }
 
-                    // Bottom Progress + Floating Controls
-                    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        val dur = st.durationMs.coerceAtLeast(1L)
-                        val frac = (playPosMs.longValue.toFloat() / dur.toFloat()).coerceIn(0f, 1f)
-                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text(fmtTime(playPosMs.longValue), color = Color.White.copy(alpha = 0.56f), fontSize = 10.5.sp, fontFamily = FontFamily.Monospace)
-                            Box(Modifier.weight(1f).height(3.dp).clip(RoundedCornerShape(50)).background(Color.White.copy(alpha = 0.14f))) {
-                                Box(Modifier.fillMaxHeight().fillMaxWidth(frac).clip(RoundedCornerShape(50)).background(accent))
+                    // Bottom Progress (interactive seek bar) + Floating Controls
+                    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        DeskSeekBar(
+                            trackId = tid,
+                            posMs = playPosMs.longValue,
+                            durationMs = st.durationMs,
+                            isMixing = st.isMixing,
+                            hudVisible = hudVisible,
+                            showRemaining = theme.showRemaining,
+                            accent = accent,
+                            onSeek = { target ->
+                                playPosMs.longValue = target
+                                onSeek(target)
                             }
-                            Text(fmtTime(st.durationMs), color = Color.White.copy(alpha = 0.56f), fontSize = 10.5.sp, fontFamily = FontFamily.Monospace)
-                        }
+                        )
 
                         AnimatedVisibility(
                             visible = hudVisible,
@@ -1354,5 +1429,142 @@ private fun DeskSpectrumCanvas(
                 }
             }
         }
+    }
+}
+
+
+@Composable
+private fun DeskSeekBar(
+    trackId: Long,
+    posMs: Long,
+    durationMs: Long,
+    isMixing: Boolean,
+    hudVisible: Boolean,
+    showRemaining: Boolean,
+    accent: Color,
+    onSeek: (Long) -> Unit
+) {
+    val ctx = LocalContext.current
+    val view = LocalView.current
+    var dragPosMs by remember(trackId) { mutableStateOf<Long?>(null) }
+    val curDur by rememberUpdatedState(durationMs)
+    val curMixing by rememberUpdatedState(isMixing)
+    val curOnSeek by rememberUpdatedState(onSeek)
+
+    val isScrubbing = dragPosMs != null
+    val shownPos = (dragPosMs ?: posMs).coerceIn(0L, durationMs.coerceAtLeast(1L))
+    val frac = if (durationMs > 0L) (shownPos.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f) else 0f
+
+    val trackH by animateDpAsState(
+        targetValue = when {
+            isScrubbing -> 6.dp
+            hudVisible -> 4.dp
+            else -> 3.dp
+        },
+        animationSpec = tween(140),
+        label = "deskSeekTrackH"
+    )
+    val thumbR by animateDpAsState(
+        targetValue = when {
+            isScrubbing -> 7.dp
+            hudVisible -> 4.8.dp
+            else -> 0.dp
+        },
+        animationSpec = tween(150),
+        label = "deskSeekThumbR"
+    )
+
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Text(
+            text = fmtTime(shownPos),
+            color = if (isScrubbing) accent else Color.White.copy(alpha = 0.60f),
+            fontSize = 10.5.sp,
+            fontWeight = if (isScrubbing) FontWeight.Bold else FontWeight.Normal,
+            fontFamily = FontFamily.Monospace
+        )
+
+        Canvas(
+            modifier = Modifier
+                .weight(1f)
+                .height(28.dp)
+                .pointerInput(Unit) {
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = false)
+                        if (curMixing || curDur <= 0L) return@awaitEachGesture
+                        down.consume()
+                        val padX = 7.dp.toPx()
+                        val usableW = (size.width - padX * 2f).coerceAtLeast(1f)
+                        fun posForX(x: Float): Long =
+                            (((x - padX) / usableW).coerceIn(0f, 1f) * curDur).toLong()
+
+                        var lastTarget = posForX(down.position.x)
+                        dragPosMs = lastTarget
+                        Haptics.tick(ctx, view)
+
+                        while (true) {
+                            val ev = awaitPointerEvent()
+                            val ch = ev.changes.firstOrNull { it.id == down.id } ?: break
+                            if (!ch.pressed) {
+                                ch.consume()
+                                dragPosMs = null
+                                curOnSeek(lastTarget)
+                                break
+                            }
+                            ch.consume()
+                            lastTarget = posForX(ch.position.x)
+                            dragPosMs = lastTarget
+                        }
+                    }
+                }
+        ) {
+            val padX = 7.dp.toPx()
+            val usableW = (size.width - padX * 2f).coerceAtLeast(1f)
+            val cy = size.height / 2f
+            val th = trackH.toPx()
+            val rad = CornerRadius(th / 2f, th / 2f)
+
+            drawRoundRect(
+                color = Color.White.copy(alpha = if (isScrubbing) 0.24f else 0.14f),
+                topLeft = Offset(padX, cy - th / 2f),
+                size = Size(usableW, th),
+                cornerRadius = rad
+            )
+
+            val fillW = usableW * frac
+            if (fillW > 0.5f) {
+                drawRoundRect(
+                    color = accent,
+                    topLeft = Offset(padX, cy - th / 2f),
+                    size = Size(fillW, th),
+                    cornerRadius = rad
+                )
+            }
+
+            val tr = thumbR.toPx()
+            if (tr > 0.5f) {
+                val tx = padX + fillW
+                if (isScrubbing) {
+                    drawCircle(accent.copy(alpha = 0.28f), tr * 1.75f, Offset(tx, cy))
+                }
+                drawCircle(accent, tr, Offset(tx, cy))
+                drawCircle(Color.White, tr * 0.42f, Offset(tx, cy))
+            }
+        }
+
+        val rightText = if (showRemaining && durationMs > 0L) {
+            "-${fmtTime((durationMs - shownPos).coerceAtLeast(0L))}"
+        } else {
+            fmtTime(durationMs)
+        }
+        Text(
+            text = rightText,
+            color = Color.White.copy(alpha = 0.60f),
+            fontSize = 10.5.sp,
+            fontFamily = FontFamily.Monospace
+        )
     }
 }

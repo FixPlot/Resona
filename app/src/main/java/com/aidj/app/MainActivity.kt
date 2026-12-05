@@ -563,20 +563,33 @@ private fun DjScreen(
     var showSpotlightTour by remember { mutableStateOf(false) }
     var showUpdateSheet by remember { mutableStateOf(false) }
     var showDeskMode by remember { mutableStateOf(false) }
+    var showInlineLyrics by remember { mutableStateOf(false) }
     var addToPlaylistTrack by remember { mutableStateOf<Track?>(null) }
     val isLand = isLandscapeLayout()
+
+    SyncSystemBarsForMode(isLand = isLand, isDeskMode = showDeskMode)
+    LaunchedEffect(isLand) {
+        if (isLand && activeScreen == ActiveScreen.LYRICS) {
+            activeScreen = ActiveScreen.PLAYER
+            showInlineLyrics = true
+        } else if (!isLand && showInlineLyrics) {
+            showInlineLyrics = false
+            if (activeScreen == ActiveScreen.PLAYER) activeScreen = ActiveScreen.LYRICS
+        }
+    }
 
     fun openSettings(sec: SettingsSection? = null) {
         settingsSection = sec
         activeScreen = ActiveScreen.SETTINGS
     }
 
-    BackHandler(enabled = showDeskMode || showLyricsEditor || showOnboarding || showSpotlightTour || activeScreen != ActiveScreen.PLAYER) {
+    BackHandler(enabled = showDeskMode || showLyricsEditor || showOnboarding || showSpotlightTour || showInlineLyrics || activeScreen != ActiveScreen.PLAYER) {
         when {
             showDeskMode -> showDeskMode = false
             showLyricsEditor -> showLyricsEditor = false
             showOnboarding -> {} // block accidental back navigation into underlying UI
             showSpotlightTour -> { showSpotlightTour = false; activeScreen = ActiveScreen.PLAYER }
+            activeScreen == ActiveScreen.PLAYER && showInlineLyrics -> showInlineLyrics = false
             activeScreen == ActiveScreen.SETTINGS && settingsSection != null && !isLand -> settingsSection = null
             activeScreen == ActiveScreen.LIBRARY && UiSessionState.libDrillState.value != null -> {
                 UiSessionState.libDrillState.value = null
@@ -660,6 +673,7 @@ private fun DjScreen(
             }
         } else {
             lyrics = TrackLyrics()
+            showInlineLyrics = false
             if (activeScreen == ActiveScreen.LYRICS) activeScreen = ActiveScreen.PLAYER
         }
     }
@@ -733,6 +747,11 @@ private fun DjScreen(
                                     artRev = artRev,
                                     bgTop = bgTop,
                                     accent = accent,
+                                    showInlineLyrics = showInlineLyrics,
+                                    onToggleInlineLyrics = { showInlineLyrics = !showInlineLyrics },
+                                    onImportLrc = onImportLrc,
+                                    onRefreshLyrics = { tr, hard -> LyricsLoader.invalidateForRefresh(ctx, tr.id, hardClear = hard) },
+                                    onOpenLyricsEditor = { showLyricsEditor = true },
                                     onToggle = onToggle,
                                     onPrev = onPrev,
                                     onNextQuick = onNextQuick,
@@ -740,7 +759,6 @@ private fun DjScreen(
                                     onVibe = onVibe,
                                     onSeek = onSeek,
                                     onOpenLibrary = { libraryTab = 1; activeScreen = ActiveScreen.LIBRARY },
-                                    onOpenLyrics = { activeScreen = ActiveScreen.LYRICS },
                                     onOpenTrackMenu = { tr -> trackModal = Triple(tr, TrackModalKind.MENU, null) },
                                     onOpenDjRequest = { showDjRequest = true },
                                     onOpenAddToPlaylist = { tr -> addToPlaylistTrack = tr },
@@ -1490,7 +1508,12 @@ private fun DjScreen(
                     onOpenLyrics = {
                         trackModal = null
                         if (liveTr.id != st.current?.id) DjEngine.playTrackFromLibrary(liveTr)
-                        activeScreen = ActiveScreen.LYRICS
+                        if (isLand) {
+                            activeScreen = ActiveScreen.PLAYER
+                            showInlineLyrics = true
+                        } else {
+                            activeScreen = ActiveScreen.LYRICS
+                        }
                     },
                     onGoArtist = { a -> openLibDrill(LibCategory.ARTISTS, LibDrillDown.ArtistView(a)) },
                     onGoAlbum = { al -> openLibDrill(LibCategory.ALBUMS, LibDrillDown.AlbumView(al, "")) },
