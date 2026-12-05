@@ -203,7 +203,7 @@ object BackupManager {
             .put("stats", statsArr)
             .put("aiDj", aiObj)
             .put("radio", radioObj)
-            .put("trackOverrides", TrackMetaStore.exportBackupJson())
+            .put("trackOverrides", TrackMetaStore.exportPortableBackupJson(allTracks))
 
         if (includeSecrets) {
             val lfm = LastFmStore.state.value
@@ -256,8 +256,6 @@ object BackupManager {
         var needRecreate = false
         var needRescan = false
 
-        root.optJSONObject("trackOverrides")?.let { to -> TrackMetaStore.importBackupJson(app, to, replace = opts.replaceLists) }
-
         if (opts.mixerFolders) {
             var did = false
             root.optJSONObject("mixer")?.let { m -> DjEngine.importMixerJson(m); did = true }
@@ -274,13 +272,18 @@ object BackupManager {
             if (did) applied++
         }
 
-        val needMatch = opts.playlists || opts.favorites || opts.stats
+        val needMatch = opts.playlists || opts.favorites || opts.stats || root.has("trackOverrides")
         val allTracks = if (needMatch && (needRescan || DjEngine.state.value.allTracks.isEmpty())) {
             runCatching { TrackRepository.scanTracks(app) }.getOrElse { DjEngine.state.value.allTracks }
         } else {
             DjEngine.state.value.allTracks
         }
         val matcher = TrackMatcher(allTracks)
+        root.optJSONArray("trackOverrides")?.let { arr ->
+            if (TrackMetaStore.importPortableBackupJson(app, arr, opts.replaceLists) { matcher.find(it)?.id } > 0) needRescan = true
+        } ?: root.optJSONObject("trackOverrides")?.let { to ->
+            TrackMetaStore.importBackupJson(app, to, replace = opts.replaceLists); needRescan = true
+        }
 
         if (opts.theme) {
             root.optJSONObject("theme")?.let { t ->

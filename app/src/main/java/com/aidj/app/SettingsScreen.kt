@@ -32,14 +32,15 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 
 enum class SettingsSection {
-    AUDIO_OUTPUT, MIXER, LIBRARY, APPEARANCE, AI_DJ, RADIO, LASTFM, PC_CONNECT, APP_SYSTEM
+    AUDIO_OUTPUT, MIXER, LIBRARY, APPEARANCE, LYRICS, AI_DJ, RADIO, LASTFM, PC_CONNECT, APP_SYSTEM
 }
 
 private fun sectionTitle(sec: SettingsSection, en: Boolean): String = when (sec) {
     SettingsSection.AUDIO_OUTPUT -> if (en) "Audio & Output" else "Аудио и вывод"
     SettingsSection.MIXER -> if (en) "DJ Mixer & Playback" else "DJ-микшер и плеер"
     SettingsSection.LIBRARY -> if (en) "Library & Analysis" else "Библиотека и анализ"
-    SettingsSection.APPEARANCE -> if (en) "Look & Lyrics" else "Интерфейс и тексты"
+    SettingsSection.APPEARANCE -> if (en) "Look & Theme" else "Интерфейс и тема"
+    SettingsSection.LYRICS -> if (en) "Lyrics" else "Тексты песен"
     SettingsSection.AI_DJ -> if (en) "Voice AI DJ" else "Голосовой AI DJ"
     SettingsSection.RADIO -> if (en) "Discovery Radio" else "Discovery Радио"
     SettingsSection.LASTFM -> "ListenBrainz"
@@ -133,6 +134,7 @@ fun SettingsScreenContent(
                             SettingsSection.MIXER -> MixerSettingsContent(st, accent)
                             SettingsSection.LIBRARY -> LibrarySettingsContent(st, theme, accent, onOpenFolders, onImportIndex, onRescan)
                             SettingsSection.APPEARANCE -> AppearanceSettingsContent(theme, accent) { showGradColorPicker = true }
+                            SettingsSection.LYRICS -> LyricsSettingsContent(theme, accent)
                             SettingsSection.AI_DJ -> AiDjSettingsTab(st, accent)
                             SettingsSection.RADIO -> RadioSettingsCard(st, accent)
                             SettingsSection.LASTFM -> ListenBrainzSettingsTab(accent)
@@ -207,8 +209,19 @@ private fun SettingsRootMenu(
     val lookSub = buildString {
         append(when (theme.colorMode) { ThemeColorMode.COVER -> s.paletteCover; ThemeColorMode.MATERIAL_YOU -> "Material You"; ThemeColorMode.AMOLED -> "AMOLED" })
         append(" · ")
+        append(when (theme.bgStyle) { BgStyle.BLUR_COVER -> s.bgBlur; BgStyle.GRADIENT -> s.bgGradient; BgStyle.SOLID -> s.bgSolid })
+        append(" · ")
         append(if (theme.waveformStyle == WaveformStyle.TAPE) s.waveTape else s.waveStatic)
-        if (theme.lyricsOnlineRich) append(" · Spicy Lyrics")
+    }
+    val lyricsSub = buildString {
+        append(if (theme.lyricsOnlineRich) "Spicy Lyrics" else if (en) "Local only" else "Только локальные")
+        append(" · ")
+        append(when (theme.lyricsFontSize) {
+            LyricsFontSize.COMPACT -> if (en) "Compact" else "Компакт"
+            LyricsFontSize.STANDARD -> if (en) "Standard" else "Стандарт"
+            LyricsFontSize.LARGE -> if (en) "Large" else "Крупный"
+        })
+        if (theme.lyricsOffsetMs != 0) append(String.format(Locale.US, " · %+dms", theme.lyricsOffsetMs))
     }
     val aiSub = if (ai.enabled) {
         (if (en) "On · " else "Вкл · ") + s.personaLabel(ai.persona)
@@ -291,6 +304,8 @@ private fun SettingsRootMenu(
             SettingsMenuRow(sectionTitle(SettingsSection.LIBRARY, en), libSub, accent, active = ana.isRunning, icon = { IconFolder(accent, 19.dp) }) { onOpen(SettingsSection.LIBRARY) }
             SettingsDivider()
             SettingsMenuRow(sectionTitle(SettingsSection.APPEARANCE, en), lookSub, accent, icon = { IconPalette(accent, 19.dp) }) { onOpen(SettingsSection.APPEARANCE) }
+            SettingsDivider()
+            SettingsMenuRow(sectionTitle(SettingsSection.LYRICS, en), lyricsSub, accent, active = theme.lyricsOnlineRich, icon = { IconLyrics(accent, 18.dp) }) { onOpen(SettingsSection.LYRICS) }
         }
 
         Spacer(Modifier.height(2.dp))
@@ -407,11 +422,9 @@ private fun SettingsMenuRow(
 @Composable
 private fun AppearanceSettingsContent(theme: ThemeConfig, accent: Color, onOpenColorPicker: () -> Unit) {
     val s = LocalStrings.current
-    val ctx = LocalContext.current
-    var showSpicyKey by remember { mutableStateOf(false) }
 
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        SettingsCard {
+        SettingsCard(if (s.isEn) "Theme & Background" else "Тема и фон") {
             SectionLabel(s.appLanguage)
             SegmentedChoice(listOf(AppLanguage.RU to "Русский", AppLanguage.EN to "English"), theme.appLanguage, accent) { lang -> ThemeStore.update { it.copy(appLanguage = lang) } }
             Spacer(Modifier.height(10.dp))
@@ -438,7 +451,7 @@ private fun AppearanceSettingsContent(theme: ThemeConfig, accent: Color, onOpenC
             }
         }
 
-        SettingsCard {
+        SettingsCard(if (s.isEn) "Player & Controls" else "Плеер и управление") {
             SliderRow(if (s.isEn) "Bottom gradient" else "Нижний градиент", if (theme.bottomGradStrength == 0) (if (s.isEn) "Off" else "Выкл") else "${theme.bottomGradStrength}", theme.bottomGradStrength.toFloat(), 0f..10f, accent) { v -> ThemeStore.update { it.copy(bottomGradStrength = v.roundToInt().coerceIn(0, 10)) } }
             AnimatedVisibility(visible = theme.bottomGradStrength > 0) {
                 Column(Modifier.fillMaxWidth().padding(bottom = 4.dp)) {
@@ -466,34 +479,49 @@ private fun AppearanceSettingsContent(theme: ThemeConfig, accent: Color, onOpenC
             ToggleRow(s.showRemTitle, s.showRemSub, theme.showRemaining, accent) { v -> ThemeStore.update { it.copy(showRemaining = v) } }
         }
 
-        SettingsCard {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                IconLyrics(accent, 16.dp)
-                Text(if (s.isEn) "Lyrics (Spicy Lyrics)" else "Текст песен (Spicy Lyrics)", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold)
-            }
+        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
+            TextButton(onClick = { ThemeStore.reset() }) { Text(s.resetTheme, color = Color.White.copy(alpha = 0.65f)) }
+        }
+    }
+}
+
+@Composable
+private fun LyricsSettingsContent(theme: ThemeConfig, accent: Color) {
+    val s = LocalStrings.current
+    val en = s.isEn
+    val ctx = LocalContext.current
+    val view = LocalView.current
+    var showSpicyKey by remember { mutableStateOf(false) }
+
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        SettingsCard(if (en) "Display & Sync" else "Отображение и синхронизация") {
+            ToggleRow(if (en) "Online syllable sync" else "Авто-поиск послоговых текстов", if (en) "Auto-fetch syllable timings & cache offline" else "Подтягивает послоговый синк и кэширует офлайн", theme.lyricsOnlineRich, accent) { v -> ThemeStore.update { it.copy(lyricsOnlineRich = v) } }
+            ToggleRow(if (en) "Blur inactive lines" else "Размытие неактивных строк", if (en) "Depth-of-field blur (clears when scrolling)" else "Глубина резкости (снимается при скролле)", theme.lyricsBlurInactive, accent) { v -> ThemeStore.update { it.copy(lyricsBlurInactive = v) } }
+            ToggleRow(if (en) "Cascade scroll wave" else "Каскадная прокрутка (лесенкой)", if (en) "Poweramp-style elastic wave on transitions" else "Плавная волна строк как в Poweramp", theme.lyricsCascadeScroll, accent) { v -> ThemeStore.update { it.copy(lyricsCascadeScroll = v) } }
+            ToggleRow(if (en) "Dynamic fluid background" else "Динамический фон текста", if (en) "Slowly rotating blurred artwork behind lyrics" else "Живой переливающийся фон из обложки", theme.lyricsFluidBg, accent) { v -> ThemeStore.update { it.copy(lyricsFluidBg = v) } }
+            Spacer(Modifier.height(4.dp))
+            SectionLabel(if (en) "Lyrics font size" else "Размер шрифта текста")
+            SegmentedChoice(listOf(LyricsFontSize.COMPACT to (if (en) "Compact" else "Компакт"), LyricsFontSize.STANDARD to (if (en) "Standard" else "Стандарт"), LyricsFontSize.LARGE to (if (en) "Large" else "Крупный")), theme.lyricsFontSize, accent) { sz -> ThemeStore.update { it.copy(lyricsFontSize = sz) } }
             Spacer(Modifier.height(6.dp))
-            ToggleRow(if (s.isEn) "Online syllable sync" else "Авто-поиск послоговых текстов", if (s.isEn) "Auto-fetch syllable timings & cache offline" else "Подтягивает послоговый синк и кэширует офлайн", theme.lyricsOnlineRich, accent) { v -> ThemeStore.update { it.copy(lyricsOnlineRich = v) } }
-            ToggleRow(if (s.isEn) "Blur inactive lines" else "Размытие неактивных строк", if (s.isEn) "Depth-of-field blur (clears when scrolling)" else "Глубина резкости (снимается при скролле)", theme.lyricsBlurInactive, accent) { v -> ThemeStore.update { it.copy(lyricsBlurInactive = v) } }
-            ToggleRow(if (s.isEn) "Cascade scroll wave" else "Каскадная прокрутка (лесенкой)", if (s.isEn) "Poweramp-style elastic wave on transitions" else "Плавная волна строк как в Poweramp", theme.lyricsCascadeScroll, accent) { v -> ThemeStore.update { it.copy(lyricsCascadeScroll = v) } }
-            ToggleRow(if (s.isEn) "Dynamic fluid background" else "Динамический фон текста", if (s.isEn) "Slowly rotating blurred artwork behind lyrics" else "Живой переливающийся фон из обложки", theme.lyricsFluidBg, accent) { v -> ThemeStore.update { it.copy(lyricsFluidBg = v) } }
-            SliderRow(if (s.isEn) "Lyrics sync offset" else "Сдвиг синхронизации текста", if (theme.lyricsOffsetMs == 0) "0 ms" else String.format(Locale.US, "%+d ms", theme.lyricsOffsetMs), theme.lyricsOffsetMs.toFloat(), -400f..400f, accent) { v ->
+            SliderRow(if (en) "Lyrics sync offset" else "Сдвиг синхронизации текста", if (theme.lyricsOffsetMs == 0) "0 ms" else String.format(Locale.US, "%+d ms", theme.lyricsOffsetMs), theme.lyricsOffsetMs.toFloat(), -400f..400f, accent) { v ->
                 val snapped = if (abs(v) < 16f) 0 else (v / 10f).roundToInt() * 10
                 ThemeStore.update { it.copy(lyricsOffsetMs = snapped.coerceIn(-400, 400)) }
             }
+        }
+
+        SettingsCard(if (en) "AI Translation" else "AI-перевод") {
+            ToggleRow(if (en) "Word-by-word breakdown" else "Пословный разбор при переводе", if (en) "Phrase gloss cards under the active line" else "Карточки оригинал/перевод под активной строкой", theme.lyricsWordBreakdown, accent) { v -> ThemeStore.update { it.copy(lyricsWordBreakdown = v) } }
             Spacer(Modifier.height(4.dp))
-            SectionLabel(if (s.isEn) "Lyrics font size" else "Размер шрифта текста")
-            SegmentedChoice(listOf(LyricsFontSize.COMPACT to (if (s.isEn) "Compact" else "Компакт"), LyricsFontSize.STANDARD to (if (s.isEn) "Standard" else "Стандарт"), LyricsFontSize.LARGE to (if (s.isEn) "Large" else "Крупный")), theme.lyricsFontSize, accent) { sz -> ThemeStore.update { it.copy(lyricsFontSize = sz) } }
-            Spacer(Modifier.height(6.dp))
-            ToggleRow(if (s.isEn) "Word-by-word breakdown" else "Пословный разбор при переводе", if (s.isEn) "Phrase gloss cards under the active line" else "Карточки оригинал/перевод под активной строкой", theme.lyricsWordBreakdown, accent) { v -> ThemeStore.update { it.copy(lyricsWordBreakdown = v) } }
-            Spacer(Modifier.height(4.dp))
-            SectionLabel(if (s.isEn) "AI translation language" else "Язык AI-перевода")
-            SegmentedChoice(listOf(LyricsTranslateLang.AUTO to (if (s.isEn) "Auto" else "Авто"), LyricsTranslateLang.RU to "Русский", LyricsTranslateLang.EN to "English"), theme.lyricsTranslateLang, accent) { lg -> ThemeStore.update { it.copy(lyricsTranslateLang = lg) } }
-            Spacer(Modifier.height(10.dp))
+            SectionLabel(if (en) "AI translation language" else "Язык AI-перевода")
+            SegmentedChoice(listOf(LyricsTranslateLang.AUTO to (if (en) "Auto" else "Авто"), LyricsTranslateLang.RU to "Русский", LyricsTranslateLang.EN to "English"), theme.lyricsTranslateLang, accent) { lg -> ThemeStore.update { it.copy(lyricsTranslateLang = lg) } }
+        }
+
+        SettingsCard(if (en) "Sources & Cache" else "Источники и кэш") {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                Text(if (s.isEn) "Spicy Lyrics Key (Community)" else "Ключ Spicy Lyrics (Community)", color = Color.White.copy(alpha = 0.72f), fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
-                Text(if (s.isEn) "Get free key →" else "Получить ключ →", color = accent, fontSize = 11.sp, fontWeight = FontWeight.Bold, modifier = Modifier.clickable { runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://developers.spicylyrics.org/"))) } })
+                Text(if (en) "Spicy Lyrics Key (Community)" else "Ключ Spicy Lyrics (Community)", color = Color.White.copy(alpha = 0.72f), fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
+                Text(if (en) "Get free key →" else "Получить ключ →", color = accent, fontSize = 11.sp, fontWeight = FontWeight.Bold, modifier = Modifier.clickable { runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://developers.spicylyrics.org/"))) } })
             }
-            Spacer(Modifier.height(5.dp))
+            Spacer(Modifier.height(6.dp))
             OutlinedTextField(
                 value = theme.spicyLyricsKey,
                 onValueChange = { v -> val clean = v.trim(); ThemeStore.update { it.copy(spicyLyricsKey = clean) }; if (clean.length >= 12) LyricsLoader.clearAllMisses(ctx) },
@@ -505,23 +533,42 @@ private fun AppearanceSettingsContent(theme: ThemeConfig, accent: Color, onOpenC
                 colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = accent, unfocusedBorderColor = Color.White.copy(alpha = 0.18f), focusedTextColor = Color.White, unfocusedTextColor = Color.White, cursorColor = accent, focusedContainerColor = Color.White.copy(alpha = 0.05f), unfocusedContainerColor = Color.White.copy(alpha = 0.03f)),
                 modifier = Modifier.fillMaxWidth()
             )
-        }
-
-        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
-            TextButton(onClick = { ThemeStore.reset() }) { Text(s.resetTheme, color = Color.White.copy(alpha = 0.65f)) }
+            Spacer(Modifier.height(10.dp))
+            OutlinedButton(
+                onClick = {
+                    Haptics.tick(ctx, view)
+                    LyricsLoader.clearAllMisses(ctx)
+                    AppToast.show(if (en) "Search cache cleared" else "Кэш пустых поисков очищен")
+                },
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(if (en) "Retry missed lyrics searches" else "Сбросить кэш ненайденных текстов", color = Color.White.copy(alpha = 0.88f), fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+            }
         }
     }
 }
 
 @Composable
-private fun SettingsCard(content: @Composable ColumnScope.() -> Unit) {
+private fun SettingsCard(title: String? = null, content: @Composable ColumnScope.() -> Unit) {
     Column(
         Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
             .background(Color.White.copy(alpha = 0.045f))
             .border(0.6.dp, Color.White.copy(alpha = 0.09f), RoundedCornerShape(14.dp))
-            .padding(horizontal = 14.dp, vertical = 12.dp),
-        content = content
-    )
+            .padding(horizontal = 14.dp, vertical = 12.dp)
+    ) {
+        if (!title.isNullOrBlank()) {
+            Text(
+                text = title.uppercase(Locale.getDefault()),
+                color = Color.White.copy(alpha = 0.46f),
+                fontSize = 10.5.sp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = 0.9.sp,
+                modifier = Modifier.padding(bottom = 8.dp)
+            )
+        }
+        content()
+    }
 }
 
 @Composable
@@ -550,7 +597,7 @@ private fun AudioOutputSettingsContent(st: DjUiState, accent: Color) {
             }
         }
 
-        SettingsCard {
+        SettingsCard(if (en) "Driver & Buffer" else "Драйвер и буфер") {
             SectionLabel(if (en) "Audio Output Driver" else "Драйвер вывода звука")
             SegmentedChoice(listOf(AudioDriver.AAUDIO to "AAudio (32-bit)", AudioDriver.AUDIOTRACK to "AudioTrack"), cfg.driver, accent) { drv ->
                 if (drv != cfg.driver) { Haptics.snap(ctx, view); EqStore.update { it.copy(driver = drv) }; DjEngine.recreateDecksForAudioConfig() }
@@ -578,7 +625,7 @@ private fun AudioOutputSettingsContent(st: DjUiState, accent: Color) {
             }
         }
 
-        SettingsCard {
+        SettingsCard(if (en) "Direct Output (DVC)" else "Прямой вывод (DVC)") {
             ToggleRow(
                 if (en) "Direct Output (DVC / FX Bypass)" else "Прямой вывод (DVC / Обход FX)",
                 if (en) "Bypasses Android system FX & Dolby at clean 0 dBFS" else "Обходит системные эффекты Android и Dolby без перегруза",
@@ -667,7 +714,7 @@ private fun AudioOutputSettingsContent(st: DjUiState, accent: Color) {
             }
         }
 
-        SettingsCard {
+        SettingsCard(if (en) "DSP & Profiles" else "DSP и профили") {
             SectionLabel(if (en) "EQ Filter Engine" else "Кривая фильтров EQ")
             SegmentedChoice(
                 listOf(
@@ -696,7 +743,7 @@ private fun MixerSettingsContent(st: DjUiState, accent: Color) {
     val ctx = LocalContext.current
     val view = LocalView.current
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        SettingsCard {
+        SettingsCard(if (s.isEn) "Auto-Mix & Selection" else "Сведение и подбор") {
             ToggleRow(s.autoMixTitle, s.autoMixSub, st.autoMix, accent) { DjEngine.setAutoMix(it) }
             AnimatedVisibility(visible = st.autoMix) {
                 Column(Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 6.dp)) {
@@ -774,7 +821,7 @@ private fun MixerSettingsContent(st: DjUiState, accent: Color) {
                 SliderRow(s.autoCrossfade, "${st.crossfadeSec.toInt()} ${s.secShort}", st.crossfadeSec, 4f..14f, accent) { DjEngine.setCrossfade(it) }
             }
         }
-        SettingsCard {
+        SettingsCard(if (s.isEn) "Loudness & Controls" else "Громкость и управление") {
             ToggleRow(s.lufsNormTitle, s.lufsNormSub, st.lufsNorm, accent) { DjEngine.setLufsNorm(it) }
             AnimatedVisibility(visible = st.lufsNorm) {
                 val tgtKey = when { st.lufsTarget >= -10f -> -9; st.lufsTarget >= -11.5f -> -11; st.lufsTarget >= -13f -> -12; else -> -14 }

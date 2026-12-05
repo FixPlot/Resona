@@ -213,6 +213,7 @@ struct MasterAudioEngine {
     std::atomic<bool> fxBypass{false};
     std::atomic<bool> disconnected{false};
     std::atomic<int32_t> extHwLatencyMs{45};
+    std::atomic<float> lastHwLatencyMs{0.0f};
     std::atomic<bool> ditherEnabled{true};
     std::atomic<float> dvcHeadroomDb{0.0f};
 
@@ -1088,14 +1089,19 @@ JNIEXPORT jlong JNICALL Java_com_aidj_app_NativeAudioEngine_getBufferedInputFram
     const int32_t idx = laneFromHandle(handle);
     if (idx < 0) return 0L;
     auto& e = engine();
-    std::lock_guard<std::mutex> g(e.ctrlMtx);
     const auto& ln = e.lanes[idx];
     const uint64_t w = ln.writeFrame.load(std::memory_order_relaxed);
     const uint64_t r = ln.effectiveReadFrame();
     const int64_t queued = (w >= r) ? static_cast<int64_t>(w - r) : 0;
     int64_t tailInput = 0;
     if (ln.playing.load(std::memory_order_acquire)) {
-        const double hwMs = e.estimateHwLatencyMsLocked() + e.masterDsp.limiterLatencyMs();
+        double hwRaw;
+        {
+            std::unique_lock<std::mutex> g(e.ctrlMtx, std::try_to_lock);
+            if (g.owns_lock()) { hwRaw = e.estimateHwLatencyMsLocked(); e.lastHwLatencyMs.store(static_cast<float>(hwRaw), std::memory_order_relaxed); }
+            else hwRaw = static_cast<double>(e.lastHwLatencyMs.load(std::memory_order_relaxed));
+        }
+        const double hwMs = hwRaw + e.masterDsp.limiterLatencyMs();
         const double sp = static_cast<double>(std::clamp(ln.speed.load(std::memory_order_relaxed), 0.5f, 2.0f));
         tailInput = static_cast<int64_t>((hwMs * static_cast<double>(ln.inputSampleRate) * sp) / 1000.0);
     }
@@ -1113,8 +1119,13 @@ JNIEXPORT jlong JNICALL Java_com_aidj_app_NativeAudioEngine_getQueuedInputFrames
 
 JNIEXPORT jint JNICALL Java_com_aidj_app_NativeAudioEngine_getHwLatencyMs(JNIEnv*, jclass) {
     auto& e = engine();
-    std::lock_guard<std::mutex> g(e.ctrlMtx);
-    return static_cast<jint>(std::clamp(e.estimateHwLatencyMsLocked(), 0.0, 800.0));
+    double hwRaw;
+    {
+        std::unique_lock<std::mutex> g(e.ctrlMtx, std::try_to_lock);
+        if (g.owns_lock()) { hwRaw = e.estimateHwLatencyMsLocked(); e.lastHwLatencyMs.store(static_cast<float>(hwRaw), std::memory_order_relaxed); }
+        else hwRaw = static_cast<double>(e.lastHwLatencyMs.load(std::memory_order_relaxed));
+    }
+    return static_cast<jint>(std::clamp(hwRaw, 0.0, 800.0));
 }
 
 JNIEXPORT jint JNICALL Java_com_aidj_app_NativeAudioEngine_getActualSampleRate(JNIEnv*, jclass) {

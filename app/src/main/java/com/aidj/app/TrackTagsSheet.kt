@@ -113,7 +113,7 @@ fun TrackActionMenuSheet(
                     .background(Color.White.copy(alpha = 0.045f))
                     .border(0.6.dp, Color.White.copy(alpha = 0.09f), RoundedCornerShape(14.dp))
             ) {
-                MenuActionRow(if (en) "Edit Tags & DJ Metadata" else "Редактировать теги и BPM", accent, { IconGenreTag(accent, 17.dp) }) { Haptics.tick(ctx, view); onOpenEditTags() }
+                MenuActionRow(if (en) "Edit Tags & DJ Metadata" else "Редактировать теги и BPM", accent, { IconEdit(accent, 17.dp) }) { Haptics.tick(ctx, view); onOpenEditTags() }
                 MenuLineDiv()
                 MenuActionRow(
                     if (isFav) (if (en) "Remove from Favorites" else "Убрать из избранного") else (if (en) "Add to Favorites" else "В избранное"),
@@ -371,7 +371,14 @@ fun TrackInfoDetailsSheet(
                             Modifier.fillMaxWidth().clip(RoundedCornerShape(11.dp)).background(Color.White.copy(alpha = 0.06f))
                                 .clickable {
                                     Haptics.snap(ctx, view); onlineResults = null
-                                    val edit = TrackTagEdit(c.title, c.artist, c.album, "", c.genre, c.year, c.trackNumber, "", "", "")
+                                    val curD = details
+                                    val edit = TrackTagEdit(
+                                        c.title.ifBlank { curD?.title ?: track.title }, c.artist.ifBlank { curD?.artist ?: track.artist },
+                                        c.album.ifBlank { curD?.album ?: track.album }, curD?.albumArtist.orEmpty(),
+                                        c.genre.ifBlank { curD?.genre ?: track.genre }, c.year.ifBlank { curD?.year.orEmpty() },
+                                        c.trackNumber.ifBlank { curD?.trackNumber.orEmpty() }, curD?.discNumber.orEmpty(),
+                                        curD?.composer.orEmpty(), curD?.comment.orEmpty()
+                                    )
                                     fun commit(writeFile: Boolean) {
                                         scope.launch {
                                             val wrote = if (writeFile) TrackFileTagger.writeTagsToFile(ctx, track, edit, CoverWriteAction.Keep) else false
@@ -881,6 +888,8 @@ fun CoverArtPickerSheet(
     }
 }
 
+private val coverPreviewHttp by lazy { AppHttp.withTimeouts(5, 8, 8) }
+
 @Composable
 private fun OnlineCoverTile(
     cand: OnlineCoverCandidate, accent: Color, enabled: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit
@@ -890,7 +899,7 @@ private fun OnlineCoverTile(
         bmp = withContext(Dispatchers.IO) {
             runCatching {
                 val req = Request.Builder().url(cand.previewUrl).header("User-Agent", "Resona/5.7").build()
-                AppHttp.withTimeouts(5, 8, 8).newCall(req).execute().use { r ->
+                coverPreviewHttp.newCall(req).execute().use { r ->
                     if (!r.isSuccessful) return@use null
                     val bytes = r.body?.bytes() ?: return@use null
                     BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()

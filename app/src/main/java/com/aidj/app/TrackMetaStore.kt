@@ -180,6 +180,30 @@ object TrackMetaStore {
         map.forEach { (id, ov) -> put(id.toString(), toJsonObj(ov)) }
     }
 
+    fun exportPortableBackupJson(allTracks: List<Track>): org.json.JSONArray {
+        val byId = allTracks.associateBy { it.id }
+        return org.json.JSONArray().apply {
+            map.forEach { (id, ov) ->
+                val item = JSONObject().put("id", id).put("ov", toJsonObj(ov))
+                byId[id]?.let { tr -> item.put("file", tr.fileName).put("folder", tr.folderPath).put("artist", tr.artist).put("title", tr.title) }
+                put(item)
+            }
+        }
+    }
+
+    fun importPortableBackupJson(ctx: Context, arr: org.json.JSONArray, replace: Boolean, resolveTrackId: (JSONObject) -> Long?): Int {
+        val app = ctx.applicationContext; appCtx = app
+        if (replace) map.clear()
+        var matched = 0
+        for (i in 0 until arr.length()) {
+            val item = arr.optJSONObject(i) ?: continue
+            val ovObj = item.optJSONObject("ov") ?: continue
+            val targetId = resolveTrackId(item) ?: item.optLong("id", 0L).takeIf { it > 0L } ?: continue
+            map[targetId] = fromJsonObj(ovObj); matched++
+        }
+        saveToDisk(app); bumpArtworkRevision(); return matched
+    }
+
     fun importBackupJson(ctx: Context, obj: JSONObject, replace: Boolean) {
         val app = ctx.applicationContext
         appCtx = app

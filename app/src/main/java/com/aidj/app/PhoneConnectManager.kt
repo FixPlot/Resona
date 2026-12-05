@@ -527,13 +527,11 @@ object PhoneConnectManager {
             val method = parts[0]
             val path = parts[1].substringBefore('?')
 
-            var contentLength = 0
+            var contentLength = 0; var rangeHeader: String? = null
             for (i in 1 until lines.size) {
-                val h = lines[i]
-                if (h.isEmpty()) break
-                if (h.startsWith("Content-Length:", ignoreCase = true)) {
-                    contentLength = h.substringAfter(':').trim().toIntOrNull() ?: 0
-                }
+                val h = lines[i]; if (h.isEmpty()) break
+                if (h.startsWith("Content-Length:", ignoreCase = true)) contentLength = h.substringAfter(':').trim().toIntOrNull() ?: 0
+                else if (h.startsWith("Range:", ignoreCase = true)) rangeHeader = h.substringAfter(':').trim()
             }
 
             val allTracks = DjEngine.state.value.allTracks
@@ -573,18 +571,35 @@ object PhoneConnectManager {
                 }
                 method == "GET" && path.startsWith("/track/") -> {
                     val id = path.removePrefix("/track/").toLongOrNull()
-                    val tr = allTracks.firstOrNull { it.id == id }
-                    if (tr == null) { writeStatus(out, 404); return }
+                    val tr = allTracks.firstOrNull { it.id == id } ?: run { writeStatus(out, 404); return }
                     val len = runCatching { ctx.contentResolver.openAssetFileDescriptor(tr.uri, "r")?.use { it.length } ?: -1L }.getOrDefault(-1L)
+                    val rSpec = rangeHeader?.takeIf { len > 0L && it.startsWith("bytes=", true) }?.substringAfter('=')?.substringBefore(',')?.trim()
+                    if (rSpec != null && '-' in rSpec) {
+                        val sP = rSpec.substringBefore('-').trim(); val eP = rSpec.substringAfter('-').trim()
+                        val st = if (sP.isEmpty()) (len - (eP.toLongOrNull() ?: 0L)).coerceAtLeast(0L) else (sP.toLongOrNull() ?: 0L)
+                        val en = if (sP.isEmpty() || eP.isEmpty()) len - 1L else (eP.toLongOrNull() ?: (len - 1L)).coerceAtMost(len - 1L)
+                        if (st in 0L..en && en < len) {
+                            val pLen = en - st + 1L
+                            ctx.contentResolver.openInputStream(tr.uri)?.use { stream ->
+                                var skip = st; val sb = ByteArray(16384)
+                                while (skip > 0L) { val sk = stream.skip(skip); if (sk > 0L) skip -= sk else { val n = stream.read(sb, 0, minOf(skip, sb.size.toLong()).toInt()); if (n <= 0) break; skip -= n } }
+                                out.write("HTTP/1.1 206 Partial Content\r\nContent-Type: application/octet-stream\r\nAccept-Ranges: bytes\r\nContent-Range: bytes $st-$en/$len\r\nContent-Length: $pLen\r\nConnection: close\r\n\r\n".toByteArray(Charsets.US_ASCII))
+                                val buf = ByteArray(65536); var left = pLen
+                                while (left > 0L) { val n = stream.read(buf, 0, minOf(left, buf.size.toLong()).toInt()); if (n <= 0) break; out.write(buf, 0, n); left -= n }
+                                out.flush()
+                            } ?: writeStatus(out, 404)
+                            return
+                        } else {
+                            out.write("HTTP/1.1 416 Range Not Satisfiable\r\nContent-Range: bytes */$len\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".toByteArray(Charsets.US_ASCII)); out.flush(); return
+                        }
+                    }
                     ctx.contentResolver.openInputStream(tr.uri)?.use { stream ->
                         val hdr = buildString {
-                            append("HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nConnection: close\r\n")
+                            append("HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nAccept-Ranges: bytes\r\nConnection: close\r\n")
                             if (len > 0L) append("Content-Length: $len\r\n")
                             append("\r\n")
                         }
-                        out.write(hdr.toByteArray(Charsets.US_ASCII))
-                        stream.copyTo(out, 65536)
-                        out.flush()
+                        out.write(hdr.toByteArray(Charsets.US_ASCII)); stream.copyTo(out, 65536); out.flush()
                     } ?: writeStatus(out, 404)
                 }
                 method == "GET" && path.startsWith("/art/") -> {

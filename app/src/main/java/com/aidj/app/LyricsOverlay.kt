@@ -617,7 +617,7 @@ private fun SpicyLyricsHeader(
                     .background(Color.White.copy(alpha = 0.10f))
                     .clickable { onOpenEditor() },
                 contentAlignment = Alignment.Center
-            ) { IconGenreTag(Color.White.copy(alpha = 0.88f), 16.dp) }
+            ) { IconEdit(Color.White.copy(alpha = 0.88f), 16.dp) }
 
             Box(
                 modifier = Modifier.size(34.dp).clip(CircleShape)
@@ -1622,6 +1622,7 @@ private fun SpicyLyricsSkeleton(onSwipeClose: () -> Unit) {
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun LyricsEmptyState(
     onOpenEditor: () -> Unit = {},
@@ -1674,7 +1675,10 @@ private fun LyricsEmptyState(
             )
 
             Spacer(Modifier.height(20.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
                 OutlinedButton(
                     onClick = onRefresh,
                     shape = RoundedCornerShape(50),
@@ -1692,7 +1696,8 @@ private fun LyricsEmptyState(
                 }
                 OutlinedButton(
                     onClick = onOpenEditor,
-                    shape = RoundedCornerShape(12.dp)
+                    shape = RoundedCornerShape(50),
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp)
                 ) {
                     Text(if (en) "Create" else "Создать", color = Color.White, fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
                 }

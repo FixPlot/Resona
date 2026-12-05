@@ -211,6 +211,26 @@ object DjEngine {
         return if (_state.value.isPlaying && d != null) d.currentPosition.coerceAtLeast(0L) else _playbackPosMs.value
     }
 
+    suspend fun <T> withSafeFileWrite(trackId: Long, block: suspend () -> T): T {
+        val activeId = withContext(Dispatchers.Main) { _state.value.current?.id }
+        if (activeId != trackId) return block()
+        var wasPlaying = false; var savedPos = 0L
+        withContext(Dispatchers.Main) {
+            wasPlaying = _state.value.isPlaying; savedPos = currentPositionMs()
+            mixJob?.cancel(); mixJob = null; tailJob?.cancel(); tailJob = null
+            activeDeck()?.stop(); activeDeck()?.clearMediaItems()
+        }
+        return try { block() } finally {
+            withContext(Dispatchers.Main) {
+                val cur = queue.getOrNull(queueIndex)
+                if (cur != null && cur.id == trackId) {
+                    pendingRestoreTrackId = cur.id; pendingRestorePosMs = savedPos
+                    if (wasPlaying) startDirect(cur)
+                }
+            }
+        }
+    }
+
     private fun cancelTail() {
         tailJob?.cancel(); tailJob = null
         val sd = spareDeck()
@@ -1117,10 +1137,11 @@ object DjEngine {
         mode == SleepTimerMode.END_OF_TRACK ||
             ((mode == SleepTimerMode.END_OF_PLAYLIST || mode == SleepTimerMode.END_OF_QUEUE) && sleepTracksAfterCurrent <= 0)
 
-    private fun onAdvancedTrackForSleep() {
+    private fun onAdvancedTrackForSleep(delta: Int = 1) {
+        if (delta == 0) return
         val cur = _sleepTimer.value
         if (cur.mode == SleepTimerMode.END_OF_PLAYLIST || cur.mode == SleepTimerMode.END_OF_QUEUE) {
-            sleepTracksAfterCurrent = (sleepTracksAfterCurrent - 1).coerceAtLeast(0)
+            sleepTracksAfterCurrent = (sleepTracksAfterCurrent - delta).coerceAtLeast(0)
             val est = estimateTracksRemainingMs(sleepTracksAfterCurrent, 0L, queue.getOrNull(queueIndex)?.durationMs ?: 0L)
             _sleepTimer.value = SleepTimerState(cur.mode, est, 0L, sleepTracksAfterCurrent + 1, false)
         }
@@ -1552,7 +1573,8 @@ object DjEngine {
             sleepFadeMultiplier = 1f
             applyDeckVolumes()
         }
-        queueIndex = targetIdx; ensureQueueAhead(); preloadAround(ctx)
+        val prevQueueIdx = queueIndex
+        queueIndex = targetIdx; ensureQueueAhead(); onAdvancedTrackForSleep(targetIdx - prevQueueIdx); preloadAround(ctx)
         val target = queue[queueIndex]
 
         if (!wasPlaying && !autoPlayIfPaused) {
@@ -1605,7 +1627,7 @@ object DjEngine {
             t.cueInMs.takeIf { it > 1000L && it < t.durationMs - 15000L } ?: 0L
         }
         if (isFinalSleepTrack() && sleepFadeMultiplier < 0.999f) sleepFadeMultiplier = 1f
-        setActiveLufsGain(lufsGain(t)); d.setPlaybackParameters(PlaybackParameters.DEFAULT); setDeckVol(d, 1f)
+        setActiveLufsGain(lufsGain(t)); val spd = editorPlaybackSpeed; d.setPlaybackParameters(if (abs(spd - 1f) < 0.01f) PlaybackParameters.DEFAULT else PlaybackParameters(spd, 1f)); setDeckVol(d, 1f)
         d.setMediaItem(MediaItem.fromUri(t.uri), cue); d.prepare()
         d.play(); appCtx?.let { broadcastEq(it, d.audioSessionId) }
         syncQueueState(isPlaying = true, isMixing = false, posMs = cue, status = AppStrings.current().statusOnAir)
@@ -1732,7 +1754,6 @@ object DjEngine {
             }
         }
         skipToIndex(targetIdx, autoPlayIfPaused = true, keepDj = keepDj)
-        onAdvancedTrackForSleep()
     }
 
 

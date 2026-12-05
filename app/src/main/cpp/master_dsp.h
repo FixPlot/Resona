@@ -68,11 +68,11 @@ public:
         limSusAlpha_ = 1.0 - std::exp(-1.0 / (0.065 * fs_));
         clipHoldMax_ = static_cast<int32_t>(std::lround(0.85 * fs_));
 
-        resetStates();
+        resetStates(); updatePublishedLimLatency();
     }
 
     double limiterLatencyMs() const {
-        return (limWet_ > 0.5) ? (static_cast<double>(limDelayLen_ + 2) * 1000.0 / fs_) : 0.0;
+        return static_cast<double>(publishedLimLatencyMs_.load(std::memory_order_relaxed));
     }
 
     double currentDvcScale() const { return curDvcScale_; }
@@ -129,6 +129,7 @@ public:
             compWet_ = cfg_.compEnabled ? 1.0 : 0.0;
             recalcPreamp(0.0);
             curPreampGain_ = tgtPreampGain_;
+            updatePublishedLimLatency();
         } else {
             pendingBankL_ = snap.bankL;
             pendingBankR_ = snap.bankR;
@@ -168,6 +169,7 @@ public:
 
         if (!needProcess) {
             curDvcScale_ = tgtDvcScale;
+            updatePublishedLimLatency();
             decayClip(nFrames);
             tel.compGrDb.store(0.0f, std::memory_order_relaxed);
             tel.limGrDb.store(0.0f, std::memory_order_relaxed);
@@ -284,6 +286,7 @@ public:
         }
 
         sanitizeDenormals();
+        updatePublishedLimLatency();
         tel.compGrDb.store(
             (cfg_.compEnabled && compWet_ > 0.1) ? static_cast<float>(std::max(0.0, -compEnvDb_)) : 0.0f,
             std::memory_order_relaxed
@@ -476,7 +479,11 @@ private:
     double limEnv_ = 1.0, limSustainGr_ = 0.0;
     double tpL1_ = 0.0, tpL2_ = 0.0, tpL3_ = 0.0;
     double tpR1_ = 0.0, tpR2_ = 0.0, tpR3_ = 0.0;
+    inline void updatePublishedLimLatency() {
+        publishedLimLatencyMs_.store((limWet_ > 0.5) ? static_cast<float>((static_cast<double>(limDelayLen_ + 2) * 1000.0) / fs_) : 0.0f, std::memory_order_relaxed);
+    }
     double limWet_ = 1.0, limWetStep_ = 0.0017;
+    std::atomic<float> publishedLimLatencyMs_{0.0f};
 
     double clipPeakDb_ = 0.0;
     int32_t clipHoldLeft_ = 0, clipHoldMax_ = 40800;

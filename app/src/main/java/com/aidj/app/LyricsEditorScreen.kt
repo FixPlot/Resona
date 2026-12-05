@@ -102,7 +102,8 @@ fun LyricsEditorScreen(
         mutableStateOf(LyricsEditorCodec.fromTrackLyrics(initialLyrics, LyricsLoader.loadRawText(ctx, track)))
     }
     var activeTab by remember { mutableStateOf(EditorTab.TEXT) }
-    var speed by remember { mutableFloatStateOf(1.0f) }
+    var speed by remember(track.id) { mutableFloatStateOf(1.0f) }
+    LaunchedEffect(track.id) { DjEngine.setEditorPlaybackSpeed(1.0f) }
     var posMs by remember { mutableLongStateOf(DjEngine.currentPositionMs()) }
     var showPreview by remember { mutableStateOf(false) }
     var showExportMenu by remember { mutableStateOf(false) }
@@ -228,7 +229,7 @@ fun LyricsEditorScreen(
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 when (activeTab) {
                     EditorTab.TEXT -> EditorTextTab(draft = draft, accent = accent, onChange = { draft = it })
-                    EditorTab.SYNC -> EditorSyncTab(draft = draft, posMs = posMs, accent = accent, onChange = { draft = it })
+                    EditorTab.SYNC -> EditorSyncTab(draft = draft, posMs = posMs, accent = accent, onUpdate = { fn -> draft = fn(draft) })
                     EditorTab.TIMING -> EditorTimingTab(draft = draft, posMs = posMs, accent = accent, onChange = { draft = it })
                 }
             }
@@ -583,13 +584,57 @@ private data class SyncTokenRef(
     val endMs: Long
 )
 
+private fun readTokenTiming(draft: EditDraft, tk: SyncTokenRef): Pair<Long, Long> {
+    val line = draft.lines.getOrNull(tk.lineIdx) ?: return -1L to -1L
+    return if (tk.bgIdx < 0) {
+        if (tk.sylIdx < 0) line.startMs to line.endMs
+        else line.syllables.getOrNull(tk.sylIdx)?.let { it.startMs to it.endMs } ?: (-1L to -1L)
+    } else {
+        val bg = line.bgVocals.getOrNull(tk.bgIdx) ?: return -1L to -1L
+        if (tk.sylIdx < 0) bg.startMs to bg.endMs
+        else bg.syllables.getOrNull(tk.sylIdx)?.let { it.startMs to it.endMs } ?: (-1L to -1L)
+    }
+}
+
+private fun applyTokenTiming(draft: EditDraft, tk: SyncTokenRef, newStart: Long?, newEnd: Long?): EditDraft {
+    val lines = draft.lines.toMutableList()
+    val line = lines.getOrNull(tk.lineIdx) ?: return draft
+    if (tk.bgIdx < 0) {
+        if (tk.sylIdx < 0) {
+            lines[tk.lineIdx] = line.copy(startMs = newStart ?: line.startMs, endMs = newEnd ?: line.endMs)
+        } else {
+            val syls = line.syllables.toMutableList()
+            val old = syls.getOrNull(tk.sylIdx) ?: return draft
+            syls[tk.sylIdx] = old.copy(startMs = newStart ?: old.startMs, endMs = newEnd ?: old.endMs)
+            val lStart = syls.firstOrNull { it.startMs >= 0L }?.startMs ?: -1L
+            val lEnd = syls.lastOrNull { it.endMs > 0L }?.endMs ?: -1L
+            lines[tk.lineIdx] = line.copy(startMs = lStart, endMs = lEnd, syllables = syls)
+        }
+    } else {
+        val bgs = line.bgVocals.toMutableList()
+        val bg = bgs.getOrNull(tk.bgIdx) ?: return draft
+        if (tk.sylIdx < 0) {
+            bgs[tk.bgIdx] = bg.copy(startMs = newStart ?: bg.startMs, endMs = newEnd ?: bg.endMs)
+        } else {
+            val syls = bg.syllables.toMutableList()
+            val old = syls.getOrNull(tk.sylIdx) ?: return draft
+            syls[tk.sylIdx] = old.copy(startMs = newStart ?: old.startMs, endMs = newEnd ?: old.endMs)
+            val bStart = syls.firstOrNull { it.startMs >= 0L }?.startMs ?: -1L
+            val bEnd = syls.lastOrNull { it.endMs > 0L }?.endMs ?: -1L
+            bgs[tk.bgIdx] = bg.copy(startMs = bStart, endMs = bEnd, syllables = syls)
+        }
+        lines[tk.lineIdx] = line.copy(bgVocals = bgs)
+    }
+    return draft.copy(lines = lines)
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun EditorSyncTab(
     draft: EditDraft,
     posMs: Long,
     accent: Color,
-    onChange: (EditDraft) -> Unit
+    onUpdate: ((EditDraft) -> EditDraft) -> Unit
 ) {
     val en = LocalStrings.current.isEn
     val ctx = LocalContext.current
@@ -601,6 +646,7 @@ private fun EditorSyncTab(
     var reactOffsetMs by remember { mutableLongStateOf(-70L) }
     var cursor by remember { mutableIntStateOf(0) }
     var isHolding by remember { mutableStateOf(false) }
+    val holdRef = remember { longArrayOf(-1L, -1L) }
 
     val hasAnyBg = remember(draft) { draft.lines.any { it.bgVocals.isNotEmpty() } }
 
@@ -624,7 +670,7 @@ private fun EditorSyncTab(
             }
             cur
         }
-        if (changed) onChange(draft.copy(lines = newLines))
+        if (changed) onUpdate { it.copy(lines = newLines) }
     }
 
     val tokens = remember(draft, gran, layer) {
@@ -658,63 +704,38 @@ private fun EditorSyncTab(
         }
     }
 
-    fun updateTokenTiming(idx: Int, newStart: Long?, newEnd: Long?) {
-        val tk = tokens.getOrNull(idx) ?: return
-        val lines = draft.lines.toMutableList()
-        val line = lines.getOrNull(tk.lineIdx) ?: return
-        if (tk.bgIdx < 0) {
-            if (tk.sylIdx < 0) {
-                lines[tk.lineIdx] = line.copy(startMs = newStart ?: line.startMs, endMs = newEnd ?: line.endMs)
-            } else {
-                val syls = line.syllables.toMutableList()
-                val old = syls.getOrNull(tk.sylIdx) ?: return
-                syls[tk.sylIdx] = old.copy(startMs = newStart ?: old.startMs, endMs = newEnd ?: old.endMs)
-                val lStart = syls.firstOrNull { it.startMs >= 0L }?.startMs ?: line.startMs
-                val lEnd = syls.lastOrNull { it.endMs > 0L }?.endMs ?: line.endMs
-                lines[tk.lineIdx] = line.copy(startMs = lStart, endMs = lEnd, syllables = syls)
-            }
-        } else {
-            val bgs = line.bgVocals.toMutableList()
-            val bg = bgs.getOrNull(tk.bgIdx) ?: return
-            if (tk.sylIdx < 0) {
-                bgs[tk.bgIdx] = bg.copy(startMs = newStart ?: bg.startMs, endMs = newEnd ?: bg.endMs)
-            } else {
-                val syls = bg.syllables.toMutableList()
-                val old = syls.getOrNull(tk.sylIdx) ?: return
-                syls[tk.sylIdx] = old.copy(startMs = newStart ?: old.startMs, endMs = newEnd ?: old.endMs)
-                val bStart = syls.firstOrNull { it.startMs >= 0L }?.startMs ?: bg.startMs
-                val bEnd = syls.lastOrNull { it.endMs > 0L }?.endMs ?: bg.endMs
-                bgs[tk.bgIdx] = bg.copy(startMs = bStart, endMs = bEnd, syllables = syls)
-            }
-            lines[tk.lineIdx] = line.copy(bgVocals = bgs)
-        }
-        onChange(draft.copy(lines = lines))
-    }
-
     val curOnDown by rememberUpdatedState(newValue = {
-        if (tokens.isNotEmpty() && safeCursor < tokens.size) {
+        val idx = safeCursor
+        val tk = tokens.getOrNull(idx)
+        if (tk != null) {
             val now = (DjEngine.currentPositionMs() + reactOffsetMs).coerceAtLeast(0L)
-            if (safeCursor > 0) {
-                val prev = tokens[safeCursor - 1]
-                if (prev.startMs in 0L..now && (prev.endMs < 0L || prev.endMs > now)) {
-                    updateTokenTiming(safeCursor - 1, null, maxOf(prev.startMs + 60L, now))
+            val prevTk = if (idx > 0) tokens.getOrNull(idx - 1) else null
+            holdRef[0] = idx.toLong(); holdRef[1] = now; isHolding = true
+            onUpdate { cur ->
+                var next = cur
+                if (prevTk != null) {
+                    val pT = readTokenTiming(next, prevTk)
+                    if (pT.first in 0L..now && (pT.second < 0L || pT.second > now)) {
+                        next = applyTokenTiming(next, prevTk, null, maxOf(pT.first + 60L, now))
+                    }
                 }
+                applyTokenTiming(next, tk, now, -1L)
             }
-            updateTokenTiming(safeCursor, now, -1L)
-            isHolding = true
             Haptics.snap(ctx, view)
         }
     })
 
     val curOnUp by rememberUpdatedState(newValue = {
-        if (isHolding) {
+        val idx = holdRef[0].toInt()
+        if (isHolding && idx >= 0) {
             isHolding = false
-            val tk = tokens.getOrNull(safeCursor)
+            val startSaved = holdRef[1]; holdRef[0] = -1L; holdRef[1] = -1L
+            val tk = tokens.getOrNull(idx)
             if (tk != null) {
                 val now = (DjEngine.currentPositionMs() + reactOffsetMs).coerceAtLeast(0L)
-                val end = maxOf((tk.startMs.takeIf { it >= 0L } ?: now) + 90L, now)
-                updateTokenTiming(safeCursor, null, end)
-                if (safeCursor < tokens.lastIndex) cursor = safeCursor + 1
+                val end = maxOf((startSaved.takeIf { it >= 0L } ?: now) + 90L, now)
+                onUpdate { cur -> applyTokenTiming(cur, tk, startSaved.takeIf { it >= 0L }, end) }
+                if (idx < tokens.lastIndex) cursor = idx + 1
             }
         }
     })
@@ -826,8 +847,15 @@ private fun EditorSyncTab(
                         .clickable {
                             Haptics.snap(ctx, view)
                             val back = (safeCursor - 1).coerceAtLeast(0)
-                            updateTokenTiming(safeCursor, -1L, -1L)
-                            updateTokenTiming(back, -1L, -1L)
+                            val curTkRef = tokens.getOrNull(safeCursor)
+                            val backTkRef = tokens.getOrNull(back)
+                            isHolding = false; holdRef[0] = -1L; holdRef[1] = -1L
+                            onUpdate { cur ->
+                                var next = cur
+                                if (curTkRef != null) next = applyTokenTiming(next, curTkRef, -1L, -1L)
+                                if (backTkRef != null && back != safeCursor) next = applyTokenTiming(next, backTkRef, -1L, -1L)
+                                next
+                            }
                             cursor = back
                             DjEngine.seekTo((DjEngine.currentPositionMs() - 2000L).coerceAtLeast(0L))
                         },
@@ -953,10 +981,46 @@ private fun EditorTimingTab(
                                             )
                                         }
                                     } else line.syllables
-                                    onChange(draft.copy(lines = draft.lines.toMutableList().apply { this[idx] = line.copy(startMs = ns, syllables = shiftedSyls) }))
+                                    val sylEnd = shiftedSyls.lastOrNull { it.endMs > 0L }?.endMs ?: -1L
+                                    val shiftedEnd = if (line.endMs >= 0L) {
+                                        val baseE = if (delta != 0L && line.syllables.isNotEmpty()) line.endMs + delta else line.endMs
+                                        maxOf(ns + 120L, baseE, sylEnd)
+                                    } else sylEnd
+                                    onChange(draft.copy(lines = draft.lines.toMutableList().apply { this[idx] = line.copy(startMs = ns, endMs = shiftedEnd, syllables = shiftedSyls) }))
                                 }
                                 TimingAdjustRow(if (en) "End" else "Конец", line.endMs, posMs, accent) { ne ->
-                                    onChange(draft.copy(lines = draft.lines.toMutableList().apply { this[idx] = line.copy(endMs = maxOf(line.startMs + 80L, ne)) }))
+                                    val minEnd = (line.startMs.takeIf { it >= 0L } ?: 0L) + 80L
+                                    onChange(draft.copy(lines = draft.lines.toMutableList().apply { this[idx] = line.copy(endMs = maxOf(minEnd, ne)) }))
+                                }
+
+                                if (line.bgVocals.isNotEmpty()) {
+                                    Text(if (en) "Back-Vocals" else "Бэк-вокал", color = Color.White.copy(alpha = 0.52f), fontSize = 10.5.sp, fontWeight = FontWeight.Bold)
+                                    line.bgVocals.forEachIndexed { bIdx, bg ->
+                                        fun setBgStart(ns: Long) {
+                                            val d = if (bg.startMs >= 0L) ns - bg.startMs else 0L
+                                            val bgs = line.bgVocals.toMutableList().apply {
+                                                this[bIdx] = bg.copy(
+                                                    startMs = ns,
+                                                    endMs = if (bg.endMs >= 0L) maxOf(ns + 120L, bg.endMs + d) else maxOf(ns + 250L, -1L),
+                                                    syllables = if (d != 0L) bg.syllables.map { s ->
+                                                        s.copy(
+                                                            startMs = if (s.startMs >= 0L) (s.startMs + d).coerceAtLeast(0L) else -1L,
+                                                            endMs = if (s.endMs >= 0L) (s.endMs + d).coerceAtLeast(0L) else -1L
+                                                        )
+                                                    } else bg.syllables
+                                                )
+                                            }
+                                            onChange(draft.copy(lines = draft.lines.toMutableList().apply { this[idx] = line.copy(bgVocals = bgs) }))
+                                        }
+                                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                                            Text(bg.text, color = accent.copy(alpha = 0.90f), fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.width(78.dp), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            Text(LyricsEditorCodec.fmtMs(bg.startMs), color = Color.White, fontSize = 10.sp, fontFamily = FontFamily.Monospace)
+                                            Spacer(Modifier.weight(1f))
+                                            MiniPill("-50", Color.White) { setBgStart(((if (bg.startMs >= 0L) bg.startMs else posMs) - 50L).coerceAtLeast(0L)) }
+                                            MiniPill("+50", accent) { setBgStart(((if (bg.startMs >= 0L) bg.startMs else posMs) + 50L).coerceAtLeast(0L)) }
+                                            MiniPill(if (en) "Now" else "Тек.", accent) { setBgStart(posMs) }
+                                        }
+                                    }
                                 }
 
                                 if (line.syllables.isNotEmpty()) {

@@ -166,10 +166,19 @@ object LyricsEditorCodec {
         }
     }
 
+    private fun mergeSyllableTimings(parsed: List<EditSyl>, oldSyls: List<EditSyl>?): List<EditSyl> {
+        if (parsed.isEmpty() || oldSyls.isNullOrEmpty()) return parsed
+        if (parsed.size == oldSyls.size && parsed.indices.all { parsed[it].text.equals(oldSyls[it].text, true) }) {
+            return parsed.mapIndexed { i, ns -> ns.copy(startMs = oldSyls[i].startMs, endMs = oldSyls[i].endMs) }
+        }
+        return parsed
+    }
+
     fun plainTextToDraft(raw: String, existing: EditDraft): EditDraft {
         val out = ArrayList<EditLine>()
         val rawLines = raw.replace("\r\n", "\n").split('\n')
         var prevIdx = 0
+        var lastMatchedOld: EditLine? = null
 
         for (rawLine in rawLines) {
             var s = rawLine.trim()
@@ -182,8 +191,14 @@ object LyricsEditorCodec {
                 val syls = if (hasSlashes) splitTextToSyllables(bgBody) else emptyList()
                 val clean = if (hasSlashes) joinSylText(syls) else bgBody
                 val last = out.last()
-                val matchedBg = last.bgVocals.firstOrNull { it.text.equals(clean, true) }
-                val newBg = if (matchedBg != null && !hasSlashes) matchedBg else EditBg(clean, matchedBg?.startMs ?: -1L, matchedBg?.endMs ?: -1L, syls)
+                val bgIdxNow = last.bgVocals.size
+                val matchedBg = lastMatchedOld?.bgVocals?.getOrNull(bgIdxNow)?.takeIf { it.text.equals(clean, true) }
+                    ?: lastMatchedOld?.bgVocals?.firstOrNull { it.text.equals(clean, true) }
+                val newBg = if (matchedBg != null && !hasSlashes) {
+                    matchedBg
+                } else {
+                    EditBg(clean, matchedBg?.startMs ?: -1L, matchedBg?.endMs ?: -1L, mergeSyllableTimings(syls, matchedBg?.syllables))
+                }
                 out[out.lastIndex] = last.copy(bgVocals = last.bgVocals + newBg)
                 continue
             }
@@ -198,6 +213,7 @@ object LyricsEditorCodec {
 
             val old = existing.lines.getOrNull(prevIdx)?.takeIf { it.text.equals(cleanText, true) }
                 ?: existing.lines.firstOrNull { it.text.equals(cleanText, true) }
+            lastMatchedOld = old
             prevIdx++
 
             if (old != null && !hasSlashes) {
@@ -210,7 +226,7 @@ object LyricsEditorCodec {
                         startMs = old?.startMs ?: -1L,
                         endMs = old?.endMs ?: -1L,
                         isRight = isRight,
-                        syllables = parsedSyls
+                        syllables = mergeSyllableTimings(parsedSyls, old?.syllables)
                     )
                 )
             }
@@ -221,9 +237,18 @@ object LyricsEditorCodec {
     private val swRegex = Regex("""<(?:\w+:)?songwriter[^>]*>(.*?)</(?:\w+:)?songwriter>""", RegexOption.IGNORE_CASE)
 
     fun fromTrackLyrics(lyrics: TrackLyrics?, rawText: String? = null): EditDraft {
-        val sw = rawText?.let { raw ->
+        val swXml = rawText?.let { raw ->
             swRegex.findAll(raw).map { it.groupValues[1].trim() }.filter { it.isNotEmpty() }.distinct().joinToString(", ")
         }.orEmpty()
+        val sw = swXml.ifEmpty {
+            val cr = lyrics?.credits?.trim().orEmpty()
+            when {
+                cr.isEmpty() -> ""
+                cr.contains("Written by ", true) -> cr.lines().firstOrNull { it.startsWith("Written by ", true) }?.substringAfter("Written by ", "")?.trim().orEmpty()
+                !cr.startsWith("Community", true) && !cr.contains("Made by @") -> cr
+                else -> ""
+            }
+        }
         if (lyrics == null || !lyrics.hasLyrics) return EditDraft(emptyList(), sw)
         val lines = lyrics.lines.mapNotNull { l ->
             if (l.text.isBlank() && l.syllables.isEmpty()) return@mapNotNull null

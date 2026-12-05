@@ -393,22 +393,24 @@ object TrackFileTagger {
         track: Track,
         edit: TrackTagEdit?,
         coverAction: CoverWriteAction
-    ): Boolean = withContext(Dispatchers.IO) {
-        if (!supportsDirectFileWrite(track)) return@withContext false
-        val app = ctx.applicationContext
-        val head = ByteArray(4)
-        val okRead = runCatching {
-            app.contentResolver.openInputStream(track.uri)?.use { readFully(it, head) } ?: false
-        }.getOrDefault(false)
-        if (!okRead) return@withContext false
+    ): Boolean = DjEngine.withSafeFileWrite(track.id) {
+        withContext(Dispatchers.IO) {
+            if (!supportsDirectFileWrite(track)) return@withContext false
+            val app = ctx.applicationContext
+            val head = ByteArray(4)
+            val okRead = runCatching {
+                app.contentResolver.openInputStream(track.uri)?.use { readFully(it, head) } ?: false
+            }.getOrDefault(false)
+            if (!okRead) return@withContext false
 
-        val wrote = when {
-            isFlacMagic(head) -> writeFlacFile(app, track, edit, coverAction)
-            track.fileName.endsWith(".mp3", true) || isId3Magic(head) -> writeMp3File(app, track, edit, coverAction)
-            else -> false
+            val wrote = when {
+                isFlacMagic(head) -> writeFlacFile(app, track, edit, coverAction)
+                track.fileName.endsWith(".mp3", true) || isId3Magic(head) -> writeMp3File(app, track, edit, coverAction)
+                else -> false
+            }
+            if (wrote) notifyMediaStoreUpdated(app, track)
+            wrote
         }
-        if (wrote) notifyMediaStoreUpdated(app, track)
-        wrote
     }
 
     private fun writeFlacFile(ctx: Context, track: Track, edit: TrackTagEdit?, coverAction: CoverWriteAction): Boolean = runCatching {
@@ -604,7 +606,8 @@ object TrackFileTagger {
 
     private fun writeMp3File(ctx: Context, track: Track, edit: TrackTagEdit?, coverAction: CoverWriteAction): Boolean = runCatching {
         var audioOffset = 0L
-        val preserved = ArrayList<Pair<String, ByteArray>>()
+        var outVerMajor = 3
+        val preserved = ArrayList<Triple<String, ByteArray, ByteArray>>()
         val managedText = if (edit != null) setOf("TIT2", "TPE1", "TALB", "TPE2", "TCON", "TYER", "TDRC", "TRCK", "TPOS", "TCOM", "COMM") else emptySet()
         val dropApic = coverAction !is CoverWriteAction.Keep
 
@@ -614,37 +617,38 @@ object TrackFileTagger {
                 val verMajor = hdr[3].toInt() and 0xFF
                 val flags = hdr[5].toInt() and 0xFF
                 val tagSize = readSyncSafe(hdr, 6)
-                if (tagSize in 0..16_000_000) {
-                    audioOffset = 10L + tagSize + (if ((flags and 0x10) != 0) 10L else 0L)
-                    if (verMajor in 3..4 && (flags and 0xC0) == 0) {
-                        val body = ByteArray(tagSize)
-                        if (readFully(ins, body)) {
-                            var p = 0
-                            while (p + 10 <= body.size) {
-                                if (body[p] == 0.toByte()) break
-                                val id = String(body, p, 4, Charsets.ISO_8859_1)
-                                if (!id.all { it in 'A'..'Z' || it in '0'..'9' }) break
-                                val fSz = if (verMajor >= 4) readSyncSafe(body, p + 4) else be32(body, p + 4)
-                                p += 10
-                                if (fSz <= 0 || p + fSz > body.size) break
-                                val skip = id in managedText || (id == "APIC" && dropApic)
-                                if (!skip) preserved.add(id to body.copyOfRange(p, p + fSz))
-                                p += fSz
-                            }
-                        }
-                    }
+                if (verMajor !in 3..4 || (flags and 0xC0) != 0 || tagSize !in 0..16_000_000) return false
+                outVerMajor = verMajor
+                audioOffset = 10L + tagSize + (if ((flags and 0x10) != 0) 10L else 0L)
+                val body = ByteArray(tagSize)
+                if (!readFully(ins, body)) return false
+                var p = 0
+                while (p + 10 <= body.size) {
+                    if (body[p] == 0.toByte()) break
+                    val id = String(body, p, 4, Charsets.ISO_8859_1)
+                    if (!id.all { it in 'A'..'Z' || it in '0'..'9' }) break
+                    val fSz = if (verMajor >= 4) readSyncSafe(body, p + 4) else be32(body, p + 4)
+                    val fFlags = byteArrayOf(body[p + 8], body[p + 9])
+                    p += 10
+                    if (fSz <= 0 || p + fSz > body.size) break
+                    val skip = id in managedText || (id == "APIC" && dropApic)
+                    if (!skip) preserved.add(Triple(id, fFlags, body.copyOfRange(p, p + fSz)))
+                    p += fSz
                 }
             }
         } ?: return false
 
         val framesBaos = ByteArrayOutputStream(8192)
-        fun writeFrame(id: String, payload: ByteArray) {
+        fun writeFrame(id: String, payload: ByteArray, fFlags: ByteArray = byteArrayOf(0, 0)) {
             framesBaos.write(id.toByteArray(Charsets.ISO_8859_1))
-            framesBaos.write((payload.size ushr 24) and 0xFF)
-            framesBaos.write((payload.size ushr 16) and 0xFF)
-            framesBaos.write((payload.size ushr 8) and 0xFF)
-            framesBaos.write(payload.size and 0xFF)
-            framesBaos.write(0); framesBaos.write(0)
+            if (outVerMajor >= 4) {
+                framesBaos.write((payload.size ushr 21) and 0x7F); framesBaos.write((payload.size ushr 14) and 0x7F)
+                framesBaos.write((payload.size ushr 7) and 0x7F); framesBaos.write(payload.size and 0x7F)
+            } else {
+                framesBaos.write((payload.size ushr 24) and 0xFF); framesBaos.write((payload.size ushr 16) and 0xFF)
+                framesBaos.write((payload.size ushr 8) and 0xFF); framesBaos.write(payload.size and 0xFF)
+            }
+            framesBaos.write(fFlags[0].toInt() and 0xFF); framesBaos.write(fFlags[1].toInt() and 0xFF)
             framesBaos.write(payload)
         }
         fun writeUtf16TextFrame(id: String, value: String) {
@@ -656,14 +660,14 @@ object TrackFileTagger {
             writeFrame(id, payload)
         }
 
-        for ((id, pl) in preserved) writeFrame(id, pl)
+        for ((id, fl, pl) in preserved) writeFrame(id, pl, fl)
         if (edit != null) {
             writeUtf16TextFrame("TIT2", edit.title)
             writeUtf16TextFrame("TPE1", edit.artist)
             writeUtf16TextFrame("TALB", edit.album)
             writeUtf16TextFrame("TPE2", edit.albumArtist)
             writeUtf16TextFrame("TCON", edit.genre)
-            writeUtf16TextFrame("TYER", edit.year.take(4))
+            writeUtf16TextFrame(if (outVerMajor >= 4) "TDRC" else "TYER", edit.year.take(4))
             writeUtf16TextFrame("TRCK", edit.trackNumber)
             writeUtf16TextFrame("TPOS", edit.discNumber)
             writeUtf16TextFrame("TCOM", edit.composer)
@@ -691,7 +695,7 @@ object TrackFileTagger {
         val framesBytes = framesBaos.toByteArray()
         fun buildId3Tag(totalBodyLen: Int): ByteArray {
             val out = ByteArray(10 + totalBodyLen)
-            out[0] = 0x49; out[1] = 0x44; out[2] = 0x33; out[3] = 0x03; out[4] = 0x00; out[5] = 0x00
+            out[0] = 0x49; out[1] = 0x44; out[2] = 0x33; out[3] = outVerMajor.toByte(); out[4] = 0x00; out[5] = 0x00
             out[6] = ((totalBodyLen ushr 21) and 0x7F).toByte()
             out[7] = ((totalBodyLen ushr 14) and 0x7F).toByte()
             out[8] = ((totalBodyLen ushr 7) and 0x7F).toByte()
