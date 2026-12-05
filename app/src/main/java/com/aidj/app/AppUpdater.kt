@@ -476,9 +476,8 @@ object AppUpdater {
             client.newCall(assetsReq).execute().use { r -> if (r.isSuccessful) r.body?.string().orEmpty() else "" }
         }.getOrDefault("")
 
-        val apkRx = Regex("""href="(/[^"]+/releases/download/[^"]+\.apk)"""", RegexOption.IGNORE_CASE)
-        for (m in apkRx.findAll(assetsHtml + "
-" + html)) {
+        val apkRx = Regex("href=\"(/[^\"]+/releases/download/[^\"]+\\.apk)\"", RegexOption.IGNORE_CASE)
+        for (m in apkRx.findAll(assetsHtml + "\n" + html)) {
             val relHref = m.groupValues[1]
             val an = runCatching { URLDecoder.decode(relHref.substringAfterLast('/'), "UTF-8") }
                 .getOrDefault(relHref.substringAfterLast('/'))
@@ -511,7 +510,7 @@ object AppUpdater {
         val m = Regex("""<div[^>]*class="[^"]*markdown-body[^"]*"[^>]*>""", RegexOption.IGNORE_CASE).find(html) ?: return ""
         var pos = m.range.last + 1
         var depth = 1
-        val divRx = Regex("""<(/?)div[^>]*>""", RegexOption.IGNORE_CASE)
+        val divRx = Regex("""<(/?)div\b[^>]*>""", RegexOption.IGNORE_CASE)
         var endPos = -1
         for (dm in divRx.findAll(html, pos)) {
             if (dm.groupValues[1] == "/") depth-- else depth++
@@ -523,25 +522,19 @@ object AppUpdater {
 
     private fun htmlToPlain(raw: String): String {
         var s = raw
-            .replace(Regex("""<br\s*/?>""", RegexOption.IGNORE_CASE), "
-")
-            .replace(Regex("""</p>|</li>|</h[1-6]>""", RegexOption.IGNORE_CASE), "
-")
+            .replace(Regex("""<br\s*/?>""", RegexOption.IGNORE_CASE), "\n")
+            .replace(Regex("""</p>|</li>|</h[1-6]>""", RegexOption.IGNORE_CASE), "\n")
             .replace(Regex("""<li[^>]*>""", RegexOption.IGNORE_CASE), "• ")
             .replace(Regex("""<[^>]+>"""), "")
             .replace("&amp;", "&")
             .replace("&lt;", "<")
             .replace("&gt;", ">")
-            .replace("&quot;", """)
+            .replace("&quot;", "\"")
             .replace("&#39;", "'")
             .replace("&apos;", "'")
             .replace("&nbsp;", " ")
-        s = s.lines().map { it.trimEnd() }.joinToString("
-")
-        return s.replace(Regex("""
-{3,}"""), "
-
-").trim()
+        s = s.lines().map { it.trimEnd() }.joinToString("\n")
+        return s.replace(Regex("""\n{3,}"""), "\n\n").trim()
     }
 
     private val verRx = Regex("""v?(\d+(?:\.\d+){1,3})""", RegexOption.IGNORE_CASE)
