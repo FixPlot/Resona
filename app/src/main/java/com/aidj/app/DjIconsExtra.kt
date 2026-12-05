@@ -309,21 +309,6 @@ fun IconEdit(tint: Color, size: Dp = 17.dp) {
 }
 
 @Composable
-fun IconEdit(tint: Color, size: Dp = 17.dp) {
-    Canvas(Modifier.size(size)) {
-        val w = this.size.width; val h = this.size.height; val sw = w * 0.095f
-        val st = Stroke(sw, cap = StrokeCap.Round, join = StrokeJoin.Round)
-        val p = Path().apply {
-            moveTo(w * 0.70f, h * 0.14f); lineTo(w * 0.86f, h * 0.30f)
-            lineTo(w * 0.36f, h * 0.80f); lineTo(w * 0.15f, h * 0.85f)
-            lineTo(w * 0.20f, h * 0.64f); close()
-        }
-        drawPath(p, tint, style = st)
-        drawLine(tint, Offset(w * 0.56f, h * 0.28f), Offset(w * 0.72f, h * 0.44f), sw, StrokeCap.Round)
-    }
-}
-
-@Composable
 fun IconGenreTag(tint: Color, size: Dp = 18.dp) {
     Canvas(Modifier.size(size)) {
         val w = this.size.width; val h = this.size.height; val sw = w * 0.095f
