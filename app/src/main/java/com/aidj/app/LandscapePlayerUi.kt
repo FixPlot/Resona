@@ -72,51 +72,59 @@ internal fun LandscapeNavigationRail(
     st: DjUiState,
     eqActive: Boolean,
     hasUpdate: Boolean,
+    outState: AudioOutputUiState,
+    conn: PhoneConnectUiState,
     dockBg: Color,
     accent: Color,
     onSelectScreen: (ActiveScreen) -> Unit,
     onLongSettings: () -> Unit,
     onOpenPlayer: () -> Unit,
     onTogglePlay: () -> Unit,
+    onOpenPcSettings: () -> Unit,
     onOpenDeskMode: () -> Unit
 ) {
     val ctx = LocalContext.current
     val view = LocalView.current
+    var showOutputPopup by remember { mutableStateOf(false) }
+
+    val isPcActive = conn.controlPcMode && conn.pcConnected
+    val isExternalActive = isPcActive || outState.activeRoute != AudioOutputRoute.SPEAKER
 
     Row(
         modifier = Modifier
             .fillMaxHeight()
             .background(dockBg)
-            .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Start))
-            .windowInsetsPadding(WindowInsets.navigationBars.only(WindowInsetsSides.Start + WindowInsetsSides.Bottom))
+            .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.End))
+            .windowInsetsPadding(WindowInsets.navigationBars.only(WindowInsetsSides.End + WindowInsetsSides.Bottom))
             .statusBarsPadding()
     ) {
+        Box(Modifier.fillMaxHeight().width(0.6.dp).background(Color.White.copy(alpha = 0.09f)))
         Column(
             modifier = Modifier
-                .width(64.dp)
+                .width(60.dp)
                 .fillMaxHeight()
-                .padding(vertical = 8.dp),
+                .padding(vertical = 6.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(5.dp)
+            verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
             RailNavButton(
                 selected = activeScreen == ActiveScreen.LIBRARY,
                 accent = accent,
                 onClick = { Haptics.tick(ctx, view); onSelectScreen(ActiveScreen.LIBRARY) }
-            ) { tint -> IconGrid(tint, 21.dp) }
+            ) { tint -> IconGrid(tint, 20.dp) }
 
             RailNavButton(
                 selected = activeScreen == ActiveScreen.EQUALIZER,
                 showDot = eqActive && activeScreen != ActiveScreen.EQUALIZER,
                 accent = accent,
                 onClick = { Haptics.tick(ctx, view); onSelectScreen(ActiveScreen.EQUALIZER) }
-            ) { tint -> IconEqBars(tint, 21.dp) }
+            ) { tint -> IconEqBars(tint, 20.dp) }
 
             RailNavButton(
                 selected = activeScreen == ActiveScreen.SEARCH,
                 accent = accent,
                 onClick = { Haptics.tick(ctx, view); onSelectScreen(ActiveScreen.SEARCH) }
-            ) { tint -> IconSearch(tint, 21.dp) }
+            ) { tint -> IconSearch(tint, 20.dp) }
 
             RailNavButton(
                 selected = activeScreen == ActiveScreen.SETTINGS,
@@ -124,47 +132,88 @@ internal fun LandscapeNavigationRail(
                 accent = accent,
                 onClick = { Haptics.tick(ctx, view); onSelectScreen(ActiveScreen.SETTINGS) },
                 onLongClick = { Haptics.snap(ctx, view); onLongSettings() }
-            ) { tint -> IconMenu(tint, 21.dp) }
+            ) { tint -> IconMenu(tint, 20.dp) }
 
             Spacer(Modifier.weight(1f))
 
             if (activeScreen != ActiveScreen.PLAYER && st.current != null) {
                 Box(
                     modifier = Modifier
-                        .size(40.dp)
-                        .clip(RoundedCornerShape(11.dp))
-                        .border(1.dp, accent.copy(alpha = 0.55f), RoundedCornerShape(11.dp))
+                        .size(36.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .border(1.dp, accent.copy(alpha = 0.55f), RoundedCornerShape(10.dp))
                         .clickable { Haptics.tick(ctx, view); onOpenPlayer() },
                     contentAlignment = Alignment.Center
                 ) {
-                    TrackThumb(st.current, accent, 40.dp)
+                    TrackThumb(st.current, accent, 36.dp)
                 }
                 Box(
                     modifier = Modifier
-                        .size(36.dp)
+                        .size(34.dp)
                         .clip(CircleShape)
                         .background(accent.copy(alpha = if (st.isPlaying) 0.22f else 0.12f))
                         .border(0.7.dp, accent.copy(alpha = 0.48f), CircleShape)
                         .clickable { Haptics.tick(ctx, view); onTogglePlay() },
                     contentAlignment = Alignment.Center
                 ) {
-                    if (st.isPlaying) IconPause(accent, 17.dp) else IconPlay(accent, 17.dp)
+                    if (st.isPlaying) IconPause(accent, 16.dp) else IconPlay(accent, 16.dp)
                 }
-            } else {
+            }
+
+            // Output device popup trigger (compact button right inside the rail)
+            Box(contentAlignment = Alignment.Center) {
                 Box(
                     modifier = Modifier
-                        .size(42.dp)
-                        .clip(RoundedCornerShape(13.dp))
+                        .size(38.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(if (isExternalActive || showOutputPopup) accent.copy(alpha = 0.16f) else Color.White.copy(alpha = 0.07f))
+                        .border(
+                            0.7.dp,
+                            if (isExternalActive || showOutputPopup) accent.copy(alpha = 0.46f) else Color.White.copy(alpha = 0.12f),
+                            RoundedCornerShape(12.dp)
+                        )
+                        .clickable { Haptics.tick(ctx, view); showOutputPopup = true },
+                    contentAlignment = Alignment.Center
+                ) {
+                    val iconTint = if (isExternalActive || showOutputPopup) accent else Color.White.copy(alpha = 0.82f)
+                    if (isPcActive) IconLaptop(iconTint, 18.dp)
+                    else DeviceKindIcon(outState.activeKind, iconTint, 18.dp)
+                    if (!isPcActive && conn.pcConnected) {
+                        Box(
+                            Modifier
+                                .align(Alignment.TopEnd)
+                                .padding(5.dp)
+                                .size(5.dp)
+                                .clip(CircleShape)
+                                .background(Color(0xFF34D399))
+                        )
+                    }
+                }
+                AudioOutputPopupMenu(
+                    expanded = showOutputPopup,
+                    st = st,
+                    outState = outState,
+                    conn = conn,
+                    accent = accent,
+                    onOpenPcSettings = { showOutputPopup = false; onOpenPcSettings() },
+                    onDismiss = { showOutputPopup = false }
+                )
+            }
+
+            if (activeScreen == ActiveScreen.PLAYER) {
+                Box(
+                    modifier = Modifier
+                        .size(38.dp)
+                        .clip(RoundedCornerShape(12.dp))
                         .background(accent.copy(alpha = 0.14f))
-                        .border(0.7.dp, accent.copy(alpha = 0.42f), RoundedCornerShape(13.dp))
+                        .border(0.7.dp, accent.copy(alpha = 0.42f), RoundedCornerShape(12.dp))
                         .clickable { onOpenDeskMode() },
                     contentAlignment = Alignment.Center
                 ) {
-                    IconDeskMode(accent, 20.dp)
+                    IconDeskMode(accent, 19.dp)
                 }
             }
         }
-        Box(Modifier.fillMaxHeight().width(0.6.dp).background(Color.White.copy(alpha = 0.09f)))
     }
 }
 
@@ -185,8 +234,8 @@ private fun RailNavButton(
 
     Box(
         modifier = Modifier
-            .size(width = 46.dp, height = 40.dp)
-            .clip(RoundedCornerShape(13.dp))
+            .size(width = 44.dp, height = 38.dp)
+            .clip(RoundedCornerShape(12.dp))
             .background(pillBg)
             .then(clickMod),
         contentAlignment = Alignment.Center
@@ -386,8 +435,6 @@ internal fun LandscapePlayerView(
     favIds: Set<Long>,
     radioCfg: RadioConfig,
     radioUi: RadioUiState,
-    outState: AudioOutputUiState,
-    conn: PhoneConnectUiState,
     pagerState: PagerState,
     artRev: Int,
     bgTop: Color,
@@ -405,7 +452,6 @@ internal fun LandscapePlayerView(
     onOpenAddToPlaylist: (Track) -> Unit,
     onOpenQueue: () -> Unit,
     onOpenSleepTimer: () -> Unit,
-    onOpenOutputSheet: () -> Unit,
     onOpenDeskMode: () -> Unit
 ) {
     val s = LocalStrings.current
@@ -417,15 +463,15 @@ internal fun LandscapePlayerView(
         modifier = Modifier
             .fillMaxSize()
             .statusBarsPadding()
-            .padding(horizontal = 16.dp, vertical = 10.dp)
+            .padding(start = 10.dp, end = 12.dp, top = 2.dp, bottom = 8.dp)
     ) {
-        val coverSize = (maxHeight - 10.dp).coerceAtMost(maxWidth * 0.41f).coerceAtLeast(140.dp)
+        val coverSize = maxHeight.coerceAtMost(maxWidth * 0.46f).coerceAtLeast(150.dp)
         val compactH = maxHeight < 325.dp
 
         Row(
             modifier = Modifier.fillMaxSize(),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(20.dp)
+            horizontalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             // Left: Square Swipable Cover Art
             Box(
@@ -526,60 +572,41 @@ internal fun LandscapePlayerView(
 
             // Right: Track Meta + Controls + Wide Waveform
             Column(
-                modifier = Modifier.weight(1f).fillMaxHeight(),
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxHeight()
+                    .padding(top = 6.dp, bottom = 2.dp),
                 verticalArrangement = Arrangement.SpaceBetween
             ) {
-                // Top Meta + Desk/Output pills
-                Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        if (outState.hasExternalDevices || conn.pcConnected) {
-                            PlayerOutputPill(outState = outState, conn = conn, accent = accent, onClick = { Haptics.tick(ctx, view); onOpenOutputSheet() })
-                        }
-                        Spacer(Modifier.weight(1f))
-                        Row(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(50))
-                                .background(accent.copy(alpha = 0.14f))
-                                .border(0.7.dp, accent.copy(alpha = 0.42f), RoundedCornerShape(50))
-                                .clickable { Haptics.snap(ctx, view); onOpenDeskMode() }
-                                .padding(horizontal = 11.dp, vertical = 5.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            IconDeskMode(accent, 14.dp)
-                            Text(if (s.isEn) "Desk" else "Стол", color = accent, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
-                        }
+                // Clean Top Track Meta (Output & Desk moved to right Navigation Rail)
+                Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            shownTrack?.title ?: s.readyToPlay,
+                            color = Color.White,
+                            fontSize = if (compactH) 21.sp else 24.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Spacer(Modifier.height(3.dp))
+                        Text(
+                            buildString {
+                                append(shownTrack?.artist ?: st.status)
+                                if (shownTrack != null && shownTrack.bpm > 0f) append(" · ${shownTrack.bpm.toInt()} BPM")
+                                if (shownTrack != null && shownTrack.key.isNotEmpty()) append(" · ${shownTrack.key}")
+                            },
+                            color = Color.White.copy(alpha = 0.78f),
+                            fontSize = 14.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
-
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        Column(Modifier.weight(1f)) {
-                            Text(
-                                shownTrack?.title ?: s.readyToPlay,
-                                color = Color.White,
-                                fontSize = if (compactH) 19.sp else 22.sp,
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Spacer(Modifier.height(2.dp))
-                            Text(
-                                buildString {
-                                    append(shownTrack?.artist ?: st.status)
-                                    if (shownTrack != null && shownTrack.bpm > 0f) append(" · ${shownTrack.bpm.toInt()} BPM")
-                                    if (shownTrack != null && shownTrack.key.isNotEmpty()) append(" · ${shownTrack.key}")
-                                },
-                                color = Color.White.copy(alpha = 0.76f),
-                                fontSize = 13.5.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                        if (shownTrack?.isRadio == true) {
-                            val isLiked = RadioStore.normKey(shownTrack.artist, shownTrack.title) in radioUi.likedKeys
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(start = 8.dp)) {
-                                Box(Modifier.size(36.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.09f)).clickable { Haptics.snap(ctx, view); RadioEngine.dislikeTrack(ctx, shownTrack); AppToast.show(if (s.isEn) "Skipped & hidden" else "Пропущено и скрыто") }, contentAlignment = Alignment.Center) { IconThumbDown(Color.White.copy(alpha = 0.84f), 16.dp) }
-                                Box(Modifier.size(36.dp).clip(CircleShape).background(if (isLiked) Color(0xFFF43F5E).copy(alpha = 0.22f) else Color.White.copy(alpha = 0.09f)).clickable { Haptics.snap(ctx, view); RadioEngine.likeTrack(ctx, shownTrack) }, contentAlignment = Alignment.Center) { IconHeart(if (isLiked) Color(0xFFF43F5E) else Color.White.copy(alpha = 0.90f), filled = isLiked, size = 17.dp) }
-                            }
+                    if (shownTrack?.isRadio == true) {
+                        val isLiked = RadioStore.normKey(shownTrack.artist, shownTrack.title) in radioUi.likedKeys
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(start = 8.dp)) {
+                            Box(Modifier.size(36.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.09f)).clickable { Haptics.snap(ctx, view); RadioEngine.dislikeTrack(ctx, shownTrack); AppToast.show(if (s.isEn) "Skipped & hidden" else "Пропущено и скрыто") }, contentAlignment = Alignment.Center) { IconThumbDown(Color.White.copy(alpha = 0.84f), 16.dp) }
+                            Box(Modifier.size(36.dp).clip(CircleShape).background(if (isLiked) Color(0xFFF43F5E).copy(alpha = 0.22f) else Color.White.copy(alpha = 0.09f)).clickable { Haptics.snap(ctx, view); RadioEngine.likeTrack(ctx, shownTrack) }, contentAlignment = Alignment.Center) { IconHeart(if (isLiked) Color(0xFFF43F5E) else Color.White.copy(alpha = 0.90f), filled = isLiked, size = 17.dp) }
                         }
                     }
                 }
@@ -702,7 +729,7 @@ internal fun LandscapePlayerView(
                             accent = accent,
                             showRemaining = theme.showRemaining,
                             mixMarkerMs = st.activeMidOutMs,
-                            heightDp = if (compactH) 108.dp else 124.dp,
+                            heightDp = if (compactH) 118.dp else 138.dp,
                             onToggle = onToggle, onPrev = onPrev, onNext = onNextQuick, onSeek = onSeek
                         )
                     } else {
@@ -745,6 +772,7 @@ internal fun DeskModeOverlay(
     onPrev: () -> Unit,
     onNextQuick: () -> Unit,
     onVibe: () -> Unit,
+    onSeek: (Long) -> Unit = { DjEngine.seekTo(it) },
     onClose: () -> Unit
 ) {
     val ctx = LocalContext.current
@@ -1066,12 +1094,14 @@ internal fun DeskModeOverlay(
                                     DeskLiveLyricsPane(
                                         lyrics = lyrics,
                                         track = track,
-                                        posMs = (playPosMs.longValue - lyricsOffsetMs).coerceAtLeast(0L),
+                                        theme = theme,
+                                        isPlaying = st.isPlaying,
                                         timeStr = timeStr,
                                         bars = displayBars,
                                         peaks = peakBars,
                                         frameTick = specFrame.intValue,
-                                        accent = accent
+                                        accent = accent,
+                                        onSeek = onSeek
                                     )
                                 }
 
@@ -1177,83 +1207,56 @@ internal fun DeskModeOverlay(
 private fun DeskLiveLyricsPane(
     lyrics: TrackLyrics?,
     track: Track?,
-    posMs: Long,
+    theme: ThemeConfig,
+    isPlaying: Boolean,
     timeStr: String,
     bars: FloatArray,
     peaks: FloatArray,
     frameTick: Int,
-    accent: Color
+    accent: Color,
+    onSeek: (Long) -> Unit
 ) {
     val en = LocalStrings.current.isEn
-    val hasSynced = lyrics != null && lyrics.hasLyrics && lyrics.isSynced
-    val activeIdx = remember(lyrics, posMs, hasSynced) {
-        if (!hasSynced || lyrics == null) -1
-        else {
-            val lines = lyrics.lines
-            var lo = 0; var hi = lines.lastIndex; var ans = -1
-            while (lo <= hi) {
-                val mid = (lo + hi) ushr 1
-                if (lines[mid].startMs <= posMs) { ans = mid; lo = mid + 1 } else hi = mid - 1
-            }
-            ans
-        }
-    }
-
     Column(Modifier.fillMaxWidth().fillMaxHeight(), verticalArrangement = Arrangement.SpaceBetween) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+        Row(
+            Modifier.fillMaxWidth().padding(bottom = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
             Text(
                 "${track?.title.orEmpty()} · ${track?.artist.orEmpty()}",
-                color = Color.White.copy(alpha = 0.60f),
-                fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
+                color = Color.White.copy(alpha = 0.64f),
+                fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold,
                 maxLines = 1, overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f).padding(end = 10.dp)
             )
             Text(timeStr, color = accent, fontSize = 15.sp, fontWeight = FontWeight.ExtraBold, fontFamily = FontFamily.Monospace)
         }
 
-        if (hasSynced && lyrics != null) {
-            val lines = lyrics.lines
-            val cur = lines.getOrNull(activeIdx)
-            val prev = (activeIdx - 1 downTo 0).firstOrNull { !lines[it].isInterlude }?.let { lines[it] }
-            val next = ((activeIdx + 1)..lines.lastIndex).firstOrNull { !lines[it].isInterlude }?.let { lines[it] }
-
-            Column(
-                Modifier.fillMaxWidth().weight(1f),
-                verticalArrangement = Arrangement.Center
-            ) {
-                if (prev != null) {
-                    Text(prev.text, color = Color.White.copy(alpha = 0.28f), fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Spacer(Modifier.height(6.dp))
-                }
-                AnimatedContent(
-                    targetState = cur?.text ?: "•••",
-                    transitionSpec = {
-                        (fadeIn(tween(220)) + slideInVertically(tween(220)) { it / 4 }) togetherWith
-                            (fadeOut(tween(140)) + slideOutVertically(tween(140)) { -it / 4 })
-                    },
-                    label = "deskLyricLine"
-                ) { text ->
-                    Text(
-                        text = if (cur?.isInterlude == true) "• • •" else text,
-                        color = Color.White,
-                        fontSize = 24.sp,
-                        lineHeight = 30.sp,
-                        fontWeight = FontWeight.Black,
-                        maxLines = 3,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-                if (next != null) {
-                    Spacer(Modifier.height(8.dp))
-                    Text(next.text, color = Color.White.copy(alpha = 0.42f), fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                }
+        if (lyrics != null && lyrics.hasLyrics && track != null) {
+            Box(Modifier.fillMaxWidth().weight(1f)) {
+                SpicyLyricsLinesView(
+                    trackId = track.id,
+                    lyrics = lyrics,
+                    theme = theme,
+                    translation = null,
+                    isTranslating = false,
+                    isPlaying = isPlaying,
+                    accent = accent,
+                    onSeek = onSeek,
+                    horizontalPadding = 2.dp,
+                    topPadding = 18.dp,
+                    bottomPadding = 76.dp,
+                    activeViewportFraction = 0.34f,
+                    showFooter = false
+                )
             }
         } else {
             Column(Modifier.fillMaxWidth().weight(1f), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.Start) {
                 DeskSpectrumCanvas(bars, peaks, frameTick, accent, mirrored = true, modifier = Modifier.fillMaxWidth().height(72.dp))
                 Spacer(Modifier.height(10.dp))
                 Text(
-                    if (en) "No synced lyrics for this track" else "Нет синхронизированного текста",
+                    if (en) "No lyrics for this track" else "Нет текста для этого трека",
                     color = Color.White.copy(alpha = 0.46f), fontSize = 13.sp, fontWeight = FontWeight.Medium
                 )
             }

@@ -21,6 +21,7 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
@@ -477,6 +478,245 @@ fun AudioOutputModalSheet(
                     IconLaptop(Color.White.copy(alpha = 0.82f), 15.dp)
                     Spacer(Modifier.width(6.dp))
                     Text("PC Connect", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun AudioOutputPopupMenu(
+    expanded: Boolean,
+    st: DjUiState,
+    outState: AudioOutputUiState,
+    conn: PhoneConnectUiState,
+    accent: Color,
+    onOpenPcSettings: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val en = LocalStrings.current.isEn
+    val ctx = LocalContext.current
+    val view = LocalView.current
+
+    LaunchedEffect(expanded) {
+        if (expanded) {
+            AudioProfileManager.refreshNow()
+            if (!conn.pcConnected && !conn.isScanningPc) {
+                PhoneConnectManager.scanForPcs()
+            }
+        }
+    }
+
+    val isPcActive = conn.controlPcMode && conn.pcConnected
+    val activeLocalItem = outState.devices.firstOrNull { it.id == outState.activeDeviceId }
+        ?: outState.devices.firstOrNull()
+    var draggingPcVol by remember { mutableStateOf<Float?>(null) }
+    var lastVolSentMs by remember { mutableLongStateOf(0L) }
+
+    DropdownMenu(
+        expanded = expanded,
+        onDismissRequest = onDismiss,
+        offset = DpOffset((-8).dp, (-6).dp),
+        containerColor = Color(0xFF141824),
+        shape = RoundedCornerShape(18.dp)
+    ) {
+        Column(
+            modifier = Modifier
+                .width(282.dp)
+                .padding(horizontal = 10.dp, vertical = 4.dp),
+            verticalArrangement = Arrangement.spacedBy(7.dp)
+        ) {
+            // Compact active header
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(accent.copy(alpha = 0.12f))
+                    .border(0.7.dp, accent.copy(alpha = 0.40f), RoundedCornerShape(12.dp))
+                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(5.dp)
+            ) {
+                Row(
+                    Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(9.dp)
+                ) {
+                    Box(
+                        Modifier.size(32.dp).clip(CircleShape).background(accent.copy(alpha = 0.20f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (isPcActive) IconLaptop(accent, 16.dp)
+                        else DeviceKindIcon(outState.activeKind, accent, 16.dp)
+                    }
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            if (en) "Listening on" else "Сейчас играет на",
+                            color = accent, fontSize = 10.sp, fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            if (isPcActive) conn.pcState.deviceName.ifBlank { "Resona PC" }
+                            else activeLocalItem?.let { deviceDisplayTitle(it, en) } ?: (if (en) "This phone" else "Этот телефон"),
+                            color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.ExtraBold,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+                val spec = if (isPcActive) conn.pcAddress.ifBlank { "PC Connect" } else st.activeOutputSpec
+                if (spec.isNotBlank()) {
+                    Text(spec, color = Color.White.copy(alpha = 0.58f), fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                if (isPcActive) {
+                    val shownVol = draggingPcVol ?: (if (conn.pcState.muted) 0f else conn.pcState.volume)
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        IconSpeaker(accent, 14.dp)
+                        Slider(
+                            value = shownVol,
+                            onValueChange = { v ->
+                                draggingPcVol = v
+                                val now = System.currentTimeMillis()
+                                if (now - lastVolSentMs >= 110L) {
+                                    lastVolSentMs = now
+                                    PhoneConnectManager.sendPcCommand("volume", v.toDouble())
+                                }
+                            },
+                            onValueChangeFinished = {
+                                draggingPcVol?.let { PhoneConnectManager.sendPcCommand("volume", it.toDouble()) }
+                                draggingPcVol = null
+                            },
+                            colors = SliderDefaults.colors(thumbColor = accent, activeTrackColor = accent, inactiveTrackColor = Color.White.copy(alpha = 0.16f)),
+                            modifier = Modifier.weight(1f).height(22.dp)
+                        )
+                        Text("${(shownVol * 100).toInt()}%", color = accent, fontSize = 10.5.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+
+            // Local devices
+            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                outState.devices.forEach { dev ->
+                    val selected = !isPcActive && dev.id == outState.activeDeviceId
+                    val title = deviceDisplayTitle(dev, en)
+                    val sub = deviceDisplaySubtitle(dev, en)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(if (selected) accent.copy(alpha = 0.14f) else Color.White.copy(alpha = 0.045f))
+                            .border(0.6.dp, if (selected) accent.copy(alpha = 0.45f) else Color.White.copy(alpha = 0.08f), RoundedCornerShape(10.dp))
+                            .clickable {
+                                Haptics.snap(ctx, view)
+                                AudioProfileManager.selectDevice(dev.id)
+                                if (isPcActive) PhoneConnectManager.pullHandoffFromPc()
+                                AppToast.show((if (en) "Output: " else "Вывод: ") + title)
+                                onDismiss()
+                            }
+                            .padding(horizontal = 9.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(9.dp)
+                    ) {
+                        DeviceKindIcon(dev.kind, if (selected) accent else Color.White.copy(alpha = 0.80f), 16.dp)
+                        Column(Modifier.weight(1f)) {
+                            Text(title, color = if (selected) accent else Color.White, fontSize = 12.5.sp, fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(sub, color = Color.White.copy(alpha = 0.50f), fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                        if (selected) IconCheck(accent, 14.dp)
+                    }
+                }
+            }
+
+            // PC Connect compact entry
+            if (conn.pcConnected) {
+                val pcName = conn.pcState.deviceName.ifBlank { "Resona PC" }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(if (isPcActive) accent.copy(alpha = 0.14f) else Color.White.copy(alpha = 0.045f))
+                        .border(0.6.dp, if (isPcActive) accent.copy(alpha = 0.45f) else Color.White.copy(alpha = 0.08f), RoundedCornerShape(10.dp))
+                        .clickable {
+                            Haptics.snap(ctx, view)
+                            if (!isPcActive) {
+                                if (st.current != null) PhoneConnectManager.sendHandoffToPc()
+                                else PhoneConnectManager.setControlPcMode(true)
+                            }
+                            onDismiss()
+                        }
+                        .padding(horizontal = 9.dp, vertical = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(9.dp)
+                ) {
+                    IconLaptop(if (isPcActive) accent else Color(0xFF34D399), 16.dp)
+                    Column(Modifier.weight(1f)) {
+                        Text(pcName, color = if (isPcActive) accent else Color.White, fontSize = 12.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(conn.pcAddress, color = Color.White.copy(alpha = 0.52f), fontSize = 10.sp, maxLines = 1)
+                    }
+                    if (isPcActive) IconCheck(accent, 14.dp)
+                    else Text(if (en) "Switch" else "На ПК", color = accent, fontSize = 10.5.sp, fontWeight = FontWeight.Bold)
+                }
+            } else if (conn.discoveredPcs.isNotEmpty()) {
+                conn.discoveredPcs.take(2).forEach { pc ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(Color.White.copy(alpha = 0.05f))
+                            .border(0.6.dp, accent.copy(alpha = 0.32f), RoundedCornerShape(10.dp))
+                            .clickable {
+                                Haptics.snap(ctx, view)
+                                PhoneConnectManager.connectPcAndHandoff(pc.address)
+                                AppToast.show((if (en) "Connecting to " else "Подключаю ") + pc.name + "...")
+                                onDismiss()
+                            }
+                            .padding(horizontal = 9.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(9.dp)
+                    ) {
+                        IconLaptop(accent, 16.dp)
+                        Column(Modifier.weight(1f)) {
+                            Text(pc.name, color = Color.White, fontSize = 12.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(pc.address, color = Color.White.copy(alpha = 0.52f), fontSize = 10.sp)
+                        }
+                        Text("→", color = accent, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+
+            // Quick utility pills
+            Row(Modifier.fillMaxWidth().padding(top = 2.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(Color.White.copy(alpha = 0.07f))
+                        .clickable {
+                            Haptics.tick(ctx, view)
+                            onDismiss()
+                            runCatching { ctx.startActivity(Intent(Settings.ACTION_BLUETOOTH_SETTINGS)) }
+                        }
+                        .padding(vertical = 7.dp),
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    IconBluetooth(accent, 13.dp)
+                    Spacer(Modifier.width(5.dp))
+                    Text("Bluetooth", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                }
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(Color.White.copy(alpha = 0.07f))
+                        .clickable {
+                            Haptics.tick(ctx, view)
+                            onOpenPcSettings()
+                        }
+                        .padding(vertical = 7.dp),
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    IconLaptop(Color.White.copy(alpha = 0.82f), 13.dp)
+                    Spacer(Modifier.width(5.dp))
+                    Text("PC Connect", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
                 }
             }
         }

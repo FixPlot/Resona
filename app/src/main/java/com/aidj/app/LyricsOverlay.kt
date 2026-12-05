@@ -50,6 +50,7 @@ import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -793,7 +794,7 @@ private fun rememberLyricsClock(
 }
 
 @Composable
-private fun SpicyLyricsLinesView(
+internal fun SpicyLyricsLinesView(
     trackId: Long,
     lyrics: TrackLyrics,
     theme: ThemeConfig,
@@ -801,7 +802,12 @@ private fun SpicyLyricsLinesView(
     isTranslating: Boolean,
     isPlaying: Boolean,
     accent: Color,
-    onSeek: (Long) -> Unit
+    onSeek: (Long) -> Unit,
+    horizontalPadding: Dp = 22.dp,
+    topPadding: Dp = 46.dp,
+    bottomPadding: Dp = 190.dp,
+    activeViewportFraction: Float = 0.27f,
+    showFooter: Boolean = true
 ) {
     val ctx = LocalContext.current
     val view = LocalView.current
@@ -894,7 +900,7 @@ private fun SpicyLyricsLinesView(
         }
         if (viewportH <= 0) return@LaunchedEffect
 
-        val targetY = (viewportH * 0.27f).toInt()
+        val targetY = (viewportH * activeViewportFraction).toInt()
         if (!didInitialScroll) {
             didInitialScroll = true
             listState.scrollToItem(activeIndex, -targetY)
@@ -938,7 +944,7 @@ private fun SpicyLyricsLinesView(
 
     LazyColumn(
         state = listState,
-        contentPadding = PaddingValues(start = 22.dp, end = 22.dp, top = 46.dp, bottom = 190.dp),
+        contentPadding = PaddingValues(start = horizontalPadding, end = horizontalPadding, top = topPadding, bottom = bottomPadding),
         modifier = Modifier
             .fillMaxSize()
             .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
@@ -1004,43 +1010,45 @@ private fun SpicyLyricsLinesView(
         }
 
         // Source & Credits footer
-        item(key = "lyrics_footer") {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .graphicsLayer {
-                        translationY = waveState.offsetForRow(lyrics.lines.size, maxCascadePx)
-                    }
-                    .padding(top = 26.dp, bottom = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                if (lyrics.credits.isNotBlank()) {
-                    Text(
-                        text = lyrics.credits,
-                        color = Color.White.copy(alpha = 0.42f),
-                        fontSize = 12.sp,
-                        lineHeight = 17.sp
-                    )
-                }
-                val srcLine = buildString {
-                    append(
-                        when (lyrics.syncType) {
-                            LyricSyncType.SYLLABLE -> "Syllable Sync"
-                            LyricSyncType.WORD -> "Word Sync"
-                            LyricSyncType.LINE -> "Line Sync"
-                            LyricSyncType.UNSYNCED -> "Unsynced Lyrics"
+        if (showFooter) {
+            item(key = "lyrics_footer") {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .graphicsLayer {
+                            translationY = waveState.offsetForRow(lyrics.lines.size, maxCascadePx)
                         }
+                        .padding(top = 26.dp, bottom = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    if (lyrics.credits.isNotBlank()) {
+                        Text(
+                            text = lyrics.credits,
+                            color = Color.White.copy(alpha = 0.42f),
+                            fontSize = 12.sp,
+                            lineHeight = 17.sp
+                        )
+                    }
+                    val srcLine = buildString {
+                        append(
+                            when (lyrics.syncType) {
+                                LyricSyncType.SYLLABLE -> "Syllable Sync"
+                                LyricSyncType.WORD -> "Word Sync"
+                                LyricSyncType.LINE -> "Line Sync"
+                                LyricSyncType.UNSYNCED -> "Unsynced Lyrics"
+                            }
+                        )
+                        if (lyrics.source.isNotBlank()) append(" · ${lyrics.source}")
+                        if (translation != null) append(" · AI ${translation.targetLang.uppercase()}")
+                    }
+                    Text(
+                        text = srcLine,
+                        color = accent.copy(alpha = 0.62f),
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        letterSpacing = 0.4.sp
                     )
-                    if (lyrics.source.isNotBlank()) append(" · ${lyrics.source}")
-                    if (translation != null) append(" · AI ${translation.targetLang.uppercase()}")
                 }
-                Text(
-                    text = srcLine,
-                    color = accent.copy(alpha = 0.62f),
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    letterSpacing = 0.4.sp
-                )
             }
         }
     }

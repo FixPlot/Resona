@@ -729,8 +729,6 @@ private fun DjScreen(
                                     favIds = favIds,
                                     radioCfg = radioCfg,
                                     radioUi = radioUi,
-                                    outState = outState,
-                                    conn = conn,
                                     pagerState = pagerState,
                                     artRev = artRev,
                                     bgTop = bgTop,
@@ -748,7 +746,6 @@ private fun DjScreen(
                                     onOpenAddToPlaylist = { tr -> addToPlaylistTrack = tr },
                                     onOpenQueue = { showQueueSheet = true },
                                     onOpenSleepTimer = { showSleepTimer = true },
-                                    onOpenOutputSheet = { showOutputSheet = true },
                                     onOpenDeskMode = { showDeskMode = true }
                                 )
                             } else {
@@ -1181,12 +1178,26 @@ private fun DjScreen(
 
             if (isLand) {
                 Row(Modifier.fillMaxSize()) {
+                    val contentInsetMod = if (activeScreen == ActiveScreen.LYRICS) Modifier
+                    else Modifier.windowInsetsPadding(
+                        WindowInsets.displayCutout.union(WindowInsets.navigationBars)
+                            .only(WindowInsetsSides.Start)
+                    ).then(
+                        if (activeScreen != ActiveScreen.PLAYER) {
+                            Modifier.windowInsetsPadding(WindowInsets.navigationBars.only(WindowInsetsSides.Bottom))
+                        } else Modifier
+                    )
+                    Box(Modifier.weight(1f).fillMaxHeight().then(contentInsetMod)) {
+                        mainScreenContent()
+                    }
                     if (activeScreen != ActiveScreen.LYRICS) {
                         LandscapeNavigationRail(
                             activeScreen = activeScreen,
                             st = st,
                             eqActive = eqCfg.anyDspActive,
                             hasUpdate = updState.hasUpdate,
+                            outState = outState,
+                            conn = conn,
                             dockBg = dockBg,
                             accent = accent,
                             onSelectScreen = { target ->
@@ -1201,16 +1212,9 @@ private fun DjScreen(
                             onLongSettings = { openSettings(SettingsSection.APPEARANCE) },
                             onOpenPlayer = { activeScreen = ActiveScreen.PLAYER },
                             onTogglePlay = onToggle,
+                            onOpenPcSettings = { openSettings(SettingsSection.PC_CONNECT) },
                             onOpenDeskMode = { Haptics.snap(ctx, view); showDeskMode = true }
                         )
-                    }
-                    val endInsetMod = if (activeScreen == ActiveScreen.LYRICS) Modifier
-                    else Modifier.windowInsetsPadding(
-                        WindowInsets.displayCutout.union(WindowInsets.navigationBars)
-                            .only(WindowInsetsSides.End + WindowInsetsSides.Bottom)
-                    )
-                    Box(Modifier.weight(1f).fillMaxHeight().then(endInsetMod)) {
-                        mainScreenContent()
                     }
                 }
             } else {
@@ -1359,6 +1363,7 @@ private fun DjScreen(
                     onPrev = onPrev,
                     onNextQuick = onNextQuick,
                     onVibe = onVibe,
+                    onSeek = onSeek,
                     onClose = { showDeskMode = false }
                 )
             }

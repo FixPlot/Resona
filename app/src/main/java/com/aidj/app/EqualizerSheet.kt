@@ -1105,7 +1105,7 @@ private fun CompressorOutputPage(
     }
 
     val isLand = isLandscapeLayout()
-    val dynHeaderAndComp: @Composable () -> Unit = {
+    val dynHeader: @Composable () -> Unit = {
         Row(
             Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -1114,7 +1114,7 @@ private fun CompressorOutputPage(
             Column(Modifier.weight(1f).padding(end = 8.dp)) {
                 Text(
                     if (en) "Dynamics & Output" else "Динамика и выход",
-                    fontSize = 20.sp, fontWeight = FontWeight.Bold, color = Color.White
+                    fontSize = if (isLand) 18.sp else 20.sp, fontWeight = FontWeight.Bold, color = Color.White
                 )
                 Text(
                     buildString {
@@ -1146,26 +1146,26 @@ private fun CompressorOutputPage(
                 }
             }
         }
+    }
 
-        AnimatedVisibility(
-            visible = cfg.compEnabled,
-            enter = expandVertically(tween(240, easing = FastOutSlowInEasing)) + fadeIn(tween(200)),
-            exit = shrinkVertically(tween(200, easing = FastOutSlowInEasing)) + fadeOut(tween(140))
-        ) {
+    val compCard: @Composable () -> Unit = {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(14.dp))
                 .background(Color.White.copy(alpha = 0.04f))
                 .border(
-                    0.7.dp,
-                    accent.copy(alpha = 0.42f),
+                    if (cfg.compEnabled) 0.7.dp else 0.6.dp,
+                    if (cfg.compEnabled) accent.copy(alpha = 0.42f) else Color.White.copy(alpha = 0.09f),
                     RoundedCornerShape(14.dp)
                 )
                 .padding(horizontal = 12.dp, vertical = 11.dp)
         ) {
             Row(
-                Modifier.fillMaxWidth(),
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).clickable {
+                    Haptics.tick(ctx, view)
+                    EqStore.update { it.copy(compEnabled = !it.compEnabled) }
+                },
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
@@ -1231,6 +1231,23 @@ private fun CompressorOutputPage(
                 }
             }
 
+            if (!cfg.compEnabled) {
+                Spacer(Modifier.height(7.dp))
+                Text(
+                    if (en) "Tap Comp or a preset above to enable studio soft-knee dynamics."
+                    else "Нажми «Комп» или любой пресет выше, чтобы включить динамику.",
+                    color = Color.White.copy(alpha = 0.50f),
+                    fontSize = 11.sp,
+                    lineHeight = 15.sp
+                )
+            }
+
+            AnimatedVisibility(
+                visible = cfg.compEnabled,
+                enter = expandVertically(tween(240, easing = FastOutSlowInEasing)) + fadeIn(tween(200)),
+                exit = shrinkVertically(tween(200, easing = FastOutSlowInEasing)) + fadeOut(tween(140))
+            ) {
+            Column(Modifier.fillMaxWidth()) {
             Spacer(Modifier.height(8.dp))
 
             ParamSliderRow(
@@ -1370,9 +1387,9 @@ private fun CompressorOutputPage(
                 val v = if (raw > 22200f) 24000f else if (raw < 1000f) raw.roundToInt().toFloat() else (raw / 100f).roundToInt() * 100f
                 EqStore.update { it.copy(compEnabled = true, compFreqHz = v) }
             }
+            }
+            }
         }
-        }
-
     }
 
     val outputCard: @Composable () -> Unit = {
@@ -1479,59 +1496,81 @@ private fun CompressorOutputPage(
                 EqStore.update { it.copy(spectrumDelayMs = snapped.coerceIn(-300, 500)) }
             }
 
-            Box(Modifier.fillMaxWidth().padding(vertical = 2.dp).height(0.6.dp).background(Color.White.copy(alpha = 0.08f)))
+        }
+    }
 
-            val djSt by DjEngine.state.collectAsState()
-            val activeRoute by EqStore.activeRoute.collectAsState()
-            val activeDev by EqStore.activeDeviceName.collectAsState()
-            val profilesOn by EqStore.deviceProfilesEnabled.collectAsState()
+    val audioEngineCard: @Composable () -> Unit = {
+        val djSt by DjEngine.state.collectAsState()
+        val activeRoute by EqStore.activeRoute.collectAsState()
+        val activeDev by EqStore.activeDeviceName.collectAsState()
+        val profilesOn by EqStore.deviceProfilesEnabled.collectAsState()
+        val dvcHeadroom by AudioProfileManager.dvcHeadroomDb.collectAsState()
 
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(14.dp))
+                .background(Color.White.copy(alpha = 0.04f))
+                .border(0.6.dp, Color.White.copy(alpha = 0.09f), RoundedCornerShape(14.dp))
+                .clickable { Haptics.tick(ctx, view); onOpenAudioSettings() }
+                .padding(horizontal = 12.dp, vertical = 11.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
             Row(
-                modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(11.dp))
-                    .background(Color.White.copy(alpha = 0.05f))
-                    .border(0.6.dp, Color.White.copy(alpha = 0.11f), RoundedCornerShape(11.dp))
-                    .clickable { Haptics.tick(ctx, view); onOpenAudioSettings() }
-                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Column(Modifier.weight(1f).padding(end = 8.dp)) {
                     Text(
-                        djSt.activeOutputSpec.ifBlank { if (cfg.driver == AudioDriver.AAUDIO) "AAUDIO · 32-BIT FLOAT" else "AUDIOTRACK" } + if (cfg.dvcEnabled) " · DVC" else "",
-                        color = accent, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1
+                        if (en) "Audio Engine & DVC" else "Аудиодвижок и DVC",
+                        color = Color.White, fontSize = 13.5.sp, fontWeight = FontWeight.Bold
                     )
                     Text(
-                        buildString {
-                            if (cfg.dvcEnabled) append("FX Bypass · ")
-                            if (profilesOn) append(routeLabel(activeRoute, activeDev, en) + " · ")
-                            append(if (en) "Driver, DVC, Buffer & Resampler" else "Драйвер, DVC, буфер и ресемплер")
-                        },
-                        color = Color.White.copy(alpha = 0.56f), fontSize = 10.5.sp, maxLines = 1
+                        djSt.activeOutputSpec.ifBlank { if (cfg.driver == AudioDriver.AAUDIO) "AAUDIO · 32-BIT FLOAT" else "AUDIOTRACK" } + if (cfg.dvcEnabled) " · DVC" else "",
+                        color = accent, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1
                     )
                 }
                 IconChevronRight(Color.White.copy(alpha = 0.6f), 16.dp)
             }
+            Text(
+                buildString {
+                    if (cfg.dvcEnabled) {
+                        append(if (dvcHeadroom > 0.1f) String.format(Locale.US, "DVC +%.1f dB · ", dvcHeadroom) else "FX Bypass · ")
+                    }
+                    if (profilesOn) append(routeLabel(activeRoute, activeDev, en) + " · ")
+                    append(if (en) "Driver, DVC, Buffer & Resampler" else "Драйвер, DVC, буфер и ресемплер")
+                },
+                color = Color.White.copy(alpha = 0.56f), fontSize = 10.5.sp, maxLines = 2
+            )
         }
     }
 
     if (isLand) {
-        Row(
-            Modifier.fillMaxSize().padding(horizontal = 14.dp, vertical = 6.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        Column(
+            Modifier.fillMaxSize().padding(horizontal = 14.dp, vertical = 4.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Column(
-                Modifier.weight(0.5f).fillMaxHeight().verticalScroll(rememberSessionScrollState("eq_p1_l")),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+            dynHeader()
+            Row(
+                Modifier.weight(1f).fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                dynHeaderAndComp()
-                Spacer(Modifier.height(4.dp))
-            }
-            Column(
-                Modifier.weight(0.5f).fillMaxHeight().verticalScroll(rememberSessionScrollState("eq_p1_r")),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                outputCard()
-                Spacer(Modifier.height(4.dp))
+                Column(
+                    Modifier.weight(0.5f).fillMaxHeight().verticalScroll(rememberSessionScrollState("eq_p1_l")),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    compCard()
+                    audioEngineCard()
+                    Spacer(Modifier.height(4.dp))
+                }
+                Column(
+                    Modifier.weight(0.5f).fillMaxHeight().verticalScroll(rememberSessionScrollState("eq_p1_r")),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    outputCard()
+                    Spacer(Modifier.height(4.dp))
+                }
             }
         }
     } else {
@@ -1542,8 +1581,10 @@ private fun CompressorOutputPage(
                 .padding(horizontal = 18.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            dynHeaderAndComp()
+            dynHeader()
+            compCard()
             outputCard()
+            audioEngineCard()
             Spacer(Modifier.height(4.dp))
         }
     }
