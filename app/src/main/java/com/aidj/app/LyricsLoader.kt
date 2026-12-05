@@ -14,6 +14,7 @@ import java.util.concurrent.ConcurrentHashMap
 
 object LyricsLoader {
     private val cache = LruCache<Long, TrackLyrics>(36)
+    fun trimMemory(aggressive: Boolean) { cache.trimToSize(if (aggressive) 4 else 12) }
     private val emptyIds = ConcurrentHashMap.newKeySet<Long>()
     private val upgradingIds = ConcurrentHashMap.newKeySet<Long>()
     private val forceRefreshIds = ConcurrentHashMap.newKeySet<Long>()

@@ -154,9 +154,13 @@ fun EqualizerScreenContent(
     val scope = rememberCoroutineScope()
     var editRequest by remember { mutableStateOf<NumericEditRequest?>(null) }
 
-    DisposableEffect(Unit) {
-        AudioSpectrumBus.registerObserver()
-        onDispose { AudioSpectrumBus.unregisterObserver() }
+    val isForeground = LocalAppForeground.current
+    val needSpectrumBus = isForeground && pagerState.currentPage == 0
+    DisposableEffect(needSpectrumBus) {
+        if (needSpectrumBus) AudioSpectrumBus.registerObserver()
+        onDispose {
+            if (needSpectrumBus) AudioSpectrumBus.unregisterObserver()
+        }
     }
 
     Column(
@@ -428,8 +432,10 @@ private fun EqualizerMainPage(
     val specFrame = remember { mutableIntStateOf(0) }
     val playingState by rememberUpdatedState(isPlaying)
 
-    LaunchedEffect(isPlaying, isVisible) {
-        if (!isVisible) return@LaunchedEffect
+    val isForeground = LocalAppForeground.current
+    val uiActive = isVisible && isForeground
+    LaunchedEffect(isPlaying, uiActive) {
+        if (!uiActive) return@LaunchedEffect
         var lastNanos = 0L
         while (isActive) {
             var keepRunning = false
@@ -491,7 +497,7 @@ private fun EqualizerMainPage(
                         fontSize = 11.sp, color = Color.White.copy(alpha = 0.55f),
                         maxLines = 1, modifier = Modifier.weight(1f, fill = false)
                     )
-                    LimiterStatusBadge(cfg.limiter, cfg.anyDspActive, isPlaying, accent)
+                    LimiterStatusBadge(cfg.limiter, cfg.anyDspActive, isPlaying, uiActive, accent)
                 }
             }
             Row(
@@ -1098,12 +1104,19 @@ private fun CompressorOutputPage(
     }
     var grDb by remember { mutableFloatStateOf(0f) }
 
-    LaunchedEffect(isPlaying, cfg.compEnabled, isVisible) {
-        if (!isVisible) return@LaunchedEffect
+    val isForeground = LocalAppForeground.current
+    val uiActive = isVisible && isForeground
+    val telBuf = remember { FloatArray(4) }
+
+    LaunchedEffect(isPlaying, cfg.compEnabled, uiActive) {
+        if (!uiActive) return@LaunchedEffect
         while (isActive) {
             val sysStep = am.getStreamVolume(AudioManager.STREAM_MUSIC)
             if (sysStep != (volNorm * maxVol).roundToInt()) volNorm = sysStep.toFloat() / maxVol
-            val targetGr = if (isPlaying && cfg.compEnabled) AudioSpectrumBus.compGrDb else 0f
+            val targetGr = if (isPlaying && cfg.compEnabled && NativeAudioEngine.loaded) {
+                NativeAudioEngine.getTelemetry(telBuf)
+                telBuf[0]
+            } else 0f
             grDb = if (targetGr > grDb) grDb + (targetGr - grDb) * 0.55f else grDb * 0.82f
             if (grDb < 0.05f) grDb = 0f
             delay(if (isPlaying && cfg.compEnabled) 50L else 250L)
@@ -2283,13 +2296,15 @@ private fun CompactToneSlider(
 }
 
 @Composable
-private fun LimiterStatusBadge(limiterOn: Boolean, anyDspActive: Boolean, isPlaying: Boolean, accent: Color) {
+private fun LimiterStatusBadge(limiterOn: Boolean, anyDspActive: Boolean, isPlaying: Boolean, isUiActive: Boolean, accent: Color) {
     var gr by remember { mutableFloatStateOf(0f) }
     var clip by remember { mutableFloatStateOf(0f) }
-    LaunchedEffect(isPlaying, limiterOn) {
-        if (!isPlaying) {
-            gr = 0f
-            clip = 0f
+    LaunchedEffect(isPlaying, limiterOn, isUiActive) {
+        if (!isPlaying || !isUiActive) {
+            if (!isPlaying) {
+                gr = 0f
+                clip = 0f
+            }
             return@LaunchedEffect
         }
         while (isActive) {

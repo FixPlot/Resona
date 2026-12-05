@@ -185,7 +185,14 @@ object TrackRepository {
         return JSONObject().also { cachedIndexRoot = it }
     }
 
+    fun clearIndexCache() {
+        synchronized(indexLock) {
+            cachedIndexRoot = null
+        }
+    }
+
     fun scanTracks(context: Context): List<Track> {
+        TrackMetaStore.ensureLoaded(context)
         val indexMap = loadIndex(context)
         val mode = getFolderMode(context)
         val selected = getSelectedFolders(context)

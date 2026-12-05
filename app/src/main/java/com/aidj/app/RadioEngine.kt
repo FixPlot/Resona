@@ -70,6 +70,7 @@ object RadioEngine {
         appCtx = app
         RadioStore.init(app)
         scope.launch {
+            RadioStore.awaitLoaded()
             cleanTempFiles(app)
             refreshStats(app)
             if (RadioStore.pendingLikes.value.isNotEmpty()) flushPendingLikes()

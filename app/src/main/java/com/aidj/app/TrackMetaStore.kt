@@ -2,6 +2,10 @@ package com.aidj.app
 
 import android.content.Context
 import androidx.compose.runtime.Immutable
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import org.json.JSONObject
@@ -28,13 +32,32 @@ object TrackMetaStore {
     private val _artworkRevision = MutableStateFlow(0)
     val artworkRevision = _artworkRevision.asStateFlow()
     private val ioLock = Any()
+    private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    @Volatile private var loaded = false
     @Volatile private var appCtx: Context? = null
 
     fun init(ctx: Context) {
         if (appCtx != null) return
         val app = ctx.applicationContext
         appCtx = app
-        loadFromDisk(app)
+        ioScope.launch { ensureLoaded(app) }
+    }
+
+    fun ensureLoaded(ctx: Context) {
+        if (loaded) return
+        synchronized(ioLock) {
+            if (loaded) return
+            loadFromDisk(ctx.applicationContext)
+            loaded = true
+        }
+    }
+
+    private fun saveToDiskAsync(ctx: Context) {
+        val app = ctx.applicationContext
+        ioScope.launch {
+            ensureLoaded(app)
+            saveToDisk(app)
+        }
     }
 
     fun getOverride(trackId: Long): TrackMetaOverride? = map[trackId]
@@ -61,7 +84,7 @@ object TrackMetaStore {
         val app = ctx.applicationContext
         appCtx = app
         map[trackId] = ov
-        saveToDisk(app)
+        saveToDiskAsync(app)
     }
 
     fun saveCustomCover(ctx: Context, trackId: Long, jpegBytes: ByteArray) {
@@ -76,7 +99,7 @@ object TrackMetaStore {
         val prev = map[trackId]
         if (prev != null && prev.coverRemoved) {
             map[trackId] = prev.copy(coverRemoved = false)
-            saveToDisk(app)
+            saveToDiskAsync(app)
         }
         ArtworkLoader.invalidate(trackId)
         bumpArtworkRevision()
@@ -88,7 +111,7 @@ object TrackMetaStore {
         if (removed) runCatching { customCoverFile(app, trackId).delete() }
         val prev = map[trackId] ?: TrackMetaOverride()
         map[trackId] = prev.copy(coverRemoved = removed)
-        saveToDisk(app)
+        saveToDiskAsync(app)
         ArtworkLoader.invalidate(trackId)
         bumpArtworkRevision()
     }
@@ -100,7 +123,7 @@ object TrackMetaStore {
         val prev = map[trackId]
         if (prev != null && prev.coverRemoved) {
             map[trackId] = prev.copy(coverRemoved = false)
-            saveToDisk(app)
+            saveToDiskAsync(app)
         }
         ArtworkLoader.invalidate(trackId)
         bumpArtworkRevision()
@@ -110,7 +133,7 @@ object TrackMetaStore {
         val app = ctx.applicationContext
         map.remove(trackId)
         runCatching { customCoverFile(app, trackId).delete() }
-        saveToDisk(app)
+        saveToDiskAsync(app)
         ArtworkLoader.invalidate(trackId)
     }
 
@@ -130,7 +153,7 @@ object TrackMetaStore {
                 val k = keys.next()
                 val id = k.toLongOrNull() ?: continue
                 val o = root.optJSONObject(k) ?: continue
-                map[id] = fromJsonObj(o)
+                map.putIfAbsent(id, fromJsonObj(o))
             }
         }
     }
@@ -181,6 +204,7 @@ object TrackMetaStore {
     }
 
     fun exportPortableBackupJson(allTracks: List<Track>): org.json.JSONArray {
+        appCtx?.let { ensureLoaded(it) }
         val byId = allTracks.associateBy { it.id }
         return org.json.JSONArray().apply {
             map.forEach { (id, ov) ->
@@ -193,6 +217,7 @@ object TrackMetaStore {
 
     fun importPortableBackupJson(ctx: Context, arr: org.json.JSONArray, replace: Boolean, resolveTrackId: (JSONObject) -> Long?): Int {
         val app = ctx.applicationContext; appCtx = app
+        ensureLoaded(app)
         if (replace) map.clear()
         var matched = 0
         for (i in 0 until arr.length()) {
@@ -207,6 +232,7 @@ object TrackMetaStore {
     fun importBackupJson(ctx: Context, obj: JSONObject, replace: Boolean) {
         val app = ctx.applicationContext
         appCtx = app
+        ensureLoaded(app)
         if (replace) map.clear()
         val keys = obj.keys()
         while (keys.hasNext()) {

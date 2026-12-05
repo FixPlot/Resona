@@ -43,7 +43,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
@@ -89,27 +91,39 @@ object AppIconManager {
     private fun aliasClass(ctx: Context, icon: AppIconStyle, name: AppLauncherName): ComponentName =
         ComponentName(ctx.packageName, "${ctx.packageName}.Launcher${icon.aliasKey}${name.aliasKey}")
 
+    private val bgScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
     fun init(ctx: Context) {
         val app = ctx.applicationContext
-        val pm = app.packageManager
-        var detected: AppIdentityState? = null
-        outer@ for (ic in AppIconStyle.entries) {
-            for (nm in AppLauncherName.entries) {
-                val st = runCatching { pm.getComponentEnabledSetting(aliasClass(app, ic, nm)) }
-                    .getOrDefault(PackageManager.COMPONENT_ENABLED_STATE_DEFAULT)
-                if (st == PackageManager.COMPONENT_ENABLED_STATE_ENABLED) {
-                    detected = AppIdentityState(ic, nm)
-                    break@outer
+        val p = app.getSharedPreferences(PREF, Context.MODE_PRIVATE)
+        val savedIc = runCatching { AppIconStyle.valueOf(p.getString("icon", "CLASSIC")!!) }.getOrDefault(AppIconStyle.CLASSIC)
+        val savedNm = runCatching { AppLauncherName.valueOf(p.getString("name", "RESONA")!!) }.getOrDefault(AppLauncherName.RESONA)
+        _state.value = AppIdentityState(savedIc, savedNm)
+
+        bgScope.launch {
+            val pm = app.packageManager
+            val savedSt = runCatching { pm.getComponentEnabledSetting(aliasClass(app, savedIc, savedNm)) }
+                .getOrDefault(PackageManager.COMPONENT_ENABLED_STATE_DEFAULT)
+            val savedActive = savedSt == PackageManager.COMPONENT_ENABLED_STATE_ENABLED ||
+                (savedIc == AppIconStyle.CLASSIC && savedNm == AppLauncherName.RESONA && savedSt == PackageManager.COMPONENT_ENABLED_STATE_DEFAULT)
+            if (savedActive) return@launch
+
+            var detected: AppIdentityState? = null
+            outer@ for (ic in AppIconStyle.entries) {
+                for (nm in AppLauncherName.entries) {
+                    val st = runCatching { pm.getComponentEnabledSetting(aliasClass(app, ic, nm)) }
+                        .getOrDefault(PackageManager.COMPONENT_ENABLED_STATE_DEFAULT)
+                    if (st == PackageManager.COMPONENT_ENABLED_STATE_ENABLED) {
+                        detected = AppIdentityState(ic, nm)
+                        break@outer
+                    }
                 }
             }
+            if (detected != null && detected != _state.value) {
+                p.edit().putString("icon", detected.icon.name).putString("name", detected.name.name).apply()
+                _state.value = detected
+            }
         }
-        val resolved = detected ?: run {
-            val p = app.getSharedPreferences(PREF, Context.MODE_PRIVATE)
-            val ic = runCatching { AppIconStyle.valueOf(p.getString("icon", "CLASSIC")!!) }.getOrDefault(AppIconStyle.CLASSIC)
-            val nm = runCatching { AppLauncherName.valueOf(p.getString("name", "RESONA")!!) }.getOrDefault(AppLauncherName.RESONA)
-            AppIdentityState(ic, nm)
-        }
-        _state.value = resolved
     }
 
     fun applyLauncherIdentity(ctx: Context, icon: AppIconStyle, name: AppLauncherName): Boolean {

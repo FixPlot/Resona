@@ -58,9 +58,11 @@ import kotlin.math.absoluteValue
 import kotlin.math.roundToInt
 
 internal enum class ActiveScreen { PLAYER, LIBRARY, EQUALIZER, SEARCH, LYRICS, SETTINGS }
+internal val LocalAppForeground = staticCompositionLocalOf { true }
 
 class MainActivity : ComponentActivity() {
     private val hasAudioPermState = mutableStateOf(false)
+    private val isAppForegroundState = mutableStateOf(true)
     private var onboardingAtStart = false
     private var pendingBackupSecrets = false
     private val pendingBackupImportState = mutableStateOf<Pair<String, BackupPreview>?>(null)
@@ -250,20 +252,29 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
+        isAppForegroundState.value = true
+        PhoneConnectManager.setAppForeground(true)
         hasAudioPermState.value = hasAudioPermissionNow()
         DjEngine.checkLibraryUpdates(this)
     }
 
     override fun onStop() {
         super.onStop()
+        isAppForegroundState.value = false
+        PhoneConnectManager.setAppForeground(false)
         DjEngine.savePlaybackCheckpoint()
     }
 
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
         if (level >= android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) {
-            ArtworkLoader.trimMemory(aggressive = level >= android.content.ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN)
+            val aggressive = level >= android.content.ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN
+            ArtworkLoader.trimMemory(aggressive = aggressive)
             ArtistAvatarLoader.trimMemory()
+            LbCoverCache.trimMemory(aggressive = aggressive)
+            LyricsLoader.trimMemory(aggressive = aggressive)
+            LyricsTranslator.trimMemory(aggressive = aggressive)
+            if (aggressive) TrackRepository.clearIndexCache()
         }
     }
 
@@ -313,6 +324,7 @@ class MainActivity : ComponentActivity() {
             MaterialTheme(colorScheme = darkColorScheme(background = Color(0xFF0A0B0F), surface = Color(0xFF141720))) {
                 DjScreen(
                     hasAudioPerm = hasAudioPermState.value,
+                    isForeground = isAppForegroundState.value,
                     initialOnboarding = onboardingAtStart,
                     onRequestAudioPerm = { requestAudioPermissions() },
                     onExportBackup = { incSec ->
@@ -520,6 +532,7 @@ internal fun MixBadge(accent: Color, styleLabel: String = "", modifier: Modifier
 @Composable
 private fun DjScreen(
     hasAudioPerm: Boolean = true,
+    isForeground: Boolean = true,
     initialOnboarding: Boolean = false,
     onRequestAudioPerm: () -> Unit = {},
     onExportBackup: (Boolean) -> Unit = {},
@@ -572,7 +585,7 @@ private fun DjScreen(
     var showInlineLyrics by remember { mutableStateOf(false) }
     var addToPlaylistTrack by remember { mutableStateOf<Track?>(null) }
     val isLand = isLandscapeLayout()
-    val playerUiActive = !showDeskMode && !showLyricsEditor && !showOnboarding
+    val playerUiActive = isForeground && !showDeskMode && !showLyricsEditor && !showOnboarding
 
     SyncSystemBarsForMode(isLand = isLand, isDeskMode = showDeskMode)
     LaunchedEffect(isLand) {
@@ -708,7 +721,7 @@ private fun DjScreen(
         tween(220), label = "dockbg"
     )
 
-    CompositionLocalProvider(LocalStrings provides s) {
+    CompositionLocalProvider(LocalStrings provides s, LocalAppForeground provides isForeground) {
         Box(Modifier.fillMaxSize().background(bgMid)) {
             if (!(activeScreen == ActiveScreen.LYRICS && theme.lyricsFluidBg)) {
                 PlayerBackground(shownTrack?.id ?: 0L, visuals.bgBitmap, visuals.defaultBlurBg, theme, bgTop, bgMid, accent, activeScreen == ActiveScreen.PLAYER)

@@ -923,7 +923,8 @@ internal fun DeskModeOverlay(
             win?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         }
     }
-    val needSpectrum = panelMode != DeskPanelMode.LYRICS || lyrics?.hasLyrics != true
+    val isForeground = LocalAppForeground.current
+    val needSpectrum = isForeground && (panelMode != DeskPanelMode.LYRICS || lyrics?.hasLyrics != true)
     DisposableEffect(needSpectrum) {
         if (needSpectrum) AudioSpectrumBus.registerObserver()
         onDispose {
@@ -933,7 +934,8 @@ internal fun DeskModeOverlay(
 
     // Live wall-clock tick every second
     var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
-    LaunchedEffect(Unit) {
+    LaunchedEffect(isForeground) {
+        if (!isForeground) return@LaunchedEffect
         while (isActive) {
             nowMs = System.currentTimeMillis()
             delay(1000L - (nowMs % 1000L) + 20L)
@@ -949,7 +951,8 @@ internal fun DeskModeOverlay(
 
     // Smooth playback position for progress bar & live lyrics
     val playPosMs = remember { mutableLongStateOf(DjEngine.currentPositionMs()) }
-    LaunchedEffect(track?.id, st.isPlaying) {
+    LaunchedEffect(track?.id, st.isPlaying, isForeground) {
+        if (!isForeground) return@LaunchedEffect
         playPosMs.longValue = DjEngine.currentPositionMs()
         while (isActive) {
             playPosMs.longValue = DjEngine.currentPositionMs()
@@ -1255,7 +1258,7 @@ internal fun DeskModeOverlay(
                                         lyrics = lyrics,
                                         track = track,
                                         theme = theme,
-                                        isPlaying = st.isPlaying,
+                                        isPlaying = st.isPlaying && isForeground,
                                         timeStr = timeStr,
                                         bars = displayBars,
                                         peaks = peakBars,

@@ -188,6 +188,26 @@ object EqStore {
     private var appCtx: Context? = null
     private val persistScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var persistJob: Job? = null
+    private val presetsLock = Any()
+    @Volatile private var presetsLoaded = false
+
+    private fun ensureCustomPresetsLoaded(ctx: Context) {
+        if (presetsLoaded) return
+        synchronized(presetsLock) {
+            if (presetsLoaded) return
+            val disk = loadCustomPresets(ctx)
+            if (disk.isNotEmpty()) {
+                val cur = _customPresets.value
+                if (cur.isEmpty()) {
+                    _customPresets.value = disk
+                } else {
+                    val names = cur.mapTo(HashSet()) { it.name.lowercase() }
+                    _customPresets.value = disk.filterNot { it.name.lowercase() in names } + cur
+                }
+            }
+            presetsLoaded = true
+        }
+    }
 
     fun nextBandId(): Long = idGen.incrementAndGet()
 
@@ -265,7 +285,7 @@ object EqStore {
             aaudioExclusive = p.getBoolean("aaudioExclusive", true),
             driver = runCatching { AudioDriver.valueOf(p.getString("driver", "AAUDIO")!!) }.getOrDefault(AudioDriver.AAUDIO)
         )
-        _customPresets.value = loadCustomPresets(app)
+        persistScope.launch { ensureCustomPresetsLoaded(app) }
         _deviceProfilesEnabled.value = p.getBoolean("deviceProfilesEnabled", true)
         AudioSpectrumBus.userDelayOffsetMs = _config.value.spectrumDelayMs.toLong()
         version++
@@ -447,16 +467,18 @@ object EqStore {
             graphicBands = cur.bands.toList(),
             parametricBands = cur.parametricBands.toList()
         )
+        appCtx?.let { ensureCustomPresetsLoaded(it) }
         val nextList = _customPresets.value.filterNot { it.name.equals(name, ignoreCase = true) } + preset
         _customPresets.value = nextList
-        appCtx?.let { saveCustomPresets(it, nextList) }
+        appCtx?.let { ctx -> persistScope.launch { saveCustomPresets(ctx, nextList) } }
         update { it.copy(preset = EqPreset.CUSTOM, activeCustomPreset = name) }
     }
 
     fun deleteCustomPreset(name: String) {
+        appCtx?.let { ensureCustomPresetsLoaded(it) }
         val nextList = _customPresets.value.filterNot { it.name.equals(name, ignoreCase = true) }
         _customPresets.value = nextList
-        appCtx?.let { saveCustomPresets(it, nextList) }
+        appCtx?.let { ctx -> persistScope.launch { saveCustomPresets(ctx, nextList) } }
         if (_config.value.activeCustomPreset.equals(name, ignoreCase = true)) {
             update { it.copy(activeCustomPreset = null) }
         }
@@ -488,6 +510,7 @@ object EqStore {
         if (raw.isEmpty()) return null
 
         val imported = parsePowerampJson(raw, fallbackName) ?: parseAutoEqText(raw, fallbackName) ?: return null
+        ensureCustomPresetsLoaded(ctx.applicationContext)
         val nextList = _customPresets.value.filterNot { it.name.equals(imported.name, ignoreCase = true) } + imported
         _customPresets.value = nextList
         saveCustomPresets(ctx.applicationContext, nextList)
@@ -786,6 +809,7 @@ object EqStore {
     }
 
     fun exportBackupJson(): JSONObject {
+        appCtx?.let { ensureCustomPresetsLoaded(it) }
         val profObj = JSONObject()
         AudioOutputRoute.entries.forEach { r ->
             prefs?.getString("profile_${r.name}", null)?.let { raw ->
@@ -813,6 +837,7 @@ object EqStore {
     fun importBackupJson(ctx: Context, obj: JSONObject, replacePresets: Boolean): Boolean {
         init(ctx)
         val app = ctx.applicationContext
+        ensureCustomPresetsLoaded(app)
         val old = _config.value
         if (obj.has("deviceProfilesEnabled")) {
             val enProf = obj.optBoolean("deviceProfilesEnabled", true)

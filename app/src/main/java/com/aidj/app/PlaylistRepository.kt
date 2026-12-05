@@ -42,16 +42,41 @@ object PlaylistStore {
     private var scanJob: Job? = null
     private var customDefs: List<CustomPlaylistDef> = emptyList()
     private var lastM3uList: List<UserPlaylist> = emptyList()
+    @Volatile private var customLoaded = false
 
     fun init(ctx: Context) {
+        val app = ctx.applicationContext
+        var needLoad = false
         synchronized(lock) {
             if (prefs != null) return
-            val app = ctx.applicationContext
             appCtx = app
             val p = app.getSharedPreferences("ai_dj_playlists", Context.MODE_PRIVATE)
             prefs = p
-            customDefs = loadCustomDefs(app)
             updateCustomCount(p)
+            needLoad = true
+        }
+        if (needLoad) scope.launch { ensureCustomLoaded(app) }
+    }
+
+    private fun ensureCustomLoaded(ctx: Context) {
+        if (customLoaded) return
+        synchronized(lock) {
+            if (customLoaded) return
+            val disk = loadCustomDefs(ctx)
+            if (customDefs.isEmpty()) {
+                customDefs = disk
+            } else {
+                val ids = customDefs.mapTo(HashSet()) { it.id }
+                customDefs = customDefs + disk.filter { it.id !in ids }
+            }
+            customLoaded = true
+        }
+    }
+
+    private fun saveCustomDefsAsync(ctx: Context, snap: List<CustomPlaylistDef>) {
+        val app = ctx.applicationContext
+        scope.launch {
+            synchronized(lock) { saveCustomDefs(app, snap) }
         }
     }
 
@@ -97,9 +122,10 @@ object PlaylistStore {
         val id = "custom_${now}_${(Math.random() * 9999).toInt()}"
         val refs = initialTracks.distinctBy { it.id }.map { CustomTrackRef(it.id, it.fileName) }
         val def = CustomPlaylistDef(id, name, now, refs)
+        ensureCustomLoaded(app)
         synchronized(lock) {
             customDefs = listOf(def) + customDefs
-            saveCustomDefs(app, customDefs)
+            saveCustomDefsAsync(app, customDefs)
             publishMergedLocked(allTracks)
         }
         return _playlists.value.firstOrNull { it.id == id }
@@ -110,10 +136,11 @@ object PlaylistStore {
         val name = rawName.trim().take(48)
         if (name.isEmpty()) return false
         val app = ctx.applicationContext
+        ensureCustomLoaded(app)
         synchronized(lock) {
             if (customDefs.none { it.id == playlistId }) return false
             customDefs = customDefs.map { if (it.id == playlistId) it.copy(name = name) else it }
-            saveCustomDefs(app, customDefs)
+            saveCustomDefsAsync(app, customDefs)
             publishMergedLocked(allTracks)
         }
         return true
@@ -122,11 +149,12 @@ object PlaylistStore {
     fun deleteCustomPlaylist(ctx: Context, playlistId: String, allTracks: List<Track>): Boolean {
         init(ctx)
         val app = ctx.applicationContext
+        ensureCustomLoaded(app)
         synchronized(lock) {
             val next = customDefs.filterNot { it.id == playlistId }
             if (next.size == customDefs.size) return false
             customDefs = next
-            saveCustomDefs(app, customDefs)
+            saveCustomDefsAsync(app, customDefs)
             publishMergedLocked(allTracks)
         }
         return true
@@ -141,6 +169,7 @@ object PlaylistStore {
         if (tracksToAdd.isEmpty()) return 0
         val app = ctx.applicationContext
         var added = 0
+        ensureCustomLoaded(app)
         synchronized(lock) {
             customDefs = customDefs.map { def ->
                 if (def.id != playlistId) def
@@ -161,7 +190,7 @@ object PlaylistStore {
                 }
             }
             if (added > 0) {
-                saveCustomDefs(app, customDefs)
+                saveCustomDefsAsync(app, customDefs)
                 publishMergedLocked(allTracks)
             }
         }
@@ -173,6 +202,7 @@ object PlaylistStore {
         val app = ctx.applicationContext
         val targetFile = allTracks.firstOrNull { it.id == trackId }?.fileName?.lowercase(Locale.ROOT).orEmpty()
         var removed = false
+        ensureCustomLoaded(app)
         synchronized(lock) {
             customDefs = customDefs.map { def ->
                 if (def.id != playlistId) def
@@ -185,7 +215,7 @@ object PlaylistStore {
                 }
             }
             if (removed) {
-                saveCustomDefs(app, customDefs)
+                saveCustomDefsAsync(app, customDefs)
                 publishMergedLocked(allTracks)
             }
         }
@@ -196,9 +226,11 @@ object PlaylistStore {
         init(ctx)
         val app = ctx.applicationContext
         val snap = allTracks.toList()
-        synchronized(lock) { publishMergedLocked(snap) }
+        synchronized(lock) { if (customLoaded) publishMergedLocked(snap) }
         scanJob?.cancel()
         scanJob = scope.launch {
+            ensureCustomLoaded(app)
+            synchronized(lock) { publishMergedLocked(snap) }
             val scanned = scanAllM3u(app, snap)
             synchronized(lock) {
                 lastM3uList = scanned
@@ -208,6 +240,7 @@ object PlaylistStore {
     }
 
     fun exportCustomPlaylistsJson(allTracks: List<Track>): JSONArray {
+        appCtx?.let { ensureCustomLoaded(it) }
         val byId = allTracks.associateBy { it.id }
         val byFile = HashMap<String, Track>(allTracks.size).apply {
             allTracks.forEach { t -> t.fileName.lowercase(Locale.ROOT).takeIf { it.isNotEmpty() }?.let { putIfAbsent(it, t) } }
@@ -240,6 +273,7 @@ object PlaylistStore {
     fun importCustomPlaylistsJson(ctx: Context, arr: JSONArray, allTracks: List<Track>, replace: Boolean): Pair<Int, Int> {
         init(ctx)
         val app = ctx.applicationContext
+        ensureCustomLoaded(app)
         val byRel = HashMap<String, Track>(allTracks.size)
         val byFile = HashMap<String, Track>(allTracks.size)
         val byMeta = HashMap<String, Track>(allTracks.size)

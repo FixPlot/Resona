@@ -730,7 +730,7 @@ fun CoverArtPickerSheet(
         val raw = TrackFileTagger.extractEmbeddedTagCoverOnly(ctx, track)
         if (raw != null) {
             val bmp = withContext(Dispatchers.Default) {
-                runCatching { BitmapFactory.decodeByteArray(raw.first, 0, raw.first.size)?.asImageBitmap() }.getOrNull()
+                decodeSampledPreview(raw.first, 420)
             }
             if (bmp != null) tagCover = Triple(bmp, raw.second, raw.third)
         }
@@ -904,6 +904,15 @@ fun CoverArtPickerSheet(
     }
 }
 
+private fun decodeSampledPreview(bytes: ByteArray, reqDim: Int): ImageBitmap? = runCatching {
+    val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
+    var s = 1
+    val m = maxOf(opts.outWidth, opts.outHeight)
+    while (m / (s * 2) >= reqDim) s *= 2
+    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = s })?.asImageBitmap()
+}.getOrNull()
+
 private val coverPreviewHttp by lazy { AppHttp.withTimeouts(5, 8, 8) }
 
 @Composable
@@ -918,7 +927,7 @@ private fun OnlineCoverTile(
                 coverPreviewHttp.newCall(req).execute().use { r ->
                     if (!r.isSuccessful) return@use null
                     val bytes = r.body?.bytes() ?: return@use null
-                    BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
+                    decodeSampledPreview(bytes, 320)
                 }
             }.getOrNull()
         }

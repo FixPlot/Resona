@@ -97,6 +97,21 @@ object PhoneConnectManager {
     private var multicastLock: WifiManager.MulticastLock? = null
     private var wifiLock: WifiManager.WifiLock? = null
     private var pollJob: Job? = null
+    @Volatile private var appForeground = true
+
+    fun setAppForeground(fg: Boolean) {
+        if (appForeground == fg) return
+        appForeground = fg
+        if (!fg) {
+            pollJob?.cancel()
+            pollJob = null
+        } else {
+            val addr = _state.value.pcAddress
+            if (addr.isNotBlank() && pollJob?.isActive != true) {
+                startPollingPc(addr, silent = true)
+            }
+        }
+    }
     private val pool = Executors.newFixedThreadPool(8) { r ->
         Thread(r, "resona-lan").apply { isDaemon = true }
     }
@@ -216,6 +231,7 @@ object PhoneConnectManager {
 
     private fun startPollingPc(addr: String, silent: Boolean) {
         pollJob?.cancel()
+        if (!appForeground) return
         pollJob = scope.launch {
             var lastArtId = -1L
             var failCount = 0
@@ -306,7 +322,12 @@ object PhoneConnectManager {
         lanClient.newCall(req).execute().use { r ->
             if (!r.isSuccessful) return@runCatching null
             val bytes = r.body?.bytes() ?: return@runCatching null
-            BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+            var s = 1
+            val maxSide = maxOf(bounds.outWidth, bounds.outHeight)
+            while (maxSide / (s * 2) >= 640) s *= 2
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = s })?.asImageBitmap()
         }
     }.getOrNull()
 

@@ -405,8 +405,9 @@ private fun LbTagCloud(artists: List<LastFmArtist>, allTracks: List<Track>, genr
     }
 }
 
-private object LbCoverCache {
+internal object LbCoverCache {
     private val cache = object : LruCache<String, ImageBitmap>(40) { override fun sizeOf(k: String, v: ImageBitmap) = 1 }
+    fun trimMemory(aggressive: Boolean) { cache.trimToSize(if (aggressive) 0 else 12) }
     private val misses = ConcurrentHashMap.newKeySet<String>()
     private val gate = Semaphore(3)
     private val client by lazy { AppHttp.withTimeouts(5, 8, 8) }

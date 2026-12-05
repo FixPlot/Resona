@@ -19,8 +19,12 @@ internal object UiSessionState {
 
     val settingsSectionState = mutableStateOf<SettingsSection?>(null)
 
-    val listScrolls = HashMap<String, Pair<Int, Int>>()
-    val colScrolls = HashMap<String, Int>()
+    val listScrolls = object : LinkedHashMap<String, Pair<Int, Int>>(32, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Pair<Int, Int>>?): Boolean = size > 40
+    }
+    val colScrolls = object : LinkedHashMap<String, Int>(16, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Int>?): Boolean = size > 24
+    }
 }
 
 @Composable

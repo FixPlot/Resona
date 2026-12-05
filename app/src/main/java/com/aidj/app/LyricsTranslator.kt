@@ -38,6 +38,7 @@ data class TrackLyricsTranslation(
 
 object LyricsTranslator {
     private val memCache = LruCache<String, TrackLyricsTranslation>(24)
+    fun trimMemory(aggressive: Boolean) { memCache.trimToSize(if (aggressive) 0 else 6) }
 
     private val client by lazy { AppHttp.withTimeouts(15, 45, 15) }
 

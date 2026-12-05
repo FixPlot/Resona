@@ -110,8 +110,10 @@ fun LyricsEditorScreen(
     var confirmReset by remember { mutableStateOf(false) }
     var saving by remember { mutableStateOf(false) }
 
-    // Poll real playback clock smoothly at 30fps while editor is open
-    LaunchedEffect(Unit) {
+    // Poll real playback clock smoothly at 30fps while editor is open and foregrounded
+    val isForeground = LocalAppForeground.current
+    LaunchedEffect(isForeground) {
+        if (!isForeground) return@LaunchedEffect
         while (isActive) {
             posMs = DjEngine.currentPositionMs()
             delay(33L)

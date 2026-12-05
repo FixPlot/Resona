@@ -211,8 +211,9 @@ private fun MiniProgressLine(
         }
     }
 
-    LaunchedEffect(isPlaying, trackId, durationMs) {
-        if (!isPlaying) return@LaunchedEffect
+    val isForeground = LocalAppForeground.current
+    LaunchedEffect(isPlaying, trackId, durationMs, isForeground) {
+        if (!isPlaying || !isForeground) return@LaunchedEffect
         anchor[0] = smooth.longValue
         anchor[1] = System.nanoTime()
         while (isActive) {

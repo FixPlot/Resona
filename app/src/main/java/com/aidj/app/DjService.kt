@@ -39,6 +39,16 @@ class DjService : Service() {
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private var artJob: Job? = null
     private var loadingArtId: Long = -1L
+    private var lastMetaTrackId: Long = Long.MIN_VALUE
+    private var lastMetaTitle: String = ""
+    private var lastMetaArtist: String = ""
+    private var lastMetaDurMs: Long = -1L
+    private var lastMetaArt: Bitmap? = null
+    private var lastNotifPlaying: Boolean? = null
+    private var lastNotifTitle: String = ""
+    private var lastNotifSubtitle: String = ""
+    private var lastNotifOngoing: Boolean? = null
+    private var lastNotifArt: Bitmap? = null
 
     private val noisyReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -129,16 +139,29 @@ class DjService : Service() {
     }
 
     private fun applyMetadataAndNotify(st: DjUiState, t: Track?, art: Bitmap?) {
+        val safeArt = art?.takeUnless { it.isRecycled }
         if (t != null) {
-            val mb = MediaMetadata.Builder()
-                .putString(MediaMetadata.METADATA_KEY_TITLE, t.title)
-                .putString(MediaMetadata.METADATA_KEY_ARTIST, t.artist)
-                .putLong(MediaMetadata.METADATA_KEY_DURATION, t.durationMs)
-            if (art != null && !art.isRecycled) {
-                mb.putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART, art)
-                mb.putBitmap(MediaMetadata.METADATA_KEY_ART, art)
+            val metaChanged = t.id != lastMetaTrackId ||
+                t.title != lastMetaTitle ||
+                t.artist != lastMetaArtist ||
+                t.durationMs != lastMetaDurMs ||
+                safeArt !== lastMetaArt
+            if (metaChanged) {
+                lastMetaTrackId = t.id
+                lastMetaTitle = t.title
+                lastMetaArtist = t.artist
+                lastMetaDurMs = t.durationMs
+                lastMetaArt = safeArt
+                val mb = MediaMetadata.Builder()
+                    .putString(MediaMetadata.METADATA_KEY_TITLE, t.title)
+                    .putString(MediaMetadata.METADATA_KEY_ARTIST, t.artist)
+                    .putLong(MediaMetadata.METADATA_KEY_DURATION, t.durationMs)
+                if (safeArt != null) {
+                    mb.putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART, safeArt)
+                    mb.putBitmap(MediaMetadata.METADATA_KEY_ART, safeArt)
+                }
+                session.setMetadata(mb.build())
             }
-            session.setMetadata(mb.build())
         }
         val pbState = if (st.isPlaying) PlaybackState.STATE_PLAYING else PlaybackState.STATE_PAUSED
         val speed = if (st.isPlaying) 1f else 0f
@@ -151,7 +174,27 @@ class DjService : Service() {
                 .setState(pbState, DjEngine.playbackPosMs.value, speed)
                 .build()
         )
-        getSystemService(NotificationManager::class.java).notify(1, buildNotif(st, art))
+        val conn = PhoneConnectManager.state.value
+        val title = t?.title ?: "Resona"
+        val subtitle = when {
+            st.isPlaying -> t?.artist ?: st.status
+            conn.serverRunning -> "PC Wi-Fi · ${conn.localIp}:${PhoneConnectManager.PHONE_HTTP_PORT}"
+            else -> t?.artist ?: st.status
+        }
+        val ongoing = st.isPlaying || conn.serverRunning
+        val notifChanged = lastNotifPlaying != st.isPlaying ||
+            lastNotifTitle != title ||
+            lastNotifSubtitle != subtitle ||
+            lastNotifOngoing != ongoing ||
+            lastNotifArt !== safeArt
+        if (notifChanged) {
+            lastNotifPlaying = st.isPlaying
+            lastNotifTitle = title
+            lastNotifSubtitle = subtitle
+            lastNotifOngoing = ongoing
+            lastNotifArt = safeArt
+            getSystemService(NotificationManager::class.java).notify(1, buildNotif(st, safeArt))
+        }
     }
 
     private fun pi(action: String, code: Int) = PendingIntent.getService(
@@ -188,6 +231,8 @@ class DjService : Service() {
         DjEngine.onStateChanged = null
         artJob?.cancel()
         serviceScope.cancel()
+        lastMetaArt = null
+        lastNotifArt = null
         DjEngine.release()
         session.release()
         super.onDestroy()

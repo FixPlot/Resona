@@ -3,6 +3,11 @@ package com.aidj.app
 import android.content.Context
 import android.content.SharedPreferences
 import androidx.compose.runtime.Immutable
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import org.json.JSONArray
@@ -59,6 +64,12 @@ object RadioStore {
     private var prefs: SharedPreferences? = null
     private var appCtx: Context? = null
     private val ioLock = Any()
+    private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val loadedDeferred = CompletableDeferred<Unit>()
+
+    suspend fun awaitLoaded() {
+        loadedDeferred.await()
+    }
 
     fun normKey(artist: String, title: String): String {
         val raw = (artist.trim() + " " + title.trim()).lowercase(Locale.ROOT)
@@ -81,9 +92,20 @@ object RadioStore {
             serverKey = p.getString("serverKey", "") ?: "",
             cacheLimitMb = p.getInt("cacheLimitMb", 150).coerceIn(60, 500)
         )
-        _disliked.value = loadStringSet(app, "radio_dislikes.json")
-        _liked.value = loadStringSet(app, "radio_likes.json")
-        _pendingLikes.value = loadPendingLikesFile(app)
+        ioScope.launch {
+            val dis = loadStringSet(app, "radio_dislikes.json")
+            val lik = loadStringSet(app, "radio_likes.json")
+            val pend = loadPendingLikesFile(app)
+            synchronized(ioLock) {
+                if (dis.isNotEmpty()) _disliked.value = dis + _disliked.value
+                if (lik.isNotEmpty()) _liked.value = lik + _liked.value
+                if (pend.isNotEmpty()) {
+                    val curIds = _pendingLikes.value.mapTo(HashSet()) { it.id }
+                    _pendingLikes.value = (pend.filterNot { it.id in curIds } + _pendingLikes.value).takeLast(300)
+                }
+            }
+            loadedDeferred.complete(Unit)
+        }
     }
 
     fun update(block: (RadioConfig) -> RadioConfig) {
@@ -170,14 +192,18 @@ object RadioStore {
     }.getOrDefault(emptySet())
 
     private fun saveStringSet(ctx: Context, fileName: String, set: Set<String>) {
-        synchronized(ioLock) {
-            runCatching {
-                val arr = JSONArray()
-                set.forEach { arr.put(it) }
-                val f = File(ctx.filesDir, fileName)
-                val tmp = File(ctx.filesDir, "$fileName.tmp")
-                tmp.writeText(arr.toString())
-                if (!tmp.renameTo(f)) { tmp.copyTo(f, overwrite = true); tmp.delete() }
+        val app = ctx.applicationContext
+        val snap = set.toList()
+        ioScope.launch {
+            synchronized(ioLock) {
+                runCatching {
+                    val arr = JSONArray()
+                    snap.forEach { arr.put(it) }
+                    val f = File(app.filesDir, fileName)
+                    val tmp = File(app.filesDir, "$fileName.tmp")
+                    tmp.writeText(arr.toString())
+                    if (!tmp.renameTo(f)) { tmp.copyTo(f, overwrite = true); tmp.delete() }
+                }
             }
         }
     }
@@ -201,20 +227,26 @@ object RadioStore {
     }.getOrDefault(emptyList())
 
     private fun savePendingLikesFile(ctx: Context, list: List<PendingRadioLike>) {
-        runCatching {
-            val arr = JSONArray()
-            list.forEach {
-                arr.put(
-                    JSONObject()
-                        .put("id", it.id).put("artist", it.artist).put("title", it.title)
-                        .put("album", it.album).put("dur", it.durationMs)
-                        .put("sp", it.addToSpotify).put("ts", it.createdAtMs)
-                )
+        val app = ctx.applicationContext
+        val snap = list.toList()
+        ioScope.launch {
+            synchronized(ioLock) {
+                runCatching {
+                    val arr = JSONArray()
+                    snap.forEach {
+                        arr.put(
+                            JSONObject()
+                                .put("id", it.id).put("artist", it.artist).put("title", it.title)
+                                .put("album", it.album).put("dur", it.durationMs)
+                                .put("sp", it.addToSpotify).put("ts", it.createdAtMs)
+                        )
+                    }
+                    val f = File(app.filesDir, "radio_pending_likes.json")
+                    val tmp = File(app.filesDir, "radio_pending_likes.json.tmp")
+                    tmp.writeText(arr.toString())
+                    if (!tmp.renameTo(f)) { tmp.copyTo(f, overwrite = true); tmp.delete() }
+                }
             }
-            val f = File(ctx.filesDir, "radio_pending_likes.json")
-            val tmp = File(ctx.filesDir, "radio_pending_likes.json.tmp")
-            tmp.writeText(arr.toString())
-            if (!tmp.renameTo(f)) { tmp.copyTo(f, overwrite = true); tmp.delete() }
         }
     }
 }

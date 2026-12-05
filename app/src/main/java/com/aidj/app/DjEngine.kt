@@ -126,6 +126,8 @@ object DjEngine {
     private var audioManager: AudioManager? = null
     private var audioFocusReq: AudioFocusRequest? = null
     private var modeListenerRegistered = false
+    private var modeListenerActive = false
+    private var modeChangedListener: Any? = null
     private var lastCallActive = false
     private var hasAudioFocus = false
     private var resumeOnFocusGain = false
@@ -174,6 +176,7 @@ object DjEngine {
     @Volatile private var isManualMood = false
     private var queueGen = 0L
     private var mediaObserverRegistered = false
+    private var mediaObserver: ContentObserver? = null
     private var mediaRescanJob: Job? = null
     private var lastResumeCheckMs = 0L
     private var queueBuiltWithoutBpm = false
@@ -394,7 +397,11 @@ object DjEngine {
             modeListenerRegistered = true
             val am = (c.getSystemService(Context.AUDIO_SERVICE) as? AudioManager)?.also { audioManager = it }
             if (am != null && android.os.Build.VERSION.SDK_INT >= 31) {
-                runCatching { am.addOnModeChangedListener(c.mainExecutor) { m -> onAudioModeChanged(m) } }
+                val listener = AudioManager.OnModeChangedListener { m -> onAudioModeChanged(m) }
+                if (runCatching { am.addOnModeChangedListener(c.mainExecutor, listener); true }.getOrDefault(false)) {
+                    modeChangedListener = listener
+                    modeListenerActive = true
+                }
             }
         }
         if (deckA == null) {
@@ -436,8 +443,11 @@ object DjEngine {
                     }
                 }
             }
-            runCatching {
+            if (runCatching {
                 c.contentResolver.registerContentObserver(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, true, obs)
+                true
+            }.getOrDefault(false)) {
+                mediaObserver = obs
             }
         }
         if (tickerJob == null) startTicker()
@@ -2123,17 +2133,19 @@ object DjEngine {
                         }
                     }
                 }
-                val callNow = isCallActive()
-                if (callNow) {
-                    lastCallActive = true
-                    if (st.isPlaying || AiDjController.uiState.value.isSpeaking) {
-                        resumeOnFocusGain = true
-                        pause(abandonFocus = false, smooth = true)
-                        continue
+                if (!modeListenerActive) {
+                    val callNow = isCallActive()
+                    if (callNow) {
+                        lastCallActive = true
+                        if (st.isPlaying || AiDjController.uiState.value.isSpeaking) {
+                            resumeOnFocusGain = true
+                            pause(abandonFocus = false, smooth = true)
+                            continue
+                        }
+                    } else if (lastCallActive) {
+                        lastCallActive = false
+                        if (resumeOnFocusGain && !st.isPlaying) scheduleFocusResume(750L)
                     }
-                } else if (lastCallActive) {
-                    lastCallActive = false
-                    if (resumeOnFocusGain && !st.isPlaying) scheduleFocusResume(750L)
                 }
                 if (st.isPlaying) {
                     val d = activeDeck() ?: continue
@@ -2275,6 +2287,17 @@ object DjEngine {
         ResonaAudioEngine.releaseOutput(); sinkA = null; sinkB = null
         TrackAnalyzer.stopBatch(userInitiated = false)
         AiDjController.release()
+        mediaRescanJob?.cancel(); mediaRescanJob = null
+        mediaObserver?.let { obs ->
+            appCtx?.let { ctx -> runCatching { ctx.contentResolver.unregisterContentObserver(obs) } }
+        }
+        mediaObserver = null; mediaObserverRegistered = false
+        if (android.os.Build.VERSION.SDK_INT >= 31) {
+            (modeChangedListener as? AudioManager.OnModeChangedListener)?.let { l ->
+                runCatching { audioManager?.removeOnModeChangedListener(l) }
+            }
+        }
+        modeChangedListener = null; modeListenerRegistered = false; modeListenerActive = false
         queueFillJob?.cancel(); queueFillJob = null; requestJob?.cancel(); duckJob?.cancel(); mixJob?.cancel(); tailJob?.cancel(); tickerJob?.cancel(); tickerJob = null
         appCtx?.let { ctx ->
             openSessions.forEach { sid ->
