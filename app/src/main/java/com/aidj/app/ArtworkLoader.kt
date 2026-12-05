@@ -13,6 +13,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import kotlinx.coroutines.*
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import java.io.InputStream
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
@@ -53,6 +55,7 @@ object ArtworkLoader {
         override fun sizeOf(key: Long, v: ImageBitmap): Int = ((v.width * v.height * 4) / 1024).coerceAtLeast(1)
     }
     private val noThumb = ConcurrentHashMap.newKeySet<Long>()
+    private val thumbGate = Semaphore(4)
     private val inFlight = ConcurrentHashMap.newKeySet<Long>()
     private val preloadScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
@@ -203,25 +206,28 @@ object ArtworkLoader {
         if (noThumb.contains(track.id)) return null
         return withContext(Dispatchers.IO) {
             getCachedThumb(track.id)?.let { return@withContext it }
-            if (TrackMetaStore.isCoverRemoved(track.id)) { noThumb.add(track.id); return@withContext null }
-            var bmp: Bitmap? = null
-            val cf = TrackMetaStore.customCoverFile(ctx, track.id)
-            if (cf.exists() && cf.length() > 64L) bmp = runCatching { decodeSampled(cf.readBytes(), 144) }.getOrNull()
-            if (bmp == null && track.isRadio) { val f = RadioEngine.artFileFor(ctx, track.id); if (f.exists() && f.length() > 64L) bmp = runCatching { decodeSampled(f.readBytes(), 144) }.getOrNull() }
-            if (bmp == null && Build.VERSION.SDK_INT >= 29 && !track.isRadio) {
-                bmp = runCatching { ctx.contentResolver.loadThumbnail(track.uri, Size(144, 144), null) }.getOrNull()
+            thumbGate.withPermit {
+                getCachedThumb(track.id)?.let { return@withPermit it }
+                if (TrackMetaStore.isCoverRemoved(track.id)) { noThumb.add(track.id); return@withPermit null }
+                var bmp: Bitmap? = null
+                val cf = TrackMetaStore.customCoverFile(ctx, track.id)
+                if (cf.exists() && cf.length() > 64L) bmp = runCatching { decodeSampled(cf.readBytes(), 144) }.getOrNull()
+                if (bmp == null && track.isRadio) { val f = RadioEngine.artFileFor(ctx, track.id); if (f.exists() && f.length() > 64L) bmp = runCatching { decodeSampled(f.readBytes(), 144) }.getOrNull() }
+                if (bmp == null && Build.VERSION.SDK_INT >= 29 && !track.isRadio) {
+                    bmp = runCatching { ctx.contentResolver.loadThumbnail(track.uri, Size(144, 144), null) }.getOrNull()
+                }
+                if (bmp == null) {
+                    val mmr = MediaMetadataRetriever()
+                    try {
+                        mmr.setDataSource(ctx, track.uri)
+                        mmr.embeddedPicture?.let { bmp = decodeSampled(it, 144) }
+                    } catch (_: Exception) {} finally { runCatching { mmr.release() } }
+                }
+                if (bmp == null) readFlacPictureBytes(ctx, track)?.let { bmp = decodeSampled(it, 144) }
+                val img = bmp?.asImageBitmap()
+                if (img != null) thumbCache.put(track.id, img) else noThumb.add(track.id)
+                img
             }
-            if (bmp == null) {
-                val mmr = MediaMetadataRetriever()
-                try {
-                    mmr.setDataSource(ctx, track.uri)
-                    mmr.embeddedPicture?.let { bmp = decodeSampled(it, 144) }
-                } catch (_: Exception) {} finally { runCatching { mmr.release() } }
-            }
-            if (bmp == null) readFlacPictureBytes(ctx, track)?.let { bmp = decodeSampled(it, 144) }
-            val img = bmp?.asImageBitmap()
-            if (img != null) thumbCache.put(track.id, img) else noThumb.add(track.id)
-            img
         }
     }
 
@@ -297,7 +303,9 @@ object ArtworkLoader {
             }.getOrNull()
         }
         val th = ThemeStore.config.value
-        val defBlur = bgSmall?.let { getBlurredBg(track.id, it, th.bgBlurLevel, th.bgDetails) }
+        val defBlur = if (th.bgStyle == BgStyle.BLUR_COVER) {
+            bgSmall?.let { getBlurredBg(track.id, it, th.bgBlurLevel, th.bgDetails) }
+        } else null
         return TrackVisuals(bmp?.asImageBitmap(), bmp, notifBmp, bgSmall, defBlur, top, mid, acc, parts.joinToString(" · "), track.id)
     }
 

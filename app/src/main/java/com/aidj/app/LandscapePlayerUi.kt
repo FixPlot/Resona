@@ -40,6 +40,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
@@ -93,9 +94,65 @@ internal fun SyncSystemBarsForMode(isLand: Boolean, isDeskMode: Boolean) {
         }
     }
 
-    SideEffect { applyBars() }
     LaunchedEffect(isLand, isDeskMode, windowFocused) {
         applyBars()
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+internal fun SleepTimerActionButton(
+    accent: Color,
+    btnSize: Dp,
+    iconSize: Dp,
+    modifier: Modifier = Modifier,
+    onOpenSleepTimer: () -> Unit
+) {
+    val s = LocalStrings.current
+    val ctx = LocalContext.current
+    val view = LocalView.current
+    val sleepTimer by DjEngine.sleepTimer.collectAsState()
+
+    Box(
+        modifier = modifier
+            .size(btnSize)
+            .clip(CircleShape)
+            .then(
+                if (sleepTimer.isActive) Modifier
+                    .background(accent.copy(alpha = 0.18f))
+                    .border(0.8.dp, accent.copy(alpha = 0.52f), CircleShape)
+                else Modifier
+            )
+            .combinedClickable(
+                onClick = { Haptics.tick(ctx, view); onOpenSleepTimer() },
+                onLongClick = {
+                    if (sleepTimer.isActive) {
+                        Haptics.snap(ctx, view)
+                        DjEngine.cancelSleepTimer()
+                        AppToast.show(if (s.isEn) "Sleep timer off" else "Таймер сна отключён")
+                    } else {
+                        Haptics.tick(ctx, view)
+                        onOpenSleepTimer()
+                    }
+                }
+            ),
+        contentAlignment = Alignment.Center
+    ) {
+        if (sleepTimer.isActive) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+                IconClock(accent, (iconSize - 6.dp).coerceAtLeast(13.dp))
+                Text(
+                    text = formatSleepBadge(sleepTimer),
+                    color = accent,
+                    fontSize = 8.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    lineHeight = 9.sp,
+                    maxLines = 1
+                )
+            }
+        } else {
+            IconClock(Color.White.copy(alpha = 0.65f), iconSize)
+        }
     }
 }
 
@@ -107,7 +164,8 @@ internal fun LandscapeNavigationRail(
     eqActive: Boolean,
     hasUpdate: Boolean,
     outState: AudioOutputUiState,
-    conn: PhoneConnectUiState,
+    pcConnected: Boolean,
+    pcRemoteActive: Boolean,
     dockBg: Color,
     accent: Color,
     onSelectScreen: (ActiveScreen) -> Unit,
@@ -121,7 +179,7 @@ internal fun LandscapeNavigationRail(
     val view = LocalView.current
     var showOutputPopup by remember { mutableStateOf(false) }
 
-    val isPcActive = conn.controlPcMode && conn.pcConnected
+    val isPcActive = pcRemoteActive
     val isExternalActive = isPcActive || outState.activeRoute != AudioOutputRoute.SPEAKER
 
     Row(
@@ -212,7 +270,7 @@ internal fun LandscapeNavigationRail(
                     val iconTint = if (isExternalActive || showOutputPopup) accent else Color.White.copy(alpha = 0.82f)
                     if (isPcActive) IconLaptop(iconTint, 18.dp)
                     else DeviceKindIcon(outState.activeKind, iconTint, 18.dp)
-                    if (!isPcActive && conn.pcConnected) {
+                    if (!isPcActive && pcConnected) {
                         Box(
                             Modifier
                                 .align(Alignment.TopEnd)
@@ -223,15 +281,18 @@ internal fun LandscapeNavigationRail(
                         )
                     }
                 }
-                AudioOutputPopupMenu(
-                    expanded = showOutputPopup,
-                    st = st,
-                    outState = outState,
-                    conn = conn,
-                    accent = accent,
-                    onOpenPcSettings = { showOutputPopup = false; onOpenPcSettings() },
-                    onDismiss = { showOutputPopup = false }
-                )
+                if (showOutputPopup) {
+                    val conn by PhoneConnectManager.state.collectAsState()
+                    AudioOutputPopupMenu(
+                        expanded = true,
+                        st = st,
+                        outState = outState,
+                        conn = conn,
+                        accent = accent,
+                        onOpenPcSettings = { showOutputPopup = false; onOpenPcSettings() },
+                        onDismiss = { showOutputPopup = false }
+                    )
+                }
             }
 
             if (activeScreen == ActiveScreen.PLAYER) {
@@ -465,15 +526,15 @@ internal fun LandscapePlayerView(
     shownTrack: Track?,
     lyrics: TrackLyrics?,
     theme: ThemeConfig,
-    sleepTimer: SleepTimerState,
     favIds: Set<Long>,
     radioCfg: RadioConfig,
-    radioUi: RadioUiState,
+    radioLikedKeys: Set<String>,
     pagerState: PagerState,
     artRev: Int,
     bgTop: Color,
     accent: Color,
     showInlineLyrics: Boolean,
+    isUiActive: Boolean = true,
     onToggleInlineLyrics: () -> Unit,
     onImportLrc: (Track) -> Unit,
     onRefreshLyrics: (Track, Boolean) -> Unit,
@@ -637,6 +698,7 @@ internal fun LandscapePlayerView(
                         theme = theme,
                         isPlaying = st.isPlaying,
                         accent = accent,
+                        isUiActive = isUiActive,
                         onSeek = onSeek,
                         onImportLrc = { onImportLrc(shownTrack) },
                         onRefresh = { onRefreshLyrics(shownTrack, false) },
@@ -676,7 +738,7 @@ internal fun LandscapePlayerView(
                                 )
                             }
                             if (shownTrack?.isRadio == true) {
-                                val isLiked = RadioStore.normKey(shownTrack.artist, shownTrack.title) in radioUi.likedKeys
+                                val isLiked = RadioStore.normKey(shownTrack.artist, shownTrack.title) in radioLikedKeys
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(start = 8.dp)) {
                                     Box(Modifier.size(36.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.09f)).clickable { Haptics.snap(ctx, view); RadioEngine.dislikeTrack(ctx, shownTrack); AppToast.show(if (s.isEn) "Skipped & hidden" else "Пропущено и скрыто") }, contentAlignment = Alignment.Center) { IconThumbDown(Color.White.copy(alpha = 0.84f), 16.dp) }
                                     Box(Modifier.size(36.dp).clip(CircleShape).background(if (isLiked) Color(0xFFF43F5E).copy(alpha = 0.22f) else Color.White.copy(alpha = 0.09f)).clickable { Haptics.snap(ctx, view); RadioEngine.likeTrack(ctx, shownTrack) }, contentAlignment = Alignment.Center) { IconHeart(if (isLiked) Color(0xFFF43F5E) else Color.White.copy(alpha = 0.90f), filled = isLiked, size = 17.dp) }
@@ -701,7 +763,7 @@ internal fun LandscapePlayerView(
                             val likeTarget = shownTrack
                             val isFavNow = when {
                                 likeTarget == null -> false
-                                likeTarget.isRadio -> RadioStore.normKey(likeTarget.artist, likeTarget.title) in radioUi.likedKeys
+                                likeTarget.isRadio -> RadioStore.normKey(likeTarget.artist, likeTarget.title) in radioLikedKeys
                                 else -> likeTarget.id in favIds
                             }
                             Box(
@@ -733,25 +795,12 @@ internal fun LandscapePlayerView(
                                 Text(cntText, color = Color.White.copy(alpha = 0.9f), fontSize = 12.sp, fontWeight = FontWeight.Bold)
                             }
 
-                            Box(
-                                modifier = Modifier.size(42.dp).clip(CircleShape)
-                                    .then(if (sleepTimer.isActive) Modifier.background(accent.copy(alpha = 0.18f)).border(0.8.dp, accent.copy(alpha = 0.52f), CircleShape) else Modifier)
-                                    .combinedClickable(
-                                        onClick = { Haptics.tick(ctx, view); onOpenSleepTimer() },
-                                        onLongClick = {
-                                            if (sleepTimer.isActive) { Haptics.snap(ctx, view); DjEngine.cancelSleepTimer(); AppToast.show(if (s.isEn) "Sleep timer off" else "Таймер сна отключён") }
-                                            else { Haptics.tick(ctx, view); onOpenSleepTimer() }
-                                        }
-                                    ),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                if (sleepTimer.isActive) {
-                                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                        IconClock(accent, 14.dp)
-                                        Text(formatSleepBadge(sleepTimer), color = accent, fontSize = 8.sp, fontWeight = FontWeight.ExtraBold, lineHeight = 9.sp, maxLines = 1)
-                                    }
-                                } else IconClock(Color.White.copy(alpha = 0.65f), 20.dp)
-                            }
+                            SleepTimerActionButton(
+                                accent = accent,
+                                btnSize = 42.dp,
+                                iconSize = 20.dp,
+                                onOpenSleepTimer = onOpenSleepTimer
+                            )
 
                             Box {
                                 Box(
@@ -803,6 +852,7 @@ internal fun LandscapePlayerView(
                                     showRemaining = theme.showRemaining,
                                     mixMarkerMs = st.activeMidOutMs,
                                     heightDp = if (compactH) 118.dp else 138.dp,
+                                    isUiActive = isUiActive,
                                     onToggle = onToggle, onPrev = onPrev, onNext = onNextQuick, onSeek = onSeek
                                 )
                             } else {
@@ -815,6 +865,7 @@ internal fun LandscapePlayerView(
                                     accent = accent,
                                     showRemaining = theme.showRemaining,
                                     mixMarkerMs = st.activeMidOutMs,
+                                    isUiActive = isUiActive,
                                     onToggle = onToggle, onPrev = onPrev, onNext = onNextQuick, onSeek = onSeek
                                 )
                             }
@@ -868,10 +919,15 @@ internal fun DeskModeOverlay(
     DisposableEffect(activity) {
         val win = activity?.window
         win?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        AudioSpectrumBus.registerObserver()
         onDispose {
-            AudioSpectrumBus.unregisterObserver()
             win?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
+    }
+    val needSpectrum = panelMode != DeskPanelMode.LYRICS || lyrics?.hasLyrics != true
+    DisposableEffect(needSpectrum) {
+        if (needSpectrum) AudioSpectrumBus.registerObserver()
+        onDispose {
+            if (needSpectrum) AudioSpectrumBus.unregisterObserver()
         }
     }
 
@@ -908,7 +964,8 @@ internal fun DeskModeOverlay(
     val specFrame = remember { mutableIntStateOf(0) }
     val playingState by rememberUpdatedState(st.isPlaying)
 
-    LaunchedEffect(st.isPlaying, panelMode) {
+    LaunchedEffect(st.isPlaying, needSpectrum) {
+        if (!needSpectrum) return@LaunchedEffect
         var lastNs = 0L
         while (isActive) {
             var keep = false
@@ -969,8 +1026,6 @@ internal fun DeskModeOverlay(
 
     val dimOverlayAlpha by animateFloatAsState(if (nightDim) 0.58f else 0.0f, tween(350), label = "deskDim")
     val contentDimAlpha by animateFloatAsState(if (nightDim) 0.76f else 1.0f, tween(350), label = "deskContentDim")
-    val eqCfg by EqStore.config.collectAsState()
-    val lyricsOffsetMs = eqCfg.spectrumDelayMs.toLong().coerceIn(-400L, 600L) + theme.lyricsOffsetMs.toLong()
 
     Box(
         modifier = Modifier
@@ -1183,7 +1238,7 @@ internal fun DeskModeOverlay(
                                         DeskSpectrumCanvas(
                                             bars = displayBars,
                                             peaks = peakBars,
-                                            frameTick = specFrame.intValue,
+                                            frameTickState = specFrame,
                                             accent = accent,
                                             mirrored = true,
                                             modifier = Modifier.fillMaxWidth().height(if (isLand) 68.dp else 76.dp)
@@ -1204,7 +1259,7 @@ internal fun DeskModeOverlay(
                                         timeStr = timeStr,
                                         bars = displayBars,
                                         peaks = peakBars,
-                                        frameTick = specFrame.intValue,
+                                        frameTickState = specFrame,
                                         accent = accent,
                                         onSeek = onSeek
                                     )
@@ -1222,7 +1277,7 @@ internal fun DeskModeOverlay(
                                         DeskSpectrumCanvas(
                                             bars = displayBars,
                                             peaks = peakBars,
-                                            frameTick = specFrame.intValue,
+                                            frameTickState = specFrame,
                                             accent = accent,
                                             mirrored = false,
                                             modifier = Modifier.fillMaxWidth().weight(1f).padding(vertical = 10.dp)
@@ -1250,7 +1305,7 @@ internal fun DeskModeOverlay(
                     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         DeskSeekBar(
                             trackId = tid,
-                            posMs = playPosMs.longValue,
+                            posState = playPosMs,
                             durationMs = st.durationMs,
                             isMixing = st.isMixing,
                             hudVisible = hudVisible,
@@ -1321,7 +1376,7 @@ private fun DeskLiveLyricsPane(
     timeStr: String,
     bars: FloatArray,
     peaks: FloatArray,
-    frameTick: Int,
+    frameTickState: IntState,
     accent: Color,
     onSeek: (Long) -> Unit
 ) {
@@ -1362,7 +1417,7 @@ private fun DeskLiveLyricsPane(
             }
         } else {
             Column(Modifier.fillMaxWidth().weight(1f), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.Start) {
-                DeskSpectrumCanvas(bars, peaks, frameTick, accent, mirrored = true, modifier = Modifier.fillMaxWidth().height(72.dp))
+                DeskSpectrumCanvas(bars, peaks, frameTickState, accent, mirrored = true, modifier = Modifier.fillMaxWidth().height(72.dp))
                 Spacer(Modifier.height(10.dp))
                 Text(
                     if (en) "No lyrics for this track" else "Нет текста для этого трека",
@@ -1377,13 +1432,28 @@ private fun DeskLiveLyricsPane(
 private fun DeskSpectrumCanvas(
     bars: FloatArray,
     peaks: FloatArray,
-    frameTick: Int,
+    frameTickState: IntState,
     accent: Color,
     mirrored: Boolean,
     modifier: Modifier = Modifier
 ) {
+    val barBrush = remember(accent, mirrored) {
+        if (mirrored) {
+            Brush.verticalGradient(
+                0f to accent,
+                0.5f to Color.White,
+                1f to accent
+            )
+        } else {
+            Brush.verticalGradient(
+                0f to Color.White,
+                0.45f to accent,
+                1f to accent.copy(alpha = 0.42f)
+            )
+        }
+    }
     Canvas(modifier) {
-        @Suppress("UNUSED_VARIABLE") val t = frameTick
+        @Suppress("UNUSED_VARIABLE") val t = frameTickState.intValue
         val n = bars.size.coerceAtLeast(1)
         val slot = size.width / n
         val bw = (slot * 0.58f).coerceAtLeast(2.dp.toPx())
@@ -1397,30 +1467,22 @@ private fun DeskSpectrumCanvas(
                 val halfH = (v * size.height * 0.46f).coerceAtLeast(bw * 0.45f)
                 val alpha = (0.20f + v * 0.76f).coerceIn(0.20f, 0.96f)
                 drawRoundRect(
-                    brush = Brush.verticalGradient(
-                        0f to accent.copy(alpha = alpha),
-                        0.5f to Color.White.copy(alpha = alpha),
-                        1f to accent.copy(alpha = alpha),
-                        startY = midY - halfH, endY = midY + halfH
-                    ),
+                    brush = barBrush,
                     topLeft = Offset(x, midY - halfH),
                     size = Size(bw, halfH * 2f),
-                    cornerRadius = rad
+                    cornerRadius = rad,
+                    alpha = alpha
                 )
             } else {
                 val h = (v * size.height * 0.90f).coerceAtLeast(bw * 0.45f)
                 val topY = size.height - h
                 val alpha = (0.22f + v * 0.74f).coerceIn(0.22f, 0.96f)
                 drawRoundRect(
-                    brush = Brush.verticalGradient(
-                        0f to Color.White.copy(alpha = alpha),
-                        0.45f to accent.copy(alpha = alpha),
-                        1f to accent.copy(alpha = alpha * 0.42f),
-                        startY = topY, endY = size.height
-                    ),
+                    brush = barBrush,
                     topLeft = Offset(x, topY),
                     size = Size(bw, h),
-                    cornerRadius = rad
+                    cornerRadius = rad,
+                    alpha = alpha
                 )
                 val pk = peaks[i].coerceIn(0f, 1f)
                 if (pk > 0.04f) {
@@ -1436,7 +1498,7 @@ private fun DeskSpectrumCanvas(
 @Composable
 private fun DeskSeekBar(
     trackId: Long,
-    posMs: Long,
+    posState: LongState,
     durationMs: Long,
     isMixing: Boolean,
     hudVisible: Boolean,
@@ -1452,8 +1514,22 @@ private fun DeskSeekBar(
     val curOnSeek by rememberUpdatedState(onSeek)
 
     val isScrubbing = dragPosMs != null
-    val shownPos = (dragPosMs ?: posMs).coerceIn(0L, durationMs.coerceAtLeast(1L))
-    val frac = if (durationMs > 0L) (shownPos.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f) else 0f
+    val leftTimeText by remember(posState, durationMs) {
+        derivedStateOf {
+            val p = (dragPosMs ?: posState.longValue).coerceIn(0L, durationMs.coerceAtLeast(1L))
+            fmtTime((p / 1000L) * 1000L)
+        }
+    }
+    val rightTimeText by remember(posState, durationMs, showRemaining) {
+        derivedStateOf {
+            if (showRemaining && durationMs > 0L) {
+                val p = (dragPosMs ?: posState.longValue).coerceIn(0L, durationMs)
+                "-${fmtTime((durationMs - (p / 1000L) * 1000L).coerceAtLeast(0L))}"
+            } else {
+                fmtTime(durationMs)
+            }
+        }
+    }
 
     val trackH by animateDpAsState(
         targetValue = when {
@@ -1480,7 +1556,7 @@ private fun DeskSeekBar(
         horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         Text(
-            text = fmtTime(shownPos),
+            text = leftTimeText,
             color = if (isScrubbing) accent else Color.White.copy(alpha = 0.60f),
             fontSize = 10.5.sp,
             fontWeight = if (isScrubbing) FontWeight.Bold else FontWeight.Normal,
@@ -1521,6 +1597,9 @@ private fun DeskSeekBar(
                     }
                 }
         ) {
+            val d = curDur
+            val shownPos = (dragPosMs ?: posState.longValue).coerceIn(0L, d.coerceAtLeast(1L))
+            val frac = if (d > 0L) (shownPos.toFloat() / d.toFloat()).coerceIn(0f, 1f) else 0f
             val padX = 7.dp.toPx()
             val usableW = (size.width - padX * 2f).coerceAtLeast(1f)
             val cy = size.height / 2f
@@ -1555,13 +1634,8 @@ private fun DeskSeekBar(
             }
         }
 
-        val rightText = if (showRemaining && durationMs > 0L) {
-            "-${fmtTime((durationMs - shownPos).coerceAtLeast(0L))}"
-        } else {
-            fmtTime(durationMs)
-        }
         Text(
-            text = rightText,
+            text = rightTimeText,
             color = Color.White.copy(alpha = 0.60f),
             fontSize = 10.5.sp,
             fontFamily = FontFamily.Monospace

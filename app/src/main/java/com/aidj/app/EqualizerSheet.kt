@@ -215,6 +215,7 @@ fun EqualizerScreenContent(
                     cfg = cfg,
                     accent = accent,
                     isPlaying = isPlaying,
+                    isVisible = pagerState.currentPage == 0,
                     onOpenExternalEq = onOpenExternalEq,
                     onImportPreset = onImportPreset,
                     onRequestNumericEdit = { editRequest = it }
@@ -224,6 +225,7 @@ fun EqualizerScreenContent(
                     cfg = cfg,
                     accent = accent,
                     isPlaying = isPlaying,
+                    isVisible = pagerState.currentPage == 1,
                     onOpenAudioSettings = onOpenAudioSettings,
                     onRequestNumericEdit = { editRequest = it }
                 )
@@ -377,6 +379,7 @@ private fun EqualizerMainPage(
     cfg: EqConfig,
     accent: Color,
     isPlaying: Boolean,
+    isVisible: Boolean,
     onOpenExternalEq: () -> Unit,
     onImportPreset: () -> Unit,
     onRequestNumericEdit: (NumericEditRequest) -> Unit
@@ -425,7 +428,8 @@ private fun EqualizerMainPage(
     val specFrame = remember { mutableIntStateOf(0) }
     val playingState by rememberUpdatedState(isPlaying)
 
-    LaunchedEffect(isPlaying) {
+    LaunchedEffect(isPlaying, isVisible) {
+        if (!isVisible) return@LaunchedEffect
         var lastNanos = 0L
         while (isActive) {
             var keepRunning = false
@@ -1080,6 +1084,7 @@ private fun CompressorOutputPage(
     cfg: EqConfig,
     accent: Color,
     isPlaying: Boolean,
+    isVisible: Boolean,
     onOpenAudioSettings: () -> Unit,
     onRequestNumericEdit: (NumericEditRequest) -> Unit
 ) {
@@ -1093,7 +1098,8 @@ private fun CompressorOutputPage(
     }
     var grDb by remember { mutableFloatStateOf(0f) }
 
-    LaunchedEffect(isPlaying, cfg.compEnabled) {
+    LaunchedEffect(isPlaying, cfg.compEnabled, isVisible) {
+        if (!isVisible) return@LaunchedEffect
         while (isActive) {
             val sysStep = am.getStreamVolume(AudioManager.STREAM_MUSIC)
             if (sysStep != (volNorm * maxVol).roundToInt()) volNorm = sysStep.toFloat() / maxVol

@@ -50,6 +50,8 @@ import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.async
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 import kotlin.math.abs
 import kotlin.math.absoluteValue
@@ -534,15 +536,19 @@ private fun DjScreen(
     onExportLyricsFile: (String, String) -> Unit = { _, _ -> }
 ) {
     val st by DjEngine.state.collectAsState()
-    val sleepTimer by DjEngine.sleepTimer.collectAsState()
     val updState by AppUpdater.state.collectAsState()
     val favIds by FavoritesStore.ids.collectAsState()
     val theme by ThemeStore.config.collectAsState()
-    val eqCfg by EqStore.config.collectAsState()
-    val conn by PhoneConnectManager.state.collectAsState()
+    val eqActive by remember { EqStore.config.map { it.anyDspActive }.distinctUntilChanged() }
+        .collectAsState(initial = EqStore.config.value.anyDspActive)
+    val pcConnected by remember { PhoneConnectManager.state.map { it.pcConnected }.distinctUntilChanged() }
+        .collectAsState(initial = PhoneConnectManager.state.value.pcConnected)
+    val pcRemoteActive by remember { PhoneConnectManager.state.map { it.controlPcMode && it.pcConnected }.distinctUntilChanged() }
+        .collectAsState(initial = PhoneConnectManager.state.value.let { it.controlPcMode && it.pcConnected })
     val outState by AudioProfileManager.state.collectAsState()
     val radioCfg by RadioStore.config.collectAsState()
-    val radioUi by RadioEngine.uiState.collectAsState()
+    val radioLikedKeys by remember { RadioEngine.uiState.map { it.likedKeys }.distinctUntilChanged() }
+        .collectAsState(initial = RadioEngine.uiState.value.likedKeys)
     val s = remember(theme.appLanguage) { stringsFor(theme.appLanguage) }
     val ctx = LocalContext.current
     val view = LocalView.current
@@ -566,6 +572,7 @@ private fun DjScreen(
     var showInlineLyrics by remember { mutableStateOf(false) }
     var addToPlaylistTrack by remember { mutableStateOf<Track?>(null) }
     val isLand = isLandscapeLayout()
+    val playerUiActive = !showDeskMode && !showLyricsEditor && !showOnboarding
 
     SyncSystemBarsForMode(isLand = isLand, isDeskMode = showDeskMode)
     LaunchedEffect(isLand) {
@@ -724,7 +731,8 @@ private fun DjScreen(
                         label = "mainScreen"
                     ) { screen ->
                         when (screen) {
-                            ActiveScreen.PLAYER -> if (conn.controlPcMode && conn.pcConnected) {
+                            ActiveScreen.PLAYER -> if (pcRemoteActive) {
+                                val conn by PhoneConnectManager.state.collectAsState()
                                 PcRemotePlayerView(
                                     conn = conn,
                                     outState = outState,
@@ -739,15 +747,15 @@ private fun DjScreen(
                                     shownTrack = shownTrack,
                                     lyrics = lyrics,
                                     theme = theme,
-                                    sleepTimer = sleepTimer,
                                     favIds = favIds,
                                     radioCfg = radioCfg,
-                                    radioUi = radioUi,
+                                    radioLikedKeys = radioLikedKeys,
                                     pagerState = pagerState,
                                     artRev = artRev,
                                     bgTop = bgTop,
                                     accent = accent,
                                     showInlineLyrics = showInlineLyrics,
+                                    isUiActive = playerUiActive,
                                     onToggleInlineLyrics = { showInlineLyrics = !showInlineLyrics },
                                     onImportLrc = onImportLrc,
                                     onRefreshLyrics = { tr, hard -> LyricsLoader.invalidateForRefresh(ctx, tr.id, hardClear = hard) },
@@ -871,7 +879,7 @@ private fun DjScreen(
                                                 Text(shownTrack?.artist ?: st.status, color = Color.White.copy(alpha = 0.78f), fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                             }
                                             if (shownTrack?.isRadio == true) {
-                                                val isLiked = RadioStore.normKey(shownTrack.artist, shownTrack.title) in radioUi.likedKeys
+                                                val isLiked = RadioStore.normKey(shownTrack.artist, shownTrack.title) in radioLikedKeys
                                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(start = 8.dp)) {
                                                     Box(Modifier.size(38.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.09f)).border(0.6.dp, Color.White.copy(alpha = 0.14f), CircleShape).clickable { Haptics.snap(ctx, view); RadioEngine.dislikeTrack(ctx, shownTrack); AppToast.show(if (s.isEn) "Skipped & hidden" else "Пропущено и скрыто") }, contentAlignment = Alignment.Center) { IconThumbDown(Color.White.copy(alpha = 0.84f), 17.dp) }
                                                     Box(Modifier.size(38.dp).clip(CircleShape).background(if (isLiked) Color(0xFFF43F5E).copy(alpha = 0.22f) else Color.White.copy(alpha = 0.09f)).border(0.7.dp, if (isLiked) Color(0xFFF43F5E).copy(alpha = 0.65f) else Color.White.copy(alpha = 0.14f), CircleShape).clickable { Haptics.snap(ctx, view); RadioEngine.likeTrack(ctx, shownTrack) }, contentAlignment = Alignment.Center) { IconHeart(if (isLiked) Color(0xFFF43F5E) else Color.White.copy(alpha = 0.90f), filled = isLiked, size = 18.dp) }
@@ -899,7 +907,7 @@ private fun DjScreen(
                                             val likeTarget = shownTrack
                                             val isFavNow = when {
                                                 likeTarget == null -> false
-                                                likeTarget.isRadio -> RadioStore.normKey(likeTarget.artist, likeTarget.title) in radioUi.likedKeys
+                                                likeTarget.isRadio -> RadioStore.normKey(likeTarget.artist, likeTarget.title) in radioLikedKeys
                                                 else -> likeTarget.id in favIds
                                             }
                                             val heartScale by animateFloatAsState(
@@ -950,48 +958,13 @@ private fun DjScreen(
                                                 val cntText = if (ctxCnt > 0) "${(st.queueIndex % ctxCnt) + 1} / $ctxCnt" else "${st.queueIndex + 1} / ${st.tracksCount}"
                                                 Text(cntText, color = Color.White.copy(alpha = 0.9f), fontSize = 12.sp, fontWeight = FontWeight.Bold)
                                             }
-                                            Box(
-                                                modifier = Modifier
-                                                    .size(44.dp)
-                                                    .tourTarget("sleep")
-                                                    .clip(CircleShape)
-                                                    .then(
-                                                        if (sleepTimer.isActive) Modifier
-                                                            .background(accent.copy(alpha = 0.18f))
-                                                            .border(0.8.dp, accent.copy(alpha = 0.52f), CircleShape)
-                                                        else Modifier
-                                                    )
-                                                    .combinedClickable(
-                                                        onClick = { Haptics.tick(ctx, view); showSleepTimer = true },
-                                                        onLongClick = {
-                                                            if (sleepTimer.isActive) {
-                                                                Haptics.snap(ctx, view)
-                                                                DjEngine.cancelSleepTimer()
-                                                                AppToast.show(if (s.isEn) "Sleep timer off" else "Таймер сна отключён")
-                                                            } else {
-                                                                Haptics.tick(ctx, view)
-                                                                showSleepTimer = true
-                                                            }
-                                                        }
-                                                    ),
-                                                contentAlignment = Alignment.Center
-                                            ) {
-                                                if (sleepTimer.isActive) {
-                                                    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-                                                        IconClock(accent, 15.dp)
-                                                        Text(
-                                                            text = formatSleepBadge(sleepTimer),
-                                                            color = accent,
-                                                            fontSize = 8.sp,
-                                                            fontWeight = FontWeight.ExtraBold,
-                                                            lineHeight = 9.sp,
-                                                            maxLines = 1
-                                                        )
-                                                    }
-                                                } else {
-                                                    IconClock(Color.White.copy(alpha = 0.65f), 21.dp)
-                                                }
-                                            }
+                                            SleepTimerActionButton(
+                                                accent = accent,
+                                                btnSize = 44.dp,
+                                                iconSize = 21.dp,
+                                                modifier = Modifier.tourTarget("sleep"),
+                                                onOpenSleepTimer = { showSleepTimer = true }
+                                            )
                                             Box {
                                                 Box(
                                                     modifier = Modifier.size(44.dp).tourTarget("shuffle").clip(CircleShape).combinedClickable(
@@ -1048,6 +1021,7 @@ private fun DjScreen(
                                                         accent = accent,
                                                         showRemaining = theme.showRemaining,
                                                         mixMarkerMs = st.activeMidOutMs,
+                                                        isUiActive = playerUiActive,
                                                         onToggle = onToggle, onPrev = onPrev, onNext = onNextQuick, onSeek = onSeek
                                                     )
                                                 } else {
@@ -1060,6 +1034,7 @@ private fun DjScreen(
                                                         accent = accent,
                                                         showRemaining = theme.showRemaining,
                                                         mixMarkerMs = st.activeMidOutMs,
+                                                        isUiActive = playerUiActive,
                                                         onToggle = onToggle, onPrev = onPrev, onNext = onNextQuick, onSeek = onSeek
                                                     )
                                                 }
@@ -1067,10 +1042,11 @@ private fun DjScreen(
                                         }
 
                                         AnimatedVisibility(
-                                            visible = outState.hasExternalDevices || conn.pcConnected,
+                                            visible = outState.hasExternalDevices || pcConnected,
                                             enter = fadeIn(tween(200)) + expandVertically(tween(200)),
                                             exit = fadeOut(tween(150)) + shrinkVertically(tween(150))
                                         ) {
+                                            val conn by PhoneConnectManager.state.collectAsState()
                                             Row(
                                                 modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp).padding(top = 2.dp),
                                                 verticalAlignment = Alignment.CenterVertically,
@@ -1162,6 +1138,7 @@ private fun DjScreen(
                                         bgTop = bgTop,
                                         bgMid = bgMid,
                                         accent = accent,
+                                        isUiActive = playerUiActive,
                                         onSeek = onSeek,
                                         onImportLrc = { onImportLrc(tr) },
                                         onRefresh = { LyricsLoader.invalidateForRefresh(ctx, tr.id, hardClear = false) },
@@ -1212,10 +1189,11 @@ private fun DjScreen(
                         LandscapeNavigationRail(
                             activeScreen = activeScreen,
                             st = st,
-                            eqActive = eqCfg.anyDspActive,
+                            eqActive = eqActive,
                             hasUpdate = updState.hasUpdate,
                             outState = outState,
-                            conn = conn,
+                            pcConnected = pcConnected,
+                            pcRemoteActive = pcRemoteActive,
                             dockBg = dockBg,
                             accent = accent,
                             onSelectScreen = { target ->
@@ -1285,7 +1263,7 @@ private fun DjScreen(
 
                             BottomNavItem(
                                 selected = activeScreen == ActiveScreen.EQUALIZER,
-                                showDot = eqCfg.anyDspActive && activeScreen != ActiveScreen.EQUALIZER,
+                                showDot = eqActive && activeScreen != ActiveScreen.EQUALIZER,
                                 accent = accent,
                                 modifier = Modifier.weight(1f),
                                 onClick = {
@@ -1396,6 +1374,7 @@ private fun DjScreen(
         }
 
         if (showOutputSheet) {
+            val conn by PhoneConnectManager.state.collectAsState()
             AudioOutputModalSheet(
                 st = st,
                 outState = outState,
@@ -1417,6 +1396,7 @@ private fun DjScreen(
             )
         }
         if (showSleepTimer) {
+            val sleepTimer by DjEngine.sleepTimer.collectAsState()
             val plLeft = remember(st.queueIndex, st.queue.size, st.activeContextCount) { DjEngine.sleepPlaylistRemainingTracks() }
             val qLeft = remember(st.queueIndex, st.queue.size) { DjEngine.sleepQueueRemainingTracks() }
             SleepTimerModalSheet(

@@ -37,6 +37,8 @@ import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
@@ -65,12 +67,28 @@ fun LocalStatsScreenContent(
 
     val lookup = remember(st.allTracks) { LocalLibLookup(st.allTracks) }
     val byId = remember(st.allTracks) { st.allTracks.associateBy { it.id } }
-    val snap = remember(allEvents, range, st.allTracks, genreMap, en) {
-        LocalStatsStore.computeSnapshot(allEvents, range, st.allTracks, genreMap, en)
+    val emptySnap = remember(range) {
+        LocalStatsSnapshot(
+            range = range, events = emptyList(), totalPlays = 0, totalListenedMs = 0L,
+            uniqueTracks = 0, uniqueArtists = 0, uniqueAlbums = 0,
+            topArtists = emptyList(), topAlbums = emptyList(), topTracks = emptyList(),
+            activity = emptyList(), genres = emptyList(), avgBpm = 0f, favBpmRange = "—",
+            bpmZones = emptyList(), hourlyCounts = List(24) { 0 }, peakHour = 0,
+            chronotypeRu = "—", chronotypeEn = "—", topKeys = emptyList()
+        )
     }
-    val recap = remember(allEvents, st.allTracks, genreMap, en) {
-        LocalStatsStore.computeMonthlyRecap(allEvents, st.allTracks, genreMap, en)
+    val computed by produceState(
+        initialValue = emptySnap to (null as MonthlyRecap?),
+        keys = arrayOf(allEvents, range, st.allTracks, genreMap, en)
+    ) {
+        value = withContext(Dispatchers.Default) {
+            val s = LocalStatsStore.computeSnapshot(allEvents, range, st.allTracks, genreMap, en)
+            val r = LocalStatsStore.computeMonthlyRecap(allEvents, st.allTracks, genreMap, en)
+            s to r
+        }
     }
+    val snap = computed.first
+    val recap = computed.second
 
     val containerMod = if (scrollable) {
         Modifier.fillMaxSize().verticalScroll(rememberSessionScrollState("local_stats"))
@@ -548,19 +566,42 @@ private fun LocalStatsHistoryTab(
         return
     }
 
-    val shown = events.take(visibleCount)
-    var lastDayKey = ""
+    val preparedRows = remember(events, visibleCount, byId, lookup, en) {
+        val shown = events.take(visibleCount)
+        var lastDk = ""
+        ArrayList<Array<Any?>>(shown.size).apply {
+            for (ev in shown) {
+                val dt = Date(ev.tsMs)
+                val dk = dayKeyFmt.format(dt)
+                val dayTitle = if (dk != lastDk) {
+                    lastDk = dk
+                    when (dk) {
+                        todayKey -> if (en) "Today" else "Сегодня"
+                        yestKey -> if (en) "Yesterday" else "Вчера"
+                        else -> dayLabelFmt.format(dt).replaceFirstChar { it.uppercase(loc) }
+                    }
+                } else null
+                val match = byId[ev.trackId] ?: lookup.findTrack(ev.artist, ev.title)
+                val metaLine = buildString {
+                    append(ev.artist)
+                    if (ev.listenedMs >= 10_000L) append(" · ${fmtTime(ev.listenedMs)}")
+                    if (ev.bpm > 0f) append(" · ${ev.bpm.toInt()} BPM")
+                    if (ev.key.isNotEmpty()) append(" · ${ev.key}")
+                }
+                add(arrayOf(dayTitle, timeFmt.format(dt), metaLine, match, ev))
+            }
+        }
+    }
 
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-        shown.forEach { ev ->
-            val dk = dayKeyFmt.format(Date(ev.tsMs))
-            if (dk != lastDayKey) {
-                lastDayKey = dk
-                val dayTitle = when (dk) {
-                    todayKey -> if (en) "Today" else "Сегодня"
-                    yestKey -> if (en) "Yesterday" else "Вчера"
-                    else -> dayLabelFmt.format(Date(ev.tsMs)).replaceFirstChar { it.uppercase(loc) }
-                }
+        preparedRows.forEach { row ->
+            val dayTitle = row[0] as String?
+            val timeStr = row[1] as String
+            val metaLine = row[2] as String
+            val match = row[3] as Track?
+            val ev = row[4] as ListenEvent
+
+            if (dayTitle != null) {
                 Text(
                     dayTitle,
                     color = accent,
@@ -568,16 +609,6 @@ private fun LocalStatsHistoryTab(
                     fontWeight = FontWeight.Bold,
                     modifier = Modifier.padding(top = 6.dp, bottom = 2.dp, start = 4.dp)
                 )
-            }
-
-            val match = remember(ev.trackId, ev.artist, ev.title, byId, lookup) {
-                byId[ev.trackId] ?: lookup.findTrack(ev.artist, ev.title)
-            }
-            val metaLine = buildString {
-                append(ev.artist)
-                if (ev.listenedMs >= 10_000L) append(" · ${fmtTime(ev.listenedMs)}")
-                if (ev.bpm > 0f) append(" · ${ev.bpm.toInt()} BPM")
-                if (ev.key.isNotEmpty()) append(" · ${ev.key}")
             }
 
             Row(
@@ -600,7 +631,7 @@ private fun LocalStatsHistoryTab(
                 Column(Modifier.weight(1f)) {
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
                         Text(ev.title, color = Color.White, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).padding(end = 6.dp))
-                        Text(timeFmt.format(Date(ev.tsMs)), color = Color.White.copy(alpha = 0.56f), fontSize = 10.5.sp, fontFamily = FontFamily.Monospace)
+                        Text(timeStr, color = Color.White.copy(alpha = 0.56f), fontSize = 10.5.sp, fontFamily = FontFamily.Monospace)
                     }
                     Text(metaLine, color = Color.White.copy(alpha = 0.62f), fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }

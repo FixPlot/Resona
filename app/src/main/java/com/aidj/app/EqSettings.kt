@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.SharedPreferences
 import android.net.Uri
 import androidx.compose.runtime.Immutable
+import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import org.json.JSONArray
@@ -185,6 +186,8 @@ object EqStore {
 
     private var prefs: SharedPreferences? = null
     private var appCtx: Context? = null
+    private val persistScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private var persistJob: Job? = null
 
     fun nextBandId(): Long = idGen.incrementAndGet()
 
@@ -272,14 +275,30 @@ object EqStore {
     }
 
     fun update(block: (EqConfig) -> EqConfig) {
-        val next = block(_config.value)
+        val prev = _config.value
+        val next = block(prev)
+        if (next == prev) return
         _config.value = next
-        persistMainPrefs(next)
         AudioSpectrumBus.userDelayOffsetMs = next.spectrumDelayMs.toLong()
         version++
         ResonaAudioEngine.pushMasterDsp(next)
-        AudioProfileManager.refreshDvcHeadroom()
-        if (_deviceProfilesEnabled.value) saveRouteProfile(_activeRoute.value, next)
+        if (prev.dvcEnabled != next.dvcEnabled ||
+            prev.dvcFloatHeadroom != next.dvcFloatHeadroom ||
+            prev.driver != next.driver ||
+            prev.aaudioExclusive != next.aaudioExclusive
+        ) {
+            AudioProfileManager.refreshDvcHeadroom()
+        }
+        schedulePersist(next, _deviceProfilesEnabled.value, _activeRoute.value)
+    }
+
+    private fun schedulePersist(cfg: EqConfig, saveProfile: Boolean, route: AudioOutputRoute) {
+        persistJob?.cancel()
+        persistJob = persistScope.launch {
+            delay(320L)
+            persistMainPrefs(cfg)
+            if (saveProfile) saveRouteProfile(route, cfg)
+        }
     }
 
     private fun persistMainPrefs(next: EqConfig) {
@@ -722,6 +741,7 @@ object EqStore {
             return
         }
         if (prev == route) return
+        persistJob?.cancel()
         val old = _config.value
         saveRouteProfile(prev, old)
         val raw = prefs?.getString("profile_${route.name}", null)
@@ -840,6 +860,7 @@ object EqStore {
         val nextCfg = (routeRaw?.let { jsonToConfig(it, old) }
             ?: obj.optJSONObject("current")?.let { jsonToConfig(it.toString(), old) }
             ?: old)
+        persistJob?.cancel()
         _config.value = nextCfg
         persistMainPrefs(nextCfg)
         AudioSpectrumBus.userDelayOffsetMs = nextCfg.spectrumDelayMs.toLong()

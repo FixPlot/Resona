@@ -31,7 +31,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 
 internal enum class TrackSort {
     TITLE, ARTIST, BPM, ENERGY, DURATION, DATE_ADDED;
@@ -81,7 +83,7 @@ fun TrackThumb(track: Track, accent: Color, size: Dp = 44.dp) {
     val ctx = LocalContext.current
     val artRev by TrackMetaStore.artworkRevision.collectAsState()
     var bmp by remember(track.id, artRev) { mutableStateOf(ArtworkLoader.getCachedThumb(track.id)) }
-    LaunchedEffect(track.id, artRev) { bmp = ArtworkLoader.loadThumb(ctx, track) }
+    LaunchedEffect(track.id, artRev) { if (bmp == null) bmp = ArtworkLoader.loadThumb(ctx, track) }
     Box(Modifier.size(size).clip(RoundedCornerShape(10.dp)).background(accent.copy(alpha = 0.16f)), contentAlignment = Alignment.Center) {
         val b = bmp
         if (b != null) Image(b, null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
@@ -248,30 +250,30 @@ fun LibraryScreenContent(
         val curDrill = drill
         if (curDrill != null) {
             val drillStats = if (curDrill is LibDrillDown.TracksHubView) PlaybackStatsStore.stats.collectAsState().value else emptyMap()
-            val (hdrTitle, hdrSub, list) = when (curDrill) {
-                is LibDrillDown.TracksHubView -> {
-                    val items = remember(curDrill.kind, st.allTracks, drillStats, sortBy, sortAsc) {
-                        smartTracksList(curDrill.kind, st.allTracks, drillStats, sortBy, sortAsc)
+            val (hdrTitle, hdrSub, list) = remember(curDrill, st.allTracks, playlists, drillStats, genreMap, sortBy, sortAsc, en) {
+                when (curDrill) {
+                    is LibDrillDown.TracksHubView -> {
+                        val items = smartTracksList(curDrill.kind, st.allTracks, drillStats, sortBy, sortAsc)
+                        Triple(if (en) curDrill.kind.en else curDrill.kind.ru, "${items.size} $tracksWord", items)
                     }
-                    Triple(if (en) curDrill.kind.en else curDrill.kind.ru, "${items.size} $tracksWord", items)
-                }
-                is LibDrillDown.PlaylistView -> {
-                    val pl = playlists.firstOrNull { it.id == curDrill.id }; val items = pl?.tracks ?: emptyList()
-                    val sub = if (pl != null && pl.totalEntries > items.size) "${items.size} / ${pl.totalEntries} $tracksWord" else "${items.size} $tracksWord"
-                    Triple(pl?.name ?: "Playlist", sub, items)
-                }
-                is LibDrillDown.ArtistView -> st.allTracks.filter { tr -> splitTrackArtists(tr.artist).any { it.equals(curDrill.name, true) } }.let { Triple(curDrill.name, "${it.size} $tracksWord", it) }
-                is LibDrillDown.AlbumView -> st.allTracks.filter { it.album.trim().equals(curDrill.title, true) }.let { Triple(curDrill.title.ifBlank { if (en) "Single" else "Без альбома" }, curDrill.artist.ifBlank { "${it.size} $tracksWord" }, it) }
-                is LibDrillDown.GenreView -> {
-                    val untagged = if (en) "Untagged" else "Без жанра"
-                    val items = st.allTracks.filter { tr ->
-                        val g = GenreStore.genreFor(tr, genreMap)
-                        if (curDrill.name.isEmpty()) g.isEmpty() else g.equals(curDrill.name, true)
+                    is LibDrillDown.PlaylistView -> {
+                        val pl = playlists.firstOrNull { it.id == curDrill.id }; val items = pl?.tracks ?: emptyList()
+                        val sub = if (pl != null && pl.totalEntries > items.size) "${items.size} / ${pl.totalEntries} $tracksWord" else "${items.size} $tracksWord"
+                        Triple(pl?.name ?: "Playlist", sub, items)
                     }
-                    val title = if (curDrill.name.isBlank()) untagged else GenreStore.displayGenre(curDrill.name, en)
-                    Triple(title, "${items.size} $tracksWord", items)
+                    is LibDrillDown.ArtistView -> st.allTracks.filter { tr -> splitTrackArtists(tr.artist).any { it.equals(curDrill.name, true) } }.let { Triple(curDrill.name, "${it.size} $tracksWord", it) }
+                    is LibDrillDown.AlbumView -> st.allTracks.filter { it.album.trim().equals(curDrill.title, true) }.let { Triple(curDrill.title.ifBlank { if (en) "Single" else "Без альбома" }, curDrill.artist.ifBlank { "${it.size} $tracksWord" }, it) }
+                    is LibDrillDown.GenreView -> {
+                        val untagged = if (en) "Untagged" else "Без жанра"
+                        val items = st.allTracks.filter { tr ->
+                            val g = GenreStore.genreFor(tr, genreMap)
+                            if (curDrill.name.isEmpty()) g.isEmpty() else g.equals(curDrill.name, true)
+                        }
+                        val title = if (curDrill.name.isBlank()) untagged else GenreStore.displayGenre(curDrill.name, en)
+                        Triple(title, "${items.size} $tracksWord", items)
+                    }
+                    is LibDrillDown.FolderView -> st.allTracks.filter { it.folderPath == curDrill.path }.let { Triple(curDrill.path.substringAfterLast('/'), "${it.size} $tracksWord", it) }
                 }
-                is LibDrillDown.FolderView -> st.allTracks.filter { it.folderPath == curDrill.path }.let { Triple(curDrill.path.substringAfterLast('/'), "${it.size} $tracksWord", it) }
             }
             val drillCtxLabel = if (curDrill is LibDrillDown.TracksHubView && curDrill.kind == TracksSmartKind.ALL) "" else hdrTitle
 
@@ -950,54 +952,68 @@ fun SearchScreenContent(
         }
     }
 
-    val q = query.trim()
-    val tracksWord = if (en) "tracks" else "треков"
-    val filteredTracks = remember(q, smartFilter, allTracks, favIds, genreMap) {
-        allTracks.filter { t ->
-            val matchChip = when (smartFilter) { "fav" -> t.id in favIds; "dnb" -> t.bpm >= 160f; "chill" -> t.energy < 0.45f; "drive" -> t.energy >= 0.68f; else -> true }
-            val g = GenreStore.genreFor(t, genreMap)
-            val gDisp = if (g.isNotEmpty()) GenreStore.displayGenre(g, en) else ""
-            val matchQ = q.isEmpty() || t.title.contains(q, true) || t.artist.contains(q, true) || t.album.contains(q, true) || t.fileName.contains(q, true) || (g.isNotEmpty() && (g.contains(q, true) || gDisp.contains(q, true))) || (t.key.isNotEmpty() && t.key.contains(q, true)) || (t.bpm > 0f && t.bpm.toInt().toString().contains(q))
-            matchChip && matchQ
+    var debouncedQuery by remember { mutableStateOf(query.trim()) }
+    LaunchedEffect(query) {
+        val trimmed = query.trim()
+        if (trimmed.isEmpty()) debouncedQuery = ""
+        else {
+            delay(90L)
+            debouncedQuery = trimmed
         }
     }
-    val matchedArtists = remember(q, allTracks) {
-        if (q.isEmpty()) emptyList()
-        else {
-            val map = LinkedHashMap<String, Triple<String, Track, Int>>()
-            for (t in allTracks) {
-                for (art in splitTrackArtists(t.artist)) {
-                    if (art.equals("Unknown", true)) continue
-                    val match = if (q.length >= 2) art.contains(q, true) else art.equals(q, true)
-                    if (!match) continue
-                    val k = art.lowercase()
-                    val prev = map[k]
-                    map[k] = if (prev == null) Triple(art, t, 1) else prev.copy(third = prev.third + 1)
+    val q = debouncedQuery
+    val tracksWord = if (en) "tracks" else "треков"
+    val searchState by produceState(
+        initialValue = Triple(
+            if (q.isEmpty() && smartFilter == null) allTracks.take(80) else emptyList<Track>(),
+            emptyList<Triple<String, Track, Int>>(),
+            emptyList<Triple<String, String, Track>>()
+        ),
+        keys = arrayOf(q, smartFilter, allTracks, favIds, genreMap, en)
+    ) {
+        value = withContext(Dispatchers.Default) {
+            val fTracks = allTracks.filter { t ->
+                val matchChip = when (smartFilter) { "fav" -> t.id in favIds; "dnb" -> t.bpm >= 160f; "chill" -> t.energy < 0.45f; "drive" -> t.energy >= 0.68f; else -> true }
+                val g = GenreStore.genreFor(t, genreMap)
+                val gDisp = if (g.isNotEmpty()) GenreStore.displayGenre(g, en) else ""
+                val matchQ = q.isEmpty() || t.title.contains(q, true) || t.artist.contains(q, true) || t.album.contains(q, true) || t.fileName.contains(q, true) || (g.isNotEmpty() && (g.contains(q, true) || gDisp.contains(q, true))) || (t.key.isNotEmpty() && t.key.contains(q, true)) || (t.bpm > 0f && t.bpm.toInt().toString().contains(q))
+                matchChip && matchQ
+            }
+            val mArtists = if (q.isEmpty()) emptyList() else {
+                val map = LinkedHashMap<String, Triple<String, Track, Int>>()
+                for (t in allTracks) {
+                    for (art in splitTrackArtists(t.artist)) {
+                        if (art.equals("Unknown", true)) continue
+                        val match = if (q.length >= 2) art.contains(q, true) else art.equals(q, true)
+                        if (!match) continue
+                        val k = art.lowercase()
+                        val prev = map[k]
+                        map[k] = if (prev == null) Triple(art, t, 1) else prev.copy(third = prev.third + 1)
+                    }
+                }
+                map.values.sortedWith(compareByDescending<Triple<String, Track, Int>> { it.first.equals(q, true) }.thenByDescending { it.third }).take(10)
+            }
+            val mAlbums = if (q.length < 2) emptyList() else {
+                val map = LinkedHashMap<String, MutableList<Track>>()
+                val canon = HashMap<String, String>()
+                for (t in allTracks) {
+                    val raw = t.album.trim()
+                    if (raw.isEmpty() || !raw.contains(q, true)) continue
+                    val k = raw.lowercase()
+                    canon.putIfAbsent(k, raw)
+                    map.getOrPut(k) { ArrayList() }.add(t)
+                }
+                map.entries.take(10).map { (k, list) ->
+                    val name = canon[k] ?: k
+                    val arts = list.flatMap { splitTrackArtists(it.artist) }.distinctBy { it.lowercase() }
+                    val artStr = if (arts.size <= 2) arts.joinToString(", ") else arts.take(2).joinToString(", ") + " +${arts.size - 2}"
+                    Triple(name, "$artStr · ${list.size} $tracksWord", list.first())
                 }
             }
-            map.values.sortedWith(compareByDescending<Triple<String, Track, Int>> { it.first.equals(q, true) }.thenByDescending { it.third }).take(10)
+            Triple(fTracks, mArtists, mAlbums)
         }
     }
-    val matchedAlbums = remember(q, allTracks, en) {
-        if (q.length < 2) emptyList()
-        else {
-            val map = LinkedHashMap<String, MutableList<Track>>()
-            val canon = HashMap<String, String>()
-            for (t in allTracks) {
-                val raw = t.album.trim()
-                if (raw.isEmpty() || !raw.contains(q, true)) continue
-                val k = raw.lowercase()
-                canon.putIfAbsent(k, raw)
-                map.getOrPut(k) { ArrayList() }.add(t)
-            }
-            map.entries.take(10).map { (k, list) ->
-                val name = canon[k] ?: k
-                val arts = list.flatMap { splitTrackArtists(it.artist) }.distinctBy { it.lowercase() }
-                val artStr = if (arts.size <= 2) arts.joinToString(", ") else arts.take(2).joinToString(", ") + " +${arts.size - 2}"
-                Triple(name, "$artStr · ${list.size} $tracksWord", list.first())
-            }
-        }
-    }
+    val (filteredTracks, matchedArtists, matchedAlbums) = searchState
 
     Column(Modifier.fillMaxSize().background(Color(0xFF0A0D14).copy(alpha = if (th.bottomGradStrength > 0 && th.bottomGradForLists) 0.46f else 0.74f)).statusBarsPadding().padding(horizontal = 16.dp).padding(top = 12.dp, bottom = 6.dp)) {
         OutlinedTextField(

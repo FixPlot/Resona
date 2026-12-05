@@ -166,12 +166,14 @@ private class CascadeWaveState {
     }
 }
 
+private val blurLevelsPx = intArrayOf(0, 2, 5, 8, 11)
 private val blurEffectPool: Array<RenderEffect?> by lazy {
     if (Build.VERSION.SDK_INT >= 31) {
-        Array(17) { px ->
+        Array(blurLevelsPx.size) { i ->
+            val px = blurLevelsPx[i]
             if (px <= 0) null else BlurEffect(px.toFloat(), px.toFloat(), TileMode.Decal)
         }
-    } else arrayOfNulls(17)
+    } else arrayOfNulls(blurLevelsPx.size)
 }
 
 @Composable
@@ -184,6 +186,7 @@ fun LyricsOverlay(
     bgTop: Color,
     bgMid: Color,
     accent: Color,
+    isUiActive: Boolean = true,
     onSeek: (Long) -> Unit,
     onImportLrc: () -> Unit,
     onRefresh: () -> Unit,
@@ -282,7 +285,7 @@ fun LyricsOverlay(
             FluidLyricsBackground(
                 trackId = track.id,
                 visuals = visuals,
-                isPlaying = isPlaying,
+                isPlaying = isPlaying && isUiActive,
                 bgTop = bgTop,
                 bgMid = bgMid,
                 accent = accent
@@ -326,7 +329,7 @@ fun LyricsOverlay(
                                 trackId = sk.trackId, lyrics = readyLyr, theme = theme,
                                 translation = if (translateOn) translation else null,
                                 isTranslating = translateOn && isTranslating,
-                                isPlaying = isPlaying, accent = accent, onSeek = onSeek
+                                isPlaying = isPlaying && isUiActive, accent = accent, onSeek = onSeek
                             )
                         }
                     }
@@ -1171,8 +1174,15 @@ private fun SpicyLyricRow(
                 translationY = cascadeWave.offsetForRow(rowIndex, maxCascadePx)
                 transformOrigin = TransformOrigin(if (isRight) 1f else 0f, 0.5f)
                 if (Build.VERSION.SDK_INT >= 31) {
-                    val px = (animBlurDp * density).roundToInt().coerceIn(0, 16)
-                    renderEffect = if (px > 0) blurEffectPool[px] else null
+                    val rawPx = animBlurDp * density
+                    val bucket = when {
+                        rawPx < 1.0f -> 0
+                        rawPx < 3.5f -> 1
+                        rawPx < 6.5f -> 2
+                        rawPx < 9.5f -> 3
+                        else -> 4
+                    }
+                    renderEffect = blurEffectPool[bucket]
                 }
             }
             .clickable(
@@ -1827,6 +1837,7 @@ internal fun InlineLyricsPanel(
     theme: ThemeConfig,
     isPlaying: Boolean,
     accent: Color,
+    isUiActive: Boolean = true,
     onSeek: (Long) -> Unit,
     onImportLrc: () -> Unit,
     onRefresh: () -> Unit,
@@ -2074,7 +2085,7 @@ internal fun InlineLyricsPanel(
                             theme = theme,
                             translation = if (translateOn) translation else null,
                             isTranslating = translateOn && isTranslating,
-                            isPlaying = isPlaying,
+                            isPlaying = isPlaying && isUiActive,
                             accent = accent,
                             onSeek = onSeek,
                             horizontalPadding = 4.dp,

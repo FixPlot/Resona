@@ -105,7 +105,8 @@ private fun rememberSmoothPosMs(
     durationMs: Long,
     isPlaying: Boolean,
     isScrubbing: Boolean,
-    highRefresh: Boolean = true
+    highRefresh: Boolean = true,
+    isUiActive: Boolean = true
 ): MutableLongState {
     val smooth = remember { mutableLongStateOf(DjEngine.currentPositionMs()) }
     val anchor = remember { longArrayOf(DjEngine.currentPositionMs(), System.nanoTime()) }
@@ -134,8 +135,8 @@ private fun rememberSmoothPosMs(
         }
     }
 
-    LaunchedEffect(isPlaying, trackId, durationMs, isScrubbing, highRefresh) {
-        if (!isPlaying || isScrubbing) return@LaunchedEffect
+    LaunchedEffect(isPlaying, trackId, durationMs, isScrubbing, highRefresh, isUiActive) {
+        if (!isPlaying || isScrubbing || !isUiActive) return@LaunchedEffect
         anchor[0] = smooth.longValue
         anchor[1] = System.nanoTime()
         if (highRefresh) {
@@ -187,13 +188,14 @@ fun PowerampTapeWaveform(
     isMixing: Boolean, accent: Color, showRemaining: Boolean,
     mixMarkerMs: Long = 0L,
     heightDp: Dp = 138.dp,
+    isUiActive: Boolean = true,
     onToggle: () -> Unit, onPrev: () -> Unit, onNext: () -> Unit, onSeek: (Long) -> Unit
 ) {
     val bars = remember(trackId, peaks) { decodeBars(trackId, peaks, 220) }
     val dragState = remember { mutableStateOf<Long?>(null) }
     LaunchedEffect(trackId) { dragState.value = null }
     val isScrubbing = dragState.value != null
-    val smoothPosState = rememberSmoothPosMs(trackId, durationMs, isPlaying, isScrubbing)
+    val smoothPosState = rememberSmoothPosMs(trackId, durationMs, isPlaying, isScrubbing, isUiActive = isUiActive)
 
     val curDur by rememberUpdatedState(durationMs)
     val curSeek by rememberUpdatedState(onSeek)
@@ -345,13 +347,14 @@ fun StaticWaveformControls(
     trackId: Long, peaks: String = "", durationMs: Long, isPlaying: Boolean,
     isMixing: Boolean, accent: Color, showRemaining: Boolean,
     mixMarkerMs: Long = 0L,
+    isUiActive: Boolean = true,
     onToggle: () -> Unit, onPrev: () -> Unit, onNext: () -> Unit, onSeek: (Long) -> Unit
 ) {
     val bars = remember(trackId, peaks) { decodeBars(trackId, peaks, 64) }
     var widthPx by remember { mutableFloatStateOf(1f) }
     val dragMsState = remember { mutableStateOf<Long?>(null) }
     LaunchedEffect(trackId) { dragMsState.value = null }
-    val smoothPosState = rememberSmoothPosMs(trackId, durationMs, isPlaying, dragMsState.value != null, highRefresh = false)
+    val smoothPosState = rememberSmoothPosMs(trackId, durationMs, isPlaying, dragMsState.value != null, highRefresh = false, isUiActive = isUiActive)
     val curDur by rememberUpdatedState(durationMs); val curSeek by rememberUpdatedState(onSeek); val curMixing by rememberUpdatedState(isMixing)
     val curMarker by rememberUpdatedState(mixMarkerMs)
 
