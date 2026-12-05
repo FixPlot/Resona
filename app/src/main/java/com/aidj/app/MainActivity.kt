@@ -272,6 +272,7 @@ class MainActivity : ComponentActivity() {
             navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
         )
         ThemeStore.init(this)
+        AppIconManager.init(this)
         FavoritesStore.init(this)
         TrackMetaStore.init(this)
         PlaylistStore.init(this)
@@ -1282,7 +1283,8 @@ private fun DjScreen(
                                     onOpenOnboarding = { showOnboarding = true },
                                     onExportBackup = onExportBackup,
                                     onImportBackup = onImportBackup,
-                                    onOpenUpdateSheet = { showUpdateSheet = true }
+                                    onOpenUpdateSheet = { showUpdateSheet = true },
+                                    onPickIconImage = onPickCoverImage
                                 )
                             }
                         }

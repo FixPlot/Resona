@@ -57,6 +57,7 @@ data class DjUiState(
     val durationMs: Long = 0L,
     val crossfadeSec: Float = 9f,
     val quickFadeMs: Int = 250,
+    val playPauseFadeMs: Int = 350,
     val autoMix: Boolean = true,
     val bassSwap: Boolean = true,
     val vocalDuckMix: Boolean = true,
@@ -403,6 +404,7 @@ object DjEngine {
                 it.copy(
                     crossfadeSec = pr.getFloat("cf", 9f),
                     quickFadeMs = pr.getInt("qf", 250),
+                    playPauseFadeMs = pr.getInt("ppf", 350).coerceIn(0, 800),
                     autoMix = pr.getBoolean("amix", true),
                     bassSwap = pr.getBoolean("bs", true),
                     vocalDuckMix = pr.getBoolean("vduck", true),
@@ -1041,7 +1043,7 @@ object DjEngine {
     private fun saveMixer() {
         val st = _state.value
         appCtx?.getSharedPreferences("ai_dj_mixer", Context.MODE_PRIVATE)?.edit()
-            ?.putFloat("cf", st.crossfadeSec)?.putInt("qf", st.quickFadeMs)
+            ?.putFloat("cf", st.crossfadeSec)?.putInt("qf", st.quickFadeMs)?.putInt("ppf", st.playPauseFadeMs)
             ?.putBoolean("amix", st.autoMix)?.putBoolean("bs", st.bassSwap)?.putBoolean("vduck", st.vocalDuckMix)?.putBoolean("sdj", st.smartDj)?.putString("ord", st.orderMode.name)?.putString("disc_mode", st.discoveryMode.name)?.putString("mix_len", st.mixLengthMode.name)?.putString("mix_fx", st.mixFxProfile.name)?.putBoolean("tm", st.tempoMatch)
             ?.putBoolean("ln", st.lufsNorm)?.putFloat("lufs_t", st.lufsTarget)?.putBoolean("pr", st.prevRewinds)?.putBoolean("auto_ana", st.autoAnalyze)?.apply()
     }
@@ -1051,6 +1053,7 @@ object DjEngine {
         return org.json.JSONObject()
             .put("cf", st.crossfadeSec.toDouble())
             .put("qf", st.quickFadeMs)
+            .put("ppf", st.playPauseFadeMs)
             .put("amix", st.autoMix)
             .put("bs", st.bassSwap)
             .put("vduck", st.vocalDuckMix)
@@ -1075,6 +1078,7 @@ object DjEngine {
             it.copy(
                 crossfadeSec = o.optDouble("cf", cur.crossfadeSec.toDouble()).toFloat().coerceIn(4f, 14f),
                 quickFadeMs = o.optInt("qf", cur.quickFadeMs).coerceIn(0, 500),
+                playPauseFadeMs = o.optInt("ppf", cur.playPauseFadeMs).coerceIn(0, 800),
                 autoMix = o.optBoolean("amix", cur.autoMix),
                 bassSwap = o.optBoolean("bs", cur.bassSwap),
                 vocalDuckMix = o.optBoolean("vduck", cur.vocalDuckMix),
@@ -1095,6 +1099,7 @@ object DjEngine {
     }
     fun setCrossfade(sec: Float) { _state.update { it.copy(crossfadeSec = sec.coerceIn(4f, 14f)) }; saveMixer() }
     fun setQuickFade(ms: Int) { _state.update { it.copy(quickFadeMs = ms.coerceIn(0, 500)) }; saveMixer() }
+    fun setPlayPauseFade(ms: Int) { _state.update { it.copy(playPauseFadeMs = ms.coerceIn(0, 800)) }; saveMixer() }
     fun setAutoMix(enabled: Boolean) { _state.update { it.copy(autoMix = enabled) }; saveMixer() }
     fun toggleAutoMix(): Boolean { val nxt = !_state.value.autoMix; setAutoMix(nxt); return nxt }
     fun setBassSwap(enabled: Boolean) { _state.update { it.copy(bassSwap = enabled) }; saveMixer() }
@@ -1448,27 +1453,50 @@ object DjEngine {
         if (st.isPlaying) {
             pause()
         } else if (d.playbackState == Player.STATE_IDLE || d.playbackState == Player.STATE_ENDED || d.currentMediaItem == null) {
-            startDirect(cur)
+            startDirect(cur, fadeIn = true)
         } else {
             fadeActionJob?.cancel(); fadeActionJob = null
             cancelTail()
             procA.resetTransition(); procB.resetTransition()
             val spd = editorPlaybackSpeed; d.setPlaybackParameters(if (kotlin.math.abs(spd - 1f) < 0.01f) PlaybackParameters.DEFAULT else PlaybackParameters(spd, 1f))
             if (!requestAudioFocus()) return
+            val fadeMs = _state.value.playPauseFadeMs
+            val startM = when {
+                fadeMs <= 20 -> 1f
+                d.isPlaying -> pauseFadeMultiplier.coerceIn(0f, 1f)
+                else -> 0f
+            }
+            pauseFadeMultiplier = startM
             setActiveLufsGain(lufsGain(cur)); setDeckVol(d, 1f)
-            val startM = if (d.isPlaying) pauseFadeMultiplier else 0f
-            pauseFadeMultiplier = startM; applyDeckVolumes()
             if (!d.isPlaying) d.play()
             syncQueueState(isPlaying = true, isMixing = false, status = AppStrings.current().statusOnAir)
-            fadeActionJob = scope.launch {
-                val steps = 9
-                for (i in 1..steps) {
-                    delay(18L); val p = i.toFloat() / steps
-                    pauseFadeMultiplier = startM + (1f - startM) * (p * p * (3f - 2f * p))
-                    applyDeckVolumes()
+            if (startM < 0.99f) launchFadeIn(startM)
+        }
+    }
+
+    private fun launchFadeIn(startM: Float) {
+        val fadeMs = _state.value.playPauseFadeMs
+        if (fadeMs <= 20) {
+            pauseFadeMultiplier = 1f; applyDeckVolumes(); return
+        }
+        val remMs = (fadeMs * (1f - startM).coerceIn(0.18f, 1f)).toLong().coerceAtLeast(48L)
+        val steps = (remMs / 12L).toInt().coerceIn(4, 70)
+        val stepDt = (remMs / steps).coerceAtLeast(10L)
+        fadeActionJob = scope.launch {
+            if (startM <= 0.01f) {
+                var waited = 0L
+                while (waited < 240L && activeDeck()?.playbackState == Player.STATE_BUFFERING) {
+                    delay(15L); waited += 15L
                 }
-                pauseFadeMultiplier = 1f; applyDeckVolumes()
             }
+            for (i in 1..steps) {
+                delay(stepDt)
+                val p = i.toFloat() / steps
+                val curve = p * p * (1.45f - 0.45f * p)
+                pauseFadeMultiplier = (startM + (1f - startM) * curve).coerceIn(0f, 1f)
+                applyDeckVolumes()
+            }
+            pauseFadeMultiplier = 1f; applyDeckVolumes()
         }
     }
 
@@ -1482,16 +1510,22 @@ object DjEngine {
         fadeActionJob?.cancel(); fadeActionJob = null
         syncQueueState(isPlaying = false, isMixing = false, status = AppStrings.current().statusPaused)
         val d = activeDeck()
-        if (smooth && wasPlaying && d != null) {
-            val startM = pauseFadeMultiplier
+        val fadeMs = _state.value.playPauseFadeMs
+        if (smooth && wasPlaying && d != null && fadeMs > 20) {
+            val startM = pauseFadeMultiplier.coerceIn(0f, 1f)
+            val effMs = (fadeMs * startM.coerceAtLeast(0.2f)).toLong().coerceAtLeast(48L)
+            val steps = (effMs / 12L).toInt().coerceIn(4, 70)
+            val stepDt = (effMs / steps).coerceAtLeast(10L)
             fadeActionJob = scope.launch {
-                val steps = 8
                 for (i in 1..steps) {
-                    delay(18L); val p = i.toFloat() / steps
-                    pauseFadeMultiplier = startM * (1f - p * p * (3f - 2f * p))
+                    delay(stepDt)
+                    val u = 1f - (i.toFloat() / steps)
+                    pauseFadeMultiplier = (startM * u * u * (0.35f + 0.65f * u)).coerceIn(0f, 1f)
                     applyDeckVolumes()
                 }
                 pauseFadeMultiplier = 0f; applyDeckVolumes()
+                val drainMs = if (NativeAudioEngine.loaded) NativeAudioEngine.getHwLatencyMs().coerceIn(30, 95).toLong() else 45L
+                delay(drainMs)
                 procA.resetTransition(); procB.resetTransition()
                 d.pause(); d.setPlaybackParameters(PlaybackParameters.DEFAULT); cancelTail()
                 AudioSpectrumBus.clear()
@@ -1611,10 +1645,10 @@ object DjEngine {
         }
     }
 
-    private fun startDirect(t: Track) {
+    private fun startDirect(t: Track, fadeIn: Boolean = false) {
         ensureDecksReady()
         if (!requestAudioFocus()) return
-        fadeActionJob?.cancel(); fadeActionJob = null; pauseFadeMultiplier = 1f
+        fadeActionJob?.cancel(); fadeActionJob = null
         mixJob?.cancel(); mixJob = null; tailJob?.cancel(); tailJob = null
         pendingVibeTrackId = -1L; preSpokenSourceTrackId = -1L
         cancelTail(); procA.resetTransition(); procB.resetTransition()
@@ -1627,10 +1661,13 @@ object DjEngine {
             t.cueInMs.takeIf { it > 1000L && it < t.durationMs - 15000L } ?: 0L
         }
         if (isFinalSleepTrack() && sleepFadeMultiplier < 0.999f) sleepFadeMultiplier = 1f
+        val doFade = fadeIn && _state.value.playPauseFadeMs > 20
+        pauseFadeMultiplier = if (doFade) 0f else 1f
         setActiveLufsGain(lufsGain(t)); val spd = editorPlaybackSpeed; d.setPlaybackParameters(if (abs(spd - 1f) < 0.01f) PlaybackParameters.DEFAULT else PlaybackParameters(spd, 1f)); setDeckVol(d, 1f)
         d.setMediaItem(MediaItem.fromUri(t.uri), cue); d.prepare()
         d.play(); appCtx?.let { broadcastEq(it, d.audioSessionId) }
         syncQueueState(isPlaying = true, isMixing = false, posMs = cue, status = AppStrings.current().statusOnAir)
+        if (doFade) launchFadeIn(0f)
     }
 
     fun dropVibeTrack(trackId: Long, underVoice: Boolean) {

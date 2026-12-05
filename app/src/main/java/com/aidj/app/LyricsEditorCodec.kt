@@ -99,12 +99,16 @@ object LyricsEditorCodec {
             if (v && !inV) vPos.add(i)
             inV = v
         }
-        // Handle silent English trailing 'e' (e.g. "time", "make")
+        // Handle silent English trailing 'e' & contractions (e.g. "time", "while", "there's", "you're")
         val hasCyrillic = w.any { it in '\u0400'..'\u04FF' }
         if (!hasCyrillic && vPos.size >= 2) {
-            val lastLetterIdx = w.indexOfLast { it.isLetter() }
-            if (lastLetterIdx > 1 && w[lastLetterIdx].lowercaseChar() == 'e' && vPos.last() == lastLetterIdx && w[lastLetterIdx - 1].lowercaseChar() != 'l') {
-                vPos.removeAt(vPos.lastIndex)
+            val apos = w.indexOf('\'').takeIf { it > 0 } ?: w.indexOf('’').takeIf { it > 0 }
+            if (apos != null) vPos.removeAll { it > apos }
+            val stemEnd = if (apos != null) apos - 1 else w.indexOfLast { it.isLetter() }
+            if (vPos.size >= 2 && stemEnd > 1 && w[stemEnd].lowercaseChar() == 'e' && vPos.last() == stemEnd) {
+                val prevCh = w[stemEnd - 1].lowercaseChar()
+                val isSyllabicLe = prevCh == 'l' && stemEnd >= 2 && !isVowel(w[stemEnd - 2])
+                if (!isSyllabicLe) vPos.removeAt(vPos.lastIndex)
             }
         }
         if (vPos.size <= 1) return listOf(w)

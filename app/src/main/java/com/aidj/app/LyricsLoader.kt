@@ -40,7 +40,7 @@ object LyricsLoader {
 
     suspend fun saveEditedLyrics(ctx: Context, trackId: Long, ttml: String, fallbackLrc: String): Boolean = withContext(Dispatchers.IO) {
         val app = ctx.applicationContext
-        val pTtml = LyricsParsers.parseAuto(ttml, "Lyrics Studio")
+        val pTtml = LyricsParsers.parseTtml(ttml, "Lyrics Studio")
         val useTtml = pTtml.hasLyrics
         val parsed = if (useTtml) pTtml else LyricsParsers.parseLrc(fallbackLrc, "Lyrics Studio")
         if (!parsed.hasLyrics) return@withContext false

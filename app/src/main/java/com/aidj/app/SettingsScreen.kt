@@ -32,7 +32,7 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 
 enum class SettingsSection {
-    AUDIO_OUTPUT, MIXER, LIBRARY, APPEARANCE, LYRICS, AI_DJ, RADIO, LASTFM, PC_CONNECT, APP_SYSTEM
+    AUDIO_OUTPUT, MIXER, LIBRARY, APPEARANCE, APP_ICON, LYRICS, AI_DJ, RADIO, LASTFM, PC_CONNECT, APP_SYSTEM
 }
 
 private fun sectionTitle(sec: SettingsSection, en: Boolean): String = when (sec) {
@@ -40,6 +40,7 @@ private fun sectionTitle(sec: SettingsSection, en: Boolean): String = when (sec)
     SettingsSection.MIXER -> if (en) "DJ Mixer & Playback" else "DJ-микшер и плеер"
     SettingsSection.LIBRARY -> if (en) "Library & Analysis" else "Библиотека и анализ"
     SettingsSection.APPEARANCE -> if (en) "Look & Theme" else "Интерфейс и тема"
+    SettingsSection.APP_ICON -> if (en) "App Icon & Name" else "Иконка и название"
     SettingsSection.LYRICS -> if (en) "Lyrics" else "Тексты песен"
     SettingsSection.AI_DJ -> if (en) "Voice AI DJ" else "Голосовой AI DJ"
     SettingsSection.RADIO -> if (en) "Discovery Radio" else "Discovery Радио"
@@ -68,7 +69,8 @@ fun SettingsScreenContent(
     onOpenOnboarding: () -> Unit = {},
     onExportBackup: (includeSecrets: Boolean) -> Unit = {},
     onImportBackup: () -> Unit = {},
-    onOpenUpdateSheet: () -> Unit = {}
+    onOpenUpdateSheet: () -> Unit = {},
+    onPickIconImage: ((Uri) -> Unit) -> Unit = {}
 ) {
     val s = LocalStrings.current
     val en = s.isEn
@@ -134,6 +136,7 @@ fun SettingsScreenContent(
                             SettingsSection.MIXER -> MixerSettingsContent(st, accent)
                             SettingsSection.LIBRARY -> LibrarySettingsContent(st, theme, accent, onOpenFolders, onImportIndex, onRescan)
                             SettingsSection.APPEARANCE -> AppearanceSettingsContent(theme, accent) { showGradColorPicker = true }
+                            SettingsSection.APP_ICON -> AppIconSettingsContent(accent = accent, onPickGalleryImage = onPickIconImage)
                             SettingsSection.LYRICS -> LyricsSettingsContent(theme, accent)
                             SettingsSection.AI_DJ -> AiDjSettingsTab(st, accent)
                             SettingsSection.RADIO -> RadioSettingsCard(st, accent)
@@ -184,6 +187,7 @@ private fun SettingsRootMenu(
     val conn by PhoneConnectManager.state.collectAsState()
     val ana by TrackAnalyzer.state.collectAsState()
     val upd by AppUpdater.state.collectAsState()
+    val appId by AppIconManager.state.collectAsState()
     val versionName = upd.currentVersion.ifBlank {
         remember(ctx) { runCatching { ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName ?: "" }.getOrDefault("") }
     }
@@ -304,6 +308,8 @@ private fun SettingsRootMenu(
             SettingsMenuRow(sectionTitle(SettingsSection.LIBRARY, en), libSub, accent, active = ana.isRunning, icon = { IconFolder(accent, 19.dp) }) { onOpen(SettingsSection.LIBRARY) }
             SettingsDivider()
             SettingsMenuRow(sectionTitle(SettingsSection.APPEARANCE, en), lookSub, accent, icon = { IconPalette(accent, 19.dp) }) { onOpen(SettingsSection.APPEARANCE) }
+            SettingsDivider()
+            SettingsMenuRow(sectionTitle(SettingsSection.APP_ICON, en), "${appId.name.label} · ${if (en) appId.icon.en else appId.icon.ru}", accent, active = appId.icon != AppIconStyle.CLASSIC || appId.name != AppLauncherName.RESONA, icon = { IconPhoneDevice(accent, 19.dp) }) { onOpen(SettingsSection.APP_ICON) }
             SettingsDivider()
             SettingsMenuRow(sectionTitle(SettingsSection.LYRICS, en), lyricsSub, accent, active = theme.lyricsOnlineRich, icon = { IconLyrics(accent, 18.dp) }) { onOpen(SettingsSection.LYRICS) }
         }
@@ -830,6 +836,11 @@ private fun MixerSettingsContent(st: DjUiState, accent: Color) {
                 }
             }
             ToggleRow(s.prevRewindTitle, s.prevRewindSub, st.prevRewinds, accent) { DjEngine.setPrevRewinds(it) }
+            SliderRow(
+                if (s.isEn) "Play / Pause fade" else "Плавность Play / Pause",
+                if (st.playPauseFadeMs <= 20) s.instant else "${st.playPauseFadeMs} ${s.msShort}",
+                st.playPauseFadeMs.toFloat(), 0f..800f, accent
+            ) { v -> DjEngine.setPlayPauseFade(((v / 25f).roundToInt() * 25).coerceIn(0, 800)) }
             SliderRow(s.quickSkip, if (st.quickFadeMs <= 20) s.instant else "${st.quickFadeMs} ${s.msShort}", st.quickFadeMs.toFloat(), 0f..500f, accent) { DjEngine.setQuickFade(it.toInt()) }
         }
     }

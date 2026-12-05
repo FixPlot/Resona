@@ -16,8 +16,7 @@ object LyricsParsers {
         val trimmed = raw.trim()
         if (trimmed.isEmpty()) return TrackLyrics()
         if (trimmed.startsWith("<") && (trimmed.contains("<tt", true) || trimmed.contains("<body", true))) {
-            val ttml = parseTtml(trimmed, source)
-            if (ttml.hasLyrics) return ttml
+            return parseTtml(trimmed, source)
         }
         if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
             val spicy = parseSpicyLyricsJson(trimmed, source)
@@ -213,7 +212,7 @@ object LyricsParsers {
                             }
                             "p" -> if (inP) {
                                 val builtText = if (pSyls.isNotEmpty()) joinSyllables(pSyls) else pPlain.toString().replace(Regex("""\s+"""), " ").trim()
-                                if (builtText.isNotEmpty() && pStart >= 0L) {
+                                if (builtText.isNotEmpty()) {
                                     if (pSyls.dropLast(1).any { !it.spaceAfter }) hasSubWordSyl = true
                                     lines.add(LyricLine(pStart, pEnd, builtText, pSyls.toList(), pBgs.toList(), pAlign, false))
                                 }
@@ -230,7 +229,8 @@ object LyricsParsers {
         val sync = when {
             anySyl && hasSubWordSyl -> LyricSyncType.SYLLABLE
             anySyl -> LyricSyncType.WORD
-            else -> LyricSyncType.LINE
+            TrackLyrics.hasValidSyncTimings(lines) -> LyricSyncType.LINE
+            else -> LyricSyncType.UNSYNCED
         }
         return finalizeLyrics(lines, sync, source, writers.joinToString(", "))
     }
