@@ -36,6 +36,8 @@ import okhttp3.Request
 import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
+import java.net.URLDecoder
+import java.net.URLEncoder
 import java.util.Locale
 import java.util.concurrent.TimeUnit
 
@@ -129,55 +131,7 @@ object AppUpdater {
         checkJob?.cancel()
         checkJob = scope.launch {
             try {
-                val req = Request.Builder()
-                    .url(LATEST_RELEASE_API)
-                    .header("Accept", "application/vnd.github+json")
-                    .header("User-Agent", "Resona-Android/${_state.value.currentVersion}")
-                    .build()
-
-                val result = client.newCall(req).execute().use { resp ->
-                    val code = resp.code
-                    val body = resp.body?.string().orEmpty()
-                    if (code == 404) {
-                        val en = AppStrings.current().isEn
-                        return@use Result.failure<ReleaseUpdateInfo>(
-                            IllegalStateException(
-                                if (en) "No public GitHub releases found (check if repo is public)"
-                                else "Публичные релизы не найдены (возможно, репо приватный)"
-                            )
-                        )
-                    }
-                    if (!resp.isSuccessful) {
-                        return@use Result.failure(IllegalStateException("GitHub HTTP $code"))
-                    }
-                    val o = JSONObject(body)
-                    val rawTag = o.optString("tag_name", "").trim()
-                    val name = o.optString("name", rawTag).trim().ifEmpty { rawTag }
-                    val changelog = o.optString("body", "").trim()
-                    val htmlUrl = o.optString("html_url", "$REPO_URL/releases").trim()
-
-                    var apkUrl = ""
-                    var apkName = ""
-                    var apkSize = 0L
-                    val assets = o.optJSONArray("assets")
-                    if (assets != null) {
-                        for (i in 0 until assets.length()) {
-                            val ao = assets.optJSONObject(i) ?: continue
-                            val an = ao.optString("name", "")
-                            if (!an.endsWith(".apk", ignoreCase = true)) continue
-                            val url = ao.optString("browser_download_url", "")
-                            val sz = ao.optLong("size", 0L)
-                            val isBetter = apkUrl.isEmpty() ||
-                                compareSemver(an, apkName) > 0 ||
-                                (compareSemver(an, apkName) == 0 && an.startsWith("Resona", true) && !apkName.startsWith("Resona", true))
-                            if (isBetter) {
-                                apkUrl = url; apkName = an; apkSize = sz
-                            }
-                        }
-                    }
-                    val resolvedTag = extractVersionTag(rawTag, apkName, name).ifEmpty { rawTag }
-                    Result.success(ReleaseUpdateInfo(resolvedTag, name, changelog, apkUrl, apkName, apkSize, htmlUrl))
-                }
+                val result = fetchLatestRelease()
 
                 val now = System.currentTimeMillis()
                 prefs?.edit()?.putLong("last_checked_ms", now)?.apply()
@@ -373,6 +327,221 @@ object AppUpdater {
                 if (f.name.endsWith(".part") || f.lastModified() < cutoff) f.delete()
             }
         }
+    }
+
+    private fun saveCachedRelease(info: ReleaseUpdateInfo, etag: String?) {
+        val j = JSONObject()
+            .put("tag", info.tagName)
+            .put("title", info.title)
+            .put("body", info.changelog)
+            .put("apkUrl", info.apkUrl)
+            .put("apkName", info.apkName)
+            .put("apkSize", info.apkSizeBytes)
+            .put("htmlUrl", info.htmlUrl)
+        prefs?.edit()?.apply {
+            putString("cached_release", j.toString())
+            if (!etag.isNullOrBlank()) putString("cached_etag", etag)
+        }?.apply()
+    }
+
+    private fun loadCachedRelease(): ReleaseUpdateInfo? = runCatching {
+        val raw = prefs?.getString("cached_release", null) ?: return null
+        val o = JSONObject(raw)
+        val tag = o.optString("tag", "").trim()
+        if (tag.isEmpty()) return null
+        ReleaseUpdateInfo(
+            tagName = tag,
+            title = o.optString("title", tag),
+            changelog = o.optString("body", ""),
+            apkUrl = o.optString("apkUrl", ""),
+            apkName = o.optString("apkName", ""),
+            apkSizeBytes = o.optLong("apkSize", 0L),
+            htmlUrl = o.optString("htmlUrl", "$REPO_URL/releases")
+        )
+    }.getOrNull()
+
+    private fun fetchLatestRelease(): Result<ReleaseUpdateInfo> {
+        val cachedInfo = loadCachedRelease()
+        val cachedEtag = prefs?.getString("cached_etag", null)?.takeIf { it.isNotBlank() && cachedInfo != null }
+
+        val apiReq = Request.Builder()
+            .url(LATEST_RELEASE_API)
+            .header("Accept", "application/vnd.github+json")
+            .header("X-GitHub-Api-Version", "2022-11-28")
+            .header("User-Agent", "Resona-Android/${_state.value.currentVersion}")
+            .apply { if (cachedEtag != null) header("If-None-Match", cachedEtag) }
+            .build()
+
+        var apiStatus = 0
+        val apiParsed = runCatching {
+            client.newCall(apiReq).execute().use { resp ->
+                apiStatus = resp.code
+                if (apiStatus == 304 && cachedInfo != null) {
+                    return@use Result.success(cachedInfo)
+                }
+                val body = resp.body?.string().orEmpty()
+                if (apiStatus == 404) {
+                    val en = AppStrings.current().isEn
+                    return@use Result.failure<ReleaseUpdateInfo>(
+                        IllegalStateException(
+                            if (en) "No public GitHub releases found (check if repo is public)"
+                            else "Публичные релизы не найдены (возможно, репо приватный)"
+                        )
+                    )
+                }
+                if (!resp.isSuccessful) {
+                    return@use Result.failure(IllegalStateException("GitHub HTTP $apiStatus"))
+                }
+                val o = JSONObject(body)
+                val rawTag = o.optString("tag_name", "").trim()
+                val name = o.optString("name", rawTag).trim().ifEmpty { rawTag }
+                val changelog = o.optString("body", "").trim()
+                val htmlUrl = o.optString("html_url", "$REPO_URL/releases").trim()
+
+                var apkUrl = ""
+                var apkName = ""
+                var apkSize = 0L
+                val assets = o.optJSONArray("assets")
+                if (assets != null) {
+                    for (i in 0 until assets.length()) {
+                        val ao = assets.optJSONObject(i) ?: continue
+                        val an = ao.optString("name", "")
+                        if (!an.endsWith(".apk", ignoreCase = true)) continue
+                        val url = ao.optString("browser_download_url", "")
+                        val sz = ao.optLong("size", 0L)
+                        val isBetter = apkUrl.isEmpty() ||
+                            compareSemver(an, apkName) > 0 ||
+                            (compareSemver(an, apkName) == 0 && an.startsWith("Resona", true) && !apkName.startsWith("Resona", true))
+                        if (isBetter) {
+                            apkUrl = url; apkName = an; apkSize = sz
+                        }
+                    }
+                }
+                val resolvedTag = extractVersionTag(rawTag, apkName, name).ifEmpty { rawTag }
+                val info = ReleaseUpdateInfo(resolvedTag, name, changelog, apkUrl, apkName, apkSize, htmlUrl)
+                saveCachedRelease(info, resp.header("ETag"))
+                Result.success(info)
+            }
+        }.getOrElse { Result.failure(it) }
+
+        if (apiParsed.isSuccess || apiStatus == 404) return apiParsed
+
+        // Fallback to un-rate-limited github.com web endpoints (bypasses api.github.com 403/429 limits)
+        fetchLatestViaWebFallback()?.let { webInfo ->
+            saveCachedRelease(webInfo, null)
+            return Result.success(webInfo)
+        }
+
+        if (apiStatus == 403 || apiStatus == 429) {
+            val en = AppStrings.current().isEn
+            return Result.failure(
+                IllegalStateException(
+                    if (en) "GitHub rate limit (HTTP $apiStatus) — try again later or open GitHub"
+                    else "Лимит запросов GitHub (HTTP $apiStatus) — попробуй позже или открой GitHub"
+                )
+            )
+        }
+        return apiParsed
+    }
+
+    private fun fetchLatestViaWebFallback(): ReleaseUpdateInfo? = runCatching {
+        val webUa = "Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/133.0.0.0 Mobile Safari/537.36"
+        val req = Request.Builder()
+            .url("$REPO_URL/releases/latest")
+            .header("User-Agent", webUa)
+            .header("Accept", "text/html,application/xhtml+xml")
+            .build()
+        val (finalUrl, html) = client.newCall(req).execute().use { resp ->
+            if (!resp.isSuccessful) return null
+            resp.request.url.toString() to resp.body?.string().orEmpty()
+        }
+        if (!finalUrl.contains("/releases/tag/", ignoreCase = true)) return null
+        val encodedTag = finalUrl.substringAfter("/releases/tag/").substringBefore('?').substringBefore('#').trim()
+        if (encodedTag.isEmpty()) return null
+        val rawTag = runCatching { URLDecoder.decode(encodedTag, "UTF-8") }.getOrDefault(encodedTag)
+
+        val title = Regex("""<h1[^>]*class="[^"]*d-inline[^"]*"[^>]*>(.*?)</h1>""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
+            .find(html)?.groupValues?.get(1)?.let { htmlToPlain(it) }?.takeIf { it.isNotBlank() } ?: rawTag
+        val changelog = extractMarkdownBody(html)
+
+        var apkUrl = ""
+        var apkName = ""
+        val assetsReq = Request.Builder()
+            .url("$REPO_URL/releases/expanded_assets/${URLEncoder.encode(rawTag, "UTF-8")}")
+            .header("User-Agent", webUa)
+            .header("Accept", "text/html")
+            .header("X-Requested-With", "XMLHttpRequest")
+            .build()
+        val assetsHtml = runCatching {
+            client.newCall(assetsReq).execute().use { r -> if (r.isSuccessful) r.body?.string().orEmpty() else "" }
+        }.getOrDefault("")
+
+        val apkRx = Regex("""href="(/[^"]+/releases/download/[^"]+\.apk)"""", RegexOption.IGNORE_CASE)
+        for (m in apkRx.findAll(assetsHtml + "
+" + html)) {
+            val relHref = m.groupValues[1]
+            val an = runCatching { URLDecoder.decode(relHref.substringAfterLast('/'), "UTF-8") }
+                .getOrDefault(relHref.substringAfterLast('/'))
+            val url = "https://github.com$relHref"
+            val isBetter = apkUrl.isEmpty() ||
+                compareSemver(an, apkName) > 0 ||
+                (compareSemver(an, apkName) == 0 && an.startsWith("Resona", true) && !apkName.startsWith("Resona", true))
+            if (isBetter) {
+                apkUrl = url; apkName = an
+            }
+        }
+
+        val resolvedTag = extractVersionTag(rawTag, apkName, title).ifEmpty { rawTag }
+        if (apkUrl.isEmpty() && resolvedTag.startsWith("v", ignoreCase = true)) {
+            val guessedName = "Resona-$resolvedTag.apk"
+            val guessedUrl = "$REPO_URL/releases/download/$encodedTag/$guessedName"
+            val okHead = runCatching {
+                val hReq = Request.Builder().url(guessedUrl).head().header("User-Agent", webUa).build()
+                client.newCall(hReq).execute().use { it.isSuccessful }
+            }.getOrDefault(false)
+            if (okHead) {
+                apkUrl = guessedUrl
+                apkName = guessedName
+            }
+        }
+        ReleaseUpdateInfo(resolvedTag, title, changelog, apkUrl, apkName, 0L, finalUrl)
+    }.getOrNull()
+
+    private fun extractMarkdownBody(html: String): String {
+        val m = Regex("""<div[^>]*class="[^"]*markdown-body[^"]*"[^>]*>""", RegexOption.IGNORE_CASE).find(html) ?: return ""
+        var pos = m.range.last + 1
+        var depth = 1
+        val divRx = Regex("""<(/?)div[^>]*>""", RegexOption.IGNORE_CASE)
+        var endPos = -1
+        for (dm in divRx.findAll(html, pos)) {
+            if (dm.groupValues[1] == "/") depth-- else depth++
+            if (depth == 0) { endPos = dm.range.first; break }
+        }
+        if (endPos <= pos) return ""
+        return htmlToPlain(html.substring(pos, endPos))
+    }
+
+    private fun htmlToPlain(raw: String): String {
+        var s = raw
+            .replace(Regex("""<br\s*/?>""", RegexOption.IGNORE_CASE), "
+")
+            .replace(Regex("""</p>|</li>|</h[1-6]>""", RegexOption.IGNORE_CASE), "
+")
+            .replace(Regex("""<li[^>]*>""", RegexOption.IGNORE_CASE), "• ")
+            .replace(Regex("""<[^>]+>"""), "")
+            .replace("&amp;", "&")
+            .replace("&lt;", "<")
+            .replace("&gt;", ">")
+            .replace("&quot;", """)
+            .replace("&#39;", "'")
+            .replace("&apos;", "'")
+            .replace("&nbsp;", " ")
+        s = s.lines().map { it.trimEnd() }.joinToString("
+")
+        return s.replace(Regex("""
+{3,}"""), "
+
+").trim()
     }
 
     private val verRx = Regex("""v?(\d+(?:\.\d+){1,3})""", RegexOption.IGNORE_CASE)

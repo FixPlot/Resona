@@ -28,7 +28,8 @@ data class TrackVisuals(
     val bgTop: Color = Color(0xFF1F2A44),
     val bgMid: Color = Color(0xFF101522),
     val accent: Color = Color(0xFF38BDF8),
-    val audioSpec: String = ""
+    val audioSpec: String = "",
+    val trackId: Long = 0L
 )
 
 object ArtworkLoader {
@@ -297,7 +298,7 @@ object ArtworkLoader {
         }
         val th = ThemeStore.config.value
         val defBlur = bgSmall?.let { getBlurredBg(track.id, it, th.bgBlurLevel, th.bgDetails) }
-        return TrackVisuals(bmp?.asImageBitmap(), bmp, notifBmp, bgSmall, defBlur, top, mid, acc, parts.joinToString(" · "))
+        return TrackVisuals(bmp?.asImageBitmap(), bmp, notifBmp, bgSmall, defBlur, top, mid, acc, parts.joinToString(" · "), track.id)
     }
 
     private fun fastBlur(src: Bitmap, radius: Int): Bitmap {

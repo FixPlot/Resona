@@ -874,13 +874,26 @@ internal fun DeskModeOverlay(
         }
     }
 
+    val tid = track?.id ?: 0L
+    val matchedVisuals = remember(tid, visuals) {
+        when {
+            tid != 0L && visuals.trackId == tid -> visuals
+            tid != 0L -> ArtworkLoader.getCached(tid) ?: TrackVisuals(trackId = tid)
+            else -> TrackVisuals()
+        }
+    }
+    val srcBg = matchedVisuals.bgBitmap
     val blurBg by produceState(
-        initialValue = track?.let { ArtworkLoader.getCachedFluidBg(it.id) } ?: visuals.defaultBlurBg,
-        keys = arrayOf(track?.id, visuals.bgBitmap)
+        initialValue = if (tid != 0L) (ArtworkLoader.getCachedFluidBg(tid) ?: matchedVisuals.defaultBlurBg) else null,
+        keys = arrayOf(tid, srcBg)
     ) {
-        val src = visuals.bgBitmap ?: run { value = null; return@produceState }
-        val tid = track?.id ?: 0L
-        value = ArtworkLoader.getCachedFluidBg(tid) ?: withContext(Dispatchers.Default) { ArtworkLoader.getFluidLyricsBg(tid, src) }
+        if (tid == 0L || srcBg == null) {
+            value = null
+            return@produceState
+        }
+        value = ArtworkLoader.getCachedFluidBg(tid) ?: withContext(Dispatchers.Default) {
+            ArtworkLoader.getFluidLyricsBg(tid, srcBg)
+        }
     }
 
     val dimOverlayAlpha by animateFloatAsState(if (nightDim) 0.58f else 0.0f, tween(350), label = "deskDim")
@@ -897,23 +910,39 @@ internal fun DeskModeOverlay(
             }
     ) {
         // Blurred ambient artwork background
-        if (theme.colorMode != ThemeColorMode.AMOLED && blurBg != null) {
-            Image(
-                bitmap = blurBg!!,
-                contentDescription = null,
-                contentScale = ContentScale.Crop,
-                filterQuality = FilterQuality.Low,
-                modifier = Modifier.fillMaxSize()
-            )
-            Box(
-                Modifier.fillMaxSize().background(
-                    Brush.verticalGradient(
-                        0f to Color.Black.copy(alpha = 0.54f),
-                        0.5f to Color.Black.copy(alpha = 0.44f),
-                        1f to Color.Black.copy(alpha = 0.72f)
+        if (theme.colorMode != ThemeColorMode.AMOLED) {
+            Crossfade(
+                targetState = blurBg,
+                animationSpec = tween(380),
+                label = "deskBgFade"
+            ) { img ->
+                if (img != null) {
+                    Box(Modifier.fillMaxSize()) {
+                        Image(
+                            bitmap = img,
+                            contentDescription = null,
+                            contentScale = ContentScale.Crop,
+                            filterQuality = FilterQuality.Low,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                        Box(
+                            Modifier.fillMaxSize().background(
+                                Brush.verticalGradient(
+                                    0f to Color.Black.copy(alpha = 0.54f),
+                                    0.5f to Color.Black.copy(alpha = 0.44f),
+                                    1f to Color.Black.copy(alpha = 0.72f)
+                                )
+                            )
+                        )
+                    }
+                } else {
+                    Box(
+                        Modifier.fillMaxSize().background(
+                            Brush.radialGradient(listOf(accent.copy(alpha = 0.16f), Color.Black), radius = 1100f)
+                        )
                     )
-                )
-            )
+                }
+            }
         } else {
             Box(
                 Modifier.fillMaxSize().background(
@@ -961,10 +990,15 @@ internal fun DeskModeOverlay(
                         },
                     contentAlignment = Alignment.Center
                 ) {
-                    val img = visuals.imageBitmap
-                    if (img != null) Image(img, null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
-                    else Box(Modifier.fillMaxSize().background(Brush.linearGradient(listOf(bgTop, Color(0xFF0E1119)))), contentAlignment = Alignment.Center) {
-                        Text("RESONA", color = Color.White.copy(alpha = 0.25f), fontSize = 26.sp, fontWeight = FontWeight.Black, letterSpacing = 4.sp)
+                    Crossfade(
+                        targetState = matchedVisuals.imageBitmap,
+                        animationSpec = tween(220),
+                        label = "deskCoverFade"
+                    ) { img ->
+                        if (img != null) Image(img, null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                        else Box(Modifier.fillMaxSize().background(Brush.linearGradient(listOf(bgTop, Color(0xFF0E1119)))), contentAlignment = Alignment.Center) {
+                            Text("RESONA", color = Color.White.copy(alpha = 0.25f), fontSize = 26.sp, fontWeight = FontWeight.Black, letterSpacing = 4.sp)
+                        }
                     }
                     if (st.isMixing) {
                         MixBadge(accent, st.activeMixStyleLabel, Modifier.align(Alignment.BottomStart).padding(10.dp))

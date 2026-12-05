@@ -381,11 +381,12 @@ private fun FluidLyricsBackground(
     bgMid: Color,
     accent: Color
 ) {
+    val safeSrc = if (visuals.trackId == trackId) visuals.bgBitmap else ArtworkLoader.getCached(trackId)?.bgBitmap
     val fluidImg by produceState(
-        initialValue = ArtworkLoader.getCachedFluidBg(trackId) ?: visuals.defaultBlurBg,
-        keys = arrayOf(trackId, visuals.bgBitmap)
+        initialValue = ArtworkLoader.getCachedFluidBg(trackId) ?: (if (visuals.trackId == trackId) visuals.defaultBlurBg else null),
+        keys = arrayOf(trackId, safeSrc)
     ) {
-        val src = visuals.bgBitmap ?: run { value = null; return@produceState }
+        val src = safeSrc ?: run { value = null; return@produceState }
         val cached = ArtworkLoader.getCachedFluidBg(trackId)
         value = cached ?: withContext(Dispatchers.Default) { ArtworkLoader.getFluidLyricsBg(trackId, src) }
     }

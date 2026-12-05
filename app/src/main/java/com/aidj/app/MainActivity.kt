@@ -605,14 +605,14 @@ private fun DjScreen(
         }
     }
 
-    LaunchedEffect(st.queueIndex, hasQueue, activeScreen) {
+    LaunchedEffect(st.queueIndex, hasQueue, activeScreen, showDeskMode) {
         if (hasQueue && st.queueIndex in st.queue.indices &&
             (pagerState.currentPage != st.queueIndex || abs(pagerState.currentPageOffsetFraction) > 0.001f)
         ) {
             syncing = true
             userSwiped = false
             try {
-                if (activeScreen != ActiveScreen.PLAYER || abs(pagerState.currentPage - st.queueIndex) > 2) {
+                if (activeScreen != ActiveScreen.PLAYER || showDeskMode || abs(pagerState.currentPage - st.queueIndex) > 2) {
                     pagerState.scrollToPage(st.queueIndex)
                 } else {
                     pagerState.animateScrollToPage(st.queueIndex)
@@ -638,7 +638,7 @@ private fun DjScreen(
         }
     }
 
-    val shownTrack = if (activeScreen == ActiveScreen.PLAYER) {
+    val shownTrack = if (activeScreen == ActiveScreen.PLAYER && !showDeskMode) {
         st.queue.getOrNull(pagerState.currentPage) ?: st.current
     } else {
         st.current
