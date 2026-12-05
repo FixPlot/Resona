@@ -37,7 +37,8 @@ data class BackupPreview(
     val favoriteCount: Int,
     val statsCount: Int,
     val hasAiRadio: Boolean,
-    val hasSecrets: Boolean
+    val hasSecrets: Boolean,
+    val historyCount: Int = 0
 )
 
 data class BackupRestoreOptions(
@@ -201,6 +202,7 @@ object BackupManager {
             .put("playlists", PlaylistStore.exportCustomPlaylistsJson(allTracks))
             .put("favorites", favArr)
             .put("stats", statsArr)
+            .put("listeningHistory", LocalStatsStore.exportBackupJson())
             .put("aiDj", aiObj)
             .put("radio", radioObj)
             .put("trackOverrides", TrackMetaStore.exportPortableBackupJson(allTracks))
@@ -240,7 +242,8 @@ object BackupManager {
             favoriteCount = o.optJSONArray("favorites")?.length() ?: 0,
             statsCount = o.optJSONArray("stats")?.length() ?: 0,
             hasAiRadio = o.has("aiDj") || o.has("radio"),
-            hasSecrets = o.has("secrets")
+            hasSecrets = o.has("secrets"),
+            historyCount = o.optJSONArray("listeningHistory")?.length() ?: 0
         )
     }.getOrNull()
 
@@ -347,6 +350,7 @@ object BackupManager {
         }
 
         if (opts.stats) {
+            var didStats = false
             root.optJSONArray("stats")?.let { arr ->
                 val map = HashMap<Long, TrackPlayStat>()
                 for (i in 0 until arr.length()) {
@@ -358,8 +362,13 @@ object BackupManager {
                 }
                 PlaybackStatsStore.importStats(map, replace = opts.replaceLists)
                 matchedStats = map.size
-                applied++
+                didStats = true
             }
+            root.optJSONArray("listeningHistory")?.let { arr ->
+                val imported = LocalStatsStore.importBackupJson(app, arr, replace = opts.replaceLists) { matcher.find(it)?.id }
+                if (imported > 0 || opts.replaceLists) didStats = true
+            }
+            if (didStats) applied++
         }
 
         if (opts.aiRadio) {
@@ -456,7 +465,7 @@ fun BackupImportDialog(
                 mixerFolders = preview.hasMixerFolders,
                 playlists = preview.playlistCount > 0,
                 favorites = preview.favoriteCount > 0,
-                stats = preview.statsCount > 0,
+                stats = preview.statsCount > 0 || preview.historyCount > 0,
                 aiRadio = preview.hasAiRadio,
                 secrets = false,
                 replaceLists = false
@@ -519,10 +528,11 @@ fun BackupImportDialog(
                         null, opts.favorites, accent
                     ) { opts = opts.copy(favorites = it) }
                 }
-                if (preview.statsCount > 0) {
+                if (preview.statsCount > 0 || preview.historyCount > 0) {
                     BackupCheckRow(
                         if (en) "Listening stats (${preview.statsCount})" else "Статистика прослушиваний (${preview.statsCount})",
-                        null, opts.stats, accent
+                        if (preview.historyCount > 0) (if (en) "History entries: ${preview.historyCount}" else "Записей в хронологии: ${preview.historyCount}") else null,
+                        opts.stats, accent
                     ) { opts = opts.copy(stats = it) }
                 }
                 if (preview.hasAiRadio) {

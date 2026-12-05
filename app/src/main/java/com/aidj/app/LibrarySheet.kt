@@ -52,7 +52,8 @@ internal enum class LibCategory(val ru: String, val en: String) {
     ALBUMS("Альбомы", "Albums"),
     GENRES("Жанры", "Genres"),
     FOLDERS("Папки", "Folders"),
-    FAVORITES("Избранное", "Favorites")
+    FAVORITES("Избранное", "Favorites"),
+    STATS("Статистика", "Stats")
 }
 
 internal enum class TracksSmartKind(val ru: String, val en: String) {
@@ -542,6 +543,12 @@ fun LibraryScreenContent(
                         }
                     }
                 }
+                LibCategory.STATS -> LocalStatsScreenContent(
+                    st = st,
+                    accent = accent,
+                    scrollable = true,
+                    onPlayTrack = { tr -> onPlayTrack(tr); onOpenPlayer() }
+                )
             }
         }
     }

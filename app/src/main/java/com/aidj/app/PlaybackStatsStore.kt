@@ -37,11 +37,13 @@ object PlaybackStatsStore {
     private var lastTrackPosMs = 0L
     private var markedRecent = false
     private var countedPlay = false
+    private var sessionEventTsMs = 0L
 
     fun init(ctx: Context) {
         if (appCtx != null) return
         val app = ctx.applicationContext
         appCtx = app
+        LocalStatsStore.init(app)
         scope.launch {
             val loaded = loadFile(app)
             if (loaded.isNotEmpty()) {
@@ -63,16 +65,29 @@ object PlaybackStatsStore {
     }
 
     fun onTrackStateChanged(track: Track?, isPlaying: Boolean) {
-        if (track == null || track.isRadio) { lastTickRtMs = 0L; return }
+        if (track == null || track.isRadio) {
+            if (countedPlay && sessionEventTsMs > 0L && sessionTrackId > 0L) {
+                LocalStatsStore.updateEventDuration(sessionEventTsMs, sessionTrackId, sessionListenedMs)
+            }
+            lastTickRtMs = 0L
+            return
+        }
         val nowRt = SystemClock.elapsedRealtime()
         if (track.id != sessionTrackId) {
+            if (countedPlay && sessionEventTsMs > 0L && sessionTrackId > 0L) {
+                LocalStatsStore.updateEventDuration(sessionEventTsMs, sessionTrackId, sessionListenedMs)
+            }
             sessionTrackId = track.id
             sessionListenedMs = 0L
             lastTrackPosMs = 0L
             markedRecent = false
             countedPlay = false
+            sessionEventTsMs = 0L
             lastTickRtMs = if (isPlaying) nowRt else 0L
         } else {
+            if (!isPlaying && countedPlay && sessionEventTsMs > 0L) {
+                LocalStatsStore.updateEventDuration(sessionEventTsMs, sessionTrackId, sessionListenedMs)
+            }
             lastTickRtMs = if (isPlaying) nowRt else 0L
         }
     }
@@ -86,6 +101,10 @@ object PlaybackStatsStore {
             return
         }
         if (countedPlay && lastTrackPosMs > 15_000L && posMs < 5_000L) {
+            if (sessionEventTsMs > 0L) {
+                LocalStatsStore.updateEventDuration(sessionEventTsMs, track.id, sessionListenedMs)
+                sessionEventTsMs = 0L
+            }
             sessionListenedMs = 0L
             markedRecent = false
             countedPlay = false
@@ -107,6 +126,7 @@ object PlaybackStatsStore {
         if (!countedPlay && sessionListenedMs >= playThresh) {
             countedPlay = true
             updateStat(track.id, incPlay = true)
+            sessionEventTsMs = LocalStatsStore.recordPlay(track, sessionListenedMs)
         }
     }
 

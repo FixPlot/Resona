@@ -32,7 +32,7 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 
 enum class SettingsSection {
-    AUDIO_OUTPUT, MIXER, LIBRARY, APPEARANCE, APP_ICON, LYRICS, AI_DJ, RADIO, LASTFM, PC_CONNECT, APP_SYSTEM
+    AUDIO_OUTPUT, MIXER, LIBRARY, APPEARANCE, APP_ICON, LYRICS, AI_DJ, RADIO, LOCAL_STATS, LASTFM, PC_CONNECT, APP_SYSTEM
 }
 
 private fun sectionTitle(sec: SettingsSection, en: Boolean): String = when (sec) {
@@ -44,6 +44,7 @@ private fun sectionTitle(sec: SettingsSection, en: Boolean): String = when (sec)
     SettingsSection.LYRICS -> if (en) "Lyrics" else "Тексты песен"
     SettingsSection.AI_DJ -> if (en) "Voice AI DJ" else "Голосовой AI DJ"
     SettingsSection.RADIO -> if (en) "Discovery Radio" else "Discovery Радио"
+    SettingsSection.LOCAL_STATS -> if (en) "Listening Stats" else "Статистика (офлайн)"
     SettingsSection.LASTFM -> "ListenBrainz"
     SettingsSection.PC_CONNECT -> "PC Connect"
     SettingsSection.APP_SYSTEM -> if (en) "Backup & Updates" else "Бэкап и обновления"
@@ -96,6 +97,12 @@ fun SettingsScreenContent(
                 SettingsSection.LYRICS -> LyricsSettingsContent(theme, accent)
                 SettingsSection.AI_DJ -> AiDjSettingsTab(st, accent)
                 SettingsSection.RADIO -> RadioSettingsCard(st, accent)
+                SettingsSection.LOCAL_STATS -> LocalStatsScreenContent(
+                    st = st,
+                    accent = accent,
+                    scrollable = false,
+                    onPlayTrack = { tr -> DjEngine.playTrackFromLibrary(tr); AppToast.show("▶ ${tr.title}") }
+                )
                 SettingsSection.LASTFM -> ListenBrainzSettingsTab(accent)
                 SettingsSection.PC_CONNECT -> ConnectSettingsTab(st, accent)
                 SettingsSection.APP_SYSTEM -> AppSystemSettingsContent(
@@ -225,6 +232,7 @@ private fun SettingsRootMenu(
     val ai by AiDjStore.config.collectAsState()
     val radio by RadioStore.config.collectAsState()
     val lfm by LastFmStore.state.collectAsState()
+    val localHist by LocalStatsStore.events.collectAsState()
     val conn by PhoneConnectManager.state.collectAsState()
     val ana by TrackAnalyzer.state.collectAsState()
     val upd by AppUpdater.state.collectAsState()
@@ -359,6 +367,11 @@ private fun SettingsRootMenu(
             SettingsMenuRow(sectionTitle(SettingsSection.AI_DJ, en), aiSub, accent, active = ai.enabled, selected = selectedSection == SettingsSection.AI_DJ, icon = { IconSparkle(accent, 19.dp) }) { onOpen(SettingsSection.AI_DJ) }
             SettingsDivider()
             SettingsMenuRow(sectionTitle(SettingsSection.RADIO, en), radioSub, accent, active = radio.mode != RadioMode.OFF, selected = selectedSection == SettingsSection.RADIO, icon = { IconRadio(accent, 19.dp) }) { onOpen(SettingsSection.RADIO) }
+            SettingsDivider()
+            val localStatsSub = if (localHist.isNotEmpty()) {
+                if (en) "${localHist.size} plays · charts & history" else "${localHist.size} просл. · графики и хронология"
+            } else (if (en) "Offline history, charts & BPM stats" else "Офлайн-история, графики и итоги месяца")
+            SettingsMenuRow(sectionTitle(SettingsSection.LOCAL_STATS, en), localStatsSub, accent, active = localHist.isNotEmpty(), selected = selectedSection == SettingsSection.LOCAL_STATS, icon = { IconEqBars(accent, 19.dp) }) { onOpen(SettingsSection.LOCAL_STATS) }
             SettingsDivider()
             SettingsMenuRow(sectionTitle(SettingsSection.LASTFM, en), lfmSub, accent, active = lfm.profile != null, selected = selectedSection == SettingsSection.LASTFM, icon = { IconMusicNote(accent, 19.dp) }) { onOpen(SettingsSection.LASTFM) }
             SettingsDivider()

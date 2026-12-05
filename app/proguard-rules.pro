@@ -31,3 +31,4 @@
 -keep class com.aidj.app.NativeAudioEngine { *; }
 -keep class com.aidj.app.OutputDeviceItem { *; }
 -keep class com.aidj.app.AudioOutputUiState { *; }
+-keep class com.aidj.app.ListenEvent { *; }

@@ -277,6 +277,7 @@ class MainActivity : ComponentActivity() {
         TrackMetaStore.init(this)
         PlaylistStore.init(this)
         PlaybackStatsStore.init(this)
+        LocalStatsStore.init(this)
         GenreStore.init(this)
         EqStore.init(this)
         LastFmStore.init(this)
