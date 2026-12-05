@@ -941,6 +941,8 @@ private fun SpicyLyricsLinesView(
     }
 }
 
+private enum class VocalPhase { NOT_SUNG, ACTIVE, SUNG }
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun SpicyLyricRow(
@@ -965,9 +967,50 @@ private fun SpicyLyricRow(
 ) {
     val isRight = line.alignment == LyricAlign.RIGHT
     val fontSpec = theme.lyricsFontSize
+    val leadEndMs = remember(line) {
+        val raw = maxOf(line.endMs, line.syllables.lastOrNull()?.endMs ?: line.endMs)
+        if (line.startMs >= 0L) raw.coerceIn(line.startMs, line.startMs + 15_000L) else raw
+    }
+
+    val leadPhase by remember(line, isSynced, isActive, isPast, leadEndMs) {
+        derivedStateOf {
+            if (!isSynced) VocalPhase.SUNG
+            else {
+                val p = posState.longValue
+                when {
+                    isActive -> {
+                        if (line.syllables.isEmpty() || p <= leadEndMs + 320L) VocalPhase.ACTIVE
+                        else VocalPhase.SUNG
+                    }
+                    isPast && line.syllables.isNotEmpty() && p in line.startMs..(leadEndMs + 280L) -> VocalPhase.ACTIVE
+                    isPast -> VocalPhase.SUNG
+                    else -> VocalPhase.NOT_SUNG
+                }
+            }
+        }
+    }
+
+    val anyBgActive by remember(line, isSynced) {
+        derivedStateOf {
+            if (!isSynced || line.bgVocals.isEmpty()) false
+            else {
+                val p = posState.longValue
+                line.bgVocals.any { bg ->
+                    val bStart = bg.startMs.takeIf { it >= 0L } ?: line.startMs
+                    val bEnd = maxOf(bg.endMs, bg.syllables.lastOrNull()?.endMs ?: bg.endMs)
+                        .coerceIn(bStart, bStart + 15_000L)
+                    p in bStart..(bEnd + 340L)
+                }
+            }
+        }
+    }
+
+    val isLeadLive = leadPhase == VocalPhase.ACTIVE
+    val rowFocused = isActive || isLeadLive || anyBgActive
+
     val targetAlpha = when {
         !isSynced -> 0.94f
-        isActive -> 1.0f
+        rowFocused -> 1.0f
         clearBlur -> 0.76f
         isPreStart && distance == 0 -> 0.86f
         isUpcomingAfterInterlude -> 0.68f
@@ -976,22 +1019,32 @@ private fun SpicyLyricRow(
         else -> 0.22f
     }
     val targetScale = when {
-        !isSynced || isActive -> 1.0f
+        !isSynced || isActive || isLeadLive -> 1.0f
+        anyBgActive -> 0.97f
         isPreStart && distance == 0 -> 0.98f
         else -> 0.95f
     }
     val targetBlurDp = when {
-        !theme.lyricsBlurInactive || !isSynced || isActive || clearBlur -> 0f
+        !theme.lyricsBlurInactive || !isSynced || rowFocused || clearBlur -> 0f
         isPreStart && distance == 0 -> 0f
         isUpcomingAfterInterlude -> 0.45f
         distance == 1 -> 0.95f
         distance == 2 -> 1.65f
         else -> 2.20f
     }
+    val targetLeadAlpha = when {
+        !isSynced -> 1.0f
+        isLeadLive -> 1.0f
+        isActive && anyBgActive -> 0.78f
+        isActive -> 1.0f
+        anyBgActive -> 0.46f
+        else -> 1.0f
+    }
 
     val animAlpha by animateFloatAsState(targetAlpha, tween(300, easing = FastOutSlowInEasing), label = "rowA")
     val animScale by animateFloatAsState(targetScale, spring(dampingRatio = 0.82f, stiffness = 280f), label = "rowS")
     val animBlurDp by animateFloatAsState(targetBlurDp, tween(200, easing = FastOutSlowInEasing), label = "rowB")
+    val animLeadAlpha by animateFloatAsState(targetLeadAlpha, tween(280, easing = FastOutSlowInEasing), label = "leadA")
 
     Column(
         horizontalAlignment = if (isRight) Alignment.End else Alignment.Start,
@@ -1020,20 +1073,22 @@ private fun SpicyLyricRow(
             SyllableCanvasLine(
                 syllables = line.syllables,
                 textMeasurer = textMeasurer,
-                isActiveLine = isActive,
+                phase = leadPhase,
+                isParentHighlighted = rowFocused,
                 isRight = isRight,
                 fontSize = fontSpec.mainSp.sp,
                 lineHeight = fontSpec.lineSp.sp,
+                contentAlpha = animLeadAlpha,
                 posState = posState
             )
         } else {
-            val activeStyle = remember(isActive, fontSpec) {
+            val activeStyle = remember(isLeadLive, animLeadAlpha, fontSpec) {
                 TextStyle(
                     fontSize = fontSpec.mainSp.sp,
                     lineHeight = fontSpec.lineSp.sp,
                     fontWeight = FontWeight.ExtraBold,
-                    color = Color.White,
-                    shadow = if (isActive) Shadow(Color.White.copy(alpha = 0.36f), Offset.Zero, 16f) else null
+                    color = Color.White.copy(alpha = animLeadAlpha),
+                    shadow = if (isLeadLive) Shadow(Color.White.copy(alpha = 0.36f * animLeadAlpha), Offset.Zero, 16f) else null
                 )
             }
             Text(
@@ -1044,29 +1099,61 @@ private fun SpicyLyricRow(
             )
         }
 
-        // Background vocals (smaller, independent timing)
+        // Background vocals (independent Spicy-style timing & overlap)
         if (line.bgVocals.isNotEmpty()) {
             Spacer(Modifier.height(5.dp))
             line.bgVocals.forEach { bg ->
+                val bgPhase by remember(bg, line.startMs, isSynced) {
+                    derivedStateOf {
+                        if (!isSynced) VocalPhase.SUNG
+                        else {
+                            val p = posState.longValue
+                            val bStart = bg.startMs.takeIf { it >= 0L } ?: line.startMs
+                            val bEnd = maxOf(bg.endMs, bg.syllables.lastOrNull()?.endMs ?: bg.endMs)
+                                .coerceIn(bStart, bStart + 15_000L)
+                            when {
+                                p < bStart -> VocalPhase.NOT_SUNG
+                                p <= bEnd + 340L -> VocalPhase.ACTIVE
+                                else -> VocalPhase.SUNG
+                            }
+                        }
+                    }
+                }
                 if (bg.syllables.isNotEmpty()) {
+                    val bgDim = if (bgPhase == VocalPhase.ACTIVE) 0.36f else 0.32f
+                    val bgBright = if (bgPhase == VocalPhase.ACTIVE) 0.92f else 0.68f
                     SyllableCanvasLine(
                         syllables = bg.syllables,
                         textMeasurer = textMeasurer,
-                        isActiveLine = isActive,
+                        phase = bgPhase,
+                        isParentHighlighted = rowFocused,
                         isRight = isRight,
                         fontSize = fontSpec.bgSp.sp,
                         lineHeight = (fontSpec.bgSp + 6f).sp,
-                        baseDimAlpha = 0.34f,
-                        brightAlpha = 0.86f,
+                        baseDimAlpha = bgDim,
+                        brightAlpha = bgBright,
                         posState = posState
                     )
                 } else {
+                    val bgLive = bgPhase == VocalPhase.ACTIVE
+                    val bgAlpha by animateFloatAsState(
+                        when {
+                            bgLive -> 0.90f
+                            rowFocused && bgPhase == VocalPhase.SUNG -> 0.60f
+                            rowFocused -> 0.36f
+                            else -> 0.56f
+                        },
+                        tween(240), label = "bgPlainA"
+                    )
                     Text(
                         text = bg.text,
-                        color = Color.White.copy(alpha = if (isActive) 0.72f else 0.42f),
-                        fontSize = fontSpec.bgSp.sp,
-                        lineHeight = (fontSpec.bgSp + 6f).sp,
-                        fontWeight = FontWeight.Bold,
+                        style = TextStyle(
+                            color = Color.White.copy(alpha = bgAlpha),
+                            fontSize = fontSpec.bgSp.sp,
+                            lineHeight = (fontSpec.bgSp + 6f).sp,
+                            fontWeight = FontWeight.Bold,
+                            shadow = if (bgLive) Shadow(Color.White.copy(alpha = 0.28f), Offset.Zero, 12f) else null
+                        ),
                         textAlign = if (isRight) TextAlign.End else TextAlign.Start,
                         modifier = Modifier.fillMaxWidth()
                     )
@@ -1096,7 +1183,7 @@ private fun SpicyLyricRow(
             ) {
                 Text(
                     text = tr.translation,
-                    color = Color.White.copy(alpha = if (isActive) 0.80f else 0.62f),
+                    color = Color.White.copy(alpha = if (isActive) 0.80f else 0.62f * animLeadAlpha),
                     fontSize = fontSpec.trSp.sp,
                     lineHeight = (fontSpec.trSp + 5.5f).sp,
                     fontWeight = FontWeight.Medium,
@@ -1183,12 +1270,14 @@ private class TempWord(
 private fun SyllableCanvasLine(
     syllables: List<LyricSyllable>,
     textMeasurer: TextMeasurer,
-    isActiveLine: Boolean,
+    phase: VocalPhase,
+    isParentHighlighted: Boolean,
     isRight: Boolean,
     fontSize: TextUnit,
     lineHeight: TextUnit,
     baseDimAlpha: Float = 0.36f,
     brightAlpha: Float = 1.0f,
+    contentAlpha: Float = 1.0f,
     posState: LongState
 ) {
     val density = LocalDensity.current
@@ -1204,32 +1293,86 @@ private fun SyllableCanvasLine(
                 fontWeight = FontWeight.ExtraBold,
                 color = Color.White
             )
-            val spaceW = textMeasurer.measure(" ", style = style).size.width.toFloat().coerceAtLeast(minSpacePx)
-            val maxCons = Constraints(maxWidth = maxWidthPx.roundToInt().coerceAtLeast(64))
+            val unbounded = Constraints()
+            val spaceW = textMeasurer.measure(" ", style = style, maxLines = 1, constraints = unbounded)
+                .size.width.toFloat().coerceAtLeast(minSpacePx)
 
-            // 1. Group syllables into cohesive words
+            fun measureOrSplit(s: LyricSyllable): List<Pair<LyricSyllable, TextLayoutResult>> {
+                val full = textMeasurer.measure(s.text, style = style, maxLines = 1, constraints = unbounded)
+                if (full.size.width <= maxWidthPx || s.text.length <= 2) return listOf(s to full)
+                val out = ArrayList<Pair<LyricSyllable, TextLayoutResult>>()
+                val totalLen = s.text.length
+                val totalDur = (s.endMs - s.startMs).coerceAtLeast(0L)
+                var pos = 0
+                while (pos < totalLen) {
+                    var lo = pos + 1
+                    var hi = totalLen
+                    var bestEnd = pos + 1
+                    while (lo <= hi) {
+                        val mid = (lo + hi) ushr 1
+                        val m = textMeasurer.measure(s.text.substring(pos, mid), style = style, maxLines = 1, constraints = unbounded)
+                        if (m.size.width <= maxWidthPx) { bestEnd = mid; lo = mid + 1 } else { hi = mid - 1 }
+                    }
+                    if (bestEnd < totalLen) {
+                        val dash = s.text.lastIndexOf('-', bestEnd - 1)
+                        if (dash > pos) bestEnd = dash + 1
+                    }
+                    val piece = s.text.substring(pos, bestEnd)
+                    val pStart = s.startMs + (totalDur * pos) / totalLen
+                    val pEnd = if (bestEnd >= totalLen) s.endMs else (s.startMs + (totalDur * bestEnd) / totalLen)
+                    val subSyl = LyricSyllable(
+                        text = piece,
+                        startMs = pStart,
+                        endMs = maxOf(pStart + 40L, pEnd),
+                        spaceAfter = if (bestEnd >= totalLen) s.spaceAfter else false
+                    )
+                    val subLay = textMeasurer.measure(piece, style = style, maxLines = 1, constraints = unbounded)
+                    out.add(subSyl to subLay)
+                    pos = bestEnd
+                }
+                return out
+            }
+
+            // 1. Group syllables into cohesive words, breaking over-wide words cleanly at syllable boundaries
             val rawWords = ArrayList<TempWord>()
             var curList = ArrayList<Pair<LyricSyllable, TextLayoutResult>>()
             var curW = 0f
 
             fun flushWord() {
                 if (curList.isEmpty()) return
-                val st = curList.first().first.startMs
-                val en = curList.last().first.endMs
-                rawWords.add(TempWord(st, en, curList.toList(), curW))
+                if (curW <= maxWidthPx || curList.size == 1) {
+                    rawWords.add(TempWord(curList.first().first.startMs, curList.last().first.endMs, curList.toList(), curW))
+                } else {
+                    var part = ArrayList<Pair<LyricSyllable, TextLayoutResult>>()
+                    var partW = 0f
+                    for (pair in curList) {
+                        val pw = pair.second.size.width.toFloat()
+                        if (part.isNotEmpty() && partW + pw > maxWidthPx) {
+                            rawWords.add(TempWord(part.first().first.startMs, part.last().first.endMs, part.toList(), partW))
+                            part = ArrayList()
+                            partW = 0f
+                        }
+                        part.add(pair)
+                        partW += pw
+                    }
+                    if (part.isNotEmpty()) {
+                        rawWords.add(TempWord(part.first().first.startMs, part.last().first.endMs, part.toList(), partW))
+                    }
+                }
                 curList = ArrayList()
                 curW = 0f
             }
 
             for (s in syllables) {
-                val res = textMeasurer.measure(s.text, style = style, maxLines = 1, constraints = maxCons)
-                curList.add(s to res)
-                curW += res.size.width.toFloat()
-                if (s.spaceAfter) flushWord()
+                for ((subS, res) in measureOrSplit(s)) {
+                    curList.add(subS to res)
+                    curW += res.size.width.toFloat()
+                    if (subS.spaceAfter) flushWord()
+                }
             }
             flushWord()
 
-            // 2. Wrap whole words into visual rows
+            // 2. Wrap words/chunks into visual rows
             val rows = ArrayList<Pair<Float, List<TempWord>>>()
             var rowWords = ArrayList<TempWord>()
             var rowW = 0f
@@ -1277,17 +1420,22 @@ private fun SyllableCanvasLine(
 
         val heightDp = with(density) { block.totalHeightPx.toDp() }
         val liftMaxPx = with(density) { 2.2.dp.toPx() }
-        val dimCol = remember(baseDimAlpha) { Color.White.copy(alpha = baseDimAlpha) }
-        val brightCol = remember(brightAlpha) { Color.White.copy(alpha = brightAlpha) }
+        val dimCol = Color.White.copy(alpha = (baseDimAlpha * contentAlpha).coerceIn(0f, 1f))
+        val brightCol = Color.White.copy(alpha = (brightAlpha * contentAlpha).coerceIn(0f, 1f))
         val glowShadows = remember {
             Array(8) { i -> Shadow(Color.White.copy(alpha = 0.30f * ((i + 1) / 8f)), Offset.Zero, 14f) }
         }
 
         Canvas(modifier = Modifier.fillMaxWidth().height(heightDp)) {
-            if (!isActiveLine) {
+            if (phase != VocalPhase.ACTIVE) {
+                val staticCol = when {
+                    !isParentHighlighted -> brightCol
+                    phase == VocalPhase.NOT_SUNG -> dimCol
+                    else -> brightCol
+                }
                 for (w in block.words) {
                     for (it in w.items) {
-                        drawText(it.layout, color = Color.White, topLeft = Offset(it.x, it.y))
+                        drawText(it.layout, color = staticCol, topLeft = Offset(it.x, it.y))
                     }
                 }
                 return@Canvas
@@ -1308,7 +1456,7 @@ private fun SyllableCanvasLine(
                         val lead = -edge + p * (1f + edge * 2f)
                         val s0 = (lead - edge).coerceIn(0f, 1f)
                         val s1 = (lead + edge).coerceIn(0f, 1f)
-                        val sh = if (liftEnv > 0.06f && p > 0.12f) {
+                        val sh = if (liftEnv > 0.06f && p > 0.12f && contentAlpha > 0.65f) {
                             glowShadows[((liftEnv * p) * 7.99f).toInt().coerceIn(0, 7)]
                         } else null
 

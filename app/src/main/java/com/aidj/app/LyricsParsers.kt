@@ -808,16 +808,19 @@ object LyricsParsers {
         for (i in sorted.indices) {
             val cur = sorted[i]
             val nextStart = sorted.getOrNull(i + 1)?.startMs ?: -1L
-            val fixedEnd = when {
+            val sylLastEnd = cur.syllables.lastOrNull()?.endMs ?: -1L
+            val baseEnd = when {
                 cur.endMs > cur.startMs -> cur.endMs
-                cur.syllables.isNotEmpty() && cur.syllables.last().endMs > cur.startMs -> cur.syllables.last().endMs
+                sylLastEnd > cur.startMs -> sylLastEnd
                 nextStart > cur.startMs -> minOf(nextStart, cur.startMs + 6500L)
                 else -> cur.startMs + 4200L
             }
+            val fixedEnd = maxOf(baseEnd, sylLastEnd)
             val fixedSyls = fixSyllableBounds(cur.syllables, cur.startMs, fixedEnd)
             val fixedBgs = cur.bgVocals.map { bg ->
                 val bgS = bg.startMs.takeIf { it >= 0L } ?: cur.startMs
-                val bgE = bg.endMs.takeIf { it > bgS } ?: fixedEnd
+                val bgSylEnd = bg.syllables.lastOrNull()?.endMs ?: -1L
+                val bgE = maxOf(bg.endMs.takeIf { it > bgS } ?: fixedEnd, bgSylEnd)
                 bg.copy(startMs = bgS, endMs = bgE, syllables = fixSyllableBounds(bg.syllables, bgS, bgE))
             }
             normalized.add(cur.copy(endMs = fixedEnd, syllables = fixedSyls, bgVocals = fixedBgs))
@@ -841,7 +844,7 @@ object LyricsParsers {
             withInterludes.add(cur)
             val next = normalized.getOrNull(i + 1)
             if (next != null) {
-                val gapStart = cur.endMs
+                val gapStart = maxOf(cur.endMs, cur.bgVocals.maxOfOrNull { it.endMs } ?: cur.endMs)
                 val gap = next.startMs - gapStart
                 if (gap >= 5000L) {
                     withInterludes.add(

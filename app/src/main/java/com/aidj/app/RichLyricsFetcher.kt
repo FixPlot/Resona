@@ -275,9 +275,9 @@ object RichLyricsFetcher {
 
         val countries = if (hasCyrillic(track)) listOf("RU", "US") else listOf("US")
         val terms = LinkedHashSet<String>().apply {
-            add("$rawArtist$rawTitle")
-            add("$firstArtist$clTitle")
-            if (artists.size >= 2) add("${artists[1]}$clTitle")
+            add("$rawArtist $rawTitle")
+            add("$firstArtist $clTitle")
+            if (artists.size >= 2) add("${artists[1]} $clTitle")
         }
 
         val wantDurSec = (track.durationMs / 1000L).toInt()
