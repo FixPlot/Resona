@@ -10,6 +10,9 @@
 #include <cstring>
 #include <mutex>
 #include <vector>
+#if defined(__ARM_NEON) || defined(__aarch64__)
+#include <arm_neon.h>
+#endif
 
 #include "dsp_types.h"
 #include "dj_fx.h"
@@ -86,6 +89,56 @@ static void buildKaiserSinc(std::vector<float>& dst, int32_t taps, int32_t phase
         const float invSum = (std::abs(sum) > 1e-9) ? static_cast<float>(1.0 / sum) : 1.0f;
         for (int32_t m = 0; m < taps; ++m) row[m] *= invSum;
     }
+}
+
+static inline void sincDotStereo(
+    const float* __restrict__ hL,
+    const float* __restrict__ hR,
+    const float* __restrict__ w0,
+    const float* __restrict__ w1,
+    int32_t taps,
+    float a,
+    float& outL,
+    float& outR
+) {
+    float accL = 0.0f;
+    float accR = 0.0f;
+    int32_t k = 0;
+#if defined(__ARM_NEON) || defined(__aarch64__)
+    const float32x4_t va = vdupq_n_f32(a);
+    float32x4_t vL0 = vdupq_n_f32(0.0f);
+    float32x4_t vR0 = vdupq_n_f32(0.0f);
+    float32x4_t vL1 = vdupq_n_f32(0.0f);
+    float32x4_t vR1 = vdupq_n_f32(0.0f);
+    for (; k + 8 <= taps; k += 8) {
+        const float32x4_t c0a = vld1q_f32(w0 + k);
+        const float32x4_t c1a = vld1q_f32(w1 + k);
+        const float32x4_t ca = vmlaq_f32(c0a, va, vsubq_f32(c1a, c0a));
+        vL0 = vmlaq_f32(vL0, vld1q_f32(hL + k), ca);
+        vR0 = vmlaq_f32(vR0, vld1q_f32(hR + k), ca);
+
+        const float32x4_t c0b = vld1q_f32(w0 + k + 4);
+        const float32x4_t c1b = vld1q_f32(w1 + k + 4);
+        const float32x4_t cb = vmlaq_f32(c0b, va, vsubq_f32(c1b, c0b));
+        vL1 = vmlaq_f32(vL1, vld1q_f32(hL + k + 4), cb);
+        vR1 = vmlaq_f32(vR1, vld1q_f32(hR + k + 4), cb);
+    }
+    vL0 = vaddq_f32(vL0, vL1);
+    vR0 = vaddq_f32(vR0, vR1);
+    float32x2_t sL = vadd_f32(vget_low_f32(vL0), vget_high_f32(vL0));
+    sL = vpadd_f32(sL, sL);
+    accL = vget_lane_f32(sL, 0);
+    float32x2_t sR = vadd_f32(vget_low_f32(vR0), vget_high_f32(vR0));
+    sR = vpadd_f32(sR, sR);
+    accR = vget_lane_f32(sR, 0);
+#endif
+    for (; k < taps; ++k) {
+        const float coef = w0[k] + a * (w1[k] - w0[k]);
+        accL += hL[k] * coef;
+        accR += hR[k] * coef;
+    }
+    outL = accL;
+    outR = accR;
 }
 
 struct DeckLane {
@@ -423,11 +476,7 @@ struct MasterAudioEngine {
                     const float* hR = ln.histR + base;
 
                     float accL = 0.0f, accR = 0.0f;
-                    for (int32_t k = 0; k < taps; ++k) {
-                        const float coef = w0[k] + a * (w1[k] - w0[k]);
-                        accL += hL[k] * coef;
-                        accR += hR[k] * coef;
-                    }
+                    sincDotStereo(hL, hR, w0, w1, taps, a, accL, accR);
                     sL = static_cast<double>(accL); sR = static_cast<double>(accR);
                     if (ln.braking && ln.brakeStartFrames < 32) {
                         const double bf = static_cast<double>(ln.brakeStartFrames++) / 32.0;

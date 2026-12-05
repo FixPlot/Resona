@@ -79,6 +79,7 @@ object LastFmStore {
     private var prefs: SharedPreferences? = null; private var appCtx: Context? = null
     private var syncJob: Job? = null; private var statsJob: Job? = null; private var nowPlayingJob: Job? = null
     private val scrobbleMutex = Mutex(); private val pendingQueue = ArrayList<PendingScrobble>()
+    private val fileLock = Any()
     @Volatile private var activeTrackId = -1L; private var activeStartedSec = 0L; private var listenedMs = 0L
     private var lastTickRealtimeMs = 0L; private var lastTrackPosMs = 0L; private var scrobbledThisPlay = false
     private var lastNowPlayingTrackId = -1L; private var lastNowPlayingAtMs = 0L
@@ -194,23 +195,41 @@ object LastFmStore {
         scrobbleMutex.withLock {
             val st = _state.value
             if (!st.scrobbleEnabled || !st.isScrobbleAuthorized || pendingQueue.isEmpty()) return
-            while (pendingQueue.isNotEmpty()) {
-                val cur = _state.value; if (!cur.scrobbleEnabled || !cur.isScrobbleAuthorized) break
-                val item = pendingQueue.first()
-                try {
-                    submitListen(cur.sessionKey.trim(), "single", buildListenPayload(item.artist, item.title, item.album, item.durationSec * 1000L, item.timestampSec))
-                    pendingQueue.removeAt(0); savePendingScrobbles(ctx, pendingQueue)
-                    val upd = _state.value.profile?.let { p ->
-                        p.copy(totalScrobbles = p.totalScrobbles + 1L, recentTracks = (listOf(LastFmTrack(item.artist, item.title, 0, item.timestampSec, item.album)) + p.recentTracks).take(1000))
-                    }
-                    if (upd != null) saveCache(ctx, upd)
-                    _state.update { it.copy(pendingScrobblesCount = pendingQueue.size, lastScrobbled = "${item.artist} — ${item.title}", authError = null, profile = upd ?: it.profile) }
-                    if (pendingQueue.isNotEmpty()) delay(300L)
-                } catch (e: LbApiException) {
-                    if (e.code == 401) { handleInvalidSession(); break }
-                    else if (e.code == 429 || e.code >= 500) break
-                    else { pendingQueue.removeAt(0); savePendingScrobbles(ctx, pendingQueue); _state.update { it.copy(pendingScrobblesCount = pendingQueue.size) } }
-                } catch (_: Exception) { break }
+            var pendingDirty = false
+            var removedSinceSave = 0
+            var latestProfile: LastFmProfile? = null
+            try {
+                while (pendingQueue.isNotEmpty()) {
+                    val cur = _state.value; if (!cur.scrobbleEnabled || !cur.isScrobbleAuthorized) break
+                    val item = pendingQueue.first()
+                    try {
+                        submitListen(cur.sessionKey.trim(), "single", buildListenPayload(item.artist, item.title, item.album, item.durationSec * 1000L, item.timestampSec))
+                        pendingQueue.removeAt(0)
+                        pendingDirty = true
+                        if (++removedSinceSave >= 5) {
+                            savePendingScrobbles(ctx, pendingQueue)
+                            pendingDirty = false
+                            removedSinceSave = 0
+                        }
+                        val upd = _state.value.profile?.let { p ->
+                            p.copy(totalScrobbles = p.totalScrobbles + 1L, recentTracks = (listOf(LastFmTrack(item.artist, item.title, 0, item.timestampSec, item.album)) + p.recentTracks).take(1000))
+                        }
+                        if (upd != null) latestProfile = upd
+                        _state.update { it.copy(pendingScrobblesCount = pendingQueue.size, lastScrobbled = "${item.artist} — ${item.title}", authError = null, profile = upd ?: it.profile) }
+                        if (pendingQueue.isNotEmpty()) delay(300L)
+                    } catch (e: LbApiException) {
+                        if (e.code == 401) { handleInvalidSession(); break }
+                        else if (e.code == 429 || e.code >= 500) break
+                        else {
+                            pendingQueue.removeAt(0)
+                            pendingDirty = true
+                            _state.update { it.copy(pendingScrobblesCount = pendingQueue.size) }
+                        }
+                    } catch (_: Exception) { break }
+                }
+            } finally {
+                if (pendingDirty) savePendingScrobbles(ctx, pendingQueue)
+                latestProfile?.let { saveCache(ctx, it) }
             }
         }
     }
@@ -578,19 +597,19 @@ object LastFmStore {
         val fmt = SimpleDateFormat(when (range) { LbStatsRange.WEEK -> "EEE"; LbStatsRange.MONTH -> "d"; LbStatsRange.ALL_TIME -> "yyyy"; else -> "MMM" }, loc)
         return (0 until arr.length()).mapNotNull { i -> val o = arr.optJSONObject(i) ?: return@mapNotNull null; val ts = o.optLong("from_ts", 0L); LbActivityBucket(if (ts > 0L) fmt.format(Date(ts * 1000L)).replaceFirstChar { it.uppercase() }.take(4) else o.optString("time_range").take(4), o.optInt("listen_count", 0), ts) }
     }
-    private fun savePendingScrobbles(ctx: Context, list: List<PendingScrobble>) { runCatching { val f = File(ctx.filesDir, "lb_pending.json"); val tmp = File(ctx.filesDir, "lb_pending.json.tmp"); tmp.writeText(JSONArray().apply { list.forEach { put(JSONObject().put("a", it.artist).put("t", it.title).put("al", it.album).put("ts", it.timestampSec).put("d", it.durationSec)) } }.toString()); if (!tmp.renameTo(f)) { tmp.copyTo(f, true); tmp.delete() } } }
+    private fun savePendingScrobbles(ctx: Context, list: List<PendingScrobble>) { synchronized(fileLock) { runCatching { val f = File(ctx.filesDir, "lb_pending.json"); val tmp = File(ctx.filesDir, "lb_pending.json.tmp"); tmp.writeText(JSONArray().apply { list.forEach { put(JSONObject().put("a", it.artist).put("t", it.title).put("al", it.album).put("ts", it.timestampSec).put("d", it.durationSec)) } }.toString()); if (!tmp.renameTo(f)) { tmp.copyTo(f, true); tmp.delete() } } } }
     private fun loadPendingScrobbles(ctx: Context): List<PendingScrobble> = runCatching {
         val f = File(ctx.filesDir, "lb_pending.json"); if (!f.exists()) return emptyList()
         val arr = JSONArray(f.readText())
         List(arr.length()) { i -> val o = arr.getJSONObject(i); PendingScrobble(o.optString("a"), o.optString("t"), o.optString("al"), o.optLong("ts"), o.optInt("d")) }.filter { it.artist.isNotBlank() && it.title.isNotBlank() }
     }.getOrDefault(emptyList())
-    private fun saveCache(ctx: Context, p: LastFmProfile) { runCatching {
+    private fun saveCache(ctx: Context, p: LastFmProfile) { synchronized(fileLock) { runCatching {
         val j = JSONObject().put("u", p.username).put("sc", p.totalScrobbles).put("ac", p.artistCount).put("alc", p.albumCount).put("tc", p.trackCount).put("at", p.syncedAtMs)
             .put("rec", tracksToJson(p.recentTracks)).put("aa", artistsToJson(p.topArtistsOverall)).put("am", artistsToJson(p.topArtistsMonth))
             .put("ta", tracksToJson(p.topTracksOverall)).put("tm", tracksToJson(p.topTracksMonth)).put("lov", tracksToJson(p.lovedTracks))
         val target = File(ctx.filesDir, "lb_profile.json"); val tmp = File(ctx.filesDir, "lb_profile.json.tmp")
         tmp.writeText(j.toString()); if (!tmp.renameTo(target)) { tmp.copyTo(target, true); tmp.delete() }
-    } }
+    } } }
     private fun loadCache(ctx: Context): LastFmProfile? = runCatching {
         val f = File(ctx.filesDir, "lb_profile.json"); if (!f.exists()) return null
         val j = JSONObject(f.readText())

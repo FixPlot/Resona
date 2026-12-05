@@ -2050,7 +2050,7 @@ object DjEngine {
                 syncQueueState(isPlaying = true, isMixing = false, posMs = inD.currentPosition, status = AppStrings.current().statusOnAir)
 
                 if (plan.useEchoOut && plan.tailMs > 150L) {
-                    outP.dryGain = 0f; outP.echoSend = 0f
+                    outP.batch { dryGain = 0f; echoSend = 0f }
                     setDeckVol(outD, 0.85f)
                     val startWet = outP.echoWet
                     val tailMs = plan.tailMs

@@ -90,6 +90,7 @@ object LyricsParsers {
             parser.setFeature(XmlPullParser.FEATURE_PROCESS_NAMESPACES, false)
             parser.setInput(StringReader(xml))
 
+            var isWordTiming = false
             var inP = false
             var pStart = -1L; var pEnd = -1L; var pAlign = LyricAlign.LEFT
             val pPlain = StringBuilder()
@@ -121,6 +122,9 @@ object LyricsParsers {
                     XmlPullParser.START_TAG -> {
                         val tag = parser.name.substringAfter(':').lowercase()
                         when (tag) {
+                            "tt" -> {
+                                isWordTiming = attr("timing")?.equals("word", ignoreCase = true) == true
+                            }
                             "songwriter" -> inWriter = true
                             "p" -> {
                                 inP = true
@@ -184,8 +188,16 @@ object LyricsParsers {
                                     ignoreSpanDepth--
                                 } else if (inWordSpan) {
                                     val rawS = spText.toString()
+                                    val spBefore = rawS.firstOrNull()?.isWhitespace() == true
                                     val spAfter = rawS.lastOrNull()?.isWhitespace() == true
                                     val clean = rawS.trim()
+                                    if (spBefore) {
+                                        val tgt = if (inBg) bgSyls else pSyls
+                                        if (tgt.isNotEmpty()) {
+                                            val prev = tgt.removeAt(tgt.lastIndex)
+                                            tgt.add(prev.copy(spaceAfter = true))
+                                        }
+                                    }
                                     if (clean.isNotEmpty()) {
                                         val sItem = LyricSyllable(clean, spStart, spEnd, spAfter)
                                         if (inBg) {
@@ -211,6 +223,9 @@ object LyricsParsers {
                                 }
                             }
                             "p" -> if (inP) {
+                                if (isWordTiming && pSyls.size >= 2 && pSyls.dropLast(1).none { it.spaceAfter }) {
+                                    for (k in pSyls.indices) pSyls[k] = pSyls[k].copy(spaceAfter = true)
+                                }
                                 val builtText = if (pSyls.isNotEmpty()) joinSyllables(pSyls) else pPlain.toString().replace(Regex("""\s+"""), " ").trim()
                                 if (builtText.isNotEmpty()) {
                                     if (pSyls.dropLast(1).any { !it.spaceAfter }) hasSubWordSyl = true
@@ -306,12 +321,21 @@ object LyricsParsers {
                     for (j in 0 until sylArr.length()) {
                         val so = sylArr.optJSONObject(j) ?: continue
                         val rawT = so.optString("text", so.optString("word", ""))
-                        if (rawT.isBlank()) continue
+                        val isBg = so.optBoolean("isBackground", false)
+                        val targetList = if (isBg) bgSyls else mainSyls
+                        if (rawT.isBlank()) {
+                            if (rawT.isNotEmpty()) {
+                                hadAnyWhitespace = true
+                                if (targetList.isNotEmpty()) {
+                                    val prev = targetList.removeAt(targetList.lastIndex)
+                                    targetList.add(prev.copy(spaceAfter = true))
+                                }
+                            }
+                            continue
+                        }
                         val st = so.optLong("time", so.optLong("startTimeMs", start))
                         val sd = so.optLong("duration", -1L)
                         val en = so.optLong("endTimeMs", if (st >= 0L && sd > 0L) st + sd else -1L)
-                        val isBg = so.optBoolean("isBackground", false)
-                        val targetList = if (isBg) bgSyls else mainSyls
 
                         if (rawT.first().isWhitespace()) {
                             hadAnyWhitespace = true
@@ -336,7 +360,7 @@ object LyricsParsers {
                 }
 
                 // If API returned trimmed words without spaces or part flags, restore word spacing
-                if (mainSyls.size >= 2 && !hadPartFlag && !hadAnyWhitespace && parentText.contains(' ')) {
+                if (mainSyls.size >= 2 && !hadPartFlag && !hadAnyWhitespace && (parentText.isEmpty() || parentText.contains(' '))) {
                     for (k in mainSyls.indices) mainSyls[k] = mainSyls[k].copy(spaceAfter = true)
                 }
                 if (bgSyls.size >= 2 && !hadPartFlag && !hadAnyWhitespace) {
@@ -404,7 +428,13 @@ object LyricsParsers {
             for (j in 0 until sa.length()) {
                 val so = sa.optJSONObject(j) ?: continue
                 val rawT = so.optString("text", "")
-                if (rawT.isBlank()) continue
+                if (rawT.isBlank()) {
+                    if (rawT.isNotEmpty() && res.isNotEmpty()) {
+                        val prev = res.removeAt(res.lastIndex)
+                        res.add(prev.copy(spaceAfter = true))
+                    }
+                    continue
+                }
                 val st = so.optLong("timestamp", so.optLong("time", fallbackStart))
                 val en = so.optLong("endtime", so.optLong("endTime", -1L))
                 val isPart = so.optBoolean("part", so.optBoolean("isPart", false))
@@ -568,7 +598,17 @@ object LyricsParsers {
             val st = tsMatchToMs(curM)
             val nextStart = if (i + 1 < wMatches.size) wMatches[i + 1].range.first else content.length
             val seg = content.substring(curM.range.last + 1, nextStart)
-            if (seg.isBlank()) continue
+            if (seg.isBlank()) {
+                if (seg.isNotEmpty() && syls.isNotEmpty()) {
+                    val prev = syls.removeAt(syls.lastIndex)
+                    syls.add(prev.copy(spaceAfter = true))
+                }
+                continue
+            }
+            if (seg.first().isWhitespace() && syls.isNotEmpty()) {
+                val prev = syls.removeAt(syls.lastIndex)
+                syls.add(prev.copy(spaceAfter = true))
+            }
             val en = if (i + 1 < wMatches.size) tsMatchToMs(wMatches[i + 1]) else -1L
             val spAfter = seg.last().isWhitespace() || i == wMatches.lastIndex
             syls.add(LyricSyllable(seg.trim(), st, en, spAfter))
@@ -685,7 +725,13 @@ object LyricsParsers {
                 for (j in 0 until arr.length()) {
                     val so = arr.optJSONObject(j) ?: continue
                     val rawT = so.optString("Text", so.optString("text", ""))
-                    if (rawT.isBlank()) continue
+                    if (rawT.isBlank()) {
+                        if (rawT.isNotEmpty() && res.isNotEmpty()) {
+                            val prev = res.removeAt(res.lastIndex)
+                            res.add(prev.copy(spaceAfter = true))
+                        }
+                        continue
+                    }
                     val st = toMs(so, "StartTime", "startTime").takeIf { it >= 0L } ?: fallbackStart
                     val en = toMs(so, "EndTime", "endTime")
                     val isPart = so.optBoolean("IsPartOfWord", so.optBoolean("isPartOfWord", false))

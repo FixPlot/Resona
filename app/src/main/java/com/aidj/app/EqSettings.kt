@@ -743,12 +743,12 @@ object EqStore {
         if (enabled) saveRouteProfile(_activeRoute.value, _config.value)
     }
 
-    fun onAudioRouteChanged(route: AudioOutputRoute, deviceName: String) {
+    fun onAudioRouteChanged(route: AudioOutputRoute, deviceName: String): Boolean {
         _activeDeviceName.value = deviceName
         val prev = appliedRoute
         _activeRoute.value = route
         appliedRoute = route
-        if (!_deviceProfilesEnabled.value) return
+        if (!_deviceProfilesEnabled.value) return false
         if (prev == null) {
             val existing = prefs?.getString("profile_${route.name}", null)
             if (existing != null) {
@@ -761,9 +761,9 @@ object EqStore {
             } else {
                 saveRouteProfile(route, _config.value)
             }
-            return
+            return false
         }
-        if (prev == route) return
+        if (prev == route) return false
         persistJob?.cancel()
         val old = _config.value
         saveRouteProfile(prev, old)
@@ -779,6 +779,7 @@ object EqStore {
         ResonaAudioEngine.pushMasterDsp(next)
         AudioProfileManager.refreshDvcHeadroom()
         if (needReopen) DjEngine.recreateDecksForAudioConfig()
+        return needReopen
     }
 
     private fun defaultProfileFor(route: AudioOutputRoute, base: EqConfig): EqConfig =

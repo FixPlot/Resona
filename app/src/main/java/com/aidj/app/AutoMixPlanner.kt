@@ -501,6 +501,9 @@ object AutoMixPlanner {
         inP: DeckFxBridge,
         useVocalDuck: Boolean = true
     ): Pair<Float, Float> {
+        outP.beginBatch()
+        inP.beginBatch()
+        try {
         val x = p.coerceIn(0f, 1f)
         outP.echoDelayMs = plan.echoDelayMs
         outP.echoFeedback = plan.echoFeedback
@@ -590,5 +593,9 @@ object AutoMixPlanner {
             outP.echoSend = 0f; outP.echoWet = 0f; outP.dryGain = 1f; outBase
         }
         return outVol to inVol
+        } finally {
+            outP.endBatch()
+            inP.endBatch()
+        }
     }
 }

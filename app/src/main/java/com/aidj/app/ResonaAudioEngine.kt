@@ -85,21 +85,46 @@ class DeckFxBridge(val lane: Int) {
     private var _echoFb = 0.40f
     private var _filterQ = 0.7071f
     private var _vocalDuck = 0.0f
+    private var batchDepth = 0
+    private var dirty = false
 
-    var bassGain: Float get() = _bass; set(v) { _bass = v; push() }
-    var midGain: Float get() = _mid; set(v) { _mid = v; push() }
-    var highGain: Float get() = _high; set(v) { _high = v; push() }
-    var hpfFreqHz: Float get() = _hpf; set(v) { _hpf = v; push() }
-    var lpfFreqHz: Float get() = _lpf; set(v) { _lpf = v; push() }
-    var dryGain: Float get() = _dry; set(v) { _dry = v; push() }
-    var echoSend: Float get() = _echoSend; set(v) { _echoSend = v; push() }
-    var echoWet: Float get() = _echoWet; set(v) { _echoWet = v; push() }
-    var echoDelayMs: Float get() = _echoDelay; set(v) { _echoDelay = v; push() }
-    var echoFeedback: Float get() = _echoFb; set(v) { _echoFb = v; push() }
-    var filterQ: Float get() = _filterQ; set(v) { _filterQ = v; push() }
-    var vocalDuck: Float get() = _vocalDuck; set(v) { _vocalDuck = v; push() }
+    var bassGain: Float get() = _bass; set(v) { if (_bass != v) { _bass = v; push() } }
+    var midGain: Float get() = _mid; set(v) { if (_mid != v) { _mid = v; push() } }
+    var highGain: Float get() = _high; set(v) { if (_high != v) { _high = v; push() } }
+    var hpfFreqHz: Float get() = _hpf; set(v) { if (_hpf != v) { _hpf = v; push() } }
+    var lpfFreqHz: Float get() = _lpf; set(v) { if (_lpf != v) { _lpf = v; push() } }
+    var dryGain: Float get() = _dry; set(v) { if (_dry != v) { _dry = v; push() } }
+    var echoSend: Float get() = _echoSend; set(v) { if (_echoSend != v) { _echoSend = v; push() } }
+    var echoWet: Float get() = _echoWet; set(v) { if (_echoWet != v) { _echoWet = v; push() } }
+    var echoDelayMs: Float get() = _echoDelay; set(v) { if (_echoDelay != v) { _echoDelay = v; push() } }
+    var echoFeedback: Float get() = _echoFb; set(v) { if (_echoFb != v) { _echoFb = v; push() } }
+    var filterQ: Float get() = _filterQ; set(v) { if (_filterQ != v) { _filterQ = v; push() } }
+    var vocalDuck: Float get() = _vocalDuck; set(v) { if (_vocalDuck != v) { _vocalDuck = v; push() } }
+
+    fun beginBatch() { batchDepth++ }
+
+    fun endBatch() {
+        if (batchDepth > 0) batchDepth--
+        if (batchDepth == 0 && dirty) {
+            dirty = false
+            pushNow()
+        }
+    }
+
+    inline fun <R> batch(block: DeckFxBridge.() -> R): R {
+        beginBatch()
+        return try {
+            block()
+        } finally {
+            endBatch()
+        }
+    }
 
     private fun push() {
+        if (batchDepth > 0) dirty = true else pushNow()
+    }
+
+    private fun pushNow() {
         if (NativeAudioEngine.loaded) {
             NativeAudioEngine.setLaneFx(lane, _bass, _mid, _high, _hpf, _lpf, _dry, _echoSend, _echoWet, _echoDelay, _echoFb, _filterQ, _vocalDuck)
         }
@@ -115,6 +140,7 @@ class DeckFxBridge(val lane: Int) {
         _dry = 1.0f; _echoSend = 0.0f; _echoWet = 0.0f; _echoFb = 0.40f
         _filterQ = 0.7071f
         _vocalDuck = 0.0f
+        dirty = false
         if (NativeAudioEngine.loaded) NativeAudioEngine.resetLaneFx(lane)
     }
 }

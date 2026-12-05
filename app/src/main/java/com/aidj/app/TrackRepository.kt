@@ -160,9 +160,10 @@ object TrackRepository {
     private fun writeIndexAtomically(context: Context, root: JSONObject) {
         val target = File(context.filesDir, "dj_index.json")
         val tmp = File(context.filesDir, "dj_index.json.tmp")
-        tmp.writeText(root.toString())
+        val payload = root.toString()
+        tmp.writeText(payload)
         if (!tmp.renameTo(target)) {
-            target.writeText(root.toString())
+            target.writeText(payload)
             tmp.delete()
         }
     }

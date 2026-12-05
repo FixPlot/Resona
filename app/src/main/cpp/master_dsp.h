@@ -6,7 +6,6 @@
 #include <cmath>
 #include <cstdint>
 #include <cstring>
-#include <vector>
 
 namespace resona {
 
@@ -47,21 +46,16 @@ public:
         limWetStep_ = 1.0 / std::max(64.0, 0.012 * fs_);
         compWetStep_ = 1.0 / std::max(64.0, 0.010 * fs_);
 
-        limM_ = std::clamp(static_cast<int32_t>(std::lround(0.00125 * fs_)), 16, 256);
+        limM_ = std::clamp(static_cast<int32_t>(std::lround(0.00125 * fs_)), 16, kMaxLimM);
         limInvM_ = 1.0 / static_cast<double>(limM_);
         limWinLen_ = 2 * limM_;
         limDelayLen_ = 2 * limM_ - 2;
 
-        limDelayL_.assign(static_cast<size_t>(limDelayLen_), 0.0);
-        limDelayR_.assign(static_cast<size_t>(limDelayLen_), 0.0);
-        box1_.assign(static_cast<size_t>(limM_), 1.0);
-        box2_.assign(static_cast<size_t>(limM_), 1.0);
-
         int32_t cap = 64;
-        while (cap <= limWinLen_ + 16) cap <<= 1;
+        while (cap <= limWinLen_ + 16 && cap < kMaxMqCap) cap <<= 1;
         mqMask_ = cap - 1;
-        mqIdx_.assign(static_cast<size_t>(cap), 0);
-        mqVal_.assign(static_cast<size_t>(cap), 1.0);
+        std::fill_n(mqIdx_, cap, uint64_t{0});
+        std::fill_n(mqVal_, cap, 1.0);
 
         limRelFast_ = 1.0 - std::exp(-1.0 / (0.028 * fs_));
         limRelSlow_ = 1.0 - std::exp(-1.0 / (0.115 * fs_));
@@ -127,6 +121,8 @@ public:
             curOutBoost_ = tgtOutBoost_;
             limWet_ = (cfg_.limiterEnabled && anyDspActive_) ? 1.0 : 0.0;
             compWet_ = cfg_.compEnabled ? 1.0 : 0.0;
+            lastHeadroomDb_ = 0.0;
+            preampDirty_ = false;
             recalcPreamp(0.0);
             curPreampGain_ = tgtPreampGain_;
             updatePublishedLimLatency();
@@ -134,6 +130,7 @@ public:
             pendingBankL_ = snap.bankL;
             pendingBankR_ = snap.bankR;
             pendingEqValid_ = true;
+            preampDirty_ = true;
         }
     }
     void processBlock(
@@ -141,8 +138,17 @@ public:
         double inputHeadroomDb, double dvcHeadroomDb, float* specMonoOut, DspTelemetry& tel
     ) {
         const double safeDvcDb = std::clamp(dvcHeadroomDb, 0.0, 18.0);
-        const double tgtDvcScale = (safeDvcDb > 0.01) ? std::pow(10.0, safeDvcDb / 20.0) : 1.0;
-        recalcPreamp(std::max(0.0, inputHeadroomDb) + safeDvcDb);
+        if (std::abs(safeDvcDb - lastDvcDb_) > 1e-4) {
+            lastDvcDb_ = safeDvcDb;
+            cachedDvcScale_ = (safeDvcDb > 0.01) ? std::exp(safeDvcDb * kDbToLn) : 1.0;
+        }
+        const double tgtDvcScale = cachedDvcScale_;
+        const double totalHeadroomDb = std::max(0.0, inputHeadroomDb) + safeDvcDb;
+        if (preampDirty_ || std::abs(totalHeadroomDb - lastHeadroomDb_) > 1e-4) {
+            lastHeadroomDb_ = totalHeadroomDb;
+            preampDirty_ = false;
+            recalcPreamp(totalHeadroomDb);
+        }
         tel.autoPreampCutDb.store(static_cast<float>(lastAutoCutDb_), std::memory_order_relaxed);
 
         if (pendingEqValid_ && eqXfadeRem_ == 0) {
@@ -397,14 +403,14 @@ private:
         const double autoCut = (eqOrTone && mult > 0.0 && overDb > 0.0) ? -(overDb * mult) : 0.0;
         const double effPreDb = std::clamp(rawPre + autoCut, -24.0, 12.0);
         lastAutoCutDb_ = std::max(0.0, -autoCut);
-        tgtPreampGain_ = eqOrTone ? std::pow(10.0, effPreDb / 20.0) : 1.0;
+        tgtPreampGain_ = eqOrTone ? std::exp(effPreDb * kDbToLn) : 1.0;
     }
 
     void resetLimiter() {
-        std::fill(limDelayL_.begin(), limDelayL_.end(), 0.0);
-        std::fill(limDelayR_.begin(), limDelayR_.end(), 0.0);
-        std::fill(box1_.begin(), box1_.end(), 1.0);
-        std::fill(box2_.begin(), box2_.end(), 1.0);
+        std::fill_n(limDelayL_, limDelayLen_, 0.0);
+        std::fill_n(limDelayR_, limDelayLen_, 0.0);
+        std::fill_n(box1_, limM_, 1.0);
+        std::fill_n(box2_, limM_, 1.0);
         box1Sum_ = static_cast<double>(limM_);
         box2Sum_ = static_cast<double>(limM_);
         boxPos_ = 0; limDelayPos_ = 0; limCounter_ = 0;
@@ -450,6 +456,9 @@ private:
     double tgtStereoWidth_ = 1.0, curStereoWidth_ = 1.0;
     double tgtBalL_ = 1.0, tgtBalR_ = 1.0, curBalL_ = 1.0, curBalR_ = 1.0;
     double curDvcScale_ = 1.0;
+    double lastDvcDb_ = -1.0, cachedDvcScale_ = 1.0;
+    double lastHeadroomDb_ = -1.0;
+    bool preampDirty_ = true;
 
     EqSlot eqSlots_[2];
     int32_t activeSlot_ = 0, prevSlot_ = 0;
@@ -464,16 +473,23 @@ private:
 
     double swAlpha_ = 0.02, swSideLp_ = 0.0;
 
+    static constexpr int32_t kMaxLimM = 256;
+    static constexpr int32_t kMaxLimDelay = kMaxLimM * 2;
+    static constexpr int32_t kMaxMqCap = 1024;
+
     int32_t limM_ = 60, limWinLen_ = 120, limDelayLen_ = 118;
     double limInvM_ = 1.0 / 60.0;
-    std::vector<double> limDelayL_, limDelayR_, box1_, box2_;
+    double limDelayL_[kMaxLimDelay] = {};
+    double limDelayR_[kMaxLimDelay] = {};
+    double box1_[kMaxLimM] = {};
+    double box2_[kMaxLimM] = {};
     double box1Sum_ = 60.0, box2Sum_ = 60.0;
     int32_t limDelayPos_ = 0, boxPos_ = 0;
     uint64_t limCounter_ = 0;
 
     int32_t mqMask_ = 255, mqHead_ = 0, mqTail_ = 0;
-    std::vector<uint64_t> mqIdx_;
-    std::vector<double> mqVal_;
+    uint64_t mqIdx_[kMaxMqCap] = {};
+    double mqVal_[kMaxMqCap] = {};
 
     double limRelFast_ = 0.0007, limRelSlow_ = 0.0002, limSusAlpha_ = 0.0003;
     double limEnv_ = 1.0, limSustainGr_ = 0.0;

@@ -207,9 +207,15 @@ object AudioProfileManager {
         val changedDevice = targetId != lastAppliedId
         lastAppliedId = targetId
 
-        EqStore.onAudioRouteChanged(targetRoute, targetName)
-        if (forceApply || changedDevice) {
-            DjEngine.applyPreferredAudioDevice(activeInfo, forceReopen = true)
+        val recreated = EqStore.onAudioRouteChanged(targetRoute, targetName)
+        if (!recreated && (forceApply || changedDevice)) {
+            val actualNativeId = if (NativeAudioEngine.loaded && EqStore.config.value.driver == AudioDriver.AAUDIO) {
+                NativeAudioEngine.getActiveDeviceId()
+            } else -1
+            val needReopen = changedDevice || (targetId > 0 && actualNativeId > 0 && actualNativeId != targetId)
+            DjEngine.applyPreferredAudioDevice(activeInfo, forceReopen = needReopen)
+            if (needReopen) scheduleBluetoothVerify(targetId, targetKind, activeInfo)
+        } else if (recreated) {
             scheduleBluetoothVerify(targetId, targetKind, activeInfo)
         }
         refreshDvcHeadroom()

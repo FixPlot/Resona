@@ -232,6 +232,11 @@ object TrackAnalyzer {
                                     if (claimedIds.add(n.id)) { next = n; isPriority = false; break }
                                 }
                                 val t = next ?: break
+                                if (!isPriority) {
+                                    val djSt = DjEngine.state.value
+                                    if (djSt.isMixing) delay(400L)
+                                    else if (djSt.isPlaying) delay(80L)
+                                }
                                 val meta = analyzeWithRetry(app, t)
                                 val d = doneCount.incrementAndGet()
                                 val tot = totalCount.get().coerceAtLeast(d)
@@ -256,7 +261,7 @@ object TrackAnalyzer {
                                             lastUiFlushMs = now
                                         }
                                     }
-                                    if (diskBuf.size >= 24 || now - lastDiskFlushMs >= 4500L) {
+                                    if (diskBuf.size >= 40 || now - lastDiskFlushMs >= 12_000L) {
                                         if (diskBuf.isNotEmpty()) {
                                             flushDiskSnap = LinkedHashMap(diskBuf)
                                             diskBuf.clear()
