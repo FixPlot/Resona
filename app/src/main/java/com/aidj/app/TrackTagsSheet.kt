@@ -59,6 +59,9 @@ fun TrackActionMenuSheet(
     onGoFolder: (String) -> Unit,
     onGoGenre: (String) -> Unit,
     onDeleteTrack: () -> Unit,
+    onPlayNext: (() -> Unit)? = null,
+    removeFromPlaylistName: String? = null,
+    onRemoveFromPlaylist: (() -> Unit)? = null,
     onDismiss: () -> Unit
 ) {
     val en = LocalStrings.current.isEn
@@ -113,6 +116,10 @@ fun TrackActionMenuSheet(
                     .background(Color.White.copy(alpha = 0.045f))
                     .border(0.6.dp, Color.White.copy(alpha = 0.09f), RoundedCornerShape(14.dp))
             ) {
+                if (onPlayNext != null) {
+                    MenuActionRow(if (en) "Play next" else "Играть следующим", accent, { IconPlayOutline(accent, 17.dp) }) { Haptics.tick(ctx, view); onPlayNext() }
+                    MenuLineDiv()
+                }
                 MenuActionRow(if (en) "Edit Tags & DJ Metadata" else "Редактировать теги и BPM", accent, { IconEdit(accent, 17.dp) }) { Haptics.tick(ctx, view); onOpenEditTags() }
                 MenuLineDiv()
                 MenuActionRow(
@@ -135,6 +142,14 @@ fun TrackActionMenuSheet(
                 if (track.folderPath.isNotBlank() && !track.isRadio) {
                     MenuLineDiv()
                     MenuActionRow((if (en) "Folder: " else "Папка: ") + track.folderPath.substringAfterLast('/'), Color.White, { IconFolder(Color.White.copy(alpha = 0.8f), 17.dp) }) { Haptics.tick(ctx, view); onGoFolder(track.folderPath) }
+                }
+                if (removeFromPlaylistName != null && onRemoveFromPlaylist != null) {
+                    MenuLineDiv()
+                    MenuActionRow(
+                        if (en) "Remove from «$removeFromPlaylistName»" else "Убрать из «$removeFromPlaylistName»",
+                        Color(0xFFF87171),
+                        { IconClose(Color(0xFFF87171), 16.dp) }
+                    ) { Haptics.tick(ctx, view); onRemoveFromPlaylist() }
                 }
                 if (!track.isRadio) {
                     MenuLineDiv()

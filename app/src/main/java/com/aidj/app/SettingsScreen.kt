@@ -309,8 +309,6 @@ private fun SettingsRootMenu(
             SettingsDivider()
             SettingsMenuRow(sectionTitle(SettingsSection.APPEARANCE, en), lookSub, accent, icon = { IconPalette(accent, 19.dp) }) { onOpen(SettingsSection.APPEARANCE) }
             SettingsDivider()
-            SettingsMenuRow(sectionTitle(SettingsSection.APP_ICON, en), "${appId.name.label} · ${if (en) appId.icon.en else appId.icon.ru}", accent, active = appId.icon != AppIconStyle.CLASSIC || appId.name != AppLauncherName.RESONA, icon = { IconPhoneDevice(accent, 19.dp) }) { onOpen(SettingsSection.APP_ICON) }
-            SettingsDivider()
             SettingsMenuRow(sectionTitle(SettingsSection.LYRICS, en), lyricsSub, accent, active = theme.lyricsOnlineRich, icon = { IconLyrics(accent, 18.dp) }) { onOpen(SettingsSection.LYRICS) }
         }
 
@@ -327,7 +325,7 @@ private fun SettingsRootMenu(
         }
 
         Spacer(Modifier.height(2.dp))
-        SettingsGroupHeader(if (en) "APP, BACKUP & GUIDE" else "СИСТЕМА, БЭКАП И ГИД")
+        SettingsGroupHeader(if (en) "APP & BACKUP" else "ПРИЛОЖЕНИЕ И БЭКАП")
         SettingsCategoryGroup {
             val sysSub = when {
                 upd.hasUpdate && upd.latest != null -> if (en) "New version ${upd.latest!!.tagName} · Backup .json" else "Новое обновление ${upd.latest!!.tagName} · Бэкап"
@@ -342,18 +340,12 @@ private fun SettingsRootMenu(
             ) { onOpen(SettingsSection.APP_SYSTEM) }
             SettingsDivider()
             SettingsMenuRow(
-                title = if (en) "Interactive UI Tour" else "Интерактивный гид по плееру",
-                subtitle = if (en) "Live spotlight walkthrough over Player & EQ" else "Живой обзор кнопок и жестов поверх плеера и EQ",
+                title = sectionTitle(SettingsSection.APP_ICON, en),
+                subtitle = "${appId.name.label} · ${if (en) appId.icon.en else appId.icon.ru}",
                 accent = accent,
-                icon = { IconLyrics(accent, 18.dp) }
-            ) { onOpenGuide() }
-            SettingsDivider()
-            SettingsMenuRow(
-                title = if (en) "First-run Setup" else "Мастер первого запуска",
-                subtitle = if (en) "Language, permissions & music folders" else "Язык, доступ к памяти и выбор папок",
-                accent = accent,
-                icon = { IconSparkle(accent, 18.dp) }
-            ) { onOpenOnboarding() }
+                active = appId.icon != AppIconStyle.CLASSIC || appId.name != AppLauncherName.RESONA,
+                icon = { IconPhoneDevice(accent, 19.dp) }
+            ) { onOpen(SettingsSection.APP_ICON) }
         }
 
         Spacer(Modifier.height(6.dp))

@@ -550,7 +550,7 @@ private fun DjScreen(
     var activeScreen by remember { mutableStateOf(ActiveScreen.PLAYER) }
     var libraryTab by remember { mutableIntStateOf(1) }
     var settingsSection by UiSessionState.settingsSectionState
-    var trackModal by remember { mutableStateOf<Pair<Track, TrackModalKind>?>(null) }
+    var trackModal by remember { mutableStateOf<Triple<Track, TrackModalKind, UserPlaylist?>?>(null) }
     var showLyricsEditor by remember { mutableStateOf(false) }
     var showFolders by remember { mutableStateOf(false) }
     var showDjRequest by remember { mutableStateOf(false) }
@@ -805,7 +805,7 @@ private fun DjScreen(
                                                         Box(
                                                             modifier = Modifier.size(34.dp).clip(CircleShape)
                                                                 .background(Color.Black.copy(alpha = 0.30f))
-                                                                .clickable { shownTrack?.let { trackModal = it to TrackModalKind.MENU } },
+                                                                .clickable { shownTrack?.let { Haptics.tick(ctx, view); trackModal = Triple(it, TrackModalKind.MENU, null) } },
                                                             contentAlignment = Alignment.Center
                                                         ) { IconMoreVert(Color.White, 18.dp) }
                                                     }
@@ -1207,7 +1207,8 @@ private fun DjScreen(
                                     onAddPlaylistFile = onAddPlaylistFile,
                                     onOpenPlayer = { activeScreen = ActiveScreen.PLAYER },
                                     onBackToSearch = { activeScreen = ActiveScreen.SEARCH },
-                                    onOpenTrackModal = { tr, kind -> trackModal = tr to kind }
+                                    onOpenTrackModal = { tr, kind -> trackModal = Triple(tr, kind, null) },
+                                    onOpenTrackMenu = { tr, pl -> trackModal = Triple(tr, TrackModalKind.MENU, pl) }
                                 )
                             }
 
@@ -1243,7 +1244,8 @@ private fun DjScreen(
                                         UiSessionState.libDrillState.value = LibDrillDown.AlbumView(albName, albSub)
                                         UiSessionState.libReturnToSearch = true
                                         activeScreen = ActiveScreen.LIBRARY
-                                    }
+                                    },
+                                    onOpenTrackMenu = { tr -> trackModal = Triple(tr, TrackModalKind.MENU, null) }
                                 )
                             }
 
@@ -1510,7 +1512,7 @@ private fun DjScreen(
             } else { showLyricsEditor = false }
         }
 
-        trackModal?.let { (rawTr, modalKind) ->
+        trackModal?.let { (rawTr, modalKind, fromPl) ->
             val liveTr = st.allTracks.firstOrNull { it.id == rawTr.id } ?: rawTr
             fun openLibDrill(cat: LibCategory, drill: LibDrillDown) {
                 trackModal = null
@@ -1523,10 +1525,14 @@ private fun DjScreen(
                 TrackModalKind.MENU -> TrackActionMenuSheet(
                     track = liveTr, spec = visuals.audioSpec, accent = accent,
                     onAddToPlaylist = { trackModal = null; addToPlaylistTrack = liveTr },
-                    onOpenCoverPicker = { trackModal = liveTr to TrackModalKind.COVER_PICKER },
-                    onOpenInfo = { trackModal = liveTr to TrackModalKind.INFO },
-                    onOpenEditTags = { trackModal = liveTr to TrackModalKind.EDIT_TAGS },
-                    onOpenLyrics = { trackModal = null; activeScreen = ActiveScreen.LYRICS },
+                    onOpenCoverPicker = { trackModal = Triple(liveTr, TrackModalKind.COVER_PICKER, fromPl) },
+                    onOpenInfo = { trackModal = Triple(liveTr, TrackModalKind.INFO, fromPl) },
+                    onOpenEditTags = { trackModal = Triple(liveTr, TrackModalKind.EDIT_TAGS, fromPl) },
+                    onOpenLyrics = {
+                        trackModal = null
+                        if (liveTr.id != st.current?.id) DjEngine.playTrackFromLibrary(liveTr)
+                        activeScreen = ActiveScreen.LYRICS
+                    },
                     onGoArtist = { a -> openLibDrill(LibCategory.ARTISTS, LibDrillDown.ArtistView(a)) },
                     onGoAlbum = { al -> openLibDrill(LibCategory.ALBUMS, LibDrillDown.AlbumView(al, "")) },
                     onGoFolder = { fp -> openLibDrill(LibCategory.FOLDERS, LibDrillDown.FolderView(fp)) },
@@ -1540,17 +1546,30 @@ private fun DjScreen(
                             }
                         }
                     },
+                    onPlayNext = {
+                        DjEngine.enqueueNext(liveTr)
+                        AppToast.show("${s.upNextPrefix}${liveTr.title}")
+                        trackModal = null
+                    },
+                    removeFromPlaylistName = fromPl?.name,
+                    onRemoveFromPlaylist = fromPl?.let { pl ->
+                        {
+                            PlaylistStore.removeTrackFromCustomPlaylist(ctx, pl.id, liveTr.id, st.allTracks)
+                            AppToast.show(if (s.isEn) "Removed from playlist" else "Убрано из плейлиста")
+                            trackModal = null
+                        }
+                    },
                     onDismiss = { trackModal = null }
                 )
                 TrackModalKind.INFO -> TrackInfoDetailsSheet(
                     track = liveTr, accent = accent,
-                    onOpenEditTags = { trackModal = liveTr to TrackModalKind.EDIT_TAGS },
-                    onOpenCoverPicker = { trackModal = liveTr to TrackModalKind.COVER_PICKER },
+                    onOpenEditTags = { trackModal = Triple(liveTr, TrackModalKind.EDIT_TAGS, fromPl) },
+                    onOpenCoverPicker = { trackModal = Triple(liveTr, TrackModalKind.COVER_PICKER, fromPl) },
                     onGoArtist = { a -> openLibDrill(LibCategory.ARTISTS, LibDrillDown.ArtistView(a)) },
                     onGoAlbum = { al -> openLibDrill(LibCategory.ALBUMS, LibDrillDown.AlbumView(al, "")) },
                     onGoGenre = { g -> openLibDrill(LibCategory.GENRES, LibDrillDown.GenreView(g)) },
                     onRequestFileWrite = onRequestFileWrite,
-                    onTrackUpdated = { upd -> trackModal = upd to TrackModalKind.INFO },
+                    onTrackUpdated = { upd -> trackModal = Triple(upd, TrackModalKind.INFO, fromPl) },
                     onDismiss = { trackModal = null }
                 )
                 TrackModalKind.EDIT_TAGS -> TrackTagEditorSheet(

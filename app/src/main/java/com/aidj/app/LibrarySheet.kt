@@ -196,7 +196,8 @@ fun LibraryScreenContent(
     onEnqueueNext: (Track) -> Unit, onVibe: () -> Unit, onRegenQueue: () -> Unit,
     onAddPlaylistFolder: () -> Unit, onAddPlaylistFile: () -> Unit, onOpenPlayer: () -> Unit,
     onBackToSearch: () -> Unit = {},
-    onOpenTrackModal: (Track, TrackModalKind) -> Unit = { _, _ -> }
+    onOpenTrackModal: (Track, TrackModalKind) -> Unit = { _, _ -> },
+    onOpenTrackMenu: (Track, UserPlaylist?) -> Unit = { tr, _ -> onOpenTrackModal(tr, TrackModalKind.MENU) }
 ) {
     val s = LocalStrings.current; val en = s.isEn; val ctx = LocalContext.current; val view = LocalView.current
     val th by ThemeStore.config.collectAsState()
@@ -209,8 +210,7 @@ fun LibraryScreenContent(
     var drill by UiSessionState.libDrillState
     var sortBy by UiSessionState.libSortByState
     var sortAsc by UiSessionState.libSortAscState
-    var menuTrack by remember { mutableStateOf<Track?>(null) }
-    var addToPlaylistTrack by remember { mutableStateOf<Track?>(null) }
+
     var showCreatePlaylist by remember { mutableStateOf(false) }
     var showM3uMenu by remember { mutableStateOf(false) }
     var showPlaylistActions by remember { mutableStateOf(false) }
@@ -353,7 +353,7 @@ fun LibraryScreenContent(
                 LazyColumn(Modifier.fillMaxWidth().weight(1f), state = rememberSessionLazyListState("lib_drill_$curDrill"), contentPadding = PaddingValues(bottom = 10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     itemsIndexed(list, key = { _, tr -> tr.id }, contentType = { _, _ -> "track" }) { idx, tr ->
                         val plays = if (isTop100) (drillStats[tr.id]?.playCount ?: 0) else 0
-                        TrackListRow(tr, st.current?.id == tr.id, tr.id in favIds, accent, { openTrack(list, idx, tr, drillCtxLabel) }, { FavoritesStore.toggle(tr.id) }, { menuTrack = tr }, playCount = plays)
+                        TrackListRow(tr, st.current?.id == tr.id, tr.id in favIds, accent, { openTrack(list, idx, tr, drillCtxLabel) }, { FavoritesStore.toggle(tr.id) }, { Haptics.tick(ctx, view); onOpenTrackMenu(tr, activeCustomPlaylist) }, playCount = plays)
                     }
                 }
             }
@@ -506,48 +506,12 @@ fun LibraryScreenContent(
                     if (favList.isEmpty()) Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Text(if (en) "Tap the heart on any track to save it here" else "Нажми сердечко на треке, чтобы добавить сюда", color = Color.White.copy(alpha = 0.55f), fontSize = 13.sp) }
                     else LazyColumn(Modifier.fillMaxWidth().weight(1f), state = rememberSessionLazyListState("lib_favs"), contentPadding = PaddingValues(bottom = 10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         itemsIndexed(favList, key = { _, tr -> tr.id }, contentType = { _, _ -> "track" }) { idx, tr ->
-                            TrackListRow(tr, st.current?.id == tr.id, true, accent, { openTrack(favList, idx, tr, favCtx) }, { FavoritesStore.toggle(tr.id) }, { menuTrack = tr })
+                            TrackListRow(tr, st.current?.id == tr.id, true, accent, { openTrack(favList, idx, tr, favCtx) }, { FavoritesStore.toggle(tr.id) }, { Haptics.tick(ctx, view); onOpenTrackMenu(tr, null) })
                         }
                     }
                 }
             }
         }
-    }
-
-    menuTrack?.let { tr ->
-        val menuStats by PlaybackStatsStore.stats.collectAsState()
-        ModalBottomSheet(onDismissRequest = { menuTrack = null }, containerColor = Color(0xFF141824), contentColor = Color.White) {
-            Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(tr.title, fontSize = 17.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                val gTag = GenreStore.genreFor(tr, genreMap)
-                val pCnt = menuStats[tr.id]?.playCount ?: 0
-                val pStr = if (en) "Plays: $pCnt" else "Прослушиваний: $pCnt"
-                Text(tr.artist + (if (gTag.isNotEmpty()) " · $gTag" else "") + (if (tr.bpm > 0f) " · ${tr.bpm.toInt()} BPM" else "") + " · $pStr", fontSize = 12.sp, color = Color.White.copy(alpha = 0.62f))
-                Spacer(Modifier.height(6.dp))
-                SheetActionItem(if (en) "Play next" else "Играть следующим", accent) { onEnqueueNext(tr); menuTrack = null }
-                SheetActionItem(if (en) "Add to playlist" else "Добавить в плейлист", accent) { addToPlaylistTrack = tr; menuTrack = null }
-                SheetActionItem(if (en) "Info / Tags" else "Инфо / Теги", Color.White) { onOpenTrackModal(tr, TrackModalKind.INFO); menuTrack = null }
-                SheetActionItem(if (en) "Edit Tags & BPM" else "Редактировать теги и BPM", accent) { onOpenTrackModal(tr, TrackModalKind.EDIT_TAGS); menuTrack = null }
-                SheetActionItem(if (en) "Change Cover Art" else "Сменить обложку", Color.White) { onOpenTrackModal(tr, TrackModalKind.COVER_PICKER); menuTrack = null }
-                if (activeCustomPlaylist != null) {
-                    SheetActionItem(if (en) "Remove from «${activeCustomPlaylist.name}»" else "Убрать из «${activeCustomPlaylist.name}»", Color(0xFFF87171)) {
-                        PlaylistStore.removeTrackFromCustomPlaylist(ctx, activeCustomPlaylist.id, tr.id, st.allTracks)
-                        AppToast.show(if (en) "Removed from playlist" else "Убрано из плейлиста")
-                        menuTrack = null
-                    }
-                }
-                SheetActionItem(if (tr.id in favIds) (if (en) "Remove from Favorites" else "Убрать из избранного") else (if (en) "Add to Favorites" else "В избранное"), Color(0xFFF43F5E)) { FavoritesStore.toggle(tr.id); menuTrack = null }
-                splitTrackArtists(tr.artist).filterNot { it.equals("Unknown", true) }.forEach { artName ->
-                    SheetActionItem(if (en) "Go to artist: $artName" else "К артисту: $artName", Color.White) { cat = LibCategory.ARTISTS; drill = LibDrillDown.ArtistView(artName); menuTrack = null }
-                }
-                if (tr.album.isNotBlank()) SheetActionItem(if (en) "Go to album: ${tr.album}" else "К альбому: ${tr.album}", Color.White) { cat = LibCategory.ALBUMS; drill = LibDrillDown.AlbumView(tr.album.trim(), ""); menuTrack = null }
-                if (gTag.isNotEmpty()) SheetActionItem(if (en) "Go to genre: $gTag" else "К жанру: $gTag", Color.White) { cat = LibCategory.GENRES; drill = LibDrillDown.GenreView(gTag); menuTrack = null }
-            }
-        }
-    }
-
-    addToPlaylistTrack?.let { tr ->
-        AddToPlaylistSheet(track = tr, allTracks = st.allTracks, accent = accent, onDismiss = { addToPlaylistTrack = null })
     }
 
     if (showCreatePlaylist) {
@@ -852,13 +816,6 @@ private fun PickTracksForPlaylistSheet(
 }
 
 @Composable
-private fun SheetActionItem(label: String, tint: Color, onClick: () -> Unit) {
-    Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(11.dp)).background(Color.White.copy(alpha = 0.05f)).clickable { onClick() }.padding(horizontal = 14.dp, vertical = 12.dp)) {
-        Text(label, color = tint, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-    }
-}
-
-@Composable
 private fun GroupList(groups: List<GroupCardInfo>, accent: Color, stateKey: String, isArtist: Boolean = false, onClick: (GroupCardInfo) -> Unit) {
     LazyColumn(Modifier.fillMaxSize(), state = rememberSessionLazyListState(stateKey), contentPadding = PaddingValues(bottom = 10.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
         items(groups, key = { it.key }) { g ->
@@ -912,7 +869,8 @@ fun SearchScreenContent(
     allTracks: List<Track>, currentId: Long?, accent: Color,
     onPlayTrack: (Track) -> Unit, onEnqueueNext: (Track) -> Unit, onOpenPlayer: () -> Unit,
     onOpenArtist: (String) -> Unit = {},
-    onOpenAlbum: (String, String) -> Unit = { _, _ -> }
+    onOpenAlbum: (String, String) -> Unit = { _, _ -> },
+    onOpenTrackMenu: (Track) -> Unit = {}
 ) {
     val s = LocalStrings.current; val en = s.isEn
     val ctx = LocalContext.current
@@ -1084,7 +1042,7 @@ fun SearchScreenContent(
                     tr, isCur, tr.id in favIds, accent,
                     { keyboard?.hide(); if (isCur) onOpenPlayer() else onPlayTrack(tr) },
                     { FavoritesStore.toggle(tr.id) },
-                    { onEnqueueNext(tr) }
+                    { Haptics.tick(ctx, view); keyboard?.hide(); onOpenTrackMenu(tr) }
                 )
             }
         }
