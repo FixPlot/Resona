@@ -347,6 +347,7 @@ object DjEngine {
         val c = ctx.applicationContext
         appCtx = c
         FavoritesStore.init(c)
+        TrackMetaStore.init(c)
         PlaybackStatsStore.init(c)
         GenreStore.init(c)
         EqStore.init(c)
@@ -2296,6 +2297,71 @@ object DjEngine {
             if (playNow) {
                 if (_state.value.isPlaying && !_state.value.isMixing) mixNow(false) else skipToIndex(insertIdx, autoPlayIfPaused = true)
             } else if (rCfg.mode == RadioMode.ONLY) maybeScheduleRadioPrefetch()
+        }
+    }
+
+    fun updateTrackMetadata(ctx: Context, updated: Track, coverChanged: Boolean = false) {
+        scope.launch {
+            if (coverChanged) ArtworkLoader.invalidate(updated.id)
+            tracks = tracks.map { if (it.id == updated.id) updated else it }
+            contextSource = contextSource?.map { if (it.id == updated.id) updated else it }
+            for (i in queue.indices) {
+                if (queue[i].id == updated.id) queue[i] = updated
+            }
+            val cur = queue.getOrNull(queueIndex)
+            _state.update {
+                it.copy(
+                    allTracks = tracks,
+                    libraryRev = it.libraryRev + 1,
+                    queue = queue.toList(),
+                    current = cur ?: it.current,
+                    next = queue.getOrNull(queueIndex + 1)
+                )
+            }
+            if (coverChanged) TrackMetaStore.bumpArtworkRevision()
+            onStateChanged?.invoke()
+        }
+    }
+
+    fun reanalyzeTrackNow(ctx: Context, track: Track, onDone: (Track?) -> Unit) {
+        scope.launch {
+            val meta = withContext(Dispatchers.IO) { TrackAnalyzer.analyzeSingle(ctx, track) }
+            if (meta != null) {
+                val k = TrackRepository.indexKey(track)
+                withContext(Dispatchers.IO) { TrackRepository.mergeIndexEntries(ctx, mapOf(k to meta)) }
+                val upd = TrackRepository.applyMeta(track, meta)
+                updateTrackMetadata(ctx, upd, coverChanged = false)
+                onDone(upd)
+            } else onDone(null)
+        }
+    }
+
+    fun removeDeletedTrack(ctx: Context, trackId: Long) {
+        scope.launch {
+            TrackMetaStore.removeTrack(ctx, trackId)
+            tracks = tracks.filterNot { it.id == trackId }
+            contextSource = contextSource?.filterNot { it.id == trackId }
+            val wasCur = queue.getOrNull(queueIndex)?.id == trackId
+            if (wasCur) {
+                if (queueIndex + 1 in queue.indices) {
+                    val remIdx = queueIndex
+                    skipToIndex(queueIndex + 1, autoPlayIfPaused = _state.value.isPlaying)
+                    if (remIdx in queue.indices && queue[remIdx].id == trackId) { queue.removeAt(remIdx); if (queueIndex > remIdx) queueIndex-- }
+                } else { pause(smooth = false); queue.removeAll { it.id == trackId }; queueIndex = 0 }
+            } else {
+                val beforeCur = queue.take(queueIndex).count { it.id == trackId }
+                queue.removeAll { it.id == trackId }
+                queueIndex = (queueIndex - beforeCur).coerceIn(0, (queue.size - 1).coerceAtLeast(0))
+            }
+            ensureQueueAhead()
+            _state.update {
+                it.copy(
+                    tracksCount = tracks.size, allTracks = tracks, libraryRev = it.libraryRev + 1,
+                    queue = queue.toList(), queueIndex = queueIndex,
+                    current = queue.getOrNull(queueIndex), next = queue.getOrNull(queueIndex + 1)
+                )
+            }
+            onStateChanged?.invoke()
         }
     }
 

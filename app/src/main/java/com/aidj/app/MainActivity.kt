@@ -13,6 +13,9 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import android.net.Uri
+import android.provider.MediaStore
+import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.*
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -145,6 +148,47 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private var pendingWriteCallback: ((Boolean) -> Unit)? = null
+    private val writeRequestLauncher = registerForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { res ->
+        val cb = pendingWriteCallback; pendingWriteCallback = null
+        cb?.invoke(res.resultCode == RESULT_OK)
+    }
+
+    private var pendingDeleteCallback: ((Boolean) -> Unit)? = null
+    private val deleteRequestLauncher = registerForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { res ->
+        val cb = pendingDeleteCallback; pendingDeleteCallback = null
+        cb?.invoke(res.resultCode == RESULT_OK)
+    }
+
+    private var pendingCoverPickCallback: ((Uri) -> Unit)? = null
+    private val coverImagePicker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        val cb = pendingCoverPickCallback; pendingCoverPickCallback = null
+        if (uri != null) cb?.invoke(uri)
+    }
+
+    private fun requestMediaWrite(uri: Uri, onResult: (Boolean) -> Unit) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            runCatching {
+                val pi = MediaStore.createWriteRequest(contentResolver, listOf(uri))
+                pendingWriteCallback = onResult
+                writeRequestLauncher.launch(IntentSenderRequest.Builder(pi.intentSender).build())
+            }.onFailure { onResult(false) }
+        } else onResult(true)
+    }
+
+    private fun requestMediaDelete(uri: Uri, onResult: (Boolean) -> Unit) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            runCatching {
+                val pi = MediaStore.createDeleteRequest(contentResolver, listOf(uri))
+                pendingDeleteCallback = onResult
+                deleteRequestLauncher.launch(IntentSenderRequest.Builder(pi.intentSender).build())
+            }.onFailure { onResult(false) }
+        } else {
+            val ok = runCatching { contentResolver.delete(uri, null, null) > 0 }.getOrDefault(false)
+            onResult(ok)
+        }
+    }
+
     private var lrcTargetTrackId: Long = -1L
 
     private val lrcPicker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -213,6 +257,7 @@ class MainActivity : ComponentActivity() {
         )
         ThemeStore.init(this)
         FavoritesStore.init(this)
+        TrackMetaStore.init(this)
         PlaylistStore.init(this)
         PlaybackStatsStore.init(this)
         GenreStore.init(this)
@@ -269,7 +314,10 @@ class MainActivity : ComponentActivity() {
                     onImportLrc = { tr -> lrcTargetTrackId = tr.id; lrcPicker.launch(arrayOf("text/*", "application/octet-stream", "*/*")) },
                     onImportEqPreset = { eqPresetPicker.launch(arrayOf("application/json", "text/*", "*/*")) },
                     onAddPlaylistFolder = { playlistFolderPicker.launch(null) },
-                    onAddPlaylistFile = { playlistFilePicker.launch(arrayOf("audio/x-mpegurl", "application/vnd.apple.mpegurl", "text/*", "*/*")) }
+                    onAddPlaylistFile = { playlistFilePicker.launch(arrayOf("audio/x-mpegurl", "application/vnd.apple.mpegurl", "text/*", "*/*")) },
+                    onRequestFileWrite = { u, cb -> requestMediaWrite(u, cb) },
+                    onRequestFileDelete = { u, cb -> requestMediaDelete(u, cb) },
+                    onPickCoverImage = { cb -> pendingCoverPickCallback = cb; coverImagePicker.launch(arrayOf("image/*")) }
                 )
             }
         }
@@ -460,7 +508,10 @@ private fun DjScreen(
     onToggle: () -> Unit, onPrev: () -> Unit, onNextQuick: () -> Unit,
     onMix: () -> Unit, onVibe: () -> Unit, onSeek: (Long) -> Unit,
     onRescan: () -> Unit, onImportIndex: () -> Unit, onImportLrc: (Track) -> Unit, onImportEqPreset: () -> Unit,
-    onAddPlaylistFolder: () -> Unit, onAddPlaylistFile: () -> Unit
+    onAddPlaylistFolder: () -> Unit, onAddPlaylistFile: () -> Unit,
+    onRequestFileWrite: (Uri, (Boolean) -> Unit) -> Unit = { _, cb -> cb(false) },
+    onRequestFileDelete: (Uri, (Boolean) -> Unit) -> Unit = { _, cb -> cb(false) },
+    onPickCoverImage: ((Uri) -> Unit) -> Unit = {}
 ) {
     val st by DjEngine.state.collectAsState()
     val sleepTimer by DjEngine.sleepTimer.collectAsState()
@@ -480,7 +531,7 @@ private fun DjScreen(
     var activeScreen by remember { mutableStateOf(ActiveScreen.PLAYER) }
     var libraryTab by remember { mutableIntStateOf(1) }
     var settingsSection by UiSessionState.settingsSectionState
-    var showTrackInfo by remember { mutableStateOf(false) }
+    var trackModal by remember { mutableStateOf<Pair<Track, TrackModalKind>?>(null) }
     var showFolders by remember { mutableStateOf(false) }
     var showDjRequest by remember { mutableStateOf(false) }
     var showQueueSheet by remember { mutableStateOf(false) }
@@ -568,10 +619,11 @@ private fun DjScreen(
         st.current
     }
     val lyricsRev by LyricsLoader.revision.collectAsState()
-    var visuals by remember(shownTrack?.id) { mutableStateOf(shownTrack?.let { ArtworkLoader.getCached(it.id) } ?: TrackVisuals()) }
+    val artRev by TrackMetaStore.artworkRevision.collectAsState()
+    var visuals by remember(shownTrack?.id, artRev) { mutableStateOf(shownTrack?.let { ArtworkLoader.getCached(it.id) } ?: TrackVisuals()) }
     var lyrics by remember(shownTrack?.id, lyricsRev) { mutableStateOf(shownTrack?.let { LyricsLoader.getCached(it.id) }) }
 
-    LaunchedEffect(shownTrack?.id, lyricsRev, theme.lyricsOnlineRich) {
+    LaunchedEffect(shownTrack?.id, artRev, lyricsRev, theme.lyricsOnlineRich) {
         if (shownTrack != null) {
             val visDef = async { ArtworkLoader.load(ctx, shownTrack) }
             val localLyr = LyricsLoader.load(ctx, shownTrack, allowOnline = false)
@@ -672,8 +724,8 @@ private fun DjScreen(
                                             }
                                         ) { page ->
                                             val pageTrack = st.queue.getOrNull(page)
-                                            var pageVis by remember(pageTrack?.id) { mutableStateOf(pageTrack?.let { ArtworkLoader.getCached(it.id) } ?: TrackVisuals()) }
-                                            LaunchedEffect(pageTrack?.id) { if (pageTrack != null) pageVis = ArtworkLoader.load(ctx, pageTrack) }
+                                            var pageVis by remember(pageTrack?.id, artRev) { mutableStateOf(pageTrack?.let { ArtworkLoader.getCached(it.id) } ?: TrackVisuals()) }
+                                            LaunchedEffect(pageTrack?.id, artRev) { if (pageTrack != null) pageVis = ArtworkLoader.load(ctx, pageTrack) }
                                             val shape = RoundedCornerShape(theme.coverCornerDp.dp)
                                             Box(
                                                 Modifier.fillMaxSize().graphicsLayer {
@@ -732,7 +784,7 @@ private fun DjScreen(
                                                         Box(
                                                             modifier = Modifier.size(34.dp).clip(CircleShape)
                                                                 .background(Color.Black.copy(alpha = 0.30f))
-                                                                .clickable { showTrackInfo = true },
+                                                                .clickable { shownTrack?.let { trackModal = it to TrackModalKind.MENU } },
                                                             contentAlignment = Alignment.Center
                                                         ) { IconMoreVert(Color.White, 18.dp) }
                                                     }
@@ -1133,7 +1185,8 @@ private fun DjScreen(
                                     onAddPlaylistFolder = onAddPlaylistFolder,
                                     onAddPlaylistFile = onAddPlaylistFile,
                                     onOpenPlayer = { activeScreen = ActiveScreen.PLAYER },
-                                    onBackToSearch = { activeScreen = ActiveScreen.SEARCH }
+                                    onBackToSearch = { activeScreen = ActiveScreen.SEARCH },
+                                    onOpenTrackModal = { tr, kind -> trackModal = tr to kind }
                                 )
                             }
 
@@ -1417,17 +1470,62 @@ private fun DjScreen(
                 onDismiss = { showDjRequest = false }
             )
         }
-        if (showTrackInfo && shownTrack != null) {
-            val infoSpec = buildString {
-                if (visuals.audioSpec.isNotEmpty()) append(visuals.audioSpec)
-                if (shownTrack.bpm > 0f) { if (isNotEmpty()) append(" · "); append("${shownTrack.bpm.toInt()} BPM") }
-                if (shownTrack.key.isNotEmpty()) { if (isNotEmpty()) append(" · "); append(shownTrack.key) }
+        trackModal?.let { (rawTr, modalKind) ->
+            val liveTr = st.allTracks.firstOrNull { it.id == rawTr.id } ?: rawTr
+            fun openLibDrill(cat: LibCategory, drill: LibDrillDown) {
+                trackModal = null
+                UiSessionState.libReturnToSearch = false
+                UiSessionState.libCategoryState.value = cat
+                UiSessionState.libDrillState.value = drill
+                activeScreen = ActiveScreen.LIBRARY
             }
-            TrackInfoSheet(
-                shownTrack, infoSpec, accent,
-                onOpenLyrics = { showTrackInfo = false; activeScreen = ActiveScreen.LYRICS },
-                onAddToPlaylist = { showTrackInfo = false; addToPlaylistTrack = shownTrack }
-            ) { showTrackInfo = false }
+            when (modalKind) {
+                TrackModalKind.MENU -> TrackActionMenuSheet(
+                    track = liveTr, spec = visuals.audioSpec, accent = accent,
+                    onAddToPlaylist = { trackModal = null; addToPlaylistTrack = liveTr },
+                    onOpenCoverPicker = { trackModal = liveTr to TrackModalKind.COVER_PICKER },
+                    onOpenInfo = { trackModal = liveTr to TrackModalKind.INFO },
+                    onOpenEditTags = { trackModal = liveTr to TrackModalKind.EDIT_TAGS },
+                    onOpenLyrics = { trackModal = null; activeScreen = ActiveScreen.LYRICS },
+                    onGoArtist = { a -> openLibDrill(LibCategory.ARTISTS, LibDrillDown.ArtistView(a)) },
+                    onGoAlbum = { al -> openLibDrill(LibCategory.ALBUMS, LibDrillDown.AlbumView(al, "")) },
+                    onGoFolder = { fp -> openLibDrill(LibCategory.FOLDERS, LibDrillDown.FolderView(fp)) },
+                    onGoGenre = { g -> openLibDrill(LibCategory.GENRES, LibDrillDown.GenreView(g)) },
+                    onDeleteTrack = {
+                        trackModal = null
+                        onRequestFileDelete(liveTr.uri) { ok ->
+                            if (ok) {
+                                DjEngine.removeDeletedTrack(ctx, liveTr.id)
+                                AppToast.show(if (s.isEn) "File deleted" else "Файл удалён")
+                            }
+                        }
+                    },
+                    onDismiss = { trackModal = null }
+                )
+                TrackModalKind.INFO -> TrackInfoDetailsSheet(
+                    track = liveTr, accent = accent,
+                    onOpenEditTags = { trackModal = liveTr to TrackModalKind.EDIT_TAGS },
+                    onOpenCoverPicker = { trackModal = liveTr to TrackModalKind.COVER_PICKER },
+                    onGoArtist = { a -> openLibDrill(LibCategory.ARTISTS, LibDrillDown.ArtistView(a)) },
+                    onGoAlbum = { al -> openLibDrill(LibCategory.ALBUMS, LibDrillDown.AlbumView(al, "")) },
+                    onGoGenre = { g -> openLibDrill(LibCategory.GENRES, LibDrillDown.GenreView(g)) },
+                    onRequestFileWrite = onRequestFileWrite,
+                    onTrackUpdated = { upd -> trackModal = upd to TrackModalKind.INFO },
+                    onDismiss = { trackModal = null }
+                )
+                TrackModalKind.EDIT_TAGS -> TrackTagEditorSheet(
+                    track = liveTr, accent = accent,
+                    onRequestFileWrite = onRequestFileWrite,
+                    onSaved = { _ -> },
+                    onDismiss = { trackModal = null }
+                )
+                TrackModalKind.COVER_PICKER -> CoverArtPickerSheet(
+                    track = liveTr, accent = accent,
+                    onRequestFileWrite = onRequestFileWrite,
+                    onPickGalleryImage = onPickCoverImage,
+                    onDismiss = { trackModal = null }
+                )
+            }
         }
         addToPlaylistTrack?.let { tr ->
             AddToPlaylistSheet(track = tr, allTracks = st.allTracks, accent = accent, onDismiss = { addToPlaylistTrack = null })

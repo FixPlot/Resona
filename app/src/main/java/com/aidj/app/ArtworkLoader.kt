@@ -61,8 +61,19 @@ object ArtworkLoader {
         cache.trimToSize(if (aggressive) 4_096 else 8_192)
     }
 
+    fun invalidate(trackId: Long) {
+        cache.remove(trackId)
+        thumbCache.remove(trackId)
+        noThumb.remove(trackId)
+        val pref = "$trackId:"
+        blurCache.snapshot().keys.filter { it.startsWith(pref) }.forEach { blurCache.remove(it) }
+    }
+
     fun getCached(trackId: Long): TrackVisuals? = cache.get(trackId)
     fun extractRawArtworkBytes(ctx: Context, track: Track): ByteArray? {
+        if (TrackMetaStore.isCoverRemoved(track.id)) return null
+        val customF = TrackMetaStore.customCoverFile(ctx, track.id)
+        if (customF.exists() && customF.length() > 64L) return runCatching { customF.readBytes() }.getOrNull()
         if (track.isRadio) { val f = RadioEngine.artFileFor(ctx, track.id); if (f.exists() && f.length() > 64L) return runCatching { f.readBytes() }.getOrNull() }
         val mmr = MediaMetadataRetriever()
         val pic = try {
@@ -191,8 +202,11 @@ object ArtworkLoader {
         if (noThumb.contains(track.id)) return null
         return withContext(Dispatchers.IO) {
             getCachedThumb(track.id)?.let { return@withContext it }
+            if (TrackMetaStore.isCoverRemoved(track.id)) { noThumb.add(track.id); return@withContext null }
             var bmp: Bitmap? = null
-            if (track.isRadio) { val f = RadioEngine.artFileFor(ctx, track.id); if (f.exists() && f.length() > 64L) bmp = runCatching { decodeSampled(f.readBytes(), 144) }.getOrNull() }
+            val cf = TrackMetaStore.customCoverFile(ctx, track.id)
+            if (cf.exists() && cf.length() > 64L) bmp = runCatching { decodeSampled(cf.readBytes(), 144) }.getOrNull()
+            if (bmp == null && track.isRadio) { val f = RadioEngine.artFileFor(ctx, track.id); if (f.exists() && f.length() > 64L) bmp = runCatching { decodeSampled(f.readBytes(), 144) }.getOrNull() }
             if (bmp == null && Build.VERSION.SDK_INT >= 29 && !track.isRadio) {
                 bmp = runCatching { ctx.contentResolver.loadThumbnail(track.uri, Size(144, 144), null) }.getOrNull()
             }
@@ -238,11 +252,16 @@ object ArtworkLoader {
 
     private fun decodeVisuals(ctx: Context, track: Track): TrackVisuals {
         var bmp: Bitmap? = null; var sr: Int? = null; var br: Int? = null
-        if (track.isRadio) { val f = RadioEngine.artFileFor(ctx, track.id); if (f.exists() && f.length() > 64L) bmp = runCatching { decodeSampled(f.readBytes(), maxCoverDim) }.getOrNull() }
+        val removed = TrackMetaStore.isCoverRemoved(track.id)
+        if (!removed) {
+            val cf = TrackMetaStore.customCoverFile(ctx, track.id)
+            if (cf.exists() && cf.length() > 64L) bmp = runCatching { decodeSampled(cf.readBytes(), maxCoverDim) }.getOrNull()
+            if (bmp == null && track.isRadio) { val f = RadioEngine.artFileFor(ctx, track.id); if (f.exists() && f.length() > 64L) bmp = runCatching { decodeSampled(f.readBytes(), maxCoverDim) }.getOrNull() }
+        }
         val mmr = MediaMetadataRetriever()
         try {
             mmr.setDataSource(ctx, track.uri)
-            mmr.embeddedPicture?.let { bmp = decodeSampled(it, maxCoverDim) }
+            if (!removed && bmp == null) mmr.embeddedPicture?.let { bmp = decodeSampled(it, maxCoverDim) }
             br = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_BITRATE)?.toIntOrNull()
             if (Build.VERSION.SDK_INT >= 31) {
                 sr = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_SAMPLERATE)?.toIntOrNull()
@@ -250,8 +269,8 @@ object ArtworkLoader {
         } catch (_: Exception) {
         } finally { runCatching { mmr.release() } }
 
-        if (bmp == null) readFlacPictureBytes(ctx, track)?.let { bmp = decodeSampled(it, maxCoverDim) }
-        if (bmp == null && Build.VERSION.SDK_INT >= 29) {
+        if (!removed && bmp == null) readFlacPictureBytes(ctx, track)?.let { bmp = decodeSampled(it, maxCoverDim) }
+        if (!removed && bmp == null && Build.VERSION.SDK_INT >= 29) {
             bmp = runCatching { ctx.contentResolver.loadThumbnail(track.uri, Size(maxCoverDim, maxCoverDim), null) }.getOrNull()
         }
         val parts = ArrayList<String>()

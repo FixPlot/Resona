@@ -120,6 +120,21 @@ object TrackRepository {
         }
     }
 
+    fun saveManualDjMeta(context: Context, track: Track, bpm: Float, key: String, cueInMs: Long, cueOutMs: Long, midOutMs: Long) {
+        synchronized(indexLock) {
+            val root = loadRawIndexJson(context)
+            val k = indexKey(track)
+            val obj = root.optJSONObject(k) ?: root.optJSONObject(track.fileName) ?: JSONObject()
+            if (bpm > 0f) obj.put("bpm", ((bpm * 10.0).toInt()) / 10.0)
+            obj.put("key", key)
+            obj.put("cue_in", cueInMs / 1000.0)
+            if (cueOutMs > 0L) obj.put("cue_out", cueOutMs / 1000.0)
+            if (midOutMs > 0L) obj.put("mid_out", midOutMs / 1000.0)
+            root.put(k, obj)
+            writeIndexAtomically(context, root)
+        }
+    }
+
     fun indexKey(folderPath: String, fileName: String): String =
         if (folderPath.isNotBlank()) "$folderPath/$fileName" else fileName
     fun indexKey(t: Track): String = indexKey(t.folderPath, t.fileName)
@@ -286,6 +301,7 @@ object TrackRepository {
                 val artist = if (rawArt.isNullOrBlank() || rawArt == "<unknown>") fn.substringBefore(" - ", "Unknown") else rawArt
                 val title = if (rawTit.isNullOrBlank()) fn.substringBeforeLast(".") else rawTit
                 list.add(
+                    TrackMetaStore.applyOverride(
                     Track(
                         id = id,
                         uri = ContentUris.withAppendedId(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, id),
@@ -309,6 +325,7 @@ object TrackRepository {
                         structVer = meta?.optInt("struct_v", 0) ?: 0,
                         genre = if (genI >= 0) c.getString(genI)?.takeUnless { it.isBlank() || it == "<unknown>" } ?: "" else "",
                         dateAddedSec = if (addI >= 0) c.getLong(addI) else 0L,
+                    )
                     )
                 )
             }

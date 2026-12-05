@@ -78,8 +78,9 @@ private data class GroupCardInfo(val key: String, val title: String, val subtitl
 @Composable
 fun TrackThumb(track: Track, accent: Color, size: Dp = 44.dp) {
     val ctx = LocalContext.current
-    var bmp by remember(track.id) { mutableStateOf(ArtworkLoader.getCachedThumb(track.id)) }
-    LaunchedEffect(track.id) { if (bmp == null) bmp = ArtworkLoader.loadThumb(ctx, track) }
+    val artRev by TrackMetaStore.artworkRevision.collectAsState()
+    var bmp by remember(track.id, artRev) { mutableStateOf(ArtworkLoader.getCachedThumb(track.id)) }
+    LaunchedEffect(track.id, artRev) { bmp = ArtworkLoader.loadThumb(ctx, track) }
     Box(Modifier.size(size).clip(RoundedCornerShape(10.dp)).background(accent.copy(alpha = 0.16f)), contentAlignment = Alignment.Center) {
         val b = bmp
         if (b != null) Image(b, null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
@@ -194,7 +195,8 @@ fun LibraryScreenContent(
     onPlayFromList: (List<Track>, Int, String) -> Unit,
     onEnqueueNext: (Track) -> Unit, onVibe: () -> Unit, onRegenQueue: () -> Unit,
     onAddPlaylistFolder: () -> Unit, onAddPlaylistFile: () -> Unit, onOpenPlayer: () -> Unit,
-    onBackToSearch: () -> Unit = {}
+    onBackToSearch: () -> Unit = {},
+    onOpenTrackModal: (Track, TrackModalKind) -> Unit = { _, _ -> }
 ) {
     val s = LocalStrings.current; val en = s.isEn; val ctx = LocalContext.current; val view = LocalView.current
     val th by ThemeStore.config.collectAsState()
@@ -524,6 +526,9 @@ fun LibraryScreenContent(
                 Spacer(Modifier.height(6.dp))
                 SheetActionItem(if (en) "Play next" else "Играть следующим", accent) { onEnqueueNext(tr); menuTrack = null }
                 SheetActionItem(if (en) "Add to playlist" else "Добавить в плейлист", accent) { addToPlaylistTrack = tr; menuTrack = null }
+                SheetActionItem(if (en) "Info / Tags" else "Инфо / Теги", Color.White) { onOpenTrackModal(tr, TrackModalKind.INFO); menuTrack = null }
+                SheetActionItem(if (en) "Edit Tags & BPM" else "Редактировать теги и BPM", accent) { onOpenTrackModal(tr, TrackModalKind.EDIT_TAGS); menuTrack = null }
+                SheetActionItem(if (en) "Change Cover Art" else "Сменить обложку", Color.White) { onOpenTrackModal(tr, TrackModalKind.COVER_PICKER); menuTrack = null }
                 if (activeCustomPlaylist != null) {
                     SheetActionItem(if (en) "Remove from «${activeCustomPlaylist.name}»" else "Убрать из «${activeCustomPlaylist.name}»", Color(0xFFF87171)) {
                         PlaylistStore.removeTrackFromCustomPlaylist(ctx, activeCustomPlaylist.id, tr.id, st.allTracks)

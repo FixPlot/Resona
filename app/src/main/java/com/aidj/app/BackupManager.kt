@@ -203,6 +203,7 @@ object BackupManager {
             .put("stats", statsArr)
             .put("aiDj", aiObj)
             .put("radio", radioObj)
+            .put("trackOverrides", TrackMetaStore.exportBackupJson())
 
         if (includeSecrets) {
             val lfm = LastFmStore.state.value
@@ -254,6 +255,8 @@ object BackupManager {
         var plTracksMatched = 0
         var needRecreate = false
         var needRescan = false
+
+        root.optJSONObject("trackOverrides")?.let { to -> TrackMetaStore.importBackupJson(app, to, replace = opts.replaceLists) }
 
         if (opts.mixerFolders) {
             var did = false
