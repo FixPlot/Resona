@@ -274,6 +274,7 @@ fun LibraryScreenContent(
             }
             val drillCtxLabel = if (curDrill is LibDrillDown.TracksHubView && curDrill.kind == TracksSmartKind.ALL) "" else hdrTitle
 
+            val isLandDrill = isLandscapeLayout()
             Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Box(
                     Modifier.size(34.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.08f)).clickable {
@@ -285,10 +286,23 @@ fun LibraryScreenContent(
                     },
                     contentAlignment = Alignment.Center
                 ) { IconBack(Color.White, 18.dp) }
-                if (curDrill is LibDrillDown.ArtistView) ArtistAvatarThumb(curDrill.name, list.firstOrNull(), accent, 40.dp)
+                if (curDrill is LibDrillDown.ArtistView) ArtistAvatarThumb(curDrill.name, list.firstOrNull(), accent, 38.dp)
                 Column(Modifier.weight(1f)) {
                     Text(hdrTitle, color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text(hdrSub, color = Color.White.copy(alpha = 0.56f), fontSize = 11.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                if (isLandDrill && list.isNotEmpty()) {
+                    Button(
+                        onClick = { DjEngine.playCollection(list, shuffle = false, label = drillCtxLabel); onOpenPlayer() },
+                        colors = ButtonDefaults.buttonColors(containerColor = accent),
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
+                        modifier = Modifier.height(34.dp)
+                    ) { Text(if (en) "Play" else "Играть", color = Color(0xFF0A0B0F), fontSize = 12.sp, fontWeight = FontWeight.Bold) }
+                    OutlinedButton(
+                        onClick = { DjEngine.playCollection(list, shuffle = true, label = drillCtxLabel); onOpenPlayer() },
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                        modifier = Modifier.height(34.dp)
+                    ) { IconShuffle(Color.White, 14.dp); Spacer(Modifier.width(5.dp)); Text(if (en) "Shuffle" else "Микс", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold) }
                 }
                 if (activeCustomPlaylist != null) {
                     Box(
@@ -333,9 +347,11 @@ fun LibraryScreenContent(
                     }
                 }
             }
-            Row(Modifier.fillMaxWidth().padding(bottom = 10.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Button(onClick = { DjEngine.playCollection(list, shuffle = false, label = drillCtxLabel); onOpenPlayer() }, enabled = list.isNotEmpty(), modifier = Modifier.weight(1f), colors = ButtonDefaults.buttonColors(containerColor = accent)) { Text(if (en) "Play" else "Играть", color = Color(0xFF0A0B0F), fontWeight = FontWeight.Bold) }
-                OutlinedButton(onClick = { DjEngine.playCollection(list, shuffle = true, label = drillCtxLabel); onOpenPlayer() }, enabled = list.isNotEmpty(), modifier = Modifier.weight(1f)) { IconShuffle(Color.White, 15.dp); Spacer(Modifier.width(6.dp)); Text(if (en) "Shuffle" else "Микс", color = Color.White, fontWeight = FontWeight.SemiBold) }
+            if (!isLandDrill) {
+                Row(Modifier.fillMaxWidth().padding(bottom = 10.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Button(onClick = { DjEngine.playCollection(list, shuffle = false, label = drillCtxLabel); onOpenPlayer() }, enabled = list.isNotEmpty(), modifier = Modifier.weight(1f), colors = ButtonDefaults.buttonColors(containerColor = accent)) { Text(if (en) "Play" else "Играть", color = Color(0xFF0A0B0F), fontWeight = FontWeight.Bold) }
+                    OutlinedButton(onClick = { DjEngine.playCollection(list, shuffle = true, label = drillCtxLabel); onOpenPlayer() }, enabled = list.isNotEmpty(), modifier = Modifier.weight(1f)) { IconShuffle(Color.White, 15.dp); Spacer(Modifier.width(6.dp)); Text(if (en) "Shuffle" else "Микс", color = Color.White, fontWeight = FontWeight.SemiBold) }
+                }
             }
             if (list.isEmpty()) {
                 Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
@@ -365,42 +381,57 @@ fun LibraryScreenContent(
                     val hubRows = remember(st.allTracks, hubStats) {
                         TracksSmartKind.entries.map { kind -> kind to smartTracksCount(kind, st.allTracks, hubStats) }
                     }
-                    LazyColumn(Modifier.fillMaxSize(), state = rememberSessionLazyListState("lib_tracks_hub"), contentPadding = PaddingValues(bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        items(hubRows, key = { it.first.name }) { (kind, count) ->
-                            var rowMenu by remember { mutableStateOf(false) }
-                            val rowCtx = if (kind == TracksSmartKind.ALL) "" else (if (en) kind.en else kind.ru)
-                            Row(
-                                Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
-                                    .background(Color.White.copy(alpha = 0.048f))
-                                    .border(0.5.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(14.dp))
-                                    .clickable { Haptics.tick(ctx, view); drill = LibDrillDown.TracksHubView(kind) }
-                                    .padding(start = 12.dp, end = 6.dp, top = 12.dp, bottom = 12.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Box(Modifier.size(38.dp).clip(RoundedCornerShape(10.dp)).background(accent.copy(alpha = 0.14f)), contentAlignment = Alignment.Center) {
-                                    when (kind) {
-                                        TracksSmartKind.ALL -> IconMusicNote(accent, 18.dp)
-                                        TracksSmartKind.NEW -> IconSparkle(accent, 18.dp)
-                                        TracksSmartKind.RECENTLY_PLAYED -> IconClock(accent, 18.dp)
-                                        TracksSmartKind.NOT_PLAYED -> IconPlayOutline(accent, 17.dp)
-                                        TracksSmartKind.FORGOTTEN -> IconRefresh(accent, 17.dp)
-                                        TracksSmartKind.TOP_100 -> IconStar(accent, filled = true, size = 17.dp)
-                                    }
+                    val hubLand = isLandscapeLayout()
+                    @Composable
+                    fun HubCard(kind: TracksSmartKind, count: Int, modifier: Modifier) {
+                        var rowMenu by remember { mutableStateOf(false) }
+                        val rowCtx = if (kind == TracksSmartKind.ALL) "" else (if (en) kind.en else kind.ru)
+                        Row(
+                            modifier.clip(RoundedCornerShape(14.dp))
+                                .background(Color.White.copy(alpha = 0.048f))
+                                .border(0.5.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(14.dp))
+                                .clickable { Haptics.tick(ctx, view); drill = LibDrillDown.TracksHubView(kind) }
+                                .padding(start = 12.dp, end = 6.dp, top = 12.dp, bottom = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Box(Modifier.size(38.dp).clip(RoundedCornerShape(10.dp)).background(accent.copy(alpha = 0.14f)), contentAlignment = Alignment.Center) {
+                                when (kind) {
+                                    TracksSmartKind.ALL -> IconMusicNote(accent, 18.dp)
+                                    TracksSmartKind.NEW -> IconSparkle(accent, 18.dp)
+                                    TracksSmartKind.RECENTLY_PLAYED -> IconClock(accent, 18.dp)
+                                    TracksSmartKind.NOT_PLAYED -> IconPlayOutline(accent, 17.dp)
+                                    TracksSmartKind.FORGOTTEN -> IconRefresh(accent, 17.dp)
+                                    TracksSmartKind.TOP_100 -> IconStar(accent, filled = true, size = 17.dp)
                                 }
-                                Spacer(Modifier.width(12.dp))
-                                Column(Modifier.weight(1f)) {
-                                    Text(if (en) kind.en else kind.ru, color = Color.White, fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    Text((if (en) "Tracks: " else "Треков: ") + count, color = Color.White.copy(alpha = 0.56f), fontSize = 11.5.sp)
+                            }
+                            Spacer(Modifier.width(12.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text(if (en) kind.en else kind.ru, color = Color.White, fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text((if (en) "Tracks: " else "Треков: ") + count, color = Color.White.copy(alpha = 0.56f), fontSize = 11.5.sp)
+                            }
+                            Box {
+                                Box(Modifier.size(34.dp).clip(CircleShape).clickable(enabled = count > 0) { Haptics.tick(ctx, view); rowMenu = true }, contentAlignment = Alignment.Center) {
+                                    IconMoreVert(Color.White.copy(alpha = if (count > 0) 0.72f else 0.24f), 18.dp)
                                 }
-                                Box {
-                                    Box(Modifier.size(34.dp).clip(CircleShape).clickable(enabled = count > 0) { Haptics.tick(ctx, view); rowMenu = true }, contentAlignment = Alignment.Center) {
-                                        IconMoreVert(Color.White.copy(alpha = if (count > 0) 0.72f else 0.24f), 18.dp)
-                                    }
-                                    DropdownMenu(expanded = rowMenu, onDismissRequest = { rowMenu = false }, containerColor = Color(0xFF151924), shape = RoundedCornerShape(14.dp)) {
-                                        DropdownMenuItem(text = { Text(if (en) "Play in order" else "Играть по порядку", color = Color.White, fontSize = 13.sp) }, onClick = { rowMenu = false; val list = smartTracksList(kind, st.allTracks, hubStats, TrackSort.TITLE, true); DjEngine.playCollection(list, shuffle = false, label = rowCtx); onOpenPlayer() })
-                                        DropdownMenuItem(text = { Text(if (en) "Shuffle" else "Перемешать", color = accent, fontSize = 13.sp, fontWeight = FontWeight.SemiBold) }, onClick = { rowMenu = false; val list = smartTracksList(kind, st.allTracks, hubStats, TrackSort.TITLE, true); DjEngine.playCollection(list, shuffle = true, label = rowCtx); onOpenPlayer() })
-                                    }
+                                DropdownMenu(expanded = rowMenu, onDismissRequest = { rowMenu = false }, containerColor = Color(0xFF151924), shape = RoundedCornerShape(14.dp)) {
+                                    DropdownMenuItem(text = { Text(if (en) "Play in order" else "Играть по порядку", color = Color.White, fontSize = 13.sp) }, onClick = { rowMenu = false; val list = smartTracksList(kind, st.allTracks, hubStats, TrackSort.TITLE, true); DjEngine.playCollection(list, shuffle = false, label = rowCtx); onOpenPlayer() })
+                                    DropdownMenuItem(text = { Text(if (en) "Shuffle" else "Перемешать", color = accent, fontSize = 13.sp, fontWeight = FontWeight.SemiBold) }, onClick = { rowMenu = false; val list = smartTracksList(kind, st.allTracks, hubStats, TrackSort.TITLE, true); DjEngine.playCollection(list, shuffle = true, label = rowCtx); onOpenPlayer() })
                                 }
+                            }
+                        }
+                    }
+                    LazyColumn(Modifier.fillMaxSize(), state = rememberSessionLazyListState("lib_tracks_hub"), contentPadding = PaddingValues(bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (hubLand) {
+                            items(hubRows.chunked(2), key = { it.first().first.name }) { pair ->
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    HubCard(pair[0].first, pair[0].second, Modifier.weight(1f))
+                                    if (pair.size > 1) HubCard(pair[1].first, pair[1].second, Modifier.weight(1f))
+                                    else Spacer(Modifier.weight(1f))
+                                }
+                            }
+                        } else {
+                            items(hubRows, key = { it.first.name }) { (kind, count) ->
+                                HubCard(kind, count, Modifier.fillMaxWidth())
                             }
                         }
                     }
@@ -818,19 +849,34 @@ private fun PickTracksForPlaylistSheet(
 
 @Composable
 private fun GroupList(groups: List<GroupCardInfo>, accent: Color, stateKey: String, isArtist: Boolean = false, onClick: (GroupCardInfo) -> Unit) {
-    LazyColumn(Modifier.fillMaxSize(), state = rememberSessionLazyListState(stateKey), contentPadding = PaddingValues(bottom = 10.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-        items(groups, key = { it.key }) { g ->
-            val first = g.tracks.firstOrNull()
-            Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Color.White.copy(alpha = 0.045f)).clickable { onClick(g) }.padding(horizontal = 10.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                if (isArtist) ArtistAvatarThumb(g.title, first, accent, 44.dp)
-                else if (first != null) TrackThumb(first, accent, 44.dp)
-                else Box(Modifier.size(44.dp).clip(RoundedCornerShape(10.dp)).background(accent.copy(alpha = 0.16f)), contentAlignment = Alignment.Center) { IconMusicNote(accent, 18.dp) }
-                Spacer(Modifier.width(12.dp))
-                Column(Modifier.weight(1f)) {
-                    Text(g.title, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text(g.subtitle, color = Color.White.copy(alpha = 0.56f), fontSize = 11.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    val isLand = isLandscapeLayout()
+    @Composable
+    fun GroupRowCard(g: GroupCardInfo, modifier: Modifier) {
+        val first = g.tracks.firstOrNull()
+        Row(modifier.clip(RoundedCornerShape(12.dp)).background(Color.White.copy(alpha = 0.045f)).clickable { onClick(g) }.padding(horizontal = 10.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (isArtist) ArtistAvatarThumb(g.title, first, accent, 44.dp)
+            else if (first != null) TrackThumb(first, accent, 44.dp)
+            else Box(Modifier.size(44.dp).clip(RoundedCornerShape(10.dp)).background(accent.copy(alpha = 0.16f)), contentAlignment = Alignment.Center) { IconMusicNote(accent, 18.dp) }
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Text(g.title, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(g.subtitle, color = Color.White.copy(alpha = 0.56f), fontSize = 11.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            IconChevronRight(Color.White.copy(alpha = 0.45f), 16.dp)
+        }
+    }
+    LazyColumn(Modifier.fillMaxSize(), state = rememberSessionLazyListState(stateKey), contentPadding = PaddingValues(bottom = 10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        if (isLand) {
+            items(groups.chunked(2), key = { it.first().key }) { pair ->
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    GroupRowCard(pair[0], Modifier.weight(1f))
+                    if (pair.size > 1) GroupRowCard(pair[1], Modifier.weight(1f))
+                    else Spacer(Modifier.weight(1f))
                 }
-                IconChevronRight(Color.White.copy(alpha = 0.45f), 16.dp)
+            }
+        } else {
+            items(groups, key = { it.key }) { g ->
+                GroupRowCard(g, Modifier.fillMaxWidth())
             }
         }
     }

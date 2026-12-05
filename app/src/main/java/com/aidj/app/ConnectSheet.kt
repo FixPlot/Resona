@@ -194,6 +194,104 @@ fun PcRemotePlayerView(
 
     val shownPos = draggingPos ?: livePosMs
     val shape = RoundedCornerShape(theme.coverCornerDp.dp)
+    val isLand = isLandscapeLayout()
+
+    if (isLand) {
+        Row(
+            Modifier.fillMaxSize().statusBarsPadding().padding(horizontal = 18.dp, vertical = 10.dp),
+            horizontalArrangement = Arrangement.spacedBy(18.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(Modifier.weight(0.46f).fillMaxHeight(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.SpaceBetween) {
+                Row(
+                    Modifier.fillMaxWidth().clip(RoundedCornerShape(50))
+                        .background(accent.copy(alpha = 0.16f)).border(0.8.dp, accent.copy(alpha = 0.48f), RoundedCornerShape(50))
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp), modifier = Modifier.weight(1f).clickable { onOpenOutputSheet() }) {
+                        Box(Modifier.size(8.dp).clip(CircleShape).background(Color(0xFF34D399)))
+                        Text("PC · ${pc.deviceName}", color = accent, fontSize = 11.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                        Text(if (en) "Take" else "На тел.", color = Color(0xFF0A0B0F), fontSize = 10.5.sp, fontWeight = FontWeight.Bold, modifier = Modifier.clip(RoundedCornerShape(50)).background(accent).clickable { PhoneConnectManager.pullHandoffFromPc() }.padding(horizontal = 8.dp, vertical = 3.dp))
+                        Box(Modifier.size(22.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.12f)).clickable { PhoneConnectManager.setControlPcMode(false) }, contentAlignment = Alignment.Center) { IconClose(Color.White, 11.dp) }
+                    }
+                }
+                Box(
+                    Modifier.weight(1f).padding(vertical = 8.dp).aspectRatio(1f).shadow(12.dp, shape).clip(shape)
+                        .border(if (pc.isMixing) 2.dp else 0.6.dp, if (pc.isMixing) accent else Color.White.copy(alpha = 0.14f), shape)
+                        .background(Color(0xFF161A25)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    val art = pc.art
+                    if (art != null) Image(art, "PC Cover", contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                    else Box(Modifier.fillMaxSize().background(Brush.linearGradient(listOf(accent.copy(alpha = 0.25f), Color(0xFF10131C)))), contentAlignment = Alignment.Center) {
+                        Text("RESONA PC", color = Color.White.copy(alpha = 0.35f), fontSize = 20.sp, fontWeight = FontWeight.Black)
+                    }
+                }
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                    PlayerOutputPill(outState = outState, conn = conn, accent = accent, onClick = onOpenOutputSheet)
+                    Text(if (en) "Settings" else "Настройки", color = Color.White.copy(alpha = 0.56f), fontSize = 11.sp, modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable { onOpenConnectSettings() }.padding(horizontal = 6.dp, vertical = 3.dp))
+                }
+            }
+            Column(Modifier.weight(0.54f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(pc.title.ifBlank { "Resona Desktop" }, color = Color.White, fontSize = 19.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(
+                    buildString { append(pc.artist.ifBlank { if (en) "Connected" else "Подключено" }); if (pc.bpm > 0f) append(" · ${pc.bpm.toInt()} BPM"); if (pc.key.isNotBlank()) append(" · ${pc.key}") },
+                    color = Color.White.copy(alpha = 0.72f), fontSize = 12.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis
+                )
+                Slider(
+                    value = if (pc.durMs > 0L) (shownPos.toFloat() / pc.durMs).coerceIn(0f, 1f) else 0f,
+                    onValueChange = { if (pc.durMs > 0L) draggingPos = (it * pc.durMs).toLong() },
+                    onValueChangeFinished = { draggingPos?.let { PhoneConnectManager.sendPcCommand("seek", it) }; draggingPos = null },
+                    colors = SliderDefaults.colors(thumbColor = accent, activeTrackColor = accent, inactiveTrackColor = Color.White.copy(alpha = 0.18f)),
+                    modifier = Modifier.fillMaxWidth().height(24.dp)
+                )
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text(fmtRemoteTime(shownPos), color = Color.White.copy(alpha = 0.72f), fontSize = 10.5.sp)
+                    Text(fmtRemoteTime(pc.durMs), color = Color.White.copy(alpha = 0.58f), fontSize = 10.5.sp)
+                }
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceEvenly) {
+                    IconButton(onClick = { PhoneConnectManager.sendPcCommand("vibe") }) { IconSparkle(accent, 20.dp) }
+                    IconButton(onClick = { PhoneConnectManager.sendPcCommand("prev") }) { IconPrev(Color.White, 22.dp) }
+                    Box(Modifier.size(48.dp).shadow(8.dp, CircleShape).clip(CircleShape).background(Color.White).clickable { PhoneConnectManager.sendPcCommand("toggle") }, contentAlignment = Alignment.Center) {
+                        if (pc.isPlaying) IconPause(Color(0xFF0A0B0F), 22.dp) else IconPlay(Color(0xFF0A0B0F), 22.dp)
+                    }
+                    IconButton(onClick = { PhoneConnectManager.sendPcCommand("next") }) { IconNext(Color.White, 22.dp) }
+                    IconButton(onClick = { PhoneConnectManager.sendPcCommand("mix") }) { IconCrossfade(if (pc.autoMix || pc.isMixing) accent else Color.White.copy(alpha = 0.55f), 20.dp) }
+                }
+                val shownVol = draggingVol ?: (if (pc.muted) 0f else pc.volume)
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(if (en) "PC Vol" else "Громк.", color = Color.White.copy(alpha = 0.65f), fontSize = 11.sp)
+                    Slider(
+                        value = shownVol,
+                        onValueChange = { v -> draggingVol = v; val now = System.currentTimeMillis(); if (now - lastVolSentMs >= 120L) { lastVolSentMs = now; PhoneConnectManager.sendPcCommand("volume", v.toDouble()) } },
+                        onValueChangeFinished = { draggingVol?.let { PhoneConnectManager.sendPcCommand("volume", it.toDouble()) }; draggingVol = null },
+                        colors = SliderDefaults.colors(thumbColor = accent, activeTrackColor = accent, inactiveTrackColor = Color.White.copy(alpha = 0.16f)),
+                        modifier = Modifier.weight(1f).height(22.dp)
+                    )
+                    Text("${(shownVol * 100).toInt()}%", color = accent, fontSize = 10.5.sp, fontWeight = FontWeight.Bold)
+                }
+                if (pc.queue.isNotEmpty()) {
+                    LazyColumn(Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        items(pc.queue) { q ->
+                            Row(
+                                Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
+                                    .background(if (q.isCurrent) accent.copy(alpha = 0.18f) else Color.White.copy(alpha = 0.045f))
+                                    .clickable { PhoneConnectManager.sendPcCommand("jump", q.index) }
+                                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text("${q.title} — ${q.artist}", color = if (q.isCurrent) accent else Color.White, fontSize = 12.sp, fontWeight = if (q.isCurrent) FontWeight.Bold else FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        return
+    }
 
     Column(
         Modifier.fillMaxSize().statusBarsPadding().padding(horizontal = 20.dp, vertical = 10.dp),

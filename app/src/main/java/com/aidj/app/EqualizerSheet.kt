@@ -165,11 +165,12 @@ fun EqualizerScreenContent(
             .background(Color(0xFF0A0D14).copy(alpha = if (th.bottomGradStrength > 0 && th.bottomGradForLists) 0.48f else 0.78f))
             .statusBarsPadding()
     ) {
+        val eqLand = isLandscapeLayout()
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 18.dp)
-                .padding(top = 10.dp, bottom = 2.dp),
+                .padding(top = if (eqLand) 4.dp else 10.dp, bottom = 2.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.Center
         ) {
@@ -461,12 +462,8 @@ private fun EqualizerMainPage(
         }
     }
 
-    Column(
-        Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberSessionScrollState("eq_p0"))
-            .padding(horizontal = 18.dp, vertical = 10.dp)
-    ) {
+    val isLand = isLandscapeLayout()
+    val headerSection: @Composable () -> Unit = {
         Row(
             Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -553,8 +550,9 @@ private fun EqualizerMainPage(
             }
         }
 
-        Spacer(Modifier.height(12.dp))
+    }
 
+    val presetsAndModeSection: @Composable () -> Unit = {
         LazyRow(
             horizontalArrangement = Arrangement.spacedBy(7.dp),
             modifier = Modifier.fillMaxWidth()
@@ -613,13 +611,13 @@ private fun EqualizerMainPage(
             EqStore.update { it.copy(mode = m) }
         }
 
-        Spacer(Modifier.height(10.dp))
+    }
 
-        // Clean Live Frequency Response Curve + Synced 120Hz Mirrored Spectrum (no overlay pill)
-        val curBands by rememberUpdatedState(cfg.parametricBands)
-        val curMode by rememberUpdatedState(cfg.mode)
+    val curBands by rememberUpdatedState(cfg.parametricBands)
+    val curMode by rememberUpdatedState(cfg.mode)
+    val curveSection: @Composable (Dp) -> Unit = { boxH ->
         Box(
-            modifier = Modifier.fillMaxWidth().height(104.dp)
+            modifier = Modifier.fillMaxWidth().height(boxH)
                 .clip(RoundedCornerShape(14.dp))
                 .background(Color.White.copy(alpha = 0.04f))
                 .border(0.6.dp, Color.White.copy(alpha = 0.10f), RoundedCornerShape(14.dp))
@@ -759,8 +757,9 @@ private fun EqualizerMainPage(
             }
         }
 
-        Spacer(Modifier.height(12.dp))
+    }
 
+    val faderSection: @Composable () -> Unit = {
         AnimatedContent(
             targetState = cfg.mode,
             transitionSpec = {
@@ -775,6 +774,7 @@ private fun EqualizerMainPage(
                     cfg = cfg,
                     accent = accent,
                     activeBand = activeGraphicBand,
+                    faderHeight = if (isLand) 152.dp else 192.dp,
                     onActiveBandChange = { activeGraphicBand = it },
                     onRequestNumericEdit = onRequestNumericEdit
                 )
@@ -789,8 +789,9 @@ private fun EqualizerMainPage(
                 )
             }
         }
+    }
 
-        Spacer(Modifier.height(12.dp))
+    val toneAndAutoSection: @Composable () -> Unit = {
 
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             CompactToneSlider(
@@ -932,8 +933,9 @@ private fun EqualizerMainPage(
             ) { m -> Haptics.tick(ctx, view); EqStore.update { it.copy(autoPreampMode = m) } }
         }
 
-        Spacer(Modifier.height(10.dp))
+    }
 
+    val footerActions: @Composable () -> Unit = {
         Row(
             Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -960,6 +962,50 @@ private fun EqualizerMainPage(
                     contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
                 ) { Text(if (en) "Ext EQ" else "Внешн.", color = Color.White.copy(alpha = 0.60f), fontSize = 12.sp) }
             }
+        }
+    }
+
+    if (isLand) {
+        Row(
+            Modifier.fillMaxSize().padding(horizontal = 14.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Column(
+                Modifier.weight(0.45f).fillMaxHeight().verticalScroll(rememberSessionScrollState("eq_p0_l")),
+                verticalArrangement = Arrangement.spacedBy(9.dp)
+            ) {
+                headerSection()
+                curveSection(118.dp)
+                presetsAndModeSection()
+                footerActions()
+            }
+            Column(
+                Modifier.weight(0.55f).fillMaxHeight().verticalScroll(rememberSessionScrollState("eq_p0_r")),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                faderSection()
+                toneAndAutoSection()
+                Spacer(Modifier.height(4.dp))
+            }
+        }
+    } else {
+        Column(
+            Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberSessionScrollState("eq_p0"))
+                .padding(horizontal = 18.dp, vertical = 10.dp)
+        ) {
+            headerSection()
+            Spacer(Modifier.height(12.dp))
+            presetsAndModeSection()
+            Spacer(Modifier.height(10.dp))
+            curveSection(104.dp)
+            Spacer(Modifier.height(12.dp))
+            faderSection()
+            Spacer(Modifier.height(12.dp))
+            toneAndAutoSection()
+            Spacer(Modifier.height(10.dp))
+            footerActions()
         }
     }
 
@@ -1058,13 +1104,8 @@ private fun CompressorOutputPage(
         }
     }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberSessionScrollState("eq_p1"))
-            .padding(horizontal = 18.dp, vertical = 10.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
+    val isLand = isLandscapeLayout()
+    val dynHeaderAndComp: @Composable () -> Unit = {
         Row(
             Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -1332,6 +1373,9 @@ private fun CompressorOutputPage(
         }
         }
 
+    }
+
+    val outputCard: @Composable () -> Unit = {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -1468,7 +1512,40 @@ private fun CompressorOutputPage(
                 IconChevronRight(Color.White.copy(alpha = 0.6f), 16.dp)
             }
         }
-        Spacer(Modifier.height(4.dp))
+    }
+
+    if (isLand) {
+        Row(
+            Modifier.fillMaxSize().padding(horizontal = 14.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Column(
+                Modifier.weight(0.5f).fillMaxHeight().verticalScroll(rememberSessionScrollState("eq_p1_l")),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                dynHeaderAndComp()
+                Spacer(Modifier.height(4.dp))
+            }
+            Column(
+                Modifier.weight(0.5f).fillMaxHeight().verticalScroll(rememberSessionScrollState("eq_p1_r")),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                outputCard()
+                Spacer(Modifier.height(4.dp))
+            }
+        }
+    } else {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberSessionScrollState("eq_p1"))
+                .padding(horizontal = 18.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            dynHeaderAndComp()
+            outputCard()
+            Spacer(Modifier.height(4.dp))
+        }
     }
 }
 
@@ -1529,6 +1606,7 @@ private fun GraphicFaderBank(
     cfg: EqConfig,
     accent: Color,
     activeBand: Int,
+    faderHeight: Dp = 192.dp,
     onActiveBandChange: (Int) -> Unit,
     onRequestNumericEdit: (NumericEditRequest) -> Unit
 ) {
@@ -1546,7 +1624,7 @@ private fun GraphicFaderBank(
             .padding(horizontal = 6.dp, vertical = 10.dp)
     ) {
         Canvas(
-            modifier = Modifier.fillMaxWidth().height(192.dp)
+            modifier = Modifier.fillMaxWidth().height(faderHeight)
                 .pointerInput(Unit) {
                     awaitEachGesture {
                         val down = awaitFirstDown(requireUnconsumed = false)

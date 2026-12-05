@@ -290,41 +290,17 @@ fun LyricsOverlay(
             Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.42f)))
         }
 
-        Column(modifier = Modifier.fillMaxSize().statusBarsPadding()) {
-            // 2. Top drag handle + Compact Spicy Header
-            SpicyLyricsHeader(
-                onOpenEditor = onOpenEditor,
-                track = track,
-                visuals = visuals,
-                lyrics = lyrics,
-                accent = accent,
-                translateOn = translateOn,
-                isTranslating = isTranslating,
-                hasCachedTranslation = hasCachedTr,
-                onToggleTranslate = { Haptics.tick(ctx, view); triggerTranslate(forceRefresh = false) },
-                onForceRetranslate = { Haptics.snap(ctx, view); triggerTranslate(forceRefresh = true) },
-                onRefresh = {
-                    Haptics.tick(ctx, view)
-                    pendingRefreshToast = true
-                    translateOn = false
-                    LyricsTranslator.invalidate(ctx, track.id, targetLang)
-                    translation = null
-                    hasCachedTr = false
-                    onRefresh()
-                },
-                onHardRefresh = {
-                    Haptics.snap(ctx, view)
-                    pendingRefreshToast = true
-                    translateOn = false
-                    LyricsTranslator.invalidate(ctx, track.id, targetLang)
-                    translation = null
-                    hasCachedTr = false
-                    onHardRefresh()
-                },
-                onClose = { Haptics.tick(ctx, view); curClose() }
-            )
-
-            // 3. Lyrics Content Stage (keyed by trackId + stageKind so SYNC->SYLLABLE upgrades in-place without scroll reset!)
+        val isLand = isLandscapeLayout()
+        val doRefresh: (Boolean) -> Unit = { hard ->
+            if (hard) Haptics.snap(ctx, view) else Haptics.tick(ctx, view)
+            pendingRefreshToast = true
+            translateOn = false
+            LyricsTranslator.invalidate(ctx, track.id, targetLang)
+            translation = null
+            hasCachedTr = false
+            if (hard) onHardRefresh() else onRefresh()
+        }
+        val lyricsStage: @Composable (Modifier) -> Unit = { mod ->
             AnimatedContent(
                 targetState = stageKey,
                 transitionSpec = {
@@ -332,43 +308,64 @@ fun LyricsOverlay(
                         slideInVertically(tween(220, easing = FastOutSlowInEasing)) { it / 32 }) togetherWith
                         fadeOut(tween(140, easing = FastOutSlowInEasing))
                 },
-                modifier = Modifier.weight(1f).fillMaxWidth(),
+                modifier = mod,
                 label = "spicyLyricsStage"
             ) { sk ->
                 when (sk.kind) {
-                    LyricsStageKind.LOADING -> {
-                        SpicyLyricsSkeleton(onSwipeClose = curClose)
-                    }
-                    LyricsStageKind.EMPTY -> {
-                        LyricsEmptyState(
-                            title = track.title,
-                            artist = track.artist,
-                            accent = accent,
-                            onImportLrc = onImportLrc,
-                            onOpenEditor = onOpenEditor,
-                            onRefresh = {
-                                pendingRefreshToast = true
-                                onRefresh()
-                            },
-                            onSwipeClose = curClose
-                        )
-                    }
+                    LyricsStageKind.LOADING -> SpicyLyricsSkeleton(onSwipeClose = curClose)
+                    LyricsStageKind.EMPTY -> LyricsEmptyState(
+                        title = track.title, artist = track.artist, accent = accent,
+                        onImportLrc = onImportLrc, onOpenEditor = onOpenEditor,
+                        onRefresh = { pendingRefreshToast = true; onRefresh() }, onSwipeClose = curClose
+                    )
                     LyricsStageKind.READY -> {
                         val readyLyr = lyrics
                         if (readyLyr != null && readyLyr.hasLyrics) {
                             SpicyLyricsLinesView(
-                                trackId = sk.trackId,
-                                lyrics = readyLyr,
-                                theme = theme,
+                                trackId = sk.trackId, lyrics = readyLyr, theme = theme,
                                 translation = if (translateOn) translation else null,
                                 isTranslating = translateOn && isTranslating,
-                                isPlaying = isPlaying,
-                                accent = accent,
-                                onSeek = onSeek
+                                isPlaying = isPlaying, accent = accent, onSeek = onSeek
                             )
                         }
                     }
                 }
+            }
+        }
+
+        if (isLand) {
+            Row(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .statusBarsPadding()
+                    .windowInsetsPadding(WindowInsets.displayCutout.union(WindowInsets.navigationBars).only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom))
+            ) {
+                SpicyLyricsLandscapeSidebar(
+                    track = track, visuals = visuals, lyrics = lyrics, accent = accent,
+                    translateOn = translateOn, isTranslating = isTranslating, hasCachedTranslation = hasCachedTr,
+                    onToggleTranslate = { Haptics.tick(ctx, view); triggerTranslate(forceRefresh = false) },
+                    onForceRetranslate = { Haptics.snap(ctx, view); triggerTranslate(forceRefresh = true) },
+                    onRefresh = { doRefresh(false) },
+                    onHardRefresh = { doRefresh(true) },
+                    onOpenEditor = onOpenEditor,
+                    onClose = { Haptics.tick(ctx, view); curClose() }
+                )
+                Box(Modifier.fillMaxHeight().padding(vertical = 18.dp).width(0.6.dp).background(Color.White.copy(alpha = 0.12f)))
+                lyricsStage(Modifier.weight(1f).fillMaxHeight())
+            }
+        } else {
+            Column(modifier = Modifier.fillMaxSize().statusBarsPadding()) {
+                SpicyLyricsHeader(
+                    onOpenEditor = onOpenEditor,
+                    track = track, visuals = visuals, lyrics = lyrics, accent = accent,
+                    translateOn = translateOn, isTranslating = isTranslating, hasCachedTranslation = hasCachedTr,
+                    onToggleTranslate = { Haptics.tick(ctx, view); triggerTranslate(forceRefresh = false) },
+                    onForceRetranslate = { Haptics.snap(ctx, view); triggerTranslate(forceRefresh = true) },
+                    onRefresh = { doRefresh(false) },
+                    onHardRefresh = { doRefresh(true) },
+                    onClose = { Haptics.tick(ctx, view); curClose() }
+                )
+                lyricsStage(Modifier.weight(1f).fillMaxWidth())
             }
         }
     }
@@ -625,6 +622,103 @@ private fun SpicyLyricsHeader(
                     .clickable { onClose() },
                 contentAlignment = Alignment.Center
             ) { IconClose(Color.White.copy(alpha = 0.88f), 14.dp) }
+        }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun SpicyLyricsLandscapeSidebar(
+    track: Track,
+    visuals: TrackVisuals,
+    lyrics: TrackLyrics?,
+    accent: Color,
+    translateOn: Boolean,
+    isTranslating: Boolean,
+    hasCachedTranslation: Boolean,
+    onToggleTranslate: () -> Unit,
+    onForceRetranslate: () -> Unit,
+    onRefresh: () -> Unit,
+    onHardRefresh: () -> Unit,
+    onOpenEditor: () -> Unit,
+    onClose: () -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .width(232.dp)
+            .fillMaxHeight()
+            .padding(horizontal = 16.dp, vertical = 14.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.SpaceBetween
+    ) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                modifier = Modifier.size(34.dp).clip(CircleShape)
+                    .background(Color.White.copy(alpha = 0.12f))
+                    .clickable { onClose() },
+                contentAlignment = Alignment.Center
+            ) { IconBack(Color.White.copy(alpha = 0.90f), 18.dp) }
+
+            if (lyrics != null && lyrics.hasLyrics) {
+                val badge = when (lyrics.syncType) {
+                    LyricSyncType.SYLLABLE -> "SYLLABLE"
+                    LyricSyncType.WORD -> "WORD"
+                    LyricSyncType.LINE -> "SYNC"
+                    LyricSyncType.UNSYNCED -> "TEXT"
+                }
+                Box(
+                    Modifier.clip(RoundedCornerShape(50))
+                        .background(if (lyrics.isRichSynced) accent.copy(alpha = 0.24f) else Color.White.copy(alpha = 0.12f))
+                        .padding(horizontal = 8.dp, vertical = 3.dp)
+                ) {
+                    Text(badge, color = if (lyrics.isRichSynced) accent else Color.White.copy(alpha = 0.78f), fontSize = 9.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 0.6.sp)
+                }
+            }
+        }
+
+        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            val img = visuals.imageBitmap
+            Box(
+                modifier = Modifier.size(134.dp).clip(RoundedCornerShape(18.dp))
+                    .background(Color.White.copy(alpha = 0.10f))
+                    .border(0.7.dp, Color.White.copy(alpha = 0.18f), RoundedCornerShape(18.dp)),
+                contentAlignment = Alignment.Center
+            ) {
+                if (img != null) Image(img, null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                else IconLyrics(Color.White.copy(alpha = 0.7f), 32.dp)
+            }
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Text(track.title, color = Color.White, fontSize = 15.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
+                Text(track.artist, color = Color.White.copy(alpha = 0.68f), fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
+            }
+        }
+
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (lyrics != null && lyrics.hasLyrics) {
+                val trBg by animateColorAsState(if (translateOn) accent else Color.White.copy(alpha = 0.12f), tween(200), label = "trBgL")
+                val trTint by animateColorAsState(if (translateOn) Color(0xFF0A0B0F) else Color.White.copy(alpha = 0.90f), tween(200), label = "trTintL")
+                Box(
+                    modifier = Modifier.size(38.dp).clip(CircleShape).background(trBg)
+                        .combinedClickable(onClick = onToggleTranslate, onLongClick = onForceRetranslate),
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (isTranslating) CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp, color = trTint)
+                    else {
+                        IconTranslate(trTint, 18.dp)
+                        if (hasCachedTranslation && !translateOn) Box(Modifier.align(Alignment.TopEnd).padding(7.dp).size(5.dp).clip(CircleShape).background(accent))
+                    }
+                }
+            }
+            Box(
+                modifier = Modifier.size(38.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.12f))
+                    .combinedClickable(onClick = onRefresh, onLongClick = onHardRefresh),
+                contentAlignment = Alignment.Center
+            ) { IconRefresh(Color.White.copy(alpha = 0.90f), 17.dp) }
+            Box(
+                modifier = Modifier.size(38.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.12f))
+                    .clickable { onOpenEditor() },
+                contentAlignment = Alignment.Center
+            ) { IconEdit(Color.White.copy(alpha = 0.90f), 17.dp) }
         }
     }
 }

@@ -524,3 +524,37 @@ fun IconBluetooth(tint: Color, size: Dp = 16.dp) {
         drawPath(p, tint, style = Stroke(sw, cap = StrokeCap.Round, join = StrokeJoin.Round))
     }
 }
+
+@Composable
+fun IconDeskMode(tint: Color, size: Dp = 18.dp) {
+    Canvas(Modifier.size(size)) {
+        val w = this.size.width; val h = this.size.height; val sw = w * 0.095f
+        drawRoundRect(
+            tint,
+            Offset(w * 0.12f, h * 0.20f),
+            Size(w * 0.76f, h * 0.50f),
+            CornerRadius(w * 0.10f),
+            style = Stroke(sw)
+        )
+        drawLine(tint, Offset(w * 0.34f, h * 0.82f), Offset(w * 0.66f, h * 0.82f), sw, StrokeCap.Round)
+        drawLine(tint, Offset(w * 0.50f, h * 0.70f), Offset(w * 0.50f, h * 0.82f), sw, StrokeCap.Round)
+        drawLine(tint, Offset(w * 0.30f, h * 0.45f), Offset(w * 0.30f, h * 0.56f), sw, StrokeCap.Round)
+        drawLine(tint, Offset(w * 0.50f, h * 0.34f), Offset(w * 0.50f, h * 0.56f), sw, StrokeCap.Round)
+        drawLine(tint, Offset(w * 0.70f, h * 0.40f), Offset(w * 0.70f, h * 0.56f), sw, StrokeCap.Round)
+    }
+}
+
+@Composable
+fun IconMoonDim(tint: Color, size: Dp = 17.dp) {
+    Canvas(Modifier.size(size)) {
+        val w = this.size.width; val h = this.size.height; val sw = w * 0.10f
+        val p = Path().apply {
+            moveTo(w * 0.58f, h * 0.14f)
+            cubicTo(w * 0.20f, h * 0.14f, w * 0.08f, h * 0.62f, w * 0.36f, h * 0.82f)
+            cubicTo(w * 0.54f, h * 0.94f, w * 0.76f, h * 0.86f, w * 0.86f, h * 0.66f)
+            cubicTo(w * 0.58f, h * 0.72f, w * 0.38f, h * 0.44f, w * 0.58f, h * 0.14f)
+            close()
+        }
+        drawPath(p, tint, style = Stroke(sw, cap = StrokeCap.Round, join = StrokeJoin.Round))
+    }
+}

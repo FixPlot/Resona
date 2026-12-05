@@ -78,78 +78,118 @@ fun SettingsScreenContent(
     val view = LocalView.current
     var showGradColorPicker by remember { mutableStateOf(false) }
 
-    Column(
+    val isLand = isLandscapeLayout()
+    val sectionBody: @Composable (SettingsSection) -> Unit = { cur ->
+        Column(
+            Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberSessionScrollState("settings_${cur.name}"))
+                .imePadding()
+                .padding(horizontal = 18.dp, vertical = 12.dp)
+        ) {
+            when (cur) {
+                SettingsSection.AUDIO_OUTPUT -> AudioOutputSettingsContent(st, accent)
+                SettingsSection.MIXER -> MixerSettingsContent(st, accent)
+                SettingsSection.LIBRARY -> LibrarySettingsContent(st, theme, accent, onOpenFolders, onImportIndex, onRescan)
+                SettingsSection.APPEARANCE -> AppearanceSettingsContent(theme, accent) { showGradColorPicker = true }
+                SettingsSection.APP_ICON -> AppIconSettingsContent(accent = accent, onPickGalleryImage = onPickIconImage)
+                SettingsSection.LYRICS -> LyricsSettingsContent(theme, accent)
+                SettingsSection.AI_DJ -> AiDjSettingsTab(st, accent)
+                SettingsSection.RADIO -> RadioSettingsCard(st, accent)
+                SettingsSection.LASTFM -> ListenBrainzSettingsTab(accent)
+                SettingsSection.PC_CONNECT -> ConnectSettingsTab(st, accent)
+                SettingsSection.APP_SYSTEM -> AppSystemSettingsContent(
+                    accent = accent,
+                    onExportBackup = onExportBackup,
+                    onImportBackup = onImportBackup,
+                    onOpenUpdateSheet = onOpenUpdateSheet
+                )
+            }
+            Spacer(Modifier.height(14.dp))
+        }
+    }
+
+    Box(
         Modifier
             .fillMaxSize()
             .background(Color(0xFF0A0D14).copy(alpha = if (theme.bottomGradStrength > 0 && theme.bottomGradForLists) 0.50f else 0.84f))
             .statusBarsPadding()
     ) {
-        AnimatedContent(
-            targetState = section,
-            transitionSpec = {
-                val forward = targetState != null && initialState == null
-                val dir = if (forward) 1 else -1
-                (slideInHorizontally(tween(230, easing = FastOutSlowInEasing)) { dir * it / 6 } + fadeIn(tween(200))) togetherWith
-                    (slideOutHorizontally(tween(180, easing = FastOutSlowInEasing)) { -dir * it / 6 } + fadeOut(tween(140)))
-            },
-            modifier = Modifier.fillMaxSize(),
-            label = "settingsNav"
-        ) { cur ->
-            if (cur == null) {
-                SettingsRootMenu(
-                    st = st,
-                    theme = theme,
-                    accent = accent,
-                    onOpenGuide = { Haptics.tick(ctx, view); onOpenGuide() },
-                    onOpenOnboarding = { Haptics.tick(ctx, view); onOpenOnboarding() },
-                    onOpenUpdateSheet = { Haptics.tick(ctx, view); onOpenUpdateSheet() }
-                ) { target ->
-                    Haptics.tick(ctx, view)
-                    onSelectSection(target)
+        if (isLand) {
+            val activeSec = section ?: SettingsSection.AUDIO_OUTPUT
+            Row(Modifier.fillMaxSize()) {
+                Box(Modifier.weight(0.41f).fillMaxHeight()) {
+                    SettingsRootMenu(
+                        st = st,
+                        theme = theme,
+                        accent = accent,
+                        selectedSection = activeSec,
+                        onOpenGuide = { Haptics.tick(ctx, view); onOpenGuide() },
+                        onOpenOnboarding = { Haptics.tick(ctx, view); onOpenOnboarding() },
+                        onOpenUpdateSheet = { Haptics.tick(ctx, view); onOpenUpdateSheet() }
+                    ) { target ->
+                        Haptics.tick(ctx, view)
+                        onSelectSection(target)
+                    }
                 }
-            } else {
-                Column(Modifier.fillMaxSize()) {
+                Box(Modifier.fillMaxHeight().width(0.6.dp).background(Color.White.copy(alpha = 0.09f)))
+                Column(Modifier.weight(0.59f).fillMaxHeight()) {
                     Row(
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Box(
-                            modifier = Modifier.size(36.dp).clip(CircleShape)
-                                .background(Color.White.copy(alpha = 0.08f))
-                                .clickable { Haptics.tick(ctx, view); onSelectSection(null) },
-                            contentAlignment = Alignment.Center
-                        ) { IconBack(Color.White, 19.dp) }
-                        Text(sectionTitle(cur, en), color = Color.White, fontSize = 19.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(sectionTitle(activeSec, en), color = Color.White, fontSize = 19.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                     Box(Modifier.fillMaxWidth().height(0.6.dp).background(Color.White.copy(alpha = 0.08f)))
-
-                    Column(
-                        Modifier
-                            .fillMaxSize()
-                            .verticalScroll(rememberSessionScrollState("settings_${cur.name}"))
-                            .imePadding()
-                            .padding(horizontal = 18.dp, vertical = 14.dp)
-                    ) {
-                        when (cur) {
-                            SettingsSection.AUDIO_OUTPUT -> AudioOutputSettingsContent(st, accent)
-                            SettingsSection.MIXER -> MixerSettingsContent(st, accent)
-                            SettingsSection.LIBRARY -> LibrarySettingsContent(st, theme, accent, onOpenFolders, onImportIndex, onRescan)
-                            SettingsSection.APPEARANCE -> AppearanceSettingsContent(theme, accent) { showGradColorPicker = true }
-                            SettingsSection.APP_ICON -> AppIconSettingsContent(accent = accent, onPickGalleryImage = onPickIconImage)
-                            SettingsSection.LYRICS -> LyricsSettingsContent(theme, accent)
-                            SettingsSection.AI_DJ -> AiDjSettingsTab(st, accent)
-                            SettingsSection.RADIO -> RadioSettingsCard(st, accent)
-                            SettingsSection.LASTFM -> ListenBrainzSettingsTab(accent)
-                            SettingsSection.PC_CONNECT -> ConnectSettingsTab(st, accent)
-                            SettingsSection.APP_SYSTEM -> AppSystemSettingsContent(
-                                accent = accent,
-                                onExportBackup = onExportBackup,
-                                onImportBackup = onImportBackup,
-                                onOpenUpdateSheet = onOpenUpdateSheet
-                            )
+                    AnimatedContent(
+                        targetState = activeSec,
+                        transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(120)) },
+                        modifier = Modifier.weight(1f).fillMaxWidth(),
+                        label = "settingsDetailLand"
+                    ) { cur -> sectionBody(cur) }
+                }
+            }
+        } else {
+            AnimatedContent(
+                targetState = section,
+                transitionSpec = {
+                    val forward = targetState != null && initialState == null
+                    val dir = if (forward) 1 else -1
+                    (slideInHorizontally(tween(230, easing = FastOutSlowInEasing)) { dir * it / 6 } + fadeIn(tween(200))) togetherWith
+                        (slideOutHorizontally(tween(180, easing = FastOutSlowInEasing)) { -dir * it / 6 } + fadeOut(tween(140)))
+                },
+                modifier = Modifier.fillMaxSize(),
+                label = "settingsNav"
+            ) { cur ->
+                if (cur == null) {
+                    SettingsRootMenu(
+                        st = st,
+                        theme = theme,
+                        accent = accent,
+                        onOpenGuide = { Haptics.tick(ctx, view); onOpenGuide() },
+                        onOpenOnboarding = { Haptics.tick(ctx, view); onOpenOnboarding() },
+                        onOpenUpdateSheet = { Haptics.tick(ctx, view); onOpenUpdateSheet() }
+                    ) { target ->
+                        Haptics.tick(ctx, view)
+                        onSelectSection(target)
+                    }
+                } else {
+                    Column(Modifier.fillMaxSize()) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier.size(36.dp).clip(CircleShape)
+                                    .background(Color.White.copy(alpha = 0.08f))
+                                    .clickable { Haptics.tick(ctx, view); onSelectSection(null) },
+                                contentAlignment = Alignment.Center
+                            ) { IconBack(Color.White, 19.dp) }
+                            Text(sectionTitle(cur, en), color = Color.White, fontSize = 19.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
-                        Spacer(Modifier.height(14.dp))
+                        Box(Modifier.fillMaxWidth().height(0.6.dp).background(Color.White.copy(alpha = 0.08f)))
+                        sectionBody(cur)
                     }
                 }
             }
@@ -172,6 +212,7 @@ private fun SettingsRootMenu(
     st: DjUiState,
     theme: ThemeConfig,
     accent: Color,
+    selectedSection: SettingsSection? = null,
     onOpenGuide: () -> Unit = {},
     onOpenOnboarding: () -> Unit = {},
     onOpenUpdateSheet: () -> Unit = {},
@@ -301,27 +342,27 @@ private fun SettingsRootMenu(
 
         SettingsGroupHeader(if (en) "GENERAL" else "ОСНОВНЫЕ")
         SettingsCategoryGroup {
-            SettingsMenuRow(sectionTitle(SettingsSection.AUDIO_OUTPUT, en), audioSub, accent, active = eq.dvcEnabled, icon = { IconSpeaker(accent, 19.dp) }) { onOpen(SettingsSection.AUDIO_OUTPUT) }
+            SettingsMenuRow(sectionTitle(SettingsSection.AUDIO_OUTPUT, en), audioSub, accent, active = eq.dvcEnabled, selected = selectedSection == SettingsSection.AUDIO_OUTPUT, icon = { IconSpeaker(accent, 19.dp) }) { onOpen(SettingsSection.AUDIO_OUTPUT) }
             SettingsDivider()
-            SettingsMenuRow(sectionTitle(SettingsSection.MIXER, en), mixerSub, accent, active = st.autoMix, icon = { IconCrossfade(accent, 19.dp) }) { onOpen(SettingsSection.MIXER) }
+            SettingsMenuRow(sectionTitle(SettingsSection.MIXER, en), mixerSub, accent, active = st.autoMix, selected = selectedSection == SettingsSection.MIXER, icon = { IconCrossfade(accent, 19.dp) }) { onOpen(SettingsSection.MIXER) }
             SettingsDivider()
-            SettingsMenuRow(sectionTitle(SettingsSection.LIBRARY, en), libSub, accent, active = ana.isRunning, icon = { IconFolder(accent, 19.dp) }) { onOpen(SettingsSection.LIBRARY) }
+            SettingsMenuRow(sectionTitle(SettingsSection.LIBRARY, en), libSub, accent, active = ana.isRunning, selected = selectedSection == SettingsSection.LIBRARY, icon = { IconFolder(accent, 19.dp) }) { onOpen(SettingsSection.LIBRARY) }
             SettingsDivider()
-            SettingsMenuRow(sectionTitle(SettingsSection.APPEARANCE, en), lookSub, accent, icon = { IconPalette(accent, 19.dp) }) { onOpen(SettingsSection.APPEARANCE) }
+            SettingsMenuRow(sectionTitle(SettingsSection.APPEARANCE, en), lookSub, accent, selected = selectedSection == SettingsSection.APPEARANCE, icon = { IconPalette(accent, 19.dp) }) { onOpen(SettingsSection.APPEARANCE) }
             SettingsDivider()
-            SettingsMenuRow(sectionTitle(SettingsSection.LYRICS, en), lyricsSub, accent, active = theme.lyricsOnlineRich, icon = { IconLyrics(accent, 18.dp) }) { onOpen(SettingsSection.LYRICS) }
+            SettingsMenuRow(sectionTitle(SettingsSection.LYRICS, en), lyricsSub, accent, active = theme.lyricsOnlineRich, selected = selectedSection == SettingsSection.LYRICS, icon = { IconLyrics(accent, 18.dp) }) { onOpen(SettingsSection.LYRICS) }
         }
 
         Spacer(Modifier.height(2.dp))
         SettingsGroupHeader(if (en) "INTEGRATIONS & ONLINE" else "ИНТЕГРАЦИИ И ОНЛАЙН")
         SettingsCategoryGroup {
-            SettingsMenuRow(sectionTitle(SettingsSection.AI_DJ, en), aiSub, accent, active = ai.enabled, icon = { IconSparkle(accent, 19.dp) }) { onOpen(SettingsSection.AI_DJ) }
+            SettingsMenuRow(sectionTitle(SettingsSection.AI_DJ, en), aiSub, accent, active = ai.enabled, selected = selectedSection == SettingsSection.AI_DJ, icon = { IconSparkle(accent, 19.dp) }) { onOpen(SettingsSection.AI_DJ) }
             SettingsDivider()
-            SettingsMenuRow(sectionTitle(SettingsSection.RADIO, en), radioSub, accent, active = radio.mode != RadioMode.OFF, icon = { IconRadio(accent, 19.dp) }) { onOpen(SettingsSection.RADIO) }
+            SettingsMenuRow(sectionTitle(SettingsSection.RADIO, en), radioSub, accent, active = radio.mode != RadioMode.OFF, selected = selectedSection == SettingsSection.RADIO, icon = { IconRadio(accent, 19.dp) }) { onOpen(SettingsSection.RADIO) }
             SettingsDivider()
-            SettingsMenuRow(sectionTitle(SettingsSection.LASTFM, en), lfmSub, accent, active = lfm.profile != null, icon = { IconMusicNote(accent, 19.dp) }) { onOpen(SettingsSection.LASTFM) }
+            SettingsMenuRow(sectionTitle(SettingsSection.LASTFM, en), lfmSub, accent, active = lfm.profile != null, selected = selectedSection == SettingsSection.LASTFM, icon = { IconMusicNote(accent, 19.dp) }) { onOpen(SettingsSection.LASTFM) }
             SettingsDivider()
-            SettingsMenuRow(sectionTitle(SettingsSection.PC_CONNECT, en), pcSub, accent, active = conn.pcConnected || conn.serverRunning, icon = { IconLaptop(accent, 19.dp) }) { onOpen(SettingsSection.PC_CONNECT) }
+            SettingsMenuRow(sectionTitle(SettingsSection.PC_CONNECT, en), pcSub, accent, active = conn.pcConnected || conn.serverRunning, selected = selectedSection == SettingsSection.PC_CONNECT, icon = { IconLaptop(accent, 19.dp) }) { onOpen(SettingsSection.PC_CONNECT) }
         }
 
         Spacer(Modifier.height(2.dp))
@@ -336,6 +377,7 @@ private fun SettingsRootMenu(
                 subtitle = sysSub,
                 accent = accent,
                 active = upd.hasUpdate,
+                selected = selectedSection == SettingsSection.APP_SYSTEM,
                 icon = { IconRefresh(accent, 18.dp) }
             ) { onOpen(SettingsSection.APP_SYSTEM) }
             SettingsDivider()
@@ -344,6 +386,7 @@ private fun SettingsRootMenu(
                 subtitle = "${appId.name.label} · ${if (en) appId.icon.en else appId.icon.ru}",
                 accent = accent,
                 active = appId.icon != AppIconStyle.CLASSIC || appId.name != AppLauncherName.RESONA,
+                selected = selectedSection == SettingsSection.APP_ICON,
                 icon = { IconPhoneDevice(accent, 19.dp) }
             ) { onOpen(SettingsSection.APP_ICON) }
         }
@@ -393,11 +436,15 @@ private fun SettingsMenuRow(
     subtitle: String,
     accent: Color,
     active: Boolean = false,
+    selected: Boolean = false,
     icon: @Composable () -> Unit,
     onClick: () -> Unit
 ) {
     Row(
-        modifier = Modifier.fillMaxWidth().clickable { onClick() }.padding(horizontal = 14.dp, vertical = 13.dp),
+        modifier = Modifier.fillMaxWidth()
+            .background(if (selected) accent.copy(alpha = 0.14f) else Color.Transparent)
+            .clickable { onClick() }
+            .padding(horizontal = 14.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {

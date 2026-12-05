@@ -35,6 +35,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
@@ -185,6 +186,7 @@ fun PowerampTapeWaveform(
     trackId: Long, peaks: String = "", durationMs: Long, isPlaying: Boolean,
     isMixing: Boolean, accent: Color, showRemaining: Boolean,
     mixMarkerMs: Long = 0L,
+    heightDp: Dp = 138.dp,
     onToggle: () -> Unit, onPrev: () -> Unit, onNext: () -> Unit, onSeek: (Long) -> Unit
 ) {
     val bars = remember(trackId, peaks) { decodeBars(trackId, peaks, 220) }
@@ -202,7 +204,7 @@ fun PowerampTapeWaveform(
     val ovScale by animateFloatAsState(if (isScrubbing) 0.86f else 1f, tween(150), label = "os")
     val scrubAlpha by animateFloatAsState(if (isScrubbing) 1f else 0f, tween(140), label = "sa")
 
-    Box(Modifier.fillMaxWidth().height(138.dp), contentAlignment = Alignment.Center) {
+    Box(Modifier.fillMaxWidth().height(heightDp), contentAlignment = Alignment.Center) {
         // Pure 120Hz Canvas — zero recompositions while playing
         Canvas(
             modifier = Modifier.fillMaxSize().pointerInput(Unit) {

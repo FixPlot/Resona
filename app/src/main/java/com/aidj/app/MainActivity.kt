@@ -55,7 +55,7 @@ import kotlin.math.abs
 import kotlin.math.absoluteValue
 import kotlin.math.roundToInt
 
-private enum class ActiveScreen { PLAYER, LIBRARY, EQUALIZER, SEARCH, LYRICS, SETTINGS }
+internal enum class ActiveScreen { PLAYER, LIBRARY, EQUALIZER, SEARCH, LYRICS, SETTINGS }
 
 class MainActivity : ComponentActivity() {
     private val hasAudioPermState = mutableStateOf(false)
@@ -439,7 +439,7 @@ private fun PlayerBackground(
 }
 
 @Composable
-private fun OnAirCoverOverlay(accent: Color, isRequestBusy: Boolean = false, modifier: Modifier = Modifier) {
+internal fun OnAirCoverOverlay(accent: Color, isRequestBusy: Boolean = false, modifier: Modifier = Modifier) {
     val s = LocalStrings.current
     val aiUi by AiDjController.uiState.collectAsState()
     val aiCfg by AiDjStore.config.collectAsState()
@@ -499,7 +499,7 @@ private fun OnAirCoverOverlay(accent: Color, isRequestBusy: Boolean = false, mod
 }
 
 @Composable
-private fun MixBadge(accent: Color, styleLabel: String = "", modifier: Modifier = Modifier) {
+internal fun MixBadge(accent: Color, styleLabel: String = "", modifier: Modifier = Modifier) {
     val progress by DjEngine.mixProgress.collectAsState()
     val pct = (progress * 100).toInt()
     val lbl = if (styleLabel.isNotBlank()) "MIX · $styleLabel · $pct%" else "MIX · $pct%"
@@ -561,19 +561,22 @@ private fun DjScreen(
     var showOnboarding by remember { mutableStateOf(initialOnboarding) }
     var showSpotlightTour by remember { mutableStateOf(false) }
     var showUpdateSheet by remember { mutableStateOf(false) }
+    var showDeskMode by remember { mutableStateOf(false) }
     var addToPlaylistTrack by remember { mutableStateOf<Track?>(null) }
+    val isLand = isLandscapeLayout()
 
     fun openSettings(sec: SettingsSection? = null) {
         settingsSection = sec
         activeScreen = ActiveScreen.SETTINGS
     }
 
-    BackHandler(enabled = showLyricsEditor || showOnboarding || showSpotlightTour || activeScreen != ActiveScreen.PLAYER) {
+    BackHandler(enabled = showDeskMode || showLyricsEditor || showOnboarding || showSpotlightTour || activeScreen != ActiveScreen.PLAYER) {
         when {
+            showDeskMode -> showDeskMode = false
             showLyricsEditor -> showLyricsEditor = false
             showOnboarding -> {} // block accidental back navigation into underlying UI
             showSpotlightTour -> { showSpotlightTour = false; activeScreen = ActiveScreen.PLAYER }
-            activeScreen == ActiveScreen.SETTINGS && settingsSection != null -> settingsSection = null
+            activeScreen == ActiveScreen.SETTINGS && settingsSection != null && !isLand -> settingsSection = null
             activeScreen == ActiveScreen.LIBRARY && UiSessionState.libDrillState.value != null -> {
                 UiSessionState.libDrillState.value = null
                 if (UiSessionState.libReturnToSearch) {
@@ -689,9 +692,7 @@ private fun DjScreen(
                 PlayerBackground(shownTrack?.id ?: 0L, visuals.bgBitmap, visuals.defaultBlurBg, theme, bgTop, bgMid, accent, activeScreen == ActiveScreen.PLAYER)
             }
 
-            Column(Modifier.fillMaxSize()) {
-                // Main screen area above Mini-Player + Bottom Bar
-                Box(Modifier.weight(1f).fillMaxWidth()) {
+            val mainScreenContent: @Composable () -> Unit = {
                     AnimatedContent(
                         targetState = activeScreen,
                         transitionSpec = {
@@ -716,6 +717,38 @@ private fun DjScreen(
                                     accent = accent,
                                     onOpenOutputSheet = { Haptics.tick(ctx, view); showOutputSheet = true },
                                     onOpenConnectSettings = { openSettings(SettingsSection.PC_CONNECT) }
+                                )
+                            } else if (isLand) {
+                                LandscapePlayerView(
+                                    st = st,
+                                    shownTrack = shownTrack,
+                                    lyrics = lyrics,
+                                    theme = theme,
+                                    sleepTimer = sleepTimer,
+                                    favIds = favIds,
+                                    radioCfg = radioCfg,
+                                    radioUi = radioUi,
+                                    outState = outState,
+                                    conn = conn,
+                                    pagerState = pagerState,
+                                    artRev = artRev,
+                                    bgTop = bgTop,
+                                    accent = accent,
+                                    onToggle = onToggle,
+                                    onPrev = onPrev,
+                                    onNextQuick = onNextQuick,
+                                    onMix = onMix,
+                                    onVibe = onVibe,
+                                    onSeek = onSeek,
+                                    onOpenLibrary = { libraryTab = 1; activeScreen = ActiveScreen.LIBRARY },
+                                    onOpenLyrics = { activeScreen = ActiveScreen.LYRICS },
+                                    onOpenTrackMenu = { tr -> trackModal = Triple(tr, TrackModalKind.MENU, null) },
+                                    onOpenDjRequest = { showDjRequest = true },
+                                    onOpenAddToPlaylist = { tr -> addToPlaylistTrack = tr },
+                                    onOpenQueue = { showQueueSheet = true },
+                                    onOpenSleepTimer = { showSleepTimer = true },
+                                    onOpenOutputSheet = { showOutputSheet = true },
+                                    onOpenDeskMode = { showDeskMode = true }
                                 )
                             } else {
                                 BoxWithConstraints(
@@ -976,162 +1009,14 @@ private fun DjScreen(
                                                         )
                                                     }
                                                 }
-                                                DropdownMenu(
+                                                OrderOptionsDropdownMenu(
                                                     expanded = showOrderMenu,
-                                                    onDismissRequest = { showOrderMenu = false },
-                                                    containerColor = Color(0xFF151924),
-                                                    shape = RoundedCornerShape(16.dp)
-                                                ) {
-                                                    val opts = listOf(
-                                                        Triple(DjOrderMode.SEQUENTIAL, if (s.isEn) "In order" else "По порядку", if (s.isEn) "Folder order" else "По очереди в папке"),
-                                                        Triple(DjOrderMode.SHUFFLE, if (s.isEn) "Standard Shuffle" else "Обычный шафл", if (s.isEn) "Random & classic fade" else "Рандом и обычный фейд"),
-                                                        Triple(DjOrderMode.SMART_SHUFFLE, if (s.isEn) "Smart Shuffle" else "Умный шафл", if (s.isEn) "BPM, key & Auto-Mix" else "BPM, ключ и Auto-Mix")
-                                                    )
-                                                    opts.forEach { (mode, title, sub) ->
-                                                        val sel = st.orderMode == mode
-                                                        DropdownMenuItem(
-                                                            text = {
-                                                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                                                    when (mode) {
-                                                                        DjOrderMode.SEQUENTIAL -> IconOrderList(if (sel) accent else Color.White.copy(alpha = 0.78f), 19.dp)
-                                                                        DjOrderMode.SHUFFLE -> IconShuffle(if (sel) accent else Color.White.copy(alpha = 0.78f), 19.dp)
-                                                                        DjOrderMode.SMART_SHUFFLE -> IconSmartShuffle(if (sel) accent else Color.White.copy(alpha = 0.78f), 20.dp)
-                                                                    }
-                                                                    Column(Modifier.weight(1f)) {
-                                                                        Text(title, color = if (sel) accent else Color.White, fontSize = 13.5.sp, fontWeight = if (sel) FontWeight.Bold else FontWeight.SemiBold)
-                                                                        Text(sub, color = Color.White.copy(alpha = 0.55f), fontSize = 11.sp)
-                                                                    }
-                                                                    if (sel) IconCheck(accent, 14.dp)
-                                                                }
-                                                            },
-                                                            onClick = { Haptics.tick(ctx, view); DjEngine.setOrderMode(mode); AppToast.show(title); showOrderMenu = false }
-                                                        )
-                                                    }
-                                                    Box(
-                                                        Modifier
-                                                            .fillMaxWidth()
-                                                            .padding(horizontal = 12.dp, vertical = 4.dp)
-                                                            .height(0.6.dp)
-                                                            .background(Color.White.copy(alpha = 0.10f))
-                                                    )
-                                                    val repOn = st.repeatMode == DjRepeatMode.ONE
-                                                    DropdownMenuItem(
-                                                        text = {
-                                                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                                                IconRepeat(if (repOn) accent else Color.White.copy(alpha = 0.78f), one = repOn, size = 19.dp)
-                                                                Column(Modifier.weight(1f)) {
-                                                                    Text(
-                                                                        if (s.isEn) "Repeat track" else "Повтор трека",
-                                                                        color = if (repOn) accent else Color.White,
-                                                                        fontSize = 13.5.sp,
-                                                                        fontWeight = if (repOn) FontWeight.Bold else FontWeight.SemiBold
-                                                                    )
-                                                                    Text(
-                                                                        if (repOn) (if (s.isEn) "Looping current track" else "Зациклен текущий трек")
-                                                                        else (if (s.isEn) "Off" else "Выключен"),
-                                                                        color = Color.White.copy(alpha = 0.55f),
-                                                                        fontSize = 11.sp
-                                                                    )
-                                                                }
-                                                                if (repOn) IconCheck(accent, 14.dp)
-                                                            }
-                                                        },
-                                                        onClick = {
-                                                            Haptics.tick(ctx, view)
-                                                            val rm = DjEngine.toggleRepeat()
-                                                            AppToast.show(
-                                                                if (rm == DjRepeatMode.ONE) (if (s.isEn) "Repeat track: On" else "Повтор трека: Вкл")
-                                                                else (if (s.isEn) "Repeat: Off" else "Повтор: Выкл")
-                                                            )
-                                                            showOrderMenu = false
-                                                        }
-                                                    )
-                                                    DropdownMenuItem(
-                                                        text = {
-                                                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                                                IconCrossfade(if (st.autoMix || st.isMixing) accent else Color.White.copy(alpha = 0.78f), 19.dp)
-                                                                Column(Modifier.weight(1f)) {
-                                                                    Text(
-                                                                        "Auto-Mix",
-                                                                        color = if (st.autoMix) accent else Color.White,
-                                                                        fontSize = 13.5.sp,
-                                                                        fontWeight = if (st.autoMix) FontWeight.Bold else FontWeight.SemiBold
-                                                                    )
-                                                                    Text(
-                                                                        if (st.autoMix) (if (s.isEn) "Smart DJ transitions" else "Умные переходы")
-                                                                        else (if (s.isEn) "Classic fade" else "Обычный фейд"),
-                                                                        color = Color.White.copy(alpha = 0.55f),
-                                                                        fontSize = 11.sp
-                                                                    )
-                                                                }
-                                                                if (st.autoMix) IconCheck(accent, 14.dp)
-                                                            }
-                                                        },
-                                                        onClick = {
-                                                            Haptics.tick(ctx, view)
-                                                            val on = DjEngine.toggleAutoMix()
-                                                            AppToast.show(if (on) s.autoMixOnToast else s.autoMixOffToast)
-                                                            showOrderMenu = false
-                                                        }
-                                                    )
-                                                    DropdownMenuItem(
-                                                        text = {
-                                                            val mlLabel = when (st.mixLengthMode) {
-                                                                MixLengthMode.FULL -> if (s.isEn) "Mix mode: Full tracks" else "Режим: Полные треки"
-                                                                MixLengthMode.CLUB_MID -> if (s.isEn) "Mix mode: Club Set" else "Режим: Клубный сет"
-                                                                MixLengthMode.DYNAMIC_AI -> if (s.isEn) "Mix mode: AI DJ Set" else "Режим: AI DJ сет"
-                                                            }
-                                                            val mlSub = when (st.mixLengthMode) {
-                                                                MixLengthMode.FULL -> if (s.isEn) "Full track to outro" else "Сведение в концовке"
-                                                                MixLengthMode.CLUB_MID -> if (s.isEn) "Mid-track mix at breakdown" else "Перехват в середине на яме"
-                                                                MixLengthMode.DYNAMIC_AI -> if (s.isEn) "Dynamic full & mid-track" else "Динамика: полные и перехват"
-                                                            }
-                                                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                                                IconEqBars(if (st.mixLengthMode != MixLengthMode.FULL) accent else Color.White.copy(alpha = 0.78f), 19.dp)
-                                                                Column(Modifier.weight(1f)) {
-                                                                    Text(mlLabel, color = if (st.mixLengthMode != MixLengthMode.FULL) accent else Color.White, fontSize = 13.5.sp, fontWeight = if (st.mixLengthMode != MixLengthMode.FULL) FontWeight.Bold else FontWeight.SemiBold)
-                                                                    Text(mlSub, color = Color.White.copy(alpha = 0.55f), fontSize = 11.sp)
-                                                                }
-                                                            }
-                                                        },
-                                                        onClick = {
-                                                            Haptics.tick(ctx, view)
-                                                            val nxt = DjEngine.cycleMixLengthMode()
-                                                            val msg = when (nxt) {
-                                                                MixLengthMode.FULL -> if (s.isEn) "Mix mode: Full tracks" else "Сведение: Полные треки"
-                                                                MixLengthMode.CLUB_MID -> if (s.isEn) "Club Set: Mid-track mix" else "Клубный сет: сведение в середине"
-                                                                MixLengthMode.DYNAMIC_AI -> if (s.isEn) "AI DJ Set: Dynamic mix" else "Динамический AI DJ сет"
-                                                            }
-                                                            AppToast.show(msg)
-                                                            showOrderMenu = false
-                                                        }
-                                                    )
-                                                    DropdownMenuItem(
-                                                        text = {
-                                                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                                                IconSparkle(accent, 18.dp)
-                                                                Column(Modifier.weight(1f)) {
-                                                                    Text(
-                                                                        if (s.isEn) "Mix now" else "Свести сейчас",
-                                                                        color = Color.White,
-                                                                        fontSize = 13.5.sp,
-                                                                        fontWeight = FontWeight.SemiBold
-                                                                    )
-                                                                    Text(
-                                                                        if (s.isEn) "Transition to next track" else "Плавный переход к следующему",
-                                                                        color = Color.White.copy(alpha = 0.55f),
-                                                                        fontSize = 11.sp
-                                                                    )
-                                                                }
-                                                            }
-                                                        },
-                                                        onClick = {
-                                                            Haptics.snap(ctx, view)
-                                                            onMix()
-                                                            showOrderMenu = false
-                                                        }
-                                                    )
-                                                }
+                                                    st = st,
+                                                    accent = accent,
+                                                    onDismiss = { showOrderMenu = false },
+                                                    onMix = onMix,
+                                                    onOpenDeskMode = { showDeskMode = true }
+                                                )
                                             }
                                         }
 
@@ -1293,83 +1178,130 @@ private fun DjScreen(
                     }
                 }
 
-                // Persistent swipeable Mini-Player above the bottom bar on all non-player screens
-                AnimatedVisibility(
-                    visible = activeScreen != ActiveScreen.PLAYER && st.current != null,
-                    enter = expandVertically(tween(220, easing = FastOutSlowInEasing)) + fadeIn(tween(180)),
-                    exit = shrinkVertically(tween(180, easing = FastOutSlowInEasing)) + fadeOut(tween(130))
-                ) {
-                    MiniPlayerBar(
-                        st = st,
-                        accent = accent,
-                        onToggle = onToggle,
-                        onExpand = { activeScreen = ActiveScreen.PLAYER }
-                    )
-                }
+            }
 
-                // Full-width permanent Poweramp-style Bottom Navigation Bar
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(dockBg)
-                        .navigationBarsPadding()
-                ) {
-                    Box(Modifier.fillMaxWidth().height(0.6.dp).background(Color.White.copy(alpha = 0.09f)))
-                    Row(
-                        modifier = Modifier.fillMaxWidth().height(56.dp).padding(horizontal = 8.dp).tourTarget("nav"),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceEvenly
-                    ) {
-                        BottomNavItem(
-                            selected = activeScreen == ActiveScreen.LIBRARY,
+            if (isLand) {
+                Row(Modifier.fillMaxSize()) {
+                    if (activeScreen != ActiveScreen.LYRICS) {
+                        LandscapeNavigationRail(
+                            activeScreen = activeScreen,
+                            st = st,
+                            eqActive = eqCfg.anyDspActive,
+                            hasUpdate = updState.hasUpdate,
+                            dockBg = dockBg,
                             accent = accent,
-                            modifier = Modifier.weight(1f),
-                            onClick = {
+                            onSelectScreen = { target ->
                                 UiSessionState.libReturnToSearch = false
-                                if (activeScreen == ActiveScreen.LIBRARY) {
+                                if (activeScreen == target) {
                                     activeScreen = ActiveScreen.PLAYER
                                 } else {
-                                    libraryTab = 1
-                                    activeScreen = ActiveScreen.LIBRARY
+                                    if (target == ActiveScreen.LIBRARY) libraryTab = 1
+                                    activeScreen = target
                                 }
-                            }
-                        ) { tint -> IconGrid(tint, 22.dp) }
-
-                        BottomNavItem(
-                            selected = activeScreen == ActiveScreen.EQUALIZER,
-                            showDot = eqCfg.anyDspActive && activeScreen != ActiveScreen.EQUALIZER,
-                            accent = accent,
-                            modifier = Modifier.weight(1f),
-                            onClick = {
-                                activeScreen = if (activeScreen == ActiveScreen.EQUALIZER) ActiveScreen.PLAYER else ActiveScreen.EQUALIZER
-                            }
-                        ) { tint -> IconEqBars(tint, 22.dp) }
-
-                        BottomNavItem(
-                            selected = activeScreen == ActiveScreen.SEARCH,
-                            accent = accent,
-                            modifier = Modifier.weight(1f),
-                            onClick = {
-                                activeScreen = if (activeScreen == ActiveScreen.SEARCH) ActiveScreen.PLAYER else ActiveScreen.SEARCH
-                            }
-                        ) { tint -> IconSearch(tint, 22.dp) }
-
-                        BottomNavItem(
-                            selected = activeScreen == ActiveScreen.SETTINGS,
-                            showDot = updState.hasUpdate && activeScreen != ActiveScreen.SETTINGS,
-                            accent = accent,
-                            modifier = Modifier.weight(1f),
-                            onClick = {
-                                activeScreen = if (activeScreen == ActiveScreen.SETTINGS) ActiveScreen.PLAYER else ActiveScreen.SETTINGS
                             },
-                            onLongClick = { openSettings(SettingsSection.APPEARANCE) }
-                        ) { tint -> IconMenu(tint, 22.dp) }
+                            onLongSettings = { openSettings(SettingsSection.APPEARANCE) },
+                            onOpenPlayer = { activeScreen = ActiveScreen.PLAYER },
+                            onTogglePlay = onToggle,
+                            onOpenDeskMode = { Haptics.snap(ctx, view); showDeskMode = true }
+                        )
+                    }
+                    val endInsetMod = if (activeScreen == ActiveScreen.LYRICS) Modifier
+                    else Modifier.windowInsetsPadding(
+                        WindowInsets.displayCutout.union(WindowInsets.navigationBars)
+                            .only(WindowInsetsSides.End + WindowInsetsSides.Bottom)
+                    )
+                    Box(Modifier.weight(1f).fillMaxHeight().then(endInsetMod)) {
+                        mainScreenContent()
+                    }
+                }
+            } else {
+                Column(Modifier.fillMaxSize()) {
+                    Box(Modifier.weight(1f).fillMaxWidth()) {
+                        mainScreenContent()
+                    }
+
+                    // Persistent swipeable Mini-Player above the bottom bar on all non-player screens
+                    AnimatedVisibility(
+                        visible = activeScreen != ActiveScreen.PLAYER && st.current != null,
+                        enter = expandVertically(tween(220, easing = FastOutSlowInEasing)) + fadeIn(tween(180)),
+                        exit = shrinkVertically(tween(180, easing = FastOutSlowInEasing)) + fadeOut(tween(130))
+                    ) {
+                        MiniPlayerBar(
+                            st = st,
+                            accent = accent,
+                            onToggle = onToggle,
+                            onExpand = { activeScreen = ActiveScreen.PLAYER }
+                        )
+                    }
+
+                    // Full-width permanent Poweramp-style Bottom Navigation Bar
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(dockBg)
+                            .navigationBarsPadding()
+                    ) {
+                        Box(Modifier.fillMaxWidth().height(0.6.dp).background(Color.White.copy(alpha = 0.09f)))
+                        Row(
+                            modifier = Modifier.fillMaxWidth().height(56.dp).padding(horizontal = 8.dp).tourTarget("nav"),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceEvenly
+                        ) {
+                            BottomNavItem(
+                                selected = activeScreen == ActiveScreen.LIBRARY,
+                                accent = accent,
+                                modifier = Modifier.weight(1f),
+                                onClick = {
+                                    UiSessionState.libReturnToSearch = false
+                                    if (activeScreen == ActiveScreen.LIBRARY) {
+                                        activeScreen = ActiveScreen.PLAYER
+                                    } else {
+                                        libraryTab = 1
+                                        activeScreen = ActiveScreen.LIBRARY
+                                    }
+                                }
+                            ) { tint -> IconGrid(tint, 22.dp) }
+
+                            BottomNavItem(
+                                selected = activeScreen == ActiveScreen.EQUALIZER,
+                                showDot = eqCfg.anyDspActive && activeScreen != ActiveScreen.EQUALIZER,
+                                accent = accent,
+                                modifier = Modifier.weight(1f),
+                                onClick = {
+                                    activeScreen = if (activeScreen == ActiveScreen.EQUALIZER) ActiveScreen.PLAYER else ActiveScreen.EQUALIZER
+                                }
+                            ) { tint -> IconEqBars(tint, 22.dp) }
+
+                            BottomNavItem(
+                                selected = activeScreen == ActiveScreen.SEARCH,
+                                accent = accent,
+                                modifier = Modifier.weight(1f),
+                                onClick = {
+                                    activeScreen = if (activeScreen == ActiveScreen.SEARCH) ActiveScreen.PLAYER else ActiveScreen.SEARCH
+                                }
+                            ) { tint -> IconSearch(tint, 22.dp) }
+
+                            BottomNavItem(
+                                selected = activeScreen == ActiveScreen.SETTINGS,
+                                showDot = updState.hasUpdate && activeScreen != ActiveScreen.SETTINGS,
+                                accent = accent,
+                                modifier = Modifier.weight(1f),
+                                onClick = {
+                                    activeScreen = if (activeScreen == ActiveScreen.SETTINGS) ActiveScreen.PLAYER else ActiveScreen.SETTINGS
+                                },
+                                onLongClick = { openSettings(SettingsSection.APPEARANCE) }
+                            ) { tint -> IconMenu(tint, 22.dp) }
+                        }
                     }
                 }
             }
 
             val toastBottomPad by animateDpAsState(
-                targetValue = if (activeScreen != ActiveScreen.PLAYER && st.current != null) 136.dp else 72.dp,
+                targetValue = when {
+                    isLand -> 16.dp
+                    activeScreen != ActiveScreen.PLAYER && st.current != null -> 136.dp
+                    else -> 72.dp
+                },
                 animationSpec = tween(220, easing = FastOutSlowInEasing),
                 label = "toastBottomPad"
             )
@@ -1406,6 +1338,29 @@ private fun DjScreen(
                         activeScreen = ActiveScreen.PLAYER
                         if (startTour) showSpotlightTour = true
                     }
+                )
+            }
+
+            AnimatedVisibility(
+                visible = showDeskMode && !showOnboarding,
+                enter = fadeIn(tween(240)),
+                exit = fadeOut(tween(180))
+            ) {
+                DeskModeOverlay(
+                    st = st,
+                    track = st.current,
+                    visuals = visuals,
+                    lyrics = lyrics,
+                    theme = theme,
+                    favIds = favIds,
+                    bgTop = bgTop,
+                    bgMid = bgMid,
+                    accent = accent,
+                    onToggle = onToggle,
+                    onPrev = onPrev,
+                    onNextQuick = onNextQuick,
+                    onVibe = onVibe,
+                    onClose = { showDeskMode = false }
                 )
             }
 
