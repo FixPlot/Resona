@@ -64,7 +64,8 @@ enum class LbStatsRange(
     val authError: String? = null, val pendingScrobblesCount: Int = 0, val lastScrobbled: String = "",
     val isSyncing: Boolean = false, val error: String? = null, val profile: LastFmProfile? = null, val avatar: ImageBitmap? = null,
     val selectedRange: LbStatsRange = LbStatsRange.WEEK, val isStatsLoading: Boolean = false,
-    val periodStats: LbPeriodStats? = null, val statsCache: Map<LbStatsRange, LbPeriodStats> = emptyMap()
+    val periodStats: LbPeriodStats? = null, val statsCache: Map<LbStatsRange, LbPeriodStats> = emptyMap(),
+    val isLoadingMore: Boolean = false, val canLoadMoreRecent: Boolean = true
 ) { val isScrobbleAuthorized: Boolean get() = sessionKey.isNotBlank() }
 
 object LastFmStore {
@@ -200,7 +201,7 @@ object LastFmStore {
                     submitListen(cur.sessionKey.trim(), "single", buildListenPayload(item.artist, item.title, item.album, item.durationSec * 1000L, item.timestampSec))
                     pendingQueue.removeAt(0); savePendingScrobbles(ctx, pendingQueue)
                     val upd = _state.value.profile?.let { p ->
-                        p.copy(totalScrobbles = p.totalScrobbles + 1L, recentTracks = (listOf(LastFmTrack(item.artist, item.title, 0, item.timestampSec, item.album)) + p.recentTracks).take(100))
+                        p.copy(totalScrobbles = p.totalScrobbles + 1L, recentTracks = (listOf(LastFmTrack(item.artist, item.title, 0, item.timestampSec, item.album)) + p.recentTracks).take(1000))
                     }
                     if (upd != null) saveCache(ctx, upd)
                     _state.update { it.copy(pendingScrobblesCount = pendingQueue.size, lastScrobbled = "${item.artist} — ${item.title}", authError = null, profile = upd ?: it.profile) }
@@ -238,8 +239,8 @@ object LastFmStore {
                 val eu = encPath(user)
                 val cntJ = getJson("/1/user/$eu/listen-count", tok, false) ?: error(if (en) "User not found" else "Профиль не найден")
                 val total = cntJ.optJSONObject("payload")?.optLong("count", 0L) ?: 0L
-                val recJ = getJson("/1/user/$eu/listens?count=100", tok, true)
-                val recent = parseRecent(recJ)
+                val minWeekTs = (System.currentTimeMillis() / 1000L) - 8L * 86_400L
+                val recent = fetchRecentListensPaginated(eu, tok, maxPages = 10, minTsSec = minWeekTs)
                 val lovJ = getJson("/1/feedback/user/$eu/get-feedback?score=1&count=50&metadata=true", tok, true)
                 val loved = parseLoved(lovJ)
                 delay(180L)
@@ -265,7 +266,7 @@ object LastFmStore {
                 )
                 saveCache(ctx, prof)
                 val curRange = _state.value.selectedRange
-                _state.update { it.copy(username = user, sessionKey = tok, isSyncing = false, error = null, profile = prof, statsCache = emptyMap()) }
+                _state.update { it.copy(username = user, sessionKey = tok, isSyncing = false, error = null, profile = prof, statsCache = emptyMap(), canLoadMoreRecent = prof.totalScrobbles > recent.size) }
                 loadRangeStats(curRange, force = true)
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) {
@@ -307,18 +308,38 @@ object LastFmStore {
                 val albums = parseReleases(relJ)
                 val tracks = parseRecordings(recJ)
                 val rawAct = parseActivity(actJ, range)
-                val recent = _state.value.profile?.recentTracks ?: emptyList()
+                var recent = _state.value.profile?.recentTracks ?: emptyList()
                 val totalAll = _state.value.profile?.totalScrobbles ?: 0L
+                val weekFloor = (System.currentTimeMillis() / 1000L) - 8L * 86_400L
+                val oldestRec = recent.lastOrNull()?.playedAtSec ?: 0L
+                val needBackfill = recent.size in 85..950 && oldestRec > weekFloor && (totalAll == 0L || totalAll > recent.size)
+                if (needBackfill && (range == LbStatsRange.WEEK || rawAct.isEmpty() || (artists.isEmpty() && tracks.isEmpty()))) {
+                    val extra = fetchRecentListensPaginated(eu, tok, maxPages = 8, minTsSec = weekFloor, startMaxTs = oldestRec)
+                    if (extra.isNotEmpty()) {
+                        recent = mergeRecentTracks(recent, extra)
+                        _state.value.profile?.copy(recentTracks = recent)?.let { upd ->
+                            appCtx?.let { c -> saveCache(c, upd) }
+                            _state.update { it.copy(profile = upd, canLoadMoreRecent = upd.totalScrobbles > recent.size) }
+                        }
+                    }
+                }
                 val fallback = estimatePeriodStats(range, recent, totalAll)
 
                 val stats = if (artists.isEmpty() && albums.isEmpty() && tracks.isEmpty()) {
                     fallback
                 } else {
-                    val actSum = rawAct.sumOf { it.count.toLong() }
-                    val finalAct = if (rawAct.count { it.count > 0 } >= 2) compressBuckets(rawAct, 10) else fallback.activity
+                    val srvAct = if (range == LbStatsRange.WEEK && rawAct.size > 7) rawAct.takeLast(7) else rawAct
+                    val actSum = srvAct.sumOf { it.count.toLong() }
+                    val fbActSum = fallback.activity.sumOf { it.count.toLong() }
+                    val useLiveWeek = range == LbStatsRange.WEEK && fbActSum > actSum
+                    val finalAct = when {
+                        useLiveWeek -> fallback.activity
+                        srvAct.any { it.count > 0 } -> compressBuckets(srvAct, 10)
+                        else -> fallback.activity
+                    }
                     LbPeriodStats(
                         range = range,
-                        totalListens = if (range == LbStatsRange.ALL_TIME && totalAll > 0L) totalAll else actSum.takeIf { it > 0L } ?: fallback.totalListens,
+                        totalListens = if (range == LbStatsRange.ALL_TIME && totalAll > 0L) totalAll else maxOf(actSum, if (useLiveWeek) fbActSum else 0L).takeIf { it > 0L } ?: fallback.totalListens,
                         totalArtists = artJ?.optJSONObject("payload")?.optLong("total_artist_count", 0L)?.takeIf { it > 0L } ?: artists.size.toLong(),
                         totalAlbums = relJ?.optJSONObject("payload")?.optLong("total_release_count", 0L)?.takeIf { it > 0L } ?: albums.size.toLong(),
                         totalTracks = recJ?.optJSONObject("payload")?.optLong("total_recording_count", 0L)?.takeIf { it > 0L } ?: tracks.size.toLong(),
@@ -359,21 +380,92 @@ object LastFmStore {
         val artists = artMap.values.sortedByDescending { it.second }.take(25).map { LastFmArtist(it.first, it.second) }
         val albums = albMap.values.sortedByDescending { it.plays }.take(25)
         val tracks = trkMap.values.sortedByDescending { it.plays }.take(25)
+        val loc = if (AppStrings.current().isEn) Locale.US else Locale("ru")
         val cal = Calendar.getInstance().apply { set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0); set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0) }
-        val dayFmt = SimpleDateFormat("EEE", Locale.getDefault())
-        val act = ArrayList<LbActivityBucket>(7)
-        for (d in 6 downTo 0) {
+        val todayStartS = cal.timeInMillis / 1000L
+        val spanDays = if (range == LbStatsRange.WEEK) 7 else {
+            val oldestInRange = filtered.mapNotNull { it.playedAtSec.takeIf { ts -> ts > 0L } }.minOrNull() ?: todayStartS
+            val rawDays = ((todayStartS - oldestInRange) / 86_400L).toInt() + 1
+            rawDays.coerceIn(7, if (range.days > 0) range.days.coerceAtMost(30) else 30)
+        }
+        val rawDaysList = ArrayList<LbActivityBucket>(spanDays)
+        val dayFmt = SimpleDateFormat(if (spanDays <= 7) "EEE" else "d.MM", loc)
+        for (d in (spanDays - 1) downTo 0) {
             val c = (cal.clone() as Calendar).apply { add(Calendar.DAY_OF_YEAR, -d) }
             val startS = c.timeInMillis / 1000L; val endS = startS + 86_400L
             val cnt = recent.count { it.playedAtSec in startS until endS }
-            act.add(LbActivityBucket(dayFmt.format(c.time).replaceFirstChar { it.uppercase() }.take(3), cnt, startS))
+            rawDaysList.add(LbActivityBucket(dayFmt.format(c.time).replaceFirstChar { it.uppercase(loc) }.take(4), cnt, startS))
         }
+        val act = if (rawDaysList.size > 10) compressBuckets(rawDaysList, 10) else rawDaysList
         val total = if (range == LbStatsRange.ALL_TIME && totalAll > filtered.size) totalAll else filtered.size.toLong()
         return LbPeriodStats(range, total, artists.size.toLong(), albums.size.toLong(), tracks.size.toLong(), artists, albums, tracks, act, isLocalEstimate = true)
     }
+    private suspend fun fetchRecentListensPaginated(
+        eu: String, tok: String, maxPages: Int, minTsSec: Long = 0L, startMaxTs: Long? = null
+    ): List<LastFmTrack> {
+        val out = ArrayList<LastFmTrack>(maxPages * 100)
+        val seen = HashSet<String>(maxPages * 100)
+        var maxTs = startMaxTs
+        for (page in 0 until maxPages) {
+            val path = if (maxTs == null) "/1/user/$eu/listens?count=100" else "/1/user/$eu/listens?count=100&max_ts=$maxTs"
+            val j = getJson(path, tok, true) ?: break
+            val batch = parseRecent(j)
+            if (batch.isEmpty()) break
+            for (t in batch) {
+                if (seen.add("${t.playedAtSec}::${t.artist}::${t.title}")) out.add(t)
+            }
+            val oldest = batch.minOfOrNull { it.playedAtSec } ?: 0L
+            if (oldest <= 0L || (maxTs != null && oldest >= maxTs)) break
+            maxTs = oldest
+            if (batch.size < 95) break
+            if (page >= 1 && minTsSec > 0L && oldest < minTsSec) break
+            delay(120L)
+        }
+        return out
+    }
+    private fun mergeRecentTracks(base: List<LastFmTrack>, extra: List<LastFmTrack>): List<LastFmTrack> {
+        val seen = HashSet<String>(base.size + extra.size)
+        val out = ArrayList<LastFmTrack>(base.size + extra.size)
+        for (t in base) if (seen.add("${t.playedAtSec}::${t.artist}::${t.title}")) out.add(t)
+        for (t in extra) if (seen.add("${t.playedAtSec}::${t.artist}::${t.title}")) out.add(t)
+        return out.take(1000)
+    }
+    fun loadMoreRecentListens() {
+        val st = _state.value
+        val prof = st.profile ?: return
+        if (st.isLoadingMore || !st.canLoadMoreRecent) return
+        val oldest = prof.recentTracks.lastOrNull()?.playedAtSec ?: 0L
+        if (oldest <= 0L) { _state.update { it.copy(canLoadMoreRecent = false) }; return }
+        _state.update { it.copy(isLoadingMore = true) }
+        scope.launch {
+            try {
+                val eu = encPath(prof.username)
+                val extra = fetchRecentListensPaginated(eu, st.sessionKey.trim(), maxPages = 3, minTsSec = 0L, startMaxTs = oldest)
+                if (extra.isEmpty()) {
+                    _state.update { it.copy(isLoadingMore = false, canLoadMoreRecent = false) }
+                } else {
+                    val merged = mergeRecentTracks(prof.recentTracks, extra)
+                    val upd = prof.copy(recentTracks = merged)
+                    appCtx?.let { saveCache(it, upd) }
+                    val curRange = _state.value.selectedRange
+                    val est = if (_state.value.periodStats?.isLocalEstimate == true) estimatePeriodStats(curRange, merged, upd.totalScrobbles) else null
+                    _state.update { cur ->
+                        cur.copy(
+                            isLoadingMore = false,
+                            profile = upd,
+                            canLoadMoreRecent = extra.size >= 95 && merged.size < 1000 && (upd.totalScrobbles == 0L || upd.totalScrobbles > merged.size),
+                            periodStats = est ?: cur.periodStats
+                        )
+                    }
+                }
+            } catch (e: CancellationException) { throw e }
+            catch (_: Exception) { _state.update { it.copy(isLoadingMore = false) } }
+        }
+    }
     private fun compressBuckets(list: List<LbActivityBucket>, maxBars: Int): List<LbActivityBucket> {
         if (list.size <= maxBars) return list
-        val trimmed = list.dropWhile { it.count == 0 }.ifEmpty { list }
+        val stripped = list.dropWhile { it.count == 0 }
+        val trimmed = if (stripped.size >= 7) stripped else list.takeLast(maxBars)
         if (trimmed.size <= maxBars) return trimmed
         val step = (trimmed.size + maxBars - 1) / maxBars
         return trimmed.chunked(step).map { ch -> LbActivityBucket(ch.first().label, ch.sumOf { it.count }, ch.first().fromTs) }
@@ -482,7 +574,8 @@ object LastFmStore {
     }
     private fun parseActivity(root: JSONObject?, range: LbStatsRange): List<LbActivityBucket> {
         val arr = root?.optJSONObject("payload")?.optJSONArray("listening_activity") ?: return emptyList()
-        val fmt = SimpleDateFormat(when (range) { LbStatsRange.WEEK -> "EEE"; LbStatsRange.MONTH -> "d"; LbStatsRange.ALL_TIME -> "yyyy"; else -> "MMM" }, Locale.getDefault())
+        val loc = if (AppStrings.current().isEn) Locale.US else Locale("ru")
+        val fmt = SimpleDateFormat(when (range) { LbStatsRange.WEEK -> "EEE"; LbStatsRange.MONTH -> "d"; LbStatsRange.ALL_TIME -> "yyyy"; else -> "MMM" }, loc)
         return (0 until arr.length()).mapNotNull { i -> val o = arr.optJSONObject(i) ?: return@mapNotNull null; val ts = o.optLong("from_ts", 0L); LbActivityBucket(if (ts > 0L) fmt.format(Date(ts * 1000L)).replaceFirstChar { it.uppercase() }.take(4) else o.optString("time_range").take(4), o.optInt("listen_count", 0), ts) }
     }
     private fun savePendingScrobbles(ctx: Context, list: List<PendingScrobble>) { runCatching { val f = File(ctx.filesDir, "lb_pending.json"); val tmp = File(ctx.filesDir, "lb_pending.json.tmp"); tmp.writeText(JSONArray().apply { list.forEach { put(JSONObject().put("a", it.artist).put("t", it.title).put("al", it.album).put("ts", it.timestampSec).put("d", it.durationSec)) } }.toString()); if (!tmp.renameTo(f)) { tmp.copyTo(f, true); tmp.delete() } } }

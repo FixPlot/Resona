@@ -147,7 +147,7 @@ internal fun LbStatsPage(lfm: LastFmUiState, prof: LastFmProfile, accent: Color)
         }
 
         LbChartHeader(if (en) "Listening activity" else "Активность прослушиваний", accent, { IconEqBars(accent, 16.dp) }, null)
-        LbActivityChart(buckets = stats.activity, accent = accent)
+        LbActivityChart(buckets = stats.activity, range = stats.range, accent = accent)
 
         LbChartHeader(if (en) "Tag cloud" else "Облако тегов", accent, { Text("#", color = accent, fontSize = 16.sp, fontWeight = FontWeight.Black) }, null)
         LbTagCloud(artists = stats.artists, allTracks = djSt.allTracks, genreMap = genreMap, accent = accent)
@@ -270,9 +270,19 @@ private fun LbRankRow(rank: Int, title: String, sub: String, ratio: Float, accen
 }
 
 @Composable
-private fun LbActivityChart(buckets: List<LbActivityBucket>, accent: Color) {
+private fun LbActivityChart(buckets: List<LbActivityBucket>, range: LbStatsRange, accent: Color) {
     val en = LocalStrings.current.isEn
     val textMeasurer = rememberTextMeasurer()
+    val loc = remember(en) { if (en) Locale.US else Locale("ru") }
+    val labelFmt = remember(range, en, buckets.size) {
+        val pat = when {
+            range == LbStatsRange.WEEK -> "EEE"
+            range == LbStatsRange.ALL_TIME -> "yyyy"
+            range == LbStatsRange.MONTH -> if (buckets.size <= 8) "d.MM" else "d"
+            else -> "MMM"
+        }
+        SimpleDateFormat(pat, loc)
+    }
     if (buckets.isEmpty()) {
         LbEmptyHint(if (en) "Activity chart will appear after a few listens" else "График активности появится после нескольких прослушиваний")
         return
@@ -321,7 +331,8 @@ private fun LbActivityChart(buckets: List<LbActivityBucket>, accent: Color) {
                     val cm = textMeasurer.measure(b.count.toString(), numStyle)
                     drawText(cm, topLeft = Offset((cx - cm.size.width / 2f).coerceIn(leftPad, size.width - cm.size.width), (topY - cm.size.height - 2.dp.toPx()).coerceAtLeast(0f)))
                 }
-                val xm = textMeasurer.measure(b.label, axisStyle)
+                val xLabel = if (b.fromTs > 0L) labelFmt.format(Date(b.fromTs * 1000L)).replaceFirstChar { it.uppercase(loc) }.take(5) else b.label
+                val xm = textMeasurer.measure(xLabel, axisStyle)
                 drawText(xm, topLeft = Offset((cx - xm.size.width / 2f).coerceIn(0f, size.width - xm.size.width), (baseY + 5.dp.toPx()).coerceAtMost(size.height - xm.size.height)))
             }
         }
@@ -341,8 +352,9 @@ private fun LbTagCloud(artists: List<LastFmArtist>, allTracks: List<Track>, genr
         }
         for (a in artists) {
             val k = a.name.lowercase(Locale.ROOT)
-            val g = genreMap[k] ?: localArtGenre[k] ?: splitTrackArtists(a.name).firstNotNullOfOrNull { genreMap[it.lowercase(Locale.ROOT)] }
-            if (!g.isNullOrBlank()) weights[g] = (weights[g] ?: 0) + a.plays.coerceAtLeast(1)
+            val rawG = genreMap[k] ?: localArtGenre[k] ?: splitTrackArtists(a.name).firstNotNullOfOrNull { genreMap[it.lowercase(Locale.ROOT)] }
+            val g = GenreStore.normalizeGenre(rawG)
+            if (g.isNotBlank()) weights[g] = (weights[g] ?: 0) + a.plays.coerceAtLeast(1)
         }
         if (weights.size < 4) {
             for (t in allTracks) {
@@ -380,7 +392,9 @@ private fun LbTagCloud(artists: List<LastFmArtist>, allTracks: List<Track>, genr
                 val norm = ((w - minW) / span).coerceIn(0f, 1f)
                 val sizeSp = (12f + norm * 13f).roundToInt()
                 val col = if (norm >= 0.78f) accent else Color.White.copy(alpha = 0.56f + norm * 0.40f)
-                Text(tag.lowercase(Locale.ROOT), color = col, fontSize = sizeSp.sp,
+                val tagLoc = if (en) Locale.US else Locale("ru")
+                val tagDisp = GenreStore.displayGenre(tag, en).lowercase(tagLoc)
+                Text(tagDisp, color = col, fontSize = sizeSp.sp,
                     fontWeight = if (norm >= 0.65f) FontWeight.ExtraBold else if (norm >= 0.35f) FontWeight.SemiBold else FontWeight.Normal, maxLines = 1)
             }
         }

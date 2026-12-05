@@ -137,7 +137,7 @@ fun TrackActionMenuSheet(
                 }
                 if (genre.isNotBlank()) {
                     MenuLineDiv()
-                    MenuActionRow((if (en) "Genre: " else "Жанр: ") + genre, Color.White, { IconMusicNote(Color.White.copy(alpha = 0.8f), 17.dp) }) { Haptics.tick(ctx, view); onGoGenre(genre) }
+                    MenuActionRow((if (en) "Genre: " else "Жанр: ") + GenreStore.displayGenre(genre, en), Color.White, { IconMusicNote(Color.White.copy(alpha = 0.8f), 17.dp) }) { Haptics.tick(ctx, view); onGoGenre(genre) }
                 }
                 if (track.folderPath.isNotBlank() && !track.isRadio) {
                     MenuLineDiv()
@@ -338,7 +338,7 @@ fun TrackInfoDetailsSheet(
                         TagKeyValRow(if (en) "Artist" else "Исполнитель", d.artist, accent, clickable = d.artist.isNotBlank()) { onGoArtist(splitTrackArtists(d.artist).firstOrNull() ?: d.artist) }
                         TagKeyValRow(if (en) "Album" else "Альбом", d.album.ifBlank { "—" }, accent, clickable = d.album.isNotBlank()) { onGoAlbum(d.album) }
                         if (d.albumArtist.isNotBlank()) TagKeyValRow(if (en) "Album Artist" else "Исп. альбома", d.albumArtist, accent)
-                        TagKeyValRow(if (en) "Genre" else "Жанр", d.genre.ifBlank { "—" }, accent, clickable = d.genre.isNotBlank()) { onGoGenre(d.genre) }
+                        TagKeyValRow(if (en) "Genre" else "Жанр", if (d.genre.isBlank()) "—" else GenreStore.displayGenre(d.genre, en), accent, clickable = d.genre.isNotBlank()) { onGoGenre(GenreStore.normalizeGenre(d.genre).ifBlank { d.genre }) }
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                             Box(Modifier.weight(1f)) { TagKeyValRow(if (en) "Track" else "Трек", d.trackNumber.ifBlank { "—" }, accent) }
                             Box(Modifier.weight(1f)) { TagKeyValRow(if (en) "Disc" else "Диск", d.discNumber.ifBlank { "—" }, accent) }
@@ -578,13 +578,14 @@ fun TrackTagEditorSheet(
 
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
                         items(QUICK_GENRES) { g ->
-                            val sel = genre.equals(g, true)
+                            val disp = GenreStore.displayGenre(g, en)
+                            val sel = GenreStore.normalizeGenre(genre).equals(g, true)
                             Box(
                                 Modifier.clip(RoundedCornerShape(50))
                                     .background(if (sel) accent else Color.White.copy(alpha = 0.08f))
-                                    .clickable { Haptics.tick(ctx, view); genre = g }
+                                    .clickable { Haptics.tick(ctx, view); genre = disp }
                                     .padding(horizontal = 10.dp, vertical = 5.dp)
-                            ) { Text(g, color = if (sel) Color(0xFF0A0B0F) else Color.White.copy(alpha = 0.84f), fontSize = 10.5.sp, fontWeight = FontWeight.Bold) }
+                            ) { Text(disp, color = if (sel) Color(0xFF0A0B0F) else Color.White.copy(alpha = 0.84f), fontSize = 10.5.sp, fontWeight = FontWeight.Bold) }
                         }
                     }
 

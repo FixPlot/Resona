@@ -267,7 +267,8 @@ fun LibraryScreenContent(
                         val g = GenreStore.genreFor(tr, genreMap)
                         if (curDrill.name.isEmpty()) g.isEmpty() else g.equals(curDrill.name, true)
                     }
-                    Triple(curDrill.name.ifBlank { untagged }, "${items.size} $tracksWord", items)
+                    val title = if (curDrill.name.isBlank()) untagged else GenreStore.displayGenre(curDrill.name, en)
+                    Triple(title, "${items.size} $tracksWord", items)
                 }
                 is LibDrillDown.FolderView -> st.allTracks.filter { it.folderPath == curDrill.path }.let { Triple(curDrill.path.substringAfterLast('/'), "${it.size} $tracksWord", it) }
             }
@@ -480,7 +481,7 @@ fun LibraryScreenContent(
                             map.getOrPut(g) { ArrayList() }.add(tr)
                         }
                         map.entries.map { (g, l) ->
-                            GroupCardInfo(g, g.ifBlank { untagged }, "${l.size} $tracksWord", l)
+                            GroupCardInfo(g, if (g.isBlank()) untagged else GenreStore.displayGenre(g, en), "${l.size} $tracksWord", l)
                         }.sortedWith(compareBy<GroupCardInfo> { it.key.isEmpty() }.thenByDescending { it.tracks.size }.thenBy { it.title.lowercase() })
                     }
                     Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
@@ -902,7 +903,8 @@ fun SearchScreenContent(
         allTracks.filter { t ->
             val matchChip = when (smartFilter) { "fav" -> t.id in favIds; "dnb" -> t.bpm >= 160f; "chill" -> t.energy < 0.45f; "drive" -> t.energy >= 0.68f; else -> true }
             val g = GenreStore.genreFor(t, genreMap)
-            val matchQ = q.isEmpty() || t.title.contains(q, true) || t.artist.contains(q, true) || t.album.contains(q, true) || t.fileName.contains(q, true) || (g.isNotEmpty() && g.contains(q, true)) || (t.key.isNotEmpty() && t.key.contains(q, true)) || (t.bpm > 0f && t.bpm.toInt().toString().contains(q))
+            val gDisp = if (g.isNotEmpty()) GenreStore.displayGenre(g, en) else ""
+            val matchQ = q.isEmpty() || t.title.contains(q, true) || t.artist.contains(q, true) || t.album.contains(q, true) || t.fileName.contains(q, true) || (g.isNotEmpty() && (g.contains(q, true) || gDisp.contains(q, true))) || (t.key.isNotEmpty() && t.key.contains(q, true)) || (t.bpm > 0f && t.bpm.toInt().toString().contains(q))
             matchChip && matchQ
         }
     }

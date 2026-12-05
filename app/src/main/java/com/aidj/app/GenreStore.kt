@@ -42,30 +42,67 @@ object GenreStore {
     private val id3NumRx = Regex("""^\((\d{1,3})\)$""")
     private val spacesRx = Regex("""\s+""")
     private val GENRE_RULES: List<Pair<String, List<String>>> = listOf(
-        "Drum & Bass" to listOf("drum and bass", "drum & bass", "drum n bass", "dnb", "d&b", "liquid funk", "liquid dnb", "neurofunk", "jump up", "jungle", "breakcore"),
-        "Dubstep / Bass" to listOf("color bass", "colour bass", "dubstep", "brostep", "riddim", "melodic dubstep", "bass music", "uk bass"),
-        "Future Bass" to listOf("future bass", "kawaii future", "melodic bass"),
-        "Hyperpop / Glitch" to listOf("hyperpop", "digicore", "glitchcore", "glitch hop", "glitch", "dariacore"),
-        "Phonk" to listOf("phonk", "drift phonk"),
-        "Synthwave" to listOf("synthwave", "retrowave", "darksynth", "vaporwave", "cyberpunk"),
-        "House" to listOf("house", "deep house", "tech house", "future house", "progressive house", "electro house", "slap house"),
-        "Techno / Hard" to listOf("techno", "hardstyle", "hardcore", "gabber", "acid"),
-        "Trance" to listOf("trance", "psytrance"),
-        "Lo-Fi / Chill" to listOf("lo-fi", "lofi", "chillhop", "chillout", "chillwave", "downtempo", "trip-hop"),
-        "Ambient" to listOf("ambient", "drone", "new age", "atmospheric"),
-        "Soundtrack / OST" to listOf("soundtrack", "ost", "video game", "game music", "score", "anime", "j-pop", "vtuber"),
-        "Electronic" to listOf("electronic", "edm", "electro", "dance", "idm", "complextro", "chiptune", "midtempo", "nightcore"),
-        "Metal" to listOf("metal", "metalcore", "deathcore", "nu-metal", "nu metal", "heavy metal", "djent"),
-        "Punk / Emo" to listOf("punk", "pop-punk", "pop punk", "post-punk", "emo"),
-        "Indie" to listOf("indie rock", "indie pop", "indie", "shoegaze", "dream pop", "bedroom pop"),
-        "Alternative" to listOf("alternative", "alt rock", "grunge", "britpop"),
-        "Rock" to listOf("rock", "hard rock", "classic rock", "post-rock", "progressive rock"),
-        "Hip-Hop / Rap" to listOf("hip-hop", "hip hop", "rap", "trap", "cloud rap", "boom bap", "drill"),
-        "R&B / Funk" to listOf("r&b", "rnb", "soul", "funk", "neo-soul", "disco"),
-        "Pop" to listOf("pop", "synthpop", "electropop", "dark pop", "k-pop", "russian pop"),
-        "Jazz / Blues" to listOf("jazz", "blues", "swing", "bossa"),
-        "Instrumental" to listOf("classical", "orchestral", "piano", "instrumental"),
-        "Folk / Acoustic" to listOf("folk", "acoustic", "country")
+        "Drum & Bass" to listOf("drum and bass", "drum & bass", "drum n bass", "dnb", "d&b", "liquid funk", "liquid dnb", "neurofunk", "jump up", "jungle", "breakcore", "драм-н-бэйс", "драм-н-бейс", "драм энд бэйс", "нейрофанк", "брейккор", "джангл"),
+        "Dubstep / Bass" to listOf("color bass", "colour bass", "dubstep", "brostep", "riddim", "melodic dubstep", "bass music", "uk bass", "дабстеп", "бас-музыка", "риддим"),
+        "Future Bass" to listOf("future bass", "kawaii future", "melodic bass", "фьючер-бас", "фьючер бас"),
+        "Hyperpop / Glitch" to listOf("hyperpop", "digicore", "glitchcore", "glitch hop", "glitch", "dariacore", "гиперпоп", "диджикор", "глитчкор", "глитч"),
+        "Phonk" to listOf("phonk", "drift phonk", "фонк"),
+        "Synthwave" to listOf("synthwave", "retrowave", "darksynth", "vaporwave", "cyberpunk", "синтвейв", "ретровейв", "вейпорвейв", "киберпанк"),
+        "House" to listOf("house", "deep house", "tech house", "future house", "progressive house", "electro house", "slap house", "хаус", "дип-хаус", "тек-хаус"),
+        "Techno / Hard" to listOf("techno", "hardstyle", "hardcore", "gabber", "acid", "техно", "хардстайл", "хардкор", "габбер"),
+        "Trance" to listOf("trance", "psytrance", "транс", "псайтранс"),
+        "Lo-Fi / Chill" to listOf("lo-fi", "lofi", "chillhop", "chillout", "chillwave", "downtempo", "trip-hop", "лоу-фай", "лоуфай", "чилл", "чиллаут", "чиллоут", "даунтемпо", "трип-хоп"),
+        "Ambient" to listOf("ambient", "drone", "new age", "atmospheric", "эмбиент", "амбиент", "нью-эйдж", "атмосферная"),
+        "Soundtrack / OST" to listOf("soundtrack", "ost", "video game", "game music", "score", "anime", "j-pop", "vtuber", "саундтрек", "киномузыка", "игровая музыка", "аниме", "джей-поп"),
+        "Electronic" to listOf("electronic", "edm", "electro", "dance", "idm", "complextro", "chiptune", "midtempo", "nightcore", "breakbeat", "eurodance", "электронная", "электроника", "электро", "танцевальная", "клубная", "чиптюн", "найткор", "брейкбит"),
+        "Metal" to listOf("metal", "metalcore", "deathcore", "nu-metal", "nu metal", "heavy metal", "djent", "метал", "металл", "металкор", "дэткор"),
+        "Punk / Emo" to listOf("punk", "pop-punk", "pop punk", "post-punk", "emo", "панк", "поп-панк", "пост-панк", "эмо"),
+        "Indie" to listOf("indie rock", "indie pop", "indie", "shoegaze", "dream pop", "bedroom pop", "инди", "шугейз", "дрим-поп"),
+        "Alternative" to listOf("alternative", "alt rock", "grunge", "britpop", "альтернатив", "альт-рок", "гранж", "бритпоп", "брит-поп"),
+        "Rock" to listOf("rock", "hard rock", "classic rock", "post-rock", "progressive rock", "рок", "хард-рок", "пост-рок"),
+        "Hip-Hop / Rap" to listOf("hip-hop", "hip hop", "rap", "trap", "cloud rap", "boom bap", "drill", "хип-хоп", "хип хоп", "рэп", "трэп", "дрилл"),
+        "Brazilian" to listOf("brazilian", "brasil", "baile", "mpb", "sertanejo", "бразильская", "бразильский"),
+        "Latin" to listOf("latin", "reggaeton", "salsa", "bachata", "латина", "латино", "реггетон", "сальса"),
+        "Reggae" to listOf("reggae", "dancehall", "ska", "dub", "регги", "дэнсхолл", "ска"),
+        "R&B / Funk" to listOf("r&b", "rnb", "soul", "funk", "neo-soul", "disco", "рнб", "соул", "фанк", "диско"),
+        "Pop" to listOf("pop", "synthpop", "electropop", "dark pop", "k-pop", "russian pop", "chanson", "поп", "синтипоп", "синти-поп", "электропоп", "кей-поп", "к-поп", "эстрада", "шансон"),
+        "Jazz / Blues" to listOf("jazz", "blues", "swing", "bossa", "джаз", "блюз", "свинг", "босса"),
+        "Instrumental" to listOf("classical", "orchestral", "piano", "instrumental", "классическая", "классика", "оркестровая", "фортепиано", "инструментал", "неоклассика"),
+        "Folk / Acoustic" to listOf("folk", "acoustic", "country", "фолк", "акустика", "акустическая", "кантри", "авторская песня", "народная", "бард"),
+        "World" to listOf("world", "ethnic", "celtic", "мировая", "этническая", "кельтская"),
+        "Spoken / Comedy" to listOf("comedy", "spoken", "podcast", "комедия", "разговорный", "подкаст", "стендап")
+    )
+
+    private val GENRE_RU = mapOf(
+        "Drum & Bass" to "Драм-н-бэйс",
+        "Dubstep / Bass" to "Дабстеп / Бас",
+        "Future Bass" to "Фьючер-бас",
+        "Hyperpop / Glitch" to "Гиперпоп / Глитч",
+        "Phonk" to "Фонк",
+        "Synthwave" to "Синтвейв",
+        "House" to "Хаус",
+        "Techno / Hard" to "Техно / Хард",
+        "Trance" to "Транс",
+        "Lo-Fi / Chill" to "Лоу-фай / Чилл",
+        "Ambient" to "Эмбиент",
+        "Soundtrack / OST" to "Саундтрек / OST",
+        "Electronic" to "Электроника",
+        "Metal" to "Метал",
+        "Punk / Emo" to "Панк / Эмо",
+        "Indie" to "Инди",
+        "Alternative" to "Альтернатива",
+        "Rock" to "Рок",
+        "Hip-Hop / Rap" to "Хип-хоп / Рэп",
+        "Brazilian" to "Бразильская",
+        "Latin" to "Латина",
+        "Reggae" to "Регги",
+        "R&B / Funk" to "R&B / Фанк",
+        "Pop" to "Поп",
+        "Jazz / Blues" to "Джаз / Блюз",
+        "Instrumental" to "Инструментал",
+        "Folk / Acoustic" to "Фолк / Акустика",
+        "World" to "Мировая музыка",
+        "Spoken / Comedy" to "Разговорный"
     )
 
     private val IGNORED_TAGS = setOf(
@@ -73,7 +110,8 @@ object GenreStore {
         "spotify", "under 2000 listeners", "all", "music", "good", "best", "check out",
         "russian", "english", "american", "british", "uk", "japanese", "german", "french",
         "swedish", "canadian", "australian", "male vocalists", "female vocalists",
-        "singer-songwriter", "90s", "00s", "2000s", "2010s", "2020s", "80s", "70s", "60s"
+        "singer-songwriter", "90s", "00s", "2000s", "2010s", "2020s", "80s", "70s", "60s",
+        "разное", "другое", "неизвестно", "без жанра", "музыка", "песни", "новинки", "хиты"
     )
 
     private val ID3_GENRES = mapOf(
@@ -116,13 +154,19 @@ object GenreStore {
         return clean.split(' ').joinToString(" ") { w -> w.replaceFirstChar { it.uppercase() } }.take(24)
     }
 
+    fun displayGenre(rawOrCanonical: String?, isEn: Boolean = AppStrings.current().isEn): String {
+        val canon = normalizeGenre(rawOrCanonical)
+        if (canon.isEmpty()) return rawOrCanonical?.trim().orEmpty()
+        return if (isEn) canon else (GENRE_RU[canon] ?: canon)
+    }
+
     fun genreFor(track: Track, cache: Map<String, String> = _artistGenres.value): String {
         val emb = normalizeGenre(track.genre)
         if (emb.isNotEmpty()) return emb
         val arts = splitTrackArtists(track.artist)
         for (a in arts) {
-            val g = cache[a.lowercase(Locale.ROOT)]
-            if (!g.isNullOrEmpty()) return g
+            val g = normalizeGenre(cache[a.lowercase(Locale.ROOT)])
+            if (g.isNotEmpty()) return g
         }
         return ""
     }
@@ -213,7 +257,7 @@ object GenreStore {
     }.getOrNull()
 
     private fun fetchItunesArtistGenre(artist: String): String? = runCatching {
-        val body = httpGet("https://itunes.apple.com/search?term=${enc(artist)}&entity=musicArtist&limit=4") ?: return@runCatching null
+        val body = httpGet("https://itunes.apple.com/search?term=${enc(artist)}&entity=musicArtist&country=US&limit=4") ?: return@runCatching null
         val arr = JSONObject(body).optJSONArray("results") ?: return@runCatching null
         val want = norm(artist)
         for (i in 0 until arr.length()) {
@@ -265,7 +309,7 @@ object GenreStore {
         val o = JSONObject(f.readText())
         val map = HashMap<String, String>(o.length())
         val it = o.keys()
-        while (it.hasNext()) { val k = it.next(); o.optString(k).takeIf { v -> v.isNotBlank() }?.let { v -> map[k] = v } }
+        while (it.hasNext()) { val k = it.next(); val v = normalizeGenre(o.optString(k)); if (v.isNotEmpty()) map[k] = v }
         map
     }.getOrDefault(emptyMap())
 

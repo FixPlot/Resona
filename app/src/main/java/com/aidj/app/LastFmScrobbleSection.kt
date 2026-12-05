@@ -297,8 +297,25 @@ private fun LbScrobblesPage(lfm: LastFmUiState, prof: LastFmProfile, accent: Col
                     }
                 }
                 if (list.size > visibleCount) {
-                    OutlinedButton(onClick = { visibleCount += 35 }, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp)) {
+                    OutlinedButton(onClick = { visibleCount += 40 }, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp)) {
                         Text(if (en) "Show more (${list.size - visibleCount})" else "Показать ещё (${list.size - visibleCount})", color = accent, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    }
+                } else if (filter == 0 && lfm.canLoadMoreRecent && (prof.totalScrobbles == 0L || prof.totalScrobbles > list.size)) {
+                    OutlinedButton(
+                        onClick = { Haptics.tick(ctx, view); visibleCount += 100; LastFmStore.loadMoreRecentListens() },
+                        enabled = !lfm.isLoadingMore,
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        if (lfm.isLoadingMore) {
+                            CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 1.8.dp, color = accent)
+                            Spacer(Modifier.width(8.dp))
+                        }
+                        Text(
+                            if (lfm.isLoadingMore) (if (en) "Loading older..." else "Загружаю...")
+                            else (if (en) "Load older from ListenBrainz" else "Загрузить более старые"),
+                            color = accent, fontSize = 12.sp, fontWeight = FontWeight.Bold
+                        )
                     }
                 }
             }
