@@ -828,12 +828,10 @@ object GenreStore {
         "Spoken / Comedy" to "SPOKEN"
     )
 
-    private val PAIR_AFFINITY: Map<String, Float> = buildMap {
+    private val PAIR_AFFINITY: Map<Pair<String, String>, Float> = buildMap {
         fun link(a: String, b: String, w: Float) {
-            put(a + "|" + b, w)
-            put(b + "|" + a, w)
-        }$b", w)
-            put("$b\vert{}$a", w)
+            put(a to b, w)
+            put(b to a, w)
         }
         link("Color Bass / Melodic", "Dubstep / Bass", 0.72f)
         link("Color Bass / Melodic", "Electronic", 0.58f)
@@ -906,7 +904,7 @@ object GenreStore {
         val g2 = normalizeGenre(raw2)
         if (g1.isEmpty() || g2.isEmpty()) return 0f
         if (g1 == g2) return 1f
-        PAIR_AFFINITY[g1 + "|" + g2]?.let { return it }
+        PAIR_AFFINITY[g1 to g2]?.let { return it }
         val f1 = GENRE_FAMILY[g1] ?: return -0.35f
         val f2 = GENRE_FAMILY[g2] ?: return -0.35f
         if (f1 == f2) {
@@ -917,12 +915,12 @@ object GenreStore {
                 else -> 0.10f
             }
         }
-        val pair = if (f1 < f2) f1 + "|" + f2 else f2 + "|" + f1
+        val pair = if (f1 < f2) (f1 to f2) else (f2 to f1)
         return when (pair) {
-            "EDM_BASS|EDM_CLUB" -> 0.08f
-            "CHILL|PHONK", "GUITAR|PHONK", "HEAVY|PHONK", "EDM_BASS|PHONK" -> -0.85f
-            "CHILL|HEAVY", "HEAVY|URBAN", "EDM_CLUB|HEAVY" -> -0.82f
-            "CHILL|EDM_BASS", "EDM_BASS|GUITAR", "EDM_CLUB|GUITAR" -> -0.72f
+            "EDM_BASS" to "EDM_CLUB" -> 0.08f
+            "CHILL" to "PHONK", "GUITAR" to "PHONK", "HEAVY" to "PHONK", "EDM_BASS" to "PHONK" -> -0.85f
+            "CHILL" to "HEAVY", "HEAVY" to "URBAN", "EDM_CLUB" to "HEAVY" -> -0.82f
+            "CHILL" to "EDM_BASS", "EDM_BASS" to "GUITAR", "EDM_CLUB" to "GUITAR" -> -0.72f
             else -> -0.58f
         }
     }
@@ -932,7 +930,7 @@ object GenreStore {
             val o = JSONObject()
             map.forEach { (k, v) -> o.put(k, v) }
             val f = File(ctx.filesDir, CACHE_FILE)
-            val tmp = File(ctx.filesDir, "$CACHE_FILE.tmp")
+            val tmp = File(ctx.filesDir, CACHE_FILE + ".tmp")
             tmp.writeText(o.toString())
             if (!tmp.renameTo(f)) { tmp.copyTo(f, overwrite = true); tmp.delete() }
         }
