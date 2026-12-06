@@ -132,6 +132,9 @@ object DjEngine {
     private var hasAudioFocus = false
     private var resumeOnFocusGain = false
     private var consecutiveErrors = 0
+    private var deckAPreferFfmpeg = true
+    private var deckBPreferFfmpeg = true
+    private val ffmpegFailedTrackIds = HashSet<Long>()
     private var tracksSinceLastDj = 0
     private var nextDjTarget = 6
     private fun rollNextDjTarget() {
@@ -332,10 +335,21 @@ object DjEngine {
         if (hasAudioFocus) { focusDuckMultiplier = 1f; applyDeckVolumes(); return true }
         val req = audioFocusReq ?: AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
             .setAudioAttributes(SysAudioAttributes.Builder().setUsage(SysAudioAttributes.USAGE_MEDIA).setContentType(SysAudioAttributes.CONTENT_TYPE_MUSIC).build())
-            .setAcceptsDelayedFocusGain(false).setOnAudioFocusChangeListener(focusListener).build().also { audioFocusReq = it }
-        hasAudioFocus = runCatching { am.requestAudioFocus(req) }.getOrDefault(AudioManager.AUDIOFOCUS_REQUEST_GRANTED) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
-        if (hasAudioFocus) { focusDuckMultiplier = 1f; resumeOnFocusGain = false; applyDeckVolumes() }
-        return hasAudioFocus
+            .setAcceptsDelayedFocusGain(true).setOnAudioFocusChangeListener(focusListener).build().also { audioFocusReq = it }
+        val res = runCatching { am.requestAudioFocus(req) }.getOrDefault(AudioManager.AUDIOFOCUS_REQUEST_GRANTED)
+        hasAudioFocus = res == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
+        if (hasAudioFocus) {
+            focusDuckMultiplier = 1f; resumeOnFocusGain = false; applyDeckVolumes()
+            return true
+        }
+        val en = AppStrings.current().isEn
+        if (res == AudioManager.AUDIOFOCUS_REQUEST_DELAYED) {
+            resumeOnFocusGain = true
+            AppToast.show(if (en) "Audio busy — will resume automatically" else "Звук занят — запущу автоматически")
+        } else {
+            AppToast.show(if (en) "Audio focus denied by system" else "Система не отдала аудиофокус", isError = true)
+        }
+        return false
     }
 
     private fun abandonAudioFocus() {
@@ -539,9 +553,30 @@ object DjEngine {
         }
     }
 
-    private fun buildDeck(ctx: Context, isDeckA: Boolean): ExoPlayer {
+    private fun ensureDeckDecoderMode(isDeckA: Boolean, trackId: Long) {
+        val wantFfmpeg = trackId !in ffmpegFailedTrackIds
+        val curFfmpeg = if (isDeckA) deckAPreferFfmpeg else deckBPreferFfmpeg
+        if (curFfmpeg == wantFfmpeg) return
+        val ctx = appCtx ?: return
+        if (isDeckA) {
+            deckA?.release()
+            sinkA = null; nativeSessionA = 0
+            deckA = buildDeck(ctx, true, preferFfmpeg = wantFfmpeg)
+        } else {
+            deckB?.release()
+            sinkB = null; nativeSessionB = 0
+            deckB = buildDeck(ctx, false, preferFfmpeg = wantFfmpeg)
+        }
+    }
+
+    private fun buildDeck(ctx: Context, isDeckA: Boolean, preferFfmpeg: Boolean = true): ExoPlayer {
+        if (isDeckA) deckAPreferFfmpeg = preferFfmpeg else deckBPreferFfmpeg = preferFfmpeg
         val rf = object : DefaultRenderersFactory(ctx) {
-            init { setExtensionRendererMode(EXTENSION_RENDERER_MODE_PREFER) }
+            init {
+                setExtensionRendererMode(
+                    if (preferFfmpeg) EXTENSION_RENDERER_MODE_PREFER else EXTENSION_RENDERER_MODE_OFF
+                )
+            }
             override fun buildAudioSink(c: Context, f: Boolean, p: Boolean): AudioSink {
                 val fallback = DefaultAudioSink.Builder(c).setEnableFloatOutput(true).build()
                 val sink = ResonaAudioSink(
@@ -588,8 +623,32 @@ object DjEngine {
     }
 
     private fun handleActiveDeckError(error: PlaybackException) {
-        val st = _state.value; val errMsg = error.errorCodeName.ifBlank { "Playback error" }
-        mixJob?.cancel(); mixJob = null; tailJob?.cancel(); tailJob = null; procA.resetTransition(); procB.resetTransition()
+        val st = _state.value
+        val cur = queue.getOrNull(queueIndex)
+        val errMsg = error.errorCodeName.ifBlank { "Playback error" }
+        mixJob?.cancel(); mixJob = null; cancelTail(); procA.resetTransition(); procB.resetTransition()
+
+        val activeUsesFfmpeg = if (activeIsA) deckAPreferFfmpeg else deckBPreferFfmpeg
+        val isDecoderOrFormatErr = error.errorCode == PlaybackException.ERROR_CODE_DECODER_INIT_FAILED ||
+            error.errorCode == PlaybackException.ERROR_CODE_DECODING_FAILED ||
+            error.errorCode == PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED ||
+            error.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED ||
+            error.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED ||
+            error.errorCode == PlaybackException.ERROR_CODE_AUDIO_TRACK_INIT_FAILED
+
+        if (cur != null && activeUsesFfmpeg && isDecoderOrFormatErr && ffmpegFailedTrackIds.add(cur.id)) {
+            ensureDeckDecoderMode(activeIsA, cur.id)
+            startDirect(cur)
+            return
+        }
+
+        val en = AppStrings.current().isEn
+        val detail = cur?.title?.take(28)?.let { "$it · $errMsg" } ?: errMsg
+        AppToast.show(
+            if (en) "Playback error: $detail" else "Ошибка воспроизведения: $detail",
+            isError = true,
+            durationMs = 3500L
+        )
         if (st.isPlaying && queueIndex + 1 in queue.indices && consecutiveErrors < 3) {
             consecutiveErrors++
             _state.update { it.copy(isMixing = false, mixProgress = 0f, status = "Skip ($errMsg)") }
@@ -1003,6 +1062,14 @@ object DjEngine {
             }
             val idxCnt = merged.count { it.bpm > 0f && it.beatMs >= 0L && it.peak > 0f && it.wfVer >= TrackAnalyzer.WAVE_VER && it.structVer >= TrackAnalyzer.STRUCT_VER }
             if (queue.isNotEmpty()) {
+                val curTrack = queue.getOrNull(queueIndex)
+                if (curTrack != null && !curTrack.isRadio && curTrack.id !in newIds) {
+                    val remapped = merged.firstOrNull {
+                        it.fileName.equals(curTrack.fileName, ignoreCase = true) &&
+                            it.folderPath.equals(curTrack.folderPath, ignoreCase = true)
+                    } ?: merged.firstOrNull { it.fileName.equals(curTrack.fileName, ignoreCase = true) }
+                    if (remapped != null) queue[queueIndex] = remapped
+                }
                 var i = queue.lastIndex
                 while (i > queueIndex) {
                     if (!queue[i].isRadio && queue[i].id !in newIds) queue.removeAt(i)
@@ -1021,7 +1088,7 @@ object DjEngine {
                     allTracks = merged,
                     libraryRev = it.libraryRev + 1,
                     queue = queue.toList(),
-                    current = it.current ?: cur,
+                    current = cur ?: it.current,
                     next = queue.getOrNull(queueIndex + 1)
                 )
             }
@@ -1611,7 +1678,7 @@ object DjEngine {
             val maxBeforeAuto = (nextDjTarget - 1).coerceAtLeast(0)
             if (tracksSinceLastDj < maxBeforeAuto) tracksSinceLastDj++
         }
-        mixJob?.cancel(); mixJob = null; tailJob?.cancel(); tailJob = null
+        mixJob?.cancel(); mixJob = null; cancelTail()
         pendingRestoreTrackId = -1L; pendingRestorePosMs = 0L
         if (isFinalSleepTrack() && sleepFadeMultiplier < 0.999f) {
             sleepFadeMultiplier = 1f
@@ -1629,6 +1696,7 @@ object DjEngine {
         val fadeMs = _state.value.quickFadeMs
         val outD = activeDeck()
         if (fadeMs <= 20 || !wasPlaying || wasMixing || outD == null || outD.playbackState == Player.STATE_IDLE) { startDirect(target); return }
+        ensureDeckDecoderMode(!activeIsA, target.id)
         val inD = spareDeck() ?: run { startDirect(target); return }
         if (!requestAudioFocus()) return
         val outBase = rawDeckVol(outD)
@@ -1662,6 +1730,7 @@ object DjEngine {
         mixJob?.cancel(); mixJob = null; tailJob?.cancel(); tailJob = null
         pendingVibeTrackId = -1L; preSpokenSourceTrackId = -1L
         cancelTail(); procA.resetTransition(); procB.resetTransition()
+        ensureDeckDecoderMode(activeIsA, t.id)
         val d = activeDeck() ?: return
         val cue = if (t.id == pendingRestoreTrackId && pendingRestorePosMs > 0L) {
             val rp = pendingRestorePosMs
@@ -1991,6 +2060,7 @@ object DjEngine {
             _state.update { it.copy(tracksSinceLastDj = tracksSinceLastDj, nextDjTarget = nextDjTarget) }
         }
 
+        ensureDeckDecoderMode(!activeIsA, target.id)
         val outD = activeDeck() ?: return; val inD = spareDeck() ?: return
         mixJob?.cancel(); mixJob = null; tailJob?.cancel(); tailJob = null
         _mixProgress.value = 0f

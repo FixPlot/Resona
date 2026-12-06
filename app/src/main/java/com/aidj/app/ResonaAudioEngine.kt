@@ -168,10 +168,12 @@ object AudioTrackRunner {
         }
     }
 
+    fun isReady(): Boolean = track != null && running && worker?.isAlive == true
+
     fun ensurePrepared(requestedRate: Int, fxBypass: Boolean = false) {
         val targetSr = if (requestedRate > 0) requestedRate else 48000
         synchronized(lifecycleLock) {
-            if (track != null && sampleRate == targetSr && fxBypassMode == fxBypass && running) {
+            if (track != null && sampleRate == targetSr && fxBypassMode == fxBypass && running && worker?.isAlive == true) {
                 NativeAudioEngine.configureExternalOutput(sampleRate, isFloat)
                 return
             }
@@ -247,63 +249,68 @@ object AudioTrackRunner {
         var tsTick = 0
         var trackPlaying = false
 
-        while (running) {
-            val at = track ?: break
-            if (!NativeAudioEngine.hasActivePlayingLane()) {
-                if (trackPlaying) {
-                    runCatching { at.pause(); at.flush() }
+        try {
+            while (running) {
+                val at = track ?: break
+                if (!NativeAudioEngine.hasActivePlayingLane()) {
+                    if (trackPlaying) {
+                        runCatching { at.pause(); at.flush() }
+                        trackPlaying = false
+                        writtenFrames = 0L
+                    }
+                    lock.withLock {
+                        if (running && !NativeAudioEngine.hasActivePlayingLane()) {
+                            runCatching { wakeCond.awaitNanos(80_000_000L) }
+                        }
+                    }
+                    continue
+                }
+                if (!trackPlaying) {
+                    runCatching { at.play() }
+                    trackPlaying = true
+                }
+                val sr = sampleRate
+                val res = if (isFloat) {
+                    NativeAudioEngine.renderOutputFloats(fBuf, chunkFrames)
+                    at.write(fBuf, 0, chunkFrames * 2, AudioTrack.WRITE_BLOCKING)
+                } else {
+                    NativeAudioEngine.renderOutputShorts(sBuf, chunkFrames)
+                    at.write(sBuf, 0, chunkFrames * 2, AudioTrack.WRITE_BLOCKING)
+                }
+                if (res > 0) {
+                    writtenFrames += (res / 2)
+                } else if (res < 0 && running) {
                     trackPlaying = false
                     writtenFrames = 0L
-                }
-                lock.withLock {
-                    if (running && !NativeAudioEngine.hasActivePlayingLane()) {
-                        runCatching { wakeCond.awaitNanos(80_000_000L) }
+                    runCatching { Thread.sleep(60L) }
+                    if (!running) break
+                    if (res == AudioTrack.ERROR_DEAD_OBJECT || res == AudioTrack.ERROR_INVALID_OPERATION) {
+                        runCatching { at.stop(); at.release() }
+                        val reopened = openTrack(sr, isFloat, fxBypassMode) ?: openTrack(48000, false, fxBypassMode)
+                        if (reopened != null && running) {
+                            track = reopened.first
+                            isFloat = reopened.second
+                            sampleRate = reopened.third
+                            sessionId = reopened.first.audioSessionId
+                            NativeAudioEngine.configureExternalOutput(sampleRate, isFloat)
+                        } else {
+                            reopened?.first?.release()
+                            track = null
+                            break
+                        }
                     }
                 }
-                continue
-            }
-            if (!trackPlaying) {
-                runCatching { at.play() }
-                trackPlaying = true
-            }
-            val sr = sampleRate
-            val res = if (isFloat) {
-                NativeAudioEngine.renderOutputFloats(fBuf, chunkFrames)
-                at.write(fBuf, 0, chunkFrames * 2, AudioTrack.WRITE_BLOCKING)
-            } else {
-                NativeAudioEngine.renderOutputShorts(sBuf, chunkFrames)
-                at.write(sBuf, 0, chunkFrames * 2, AudioTrack.WRITE_BLOCKING)
-            }
-            if (res > 0) {
-                writtenFrames += (res / 2)
-            } else if (res < 0 && running) {
-                trackPlaying = false
-                writtenFrames = 0L
-                runCatching { Thread.sleep(60L) }
-                if (!running) break
-                if (res == AudioTrack.ERROR_DEAD_OBJECT || res == AudioTrack.ERROR_INVALID_OPERATION) {
-                    runCatching { at.stop(); at.release() }
-                    val reopened = openTrack(sr, isFloat, fxBypassMode) ?: openTrack(48000, false, fxBypassMode)
-                    if (reopened != null && running) {
-                        track = reopened.first
-                        isFloat = reopened.second
-                        sampleRate = reopened.third
-                        sessionId = reopened.first.audioSessionId
-                        NativeAudioEngine.configureExternalOutput(sampleRate, isFloat)
-                    } else {
-                        track = null
-                        break
+                if ((++tsTick and 15) == 0 && writtenFrames > 0L) {
+                    if (runCatching { at.getTimestamp(ts) }.getOrDefault(false) && ts.nanoTime > 0L) {
+                        val pending = (writtenFrames - ts.framePosition).coerceAtLeast(0L)
+                        val ageMs = ((System.nanoTime() - ts.nanoTime) / 1_000_000.0).coerceIn(0.0, 200.0)
+                        val est = ((pending * 1000.0) / sr - ageMs).toInt().coerceIn(8, 350)
+                        NativeAudioEngine.setExternalHwLatencyMs(est)
                     }
                 }
             }
-            if ((++tsTick and 15) == 0 && writtenFrames > 0L) {
-                if (runCatching { at.getTimestamp(ts) }.getOrDefault(false) && ts.nanoTime > 0L) {
-                    val pending = (writtenFrames - ts.framePosition).coerceAtLeast(0L)
-                    val ageMs = ((System.nanoTime() - ts.nanoTime) / 1_000_000.0).coerceIn(0.0, 200.0)
-                    val est = ((pending * 1000.0) / sr - ageMs).toInt().coerceIn(8, 350)
-                    NativeAudioEngine.setExternalHwLatencyMs(est)
-                }
-            }
+        } finally {
+            running = false
         }
     }
 }

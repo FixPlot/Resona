@@ -403,9 +403,11 @@ object TrackFileTagger {
             }.getOrDefault(false)
             if (!okRead) return@withContext false
 
+            val isFlacExt = track.fileName.endsWith(".flac", true)
+            val isMp3Ext = track.fileName.endsWith(".mp3", true)
             val wrote = when {
                 isFlacMagic(head) -> writeFlacFile(app, track, edit, coverAction)
-                track.fileName.endsWith(".mp3", true) || isId3Magic(head) -> writeMp3File(app, track, edit, coverAction)
+                isMp3Ext && !isFlacExt -> writeMp3File(app, track, edit, coverAction)
                 else -> false
             }
             if (wrote) notifyMediaStoreUpdated(app, track)
@@ -474,7 +476,7 @@ object TrackFileTagger {
                             var written = 0
                             val bb = ByteBuffer.wrap(headerBytes)
                             while (bb.hasRemaining()) written += ch.write(bb)
-                            ch.force(true)
+                            runCatching { ch.force(true) }
                             if (written == headerBytes.size) return true
                         }
                     }
@@ -500,13 +502,7 @@ object TrackFileTagger {
                 } ?: return false
             }
             if (copiedAudio < 1024L) return false
-            val os = runCatching { ctx.contentResolver.openOutputStream(track.uri, "wt") }.getOrNull()
-                ?: ctx.contentResolver.openOutputStream(track.uri, "w") ?: return false
-            os.use { out ->
-                tmp.inputStream().use { it.copyTo(out, 65536) }
-                out.flush()
-            }
-            true
+            safeOverwriteUriWithBackup(ctx, track, tmp)
         } finally {
             runCatching { tmp.delete() }
         }
@@ -713,7 +709,7 @@ object TrackFileTagger {
                         ch.position(0L)
                         val bb = ByteBuffer.wrap(tagBytes)
                         while (bb.hasRemaining()) ch.write(bb)
-                        ch.force(true)
+                        runCatching { ch.force(true) }
                         return true
                     }
                 }
@@ -738,17 +734,94 @@ object TrackFileTagger {
                 } ?: return false
             }
             if (copiedAudio < 1024L) return false
-            val os = runCatching { ctx.contentResolver.openOutputStream(track.uri, "wt") }.getOrNull()
-                ?: ctx.contentResolver.openOutputStream(track.uri, "w") ?: return false
-            os.use { out ->
-                tmp.inputStream().use { it.copyTo(out, 65536) }
-                out.flush()
-            }
-            true
+            safeOverwriteUriWithBackup(ctx, track, tmp)
         } finally {
             runCatching { tmp.delete() }
         }
     }.getOrDefault(false)
+
+    private fun hasValidAudioTrack(ctx: Context, file: File?, uri: Uri?): Boolean {
+        val ex = MediaExtractor()
+        return try {
+            when {
+                file != null -> ex.setDataSource(file.absolutePath)
+                uri != null -> ex.setDataSource(ctx, uri, null)
+                else -> return false
+            }
+            var found = false
+            for (i in 0 until ex.trackCount) {
+                val m = ex.getTrackFormat(i).getString(MediaFormat.KEY_MIME) ?: continue
+                if (m.startsWith("audio/")) { found = true; break }
+            }
+            found
+        } catch (_: Exception) {
+            false
+        } finally {
+            runCatching { ex.release() }
+        }
+    }
+
+    private fun writeFileToUriTruncated(ctx: Context, uri: Uri, src: File): Boolean {
+        val expected = src.length()
+        if (expected < 1024L) return false
+        val pfdOk = runCatching {
+            val pfd = ctx.contentResolver.openFileDescriptor(uri, "rw") ?: return@runCatching false
+            pfd.use { d ->
+                FileOutputStream(d.fileDescriptor).channel.use { outCh ->
+                    outCh.truncate(0L)
+                    outCh.position(0L)
+                    var written = 0L
+                    src.inputStream().use { ins ->
+                        val buf = ByteArray(65536)
+                        while (true) {
+                            val n = ins.read(buf)
+                            if (n <= 0) break
+                            val bb = ByteBuffer.wrap(buf, 0, n)
+                            while (bb.hasRemaining()) written += outCh.write(bb)
+                        }
+                    }
+                    outCh.truncate(written)
+                    runCatching { outCh.force(true) }
+                    written == expected
+                }
+            }
+        }.getOrDefault(false)
+        if (pfdOk) return true
+        return runCatching {
+            val os = ctx.contentResolver.openOutputStream(uri, "wt") ?: return@runCatching false
+            os.use { out ->
+                src.inputStream().use { it.copyTo(out, 65536) }
+                out.flush()
+            }
+            true
+        }.getOrDefault(false)
+    }
+
+    private fun safeOverwriteUriWithBackup(ctx: Context, track: Track, preparedFile: File): Boolean {
+        if (!hasValidAudioTrack(ctx, preparedFile, null)) return false
+        val bakDir = File(ctx.filesDir, "tag_backups").apply { mkdirs() }
+        val bak = File(bakDir, "bak_${track.id}.orig")
+        val backedUp = runCatching {
+            ctx.contentResolver.openInputStream(track.uri)?.use { ins ->
+                FileOutputStream(bak).use { fos -> ins.copyTo(fos, 65536) }
+            }
+            bak.exists() && bak.length() >= 1024L
+        }.getOrDefault(false)
+        if (!backedUp) {
+            runCatching { bak.delete() }
+            return false
+        }
+        val wrote = writeFileToUriTruncated(ctx, track.uri, preparedFile)
+        val intact = wrote && hasValidAudioTrack(ctx, null, track.uri)
+        if (intact) {
+            runCatching { bak.delete() }
+            return true
+        }
+        // Roll back original audio file if write failed or produced invalid container
+        writeFileToUriTruncated(ctx, track.uri, bak)
+        runCatching { bak.delete() }
+        return false
+    }
 
     private fun notifyMediaStoreUpdated(ctx: Context, track: Track) {
         runCatching {

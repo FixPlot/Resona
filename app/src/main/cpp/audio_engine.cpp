@@ -646,7 +646,7 @@ struct MasterAudioEngine {
                 fn(builder, gameBypass ? kContentTypeSonification : kContentTypeMusic);
             }
             if (auto fn = reinterpret_cast<SetSessionIdFn>(dlsym(RTLD_DEFAULT, "AAudioStreamBuilder_setSessionId"))) {
-                fn(builder, bypass ? kSessionIdNone : kSessionIdAllocate);
+                fn(builder, (bypass && allowGameBypass) ? kSessionIdNone : kSessionIdAllocate);
             }
             if (auto fn = reinterpret_cast<SetSpatialFn>(dlsym(RTLD_DEFAULT, "AAudioStreamBuilder_setSpatializationBehavior"))) fn(builder, kSpatialNever);
 
@@ -719,11 +719,17 @@ struct MasterAudioEngine {
 
         const int32_t targetDev = preferredDeviceId.load(std::memory_order_acquire);
         bool ok = tryOpenSequence(targetDev, wantExclusive, true);
-        if (!ok && targetDev > 0 && fxBypass.load(std::memory_order_relaxed)) {
+        if (!ok && fxBypass.load(std::memory_order_relaxed)) {
             ok = tryOpenSequence(targetDev, false, false);
         }
         if (!ok && targetDev > 0) {
             ok = tryOpenSequence(AAUDIO_UNSPECIFIED, wantExclusive, true);
+            if (!ok && fxBypass.load(std::memory_order_relaxed)) {
+                ok = tryOpenSequence(AAUDIO_UNSPECIFIED, false, false);
+            }
+        }
+        if (!ok) {
+            disconnected.store(true, std::memory_order_release);
         }
         return ok;
     }
@@ -887,14 +893,26 @@ struct MasterAudioEngine {
         std::lock_guard<std::mutex> g(ctrlMtx);
         lanes[idx].playing.store(true, std::memory_order_release);
         if (driverMode.load(std::memory_order_acquire) != 0) return true;
+        if (!stream || disconnected.load(std::memory_order_acquire)) {
+            if (!openAAudioStreamLocked(lanes[idx].inputSampleRate, fxBypass.load(std::memory_order_relaxed), wantExclusive, reqOutRate, burstMult)) {
+                return false;
+            }
+            syncRateDependentLocked(actualSampleRate.load(std::memory_order_acquire));
+        }
         if (!stream) return false;
         const aaudio_stream_state_t st = AAudioStream_getState(stream);
         if (st == AAUDIO_STREAM_STATE_STARTED || st == AAUDIO_STREAM_STATE_STARTING) return true;
-        if (st == AAUDIO_STREAM_STATE_PAUSING) {
+        if (st == AAUDIO_STREAM_STATE_PAUSING || st == AAUDIO_STREAM_STATE_STOPPING) {
             aaudio_stream_state_t nextSt = st;
-            AAudioStream_waitForStateChange(stream, st, &nextSt, 40000000LL);
+            AAudioStream_waitForStateChange(stream, st, &nextSt, 120000000LL);
         }
-        return AAudioStream_requestStart(stream) == AAUDIO_OK;
+        if (AAudioStream_requestStart(stream) == AAUDIO_OK) return true;
+        disconnected.store(true, std::memory_order_release);
+        if (!openAAudioStreamLocked(lanes[idx].inputSampleRate, fxBypass.load(std::memory_order_relaxed), wantExclusive, reqOutRate, burstMult)) {
+            return false;
+        }
+        syncRateDependentLocked(actualSampleRate.load(std::memory_order_acquire));
+        return stream && AAudioStream_requestStart(stream) == AAUDIO_OK;
     }
 
     void pauseLane(int32_t idx) {
@@ -945,11 +963,13 @@ struct MasterAudioEngine {
                     return static_cast<float>(v) * (1.0f / 32768.0f);
                 }
                 case kEnc24Le: {
-                    const int32_t v = static_cast<int32_t>(p[0]) | (static_cast<int32_t>(p[1]) << 8) | (static_cast<int32_t>(static_cast<int8_t>(p[2])) << 16);
+                    const uint32_t u = static_cast<uint32_t>(p[0]) | (static_cast<uint32_t>(p[1]) << 8) | (static_cast<uint32_t>(p[2]) << 16);
+                    const int32_t v = (u & 0x800000U) ? (static_cast<int32_t>(u) - 0x1000000) : static_cast<int32_t>(u);
                     return static_cast<float>(v) * (1.0f / 8388608.0f);
                 }
                 case kEnc24Be: {
-                    const int32_t v = (static_cast<int32_t>(static_cast<int8_t>(p[0])) << 16) | (static_cast<int32_t>(p[1]) << 8) | static_cast<int32_t>(p[2]);
+                    const uint32_t u = (static_cast<uint32_t>(p[0]) << 16) | (static_cast<uint32_t>(p[1]) << 8) | static_cast<uint32_t>(p[2]);
+                    const int32_t v = (u & 0x800000U) ? (static_cast<int32_t>(u) - 0x1000000) : static_cast<int32_t>(u);
                     return static_cast<float>(v) * (1.0f / 8388608.0f);
                 }
                 case kEnc32Le: {
@@ -957,12 +977,13 @@ struct MasterAudioEngine {
                     return static_cast<float>(static_cast<double>(v) / 2147483648.0);
                 }
                 case kEnc32Be: {
-                    const int32_t v = (static_cast<int32_t>(p[0]) << 24) | (static_cast<int32_t>(p[1]) << 16) | (static_cast<int32_t>(p[2]) << 8) | static_cast<int32_t>(p[3]);
+                    const uint32_t u = (static_cast<uint32_t>(p[0]) << 24) | (static_cast<uint32_t>(p[1]) << 16) | (static_cast<uint32_t>(p[2]) << 8) | static_cast<uint32_t>(p[3]);
+                    int32_t v; std::memcpy(&v, &u, 4);
                     return static_cast<float>(static_cast<double>(v) / 2147483648.0);
                 }
                 default: {
                     float v; std::memcpy(&v, p, 4);
-                    return v;
+                    return std::isfinite(v) ? v : 0.0f;
                 }
             }
         };
@@ -970,9 +991,56 @@ struct MasterAudioEngine {
         for (int32_t f = 0; f < toWrite; ++f) {
             const uint8_t* fp = raw + static_cast<size_t>(f) * static_cast<size_t>(fStride);
             const size_t dst = static_cast<size_t>((w + static_cast<uint64_t>(f)) & kRingMask);
-            const float sL = decodeOne(fp);
+            float sL, sR;
+            if (ch == 2) {
+                sL = decodeOne(fp);
+                sR = decodeOne(fp + bps);
+            } else if (ch == 1) {
+                sL = decodeOne(fp);
+                sR = sL;
+            } else if (ch == 6) {
+                const float fl = decodeOne(fp);
+                const float fr = decodeOne(fp + bps);
+                const float fc = decodeOne(fp + bps * 2);
+                const float lfe = decodeOne(fp + bps * 3);
+                const float bl = decodeOne(fp + bps * 4);
+                const float br = decodeOne(fp + bps * 5);
+                sL = (fl + 0.70710678f * fc + 0.35f * lfe + 0.70710678f * bl) * 0.52f;
+                sR = (fr + 0.70710678f * fc + 0.35f * lfe + 0.70710678f * br) * 0.52f;
+            } else if (ch == 8) {
+                const float fl = decodeOne(fp);
+                const float fr = decodeOne(fp + bps);
+                const float fc = decodeOne(fp + bps * 2);
+                const float lfe = decodeOne(fp + bps * 3);
+                const float bl = decodeOne(fp + bps * 4);
+                const float br = decodeOne(fp + bps * 5);
+                const float sl = decodeOne(fp + bps * 6);
+                const float sr = decodeOne(fp + bps * 7);
+                sL = (fl + 0.70710678f * fc + 0.35f * lfe + 0.60f * bl + 0.60f * sl) * 0.45f;
+                sR = (fr + 0.70710678f * fc + 0.35f * lfe + 0.60f * br + 0.60f * sr) * 0.45f;
+            } else if (ch == 4) {
+                sL = (decodeOne(fp) + 0.70710678f * decodeOne(fp + bps * 2)) * 0.70710678f;
+                sR = (decodeOne(fp + bps) + 0.70710678f * decodeOne(fp + bps * 3)) * 0.70710678f;
+            } else if (ch == 3) {
+                const float fc = decodeOne(fp + bps * 2);
+                sL = (decodeOne(fp) + 0.70710678f * fc) * 0.70710678f;
+                sR = (decodeOne(fp + bps) + 0.70710678f * fc) * 0.70710678f;
+            } else {
+                const float fl = decodeOne(fp);
+                const float fr = decodeOne(fp + bps);
+                const float fc = decodeOne(fp + bps * 2);
+                float accL = fl + 0.70710678f * fc;
+                float accR = fr + 0.70710678f * fc;
+                for (int32_t c = 3; c < ch; ++c) {
+                    const float sc = decodeOne(fp + static_cast<size_t>(bps) * static_cast<size_t>(c));
+                    if ((c & 1) == 1) accL += 0.60f * sc; else accR += 0.60f * sc;
+                }
+                const float norm = 1.0f / (1.0f + 0.35f * static_cast<float>(ch - 2));
+                sL = accL * norm;
+                sR = accR * norm;
+            }
             ln.ringL[dst] = sL;
-            ln.ringR[dst] = (ch > 1) ? decodeOne(fp + bps) : sL;
+            ln.ringR[dst] = sR;
         }
         ln.writeFrame.store(w + static_cast<uint64_t>(toWrite), std::memory_order_release);
         return toWrite;

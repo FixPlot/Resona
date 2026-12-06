@@ -36,6 +36,13 @@ class ResonaAudioSink(
     private var submittedInputFrames = 0L
     private var lastReportedPosUs = C.TIME_UNSET
     private var byteScratch = ByteArray(0)
+    private var lastReconnectAttemptMs = 0L
+    private var sinkListener: AudioSink.Listener? = null
+
+    override fun setListener(listener: AudioSink.Listener) {
+        sinkListener = listener
+        super.setListener(listener)
+    }
 
     fun setLufsGain(gain: Float) {
         currentLufsGain = gain.coerceIn(0.1f, 2.0f)
@@ -97,11 +104,23 @@ class ResonaAudioSink(
                 AudioTrackRunner.stopAndRelease()
                 NativeAudioEngine.setPreferredDevice(targetDev?.id ?: 0, tryExcl, false)
             }
-            val h = NativeAudioEngine.openLane(
+            var h = NativeAudioEngine.openLane(
                 deckLane, driverMode, inSampleRate, cfg.outputSampleRate.hz, inChannels,
                 cfg.dvcEnabled, tryExcl, cfg.resamplerQuality == ResamplerQuality.SOX_HIGH,
                 cfg.aaudioBuffer.ms, cfg.aaudioBuffer.burstMult
             )
+            if (h == 0L && driverMode == 0) {
+                driverMode = 1
+                AudioTrackRunner.setPreferredDevice(targetDev)
+                AudioTrackRunner.ensurePrepared(cfg.outputSampleRate.hz, false)
+                if (AudioTrackRunner.isReady()) {
+                    h = NativeAudioEngine.openLane(
+                        deckLane, 1, inSampleRate, cfg.outputSampleRate.hz, inChannels,
+                        false, false, cfg.resamplerQuality == ResamplerQuality.SOX_HIGH,
+                        cfg.aaudioBuffer.ms, cfg.aaudioBuffer.burstMult
+                    )
+                }
+            }
             if (h != 0L) {
                 nativeHandle = h
                 useNative = true
@@ -144,8 +163,16 @@ class ResonaAudioSink(
 
     private fun checkReconnect() {
         val h = nativeHandle
-        if (h != 0L && driverMode == 0 && NativeAudioEngine.reopenIfDisconnected(h)) {
+        if (h == 0L || driverMode != 0) return
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (now - lastReconnectAttemptMs < 200L) return
+        lastReconnectAttemptMs = now
+        if (NativeAudioEngine.reopenIfDisconnected(h)) {
+            streamStarted = false
             publishSpec(h)
+            if (isPlaying && NativeAudioEngine.startLane(h)) {
+                streamStarted = true
+            }
         }
     }
 
@@ -155,9 +182,10 @@ class ResonaAudioSink(
         checkReconnect()
         val h = nativeHandle
         if (h != 0L && !streamStarted) {
-            NativeAudioEngine.startLane(h)
-            streamStarted = true
-            if (driverMode == 1) AudioTrackRunner.wake()
+            if (NativeAudioEngine.startLane(h)) {
+                streamStarted = true
+                if (driverMode == 1) AudioTrackRunner.wake()
+            }
         }
     }
 
@@ -218,9 +246,10 @@ class ResonaAudioSink(
         }
 
         if (isPlaying && !streamStarted) {
-            NativeAudioEngine.startLane(h)
-            streamStarted = true
-            if (driverMode == 1) AudioTrackRunner.wake()
+            if (NativeAudioEngine.startLane(h)) {
+                streamStarted = true
+                if (driverMode == 1) AudioTrackRunner.wake()
+            }
         }
         return written == inFrames
     }
@@ -235,7 +264,7 @@ class ResonaAudioSink(
         val played = (submittedInputFrames - buffered).coerceAtLeast(0L)
         var posUs = startPtsUs + (played * 1_000_000L) / inSampleRate
         if (lastReportedPosUs != C.TIME_UNSET && posUs < lastReportedPosUs) {
-            posUs = lastReportedPosUs
+            posUs = if (lastReportedPosUs - posUs > 500_000L) posUs else lastReportedPosUs
         }
         lastReportedPosUs = posUs
         return posUs
