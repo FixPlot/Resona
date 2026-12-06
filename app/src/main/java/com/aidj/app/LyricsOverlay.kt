@@ -206,12 +206,13 @@ fun LyricsOverlay(
     }
     val stageKey = remember(track.id, stageKind) { LyricsStageKey(track.id, stageKind) }
 
-    val targetLang = remember(lyrics, theme.lyricsTranslateLang) {
-        if (lyrics != null && lyrics.hasLyrics) LyricsTranslator.resolveTargetLang(lyrics, theme.lyricsTranslateLang)
+    val trCfg by LyricsTranslateStore.config.collectAsState()
+    val targetLang = remember(lyrics, trCfg.targetLang) {
+        if (lyrics != null && lyrics.hasLyrics) LyricsTranslator.resolveTargetLang(lyrics, trCfg.targetLang)
         else "ru"
     }
     val lyricsHash = remember(lyrics) { lyrics?.takeIf { it.hasLyrics }?.let { LyricsTranslator.contentHash(it) } }
-    var translateOn by remember(track.id, lyricsHash) { mutableStateOf(false) }
+    var translateOn by remember(track.id, lyricsHash) { mutableStateOf(trCfg.autoTranslate) }
     var isTranslating by remember(track.id) { mutableStateOf(false) }
     var translation by remember(track.id, targetLang, lyricsHash) {
         mutableStateOf(LyricsTranslator.getCached(ctx, track.id, targetLang, lyricsHash))
@@ -253,10 +254,10 @@ fun LyricsOverlay(
         }
     }
 
-    fun triggerTranslate(forceRefresh: Boolean) {
+    fun triggerTranslate(forceRefresh: Boolean, autoTriggered: Boolean = false) {
         val lyr = lyrics ?: return
         if (!lyr.hasLyrics) return
-        if (!forceRefresh && translateOn && !isTranslating) {
+        if (!autoTriggered && !forceRefresh && translateOn && !isTranslating) {
             translateOn = false
             return
         }
@@ -275,6 +276,16 @@ fun LyricsOverlay(
                 translateOn = false
                 val msg = err.message?.takeIf { it.isNotBlank() } ?: AppStrings.current().errGeminiGeneric
                 showQuickToast(msg, isError = true)
+            }
+        }
+    }
+
+    LaunchedEffect(track.id, lyricsHash, trCfg.autoTranslate, targetLang) {
+        if (trCfg.autoTranslate && lyrics != null && lyrics.hasLyrics) {
+            if (translation == null && !isTranslating) {
+                triggerTranslate(forceRefresh = false, autoTriggered = true)
+            } else {
+                translateOn = true
             }
         }
     }
@@ -819,6 +830,7 @@ internal fun SpicyLyricsLinesView(
     val listState = rememberLazyListState()
     val textMeasurer = rememberTextMeasurer(cacheSize = 256)
     val eqCfg by EqStore.config.collectAsState()
+    val trCfg by LyricsTranslateStore.config.collectAsState()
     val totalOffsetMs = eqCfg.spectrumDelayMs.toLong().coerceIn(-400L, 600L) + theme.lyricsOffsetMs.toLong()
     val clock = rememberLyricsClock(trackId, isPlaying, lyrics.isSynced, lyrics.isRichSynced, totalOffsetMs)
     val smoothPos = clock.posMs
@@ -988,6 +1000,7 @@ internal fun SpicyLyricsLinesView(
                     maxCascadePx = maxCascadePx,
                     line = line,
                     translated = translation?.lines?.get(idx),
+                    trCfg = trCfg,
                     showTranslationShimmer = isTranslating && isActive,
                     theme = theme,
                     accent = accent,
@@ -1043,7 +1056,7 @@ internal fun SpicyLyricsLinesView(
                             }
                         )
                         if (lyrics.source.isNotBlank()) append(" · ${lyrics.source}")
-                        if (translation != null) append(" · AI ${translation.targetLang.uppercase()}")
+                        if (translation != null) append(" · " + translation.providerLabel.ifBlank { "AI" } + " " + translation.targetLang.uppercase())
                     }
                     Text(
                         text = srcLine,
@@ -1068,6 +1081,7 @@ private fun SpicyLyricRow(
     maxCascadePx: Float,
     line: LyricLine,
     translated: TranslatedLine?,
+    trCfg: LyricsTranslateConfig,
     showTranslationShimmer: Boolean,
     theme: ThemeConfig,
     accent: Color,
@@ -1193,7 +1207,25 @@ private fun SpicyLyricRow(
             )
             .padding(vertical = 12.dp)
     ) {
-        if (line.syllables.isNotEmpty()) {
+        val replaceWithTr = translated != null && translated.translation.isNotBlank() && trCfg.displayMode == TranslateDisplayMode.REPLACE
+        if (replaceWithTr) {
+            val mainCol = (if (trCfg.accentTint) accent else Color.White).copy(alpha = animLeadAlpha)
+            val activeStyle = remember(isLeadLive, animLeadAlpha, fontSpec, trCfg.accentTint, accent) {
+                TextStyle(
+                    fontSize = fontSpec.mainSp.sp,
+                    lineHeight = fontSpec.lineSp.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = mainCol,
+                    shadow = if (isLeadLive) Shadow(mainCol.copy(alpha = 0.36f * animLeadAlpha), Offset.Zero, 16f) else null
+                )
+            }
+            Text(
+                text = translated!!.translation,
+                style = activeStyle,
+                textAlign = if (isRight) TextAlign.End else TextAlign.Start,
+                modifier = Modifier.fillMaxWidth()
+            )
+        } else if (line.syllables.isNotEmpty()) {
             SyllableCanvasLine(
                 syllables = line.syllables,
                 textMeasurer = textMeasurer,
@@ -1305,17 +1337,22 @@ private fun SpicyLyricRow(
                 horizontalAlignment = if (isRight) Alignment.End else Alignment.Start,
                 modifier = Modifier.fillMaxWidth().padding(top = 6.dp)
             ) {
-                Text(
-                    text = tr.translation,
-                    color = Color.White.copy(alpha = if (isActive) 0.80f else 0.62f * animLeadAlpha),
-                    fontSize = fontSpec.trSp.sp,
-                    lineHeight = (fontSpec.trSp + 5.5f).sp,
-                    fontWeight = FontWeight.Medium,
-                    textAlign = if (isRight) TextAlign.End else TextAlign.Start,
-                    modifier = Modifier.fillMaxWidth()
-                )
+                if (trCfg.displayMode != TranslateDisplayMode.REPLACE) {
+                    val trBaseCol = if (trCfg.accentTint) accent else Color.White
+                    val trAlpha = if (isActive) trCfg.opacity else (trCfg.opacity * 0.76f * animLeadAlpha).coerceIn(0.15f, 1f)
+                    val trSp = fontSpec.trSp * trCfg.fontScale
+                    Text(
+                        text = tr.translation,
+                        color = trBaseCol.copy(alpha = trAlpha),
+                        fontSize = trSp.sp,
+                        lineHeight = (trSp + 5.5f).sp,
+                        fontWeight = FontWeight.Medium,
+                        textAlign = if (isRight) TextAlign.End else TextAlign.Start,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
 
-                val showWords = theme.lyricsWordBreakdown && (isActive || !isSynced) && tr.words.isNotEmpty()
+                val showWords = trCfg.wordBreakdown && (isActive || !isSynced) && tr.words.isNotEmpty()
                 AnimatedVisibility(
                     visible = showWords,
                     enter = expandVertically(tween(260, easing = FastOutSlowInEasing)) + fadeIn(tween(220)),
@@ -1856,12 +1893,13 @@ internal fun InlineLyricsPanel(
     }
     val stageKey = remember(track.id, stageKind) { LyricsStageKey(track.id, stageKind) }
 
-    val targetLang = remember(lyrics, theme.lyricsTranslateLang) {
-        if (lyrics != null && lyrics.hasLyrics) LyricsTranslator.resolveTargetLang(lyrics, theme.lyricsTranslateLang)
+    val trCfg by LyricsTranslateStore.config.collectAsState()
+    val targetLang = remember(lyrics, trCfg.targetLang) {
+        if (lyrics != null && lyrics.hasLyrics) LyricsTranslator.resolveTargetLang(lyrics, trCfg.targetLang)
         else "ru"
     }
     val lyricsHash = remember(lyrics) { lyrics?.takeIf { it.hasLyrics }?.let { LyricsTranslator.contentHash(it) } }
-    var translateOn by remember(track.id, lyricsHash) { mutableStateOf(false) }
+    var translateOn by remember(track.id, lyricsHash) { mutableStateOf(trCfg.autoTranslate) }
     var isTranslating by remember(track.id) { mutableStateOf(false) }
     var translation by remember(track.id, targetLang, lyricsHash) {
         mutableStateOf(LyricsTranslator.getCached(ctx, track.id, targetLang, lyricsHash))
@@ -1901,10 +1939,10 @@ internal fun InlineLyricsPanel(
         }
     }
 
-    fun triggerTranslate(forceRefresh: Boolean) {
+    fun triggerTranslate(forceRefresh: Boolean, autoTriggered: Boolean = false) {
         val lyr = lyrics ?: return
         if (!lyr.hasLyrics) return
-        if (!forceRefresh && translateOn && !isTranslating) {
+        if (!autoTriggered && !forceRefresh && translateOn && !isTranslating) {
             translateOn = false
             return
         }
@@ -1922,6 +1960,16 @@ internal fun InlineLyricsPanel(
                 translateOn = false
                 val msg = err.message?.takeIf { it.isNotBlank() } ?: AppStrings.current().errGeminiGeneric
                 showQuickToast(msg, isError = true)
+            }
+        }
+    }
+
+    LaunchedEffect(track.id, lyricsHash, trCfg.autoTranslate, targetLang) {
+        if (trCfg.autoTranslate && lyrics != null && lyrics.hasLyrics) {
+            if (translation == null && !isTranslating) {
+                triggerTranslate(forceRefresh = false, autoTriggered = true)
+            } else {
+                translateOn = true
             }
         }
     }

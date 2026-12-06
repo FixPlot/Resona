@@ -90,6 +90,25 @@ object LyricsLoader {
         return cache.get(trackId) ?: if (emptyIds.contains(trackId)) TrackLyrics() else null
     }
 
+    fun onlineCacheStats(ctx: Context): Pair<Int, Long> {
+        val dir = richDir(ctx.applicationContext)
+        val files = dir.listFiles { f -> f.isFile && f.name.endsWith(".json") } ?: return 0 to 0L
+        return files.size to files.sumOf { it.length() }
+    }
+
+    fun clearOnlineCache(ctx: Context): Int {
+        val app = ctx.applicationContext
+        val dir = richDir(app)
+        var removed = 0
+        dir.listFiles()?.forEach { f -> if (f.isFile && f.delete()) removed++ }
+        cache.evictAll()
+        emptyIds.clear()
+        upgradingIds.clear()
+        RichLyricsFetcher.resetDeadHosts()
+        _revision.value += 1
+        return removed
+    }
+
     fun clearAllMisses(ctx: Context) {
         val app = ctx.applicationContext
         emptyIds.clear()

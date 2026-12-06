@@ -734,7 +734,7 @@ object GenreStore {
         val sampleTitle = tracks.firstOrNull { it.title.isNotBlank() }?.title?.trim().orEmpty()
         if (sampleTitle.isNotEmpty()) {
             runCatching {
-                val url = HTTPS + itHost + "/search?term=" + enc("$artist$sampleTitle") + "&media=music&entity=song&country=US&limit=4"
+                val url = HTTPS + itHost + "/search?term=" + enc(artist + " " + sampleTitle) + "&media=music&entity=song&country=US&limit=4"
                 val body = itunesGet(url) ?: return@runCatching null
                 val arr = JSONObject(body).optJSONArray("results") ?: return@runCatching null
                 for (i in 0 until arr.length()) {

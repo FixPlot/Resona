@@ -410,6 +410,7 @@ object DjEngine {
         LastFmStore.init(c)
         AiDjStore.init(c)
         LibraryAiStore.init(c)
+        LyricsTranslateStore.init(c)
         AiDjController.init(c)
         RadioStore.init(c)
         RadioEngine.init(c)

@@ -94,7 +94,7 @@ fun SettingsScreenContent(
                 SettingsSection.LIBRARY -> LibrarySettingsContent(st, theme, accent, onOpenFolders, onImportIndex, onRescan)
                 SettingsSection.APPEARANCE -> AppearanceSettingsContent(theme, accent) { showGradColorPicker = true }
                 SettingsSection.APP_ICON -> AppIconSettingsContent(accent = accent, onPickGalleryImage = onPickIconImage)
-                SettingsSection.LYRICS -> LyricsSettingsContent(theme, accent)
+                SettingsSection.LYRICS -> LyricsSettingsPanel(st, theme, accent)
                 SettingsSection.AI_DJ -> AiDjSettingsTab(st, accent)
                 SettingsSection.RADIO -> RadioSettingsCard(st, accent)
                 SettingsSection.LOCAL_STATS -> LocalStatsScreenContent(
@@ -231,6 +231,7 @@ private fun SettingsRootMenu(
     val eq by EqStore.config.collectAsState()
     val ai by AiDjStore.config.collectAsState()
     val libAi by LibraryAiStore.config.collectAsState()
+    val trCfg by LyricsTranslateStore.config.collectAsState()
     val radio by RadioStore.config.collectAsState()
     val lfm by LastFmStore.state.collectAsState()
     val localHist by LocalStatsStore.events.collectAsState()
@@ -270,12 +271,8 @@ private fun SettingsRootMenu(
     }
     val lyricsSub = buildString {
         append(if (theme.lyricsOnlineRich) "Spicy Lyrics" else if (en) "Local only" else "Только локальные")
-        append(" · ")
-        append(when (theme.lyricsFontSize) {
-            LyricsFontSize.COMPACT -> if (en) "Compact" else "Компакт"
-            LyricsFontSize.STANDARD -> if (en) "Standard" else "Стандарт"
-            LyricsFontSize.LARGE -> if (en) "Large" else "Крупный"
-        })
+        append(" · " + trCfg.provider.shortLabel)
+        if (trCfg.autoTranslate) append(if (en) " · Auto-TR" else " · Авто-перевод")
         if (theme.lyricsOffsetMs != 0) append(String.format(Locale.US, " · %+dms", theme.lyricsOffsetMs))
     }
     val aiSub = if (ai.enabled) {
@@ -541,70 +538,6 @@ private fun AppearanceSettingsContent(theme: ThemeConfig, accent: Color, onOpenC
 
         Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
             TextButton(onClick = { ThemeStore.reset() }) { Text(s.resetTheme, color = Color.White.copy(alpha = 0.65f)) }
-        }
-    }
-}
-
-@Composable
-private fun LyricsSettingsContent(theme: ThemeConfig, accent: Color) {
-    val s = LocalStrings.current
-    val en = s.isEn
-    val ctx = LocalContext.current
-    val view = LocalView.current
-    var showSpicyKey by remember { mutableStateOf(false) }
-
-    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        SettingsCard(if (en) "Display & Sync" else "Отображение и синхронизация") {
-            ToggleRow(if (en) "Online syllable sync" else "Авто-поиск послоговых текстов", if (en) "Auto-fetch syllable timings & cache offline" else "Подтягивает послоговый синк и кэширует офлайн", theme.lyricsOnlineRich, accent) { v -> ThemeStore.update { it.copy(lyricsOnlineRich = v) } }
-            ToggleRow(if (en) "Blur inactive lines" else "Размытие неактивных строк", if (en) "Depth-of-field blur (clears when scrolling)" else "Глубина резкости (снимается при скролле)", theme.lyricsBlurInactive, accent) { v -> ThemeStore.update { it.copy(lyricsBlurInactive = v) } }
-            ToggleRow(if (en) "Cascade scroll wave" else "Каскадная прокрутка (лесенкой)", if (en) "Poweramp-style elastic wave on transitions" else "Плавная волна строк как в Poweramp", theme.lyricsCascadeScroll, accent) { v -> ThemeStore.update { it.copy(lyricsCascadeScroll = v) } }
-            ToggleRow(if (en) "Dynamic fluid background" else "Динамический фон текста", if (en) "Slowly rotating blurred artwork behind lyrics" else "Живой переливающийся фон из обложки", theme.lyricsFluidBg, accent) { v -> ThemeStore.update { it.copy(lyricsFluidBg = v) } }
-            Spacer(Modifier.height(4.dp))
-            SectionLabel(if (en) "Lyrics font size" else "Размер шрифта текста")
-            SegmentedChoice(listOf(LyricsFontSize.COMPACT to (if (en) "Compact" else "Компакт"), LyricsFontSize.STANDARD to (if (en) "Standard" else "Стандарт"), LyricsFontSize.LARGE to (if (en) "Large" else "Крупный")), theme.lyricsFontSize, accent) { sz -> ThemeStore.update { it.copy(lyricsFontSize = sz) } }
-            Spacer(Modifier.height(6.dp))
-            SliderRow(if (en) "Lyrics sync offset" else "Сдвиг синхронизации текста", if (theme.lyricsOffsetMs == 0) "0 ms" else String.format(Locale.US, "%+d ms", theme.lyricsOffsetMs), theme.lyricsOffsetMs.toFloat(), -400f..400f, accent) { v ->
-                val snapped = if (abs(v) < 16f) 0 else (v / 10f).roundToInt() * 10
-                ThemeStore.update { it.copy(lyricsOffsetMs = snapped.coerceIn(-400, 400)) }
-            }
-        }
-
-        SettingsCard(if (en) "AI Translation" else "AI-перевод") {
-            ToggleRow(if (en) "Word-by-word breakdown" else "Пословный разбор при переводе", if (en) "Phrase gloss cards under the active line" else "Карточки оригинал/перевод под активной строкой", theme.lyricsWordBreakdown, accent) { v -> ThemeStore.update { it.copy(lyricsWordBreakdown = v) } }
-            Spacer(Modifier.height(4.dp))
-            SectionLabel(if (en) "AI translation language" else "Язык AI-перевода")
-            SegmentedChoice(listOf(LyricsTranslateLang.AUTO to (if (en) "Auto" else "Авто"), LyricsTranslateLang.RU to "Русский", LyricsTranslateLang.EN to "English"), theme.lyricsTranslateLang, accent) { lg -> ThemeStore.update { it.copy(lyricsTranslateLang = lg) } }
-        }
-
-        SettingsCard(if (en) "Sources & Cache" else "Источники и кэш") {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                Text(if (en) "Spicy Lyrics Key (Community)" else "Ключ Spicy Lyrics (Community)", color = Color.White.copy(alpha = 0.72f), fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
-                Text(if (en) "Get free key →" else "Получить ключ →", color = accent, fontSize = 11.sp, fontWeight = FontWeight.Bold, modifier = Modifier.clickable { runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://developers.spicylyrics.org/"))) } })
-            }
-            Spacer(Modifier.height(6.dp))
-            OutlinedTextField(
-                value = theme.spicyLyricsKey,
-                onValueChange = { v -> val clean = v.trim(); ThemeStore.update { it.copy(spicyLyricsKey = clean) }; if (clean.length >= 12) LyricsLoader.clearAllMisses(ctx) },
-                placeholder = { Text("sl_sk_... / sl_pk_...", color = Color.White.copy(alpha = 0.35f), fontSize = 12.sp) },
-                singleLine = true,
-                visualTransformation = if (showSpicyKey) VisualTransformation.None else PasswordVisualTransformation(),
-                trailingIcon = { Text(if (showSpicyKey) s.hide else s.show, color = accent, fontSize = 11.sp, fontWeight = FontWeight.Bold, modifier = Modifier.clickable { showSpicyKey = !showSpicyKey }.padding(horizontal = 8.dp)) },
-                shape = RoundedCornerShape(12.dp),
-                colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = accent, unfocusedBorderColor = Color.White.copy(alpha = 0.18f), focusedTextColor = Color.White, unfocusedTextColor = Color.White, cursorColor = accent, focusedContainerColor = Color.White.copy(alpha = 0.05f), unfocusedContainerColor = Color.White.copy(alpha = 0.03f)),
-                modifier = Modifier.fillMaxWidth()
-            )
-            Spacer(Modifier.height(10.dp))
-            OutlinedButton(
-                onClick = {
-                    Haptics.tick(ctx, view)
-                    LyricsLoader.clearAllMisses(ctx)
-                    AppToast.show(if (en) "Search cache cleared" else "Кэш пустых поисков очищен")
-                },
-                shape = RoundedCornerShape(12.dp),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Text(if (en) "Retry missed lyrics searches" else "Сбросить кэш ненайденных текстов", color = Color.White.copy(alpha = 0.88f), fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
-            }
         }
     }
 }

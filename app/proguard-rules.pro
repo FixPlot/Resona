@@ -33,3 +33,4 @@
 -keep class com.aidj.app.AudioOutputUiState { *; }
 -keep class com.aidj.app.ListenEvent { *; }
 -keep class com.aidj.app.LibraryAiConfig { *; }
+-keep class com.aidj.app.LyricsTranslateConfig { *; }

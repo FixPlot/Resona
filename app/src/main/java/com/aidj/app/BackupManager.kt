@@ -204,6 +204,7 @@ object BackupManager {
             .put("appVersion", appVer)
             .put("exportedAtMs", System.currentTimeMillis())
             .put("theme", themeObj)
+            .put("lyricsTranslator", LyricsTranslateStore.exportBackupJson())
             .put("eqAudio", EqStore.exportBackupJson())
             .put("mixer", DjEngine.exportMixerJson())
             .put("folders", foldersObj)
@@ -224,6 +225,7 @@ object BackupManager {
                 .put("ttsApiKey", ai.ttsApiKey)
                 .put("baseUrl", ai.baseUrl)
                 .put("spicyLyricsKey", th.spicyLyricsKey)
+                .put("lyricsTrKeys", LyricsTranslateStore.exportSecretsJson())
                 .put("radioServerUrl", rad.serverUrl)
                 .put("radioServerKey", rad.serverKey)
                 .put("lfmUser", lfm.username)
@@ -329,6 +331,9 @@ object BackupManager {
                     )
                 }
                 applied++
+            }
+            root.optJSONObject("lyricsTranslator")?.let { lt ->
+                LyricsTranslateStore.importBackupJson(lt)
             }
         }
 
@@ -449,6 +454,9 @@ object BackupManager {
                 }
                 ThemeStore.update { cur ->
                     cur.copy(spicyLyricsKey = s.optString("spicyLyricsKey", cur.spicyLyricsKey))
+                }
+                s.optJSONObject("lyricsTrKeys")?.let { ltk ->
+                    LyricsTranslateStore.importSecretsJson(ltk)
                 }
                 RadioStore.update { cur ->
                     cur.copy(

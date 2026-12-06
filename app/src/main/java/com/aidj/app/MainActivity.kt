@@ -296,6 +296,7 @@ class MainActivity : ComponentActivity() {
         LastFmStore.init(this)
         AiDjStore.init(this)
         LibraryAiStore.init(this)
+        LyricsTranslateStore.init(this)
         AiDjController.init(this)
         RadioStore.init(this)
         RadioEngine.init(this)
