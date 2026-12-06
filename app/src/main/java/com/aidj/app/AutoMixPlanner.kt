@@ -55,12 +55,14 @@ data class TransitionPlan(
 
 object AutoMixPlanner {
     private val CLUB_GENRES = setOf(
-        "Drum & Bass", "Dubstep / Bass", "Future Bass", "House", "Techno / Hard",
-        "Trance", "Electronic", "Synthwave", "Phonk", "Hyperpop / Glitch",
+        "Drum & Bass", "Color Bass / Melodic", "Dubstep / Bass", "Future Bass",
+        "House", "Techno / Hard", "Trance", "Electronic",
+        "Synthwave / Retrowave", "Synthwave", "Phonk",
+        "Hyperpop / Digicore", "Hyperpop / Glitch",
         "Lo-Fi / Chill", "Ambient"
     )
     private val VOCAL_OPEN_FORMAT_GENRES = setOf(
-        "Rock", "Metal", "Punk / Emo", "Alternative", "Indie", "Pop",
+        "Rock", "Metal", "Post-Punk", "Punk / Emo", "Alternative", "Indie", "Pop",
         "Hip-Hop / Rap", "R&B / Funk", "Folk / Acoustic", "Jazz / Blues",
         "Soundtrack / OST"
     )

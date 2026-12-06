@@ -439,8 +439,10 @@ private val CAMELOT_KEYS = listOf(
 )
 
 private val QUICK_GENRES = listOf(
-    "Drum & Bass", "Dubstep / Bass", "Electronic", "Hyperpop / Glitch", "House",
-    "Phonk", "Synthwave", "Indie", "Rock", "Pop", "Hip-Hop / Rap", "Soundtrack / OST", "Lo-Fi / Chill"
+    "Phonk", "Drum & Bass", "Color Bass / Melodic", "Dubstep / Bass",
+    "Hyperpop / Digicore", "Electronic", "House", "Synthwave / Retrowave",
+    "Lo-Fi / Chill", "Indie", "Alternative", "Post-Punk", "Rock",
+    "Hip-Hop / Rap", "Pop", "Soundtrack / OST"
 )
 
 @OptIn(ExperimentalMaterial3Api::class)

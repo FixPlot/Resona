@@ -522,10 +522,11 @@ fun LibraryScreenContent(
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.weight(1f)) {
                             if (genreScan.isScanning) {
                                 CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp, color = accent)
-                                Text(if (en) "Fetching real genres: ${genreScan.done}/${genreScan.total}" else "Определяю жанры: ${genreScan.done}/${genreScan.total}", color = accent, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                                val stg = genreScan.stage.takeIf { it.isNotBlank() }?.let { " ($it)" }.orEmpty()
+                                Text(if (en) "Detecting genres$stg: ${genreScan.done}/${genreScan.total}" else "Определяю жанры$stg: ${genreScan.done}/${genreScan.total}", color = accent, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
                             } else {
                                 IconGenreTag(accent, 15.dp)
-                                Text(if (en) "${groups.count { it.key.isNotEmpty() }} genres · Tags & iTunes/Deezer" else "${groups.count { it.key.isNotEmpty() }} жанров · Теги и iTunes/Deezer", color = Color.White.copy(alpha = 0.62f), fontSize = 11.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(if (en) "${groups.count { it.key.isNotEmpty() }} genres · Tags, MusicBrainz & AI" else "${groups.count { it.key.isNotEmpty() }} жанров · Теги, MusicBrainz и AI", color = Color.White.copy(alpha = 0.62f), fontSize = 11.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
                         }
                         Box(Modifier.size(34.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.08f)).clickable { Haptics.tick(ctx, view); GenreStore.ensureResolved(ctx, st.allTracks, force = true) }, contentAlignment = Alignment.Center) {
