@@ -204,6 +204,14 @@ object LibraryAiClient {
     private val JSON_MEDIA = "application/json; charset=utf-8".toMediaType()
     private val THINK_RX = Regex("""<think>[\s\S]*?</think>""", RegexOption.IGNORE_CASE)
     private val client by lazy { AppHttp.withTimeouts(15, 65, 15) }
+    private val fastClient by lazy { AppHttp.withTimeouts(12, 35, 12) }
+    private val slowClient by lazy { AppHttp.withTimeouts(15, 95, 15) }
+
+    private fun httpFor(timeoutSec: Int) = when {
+        timeoutSec <= 40 -> fastClient
+        timeoutSec >= 80 -> slowClient
+        else -> client
+    }
 
     fun effectiveConfig(): LibraryAiConfig? {
         val lib = LibraryAiStore.config.value
@@ -275,20 +283,23 @@ object LibraryAiClient {
         expectJson: Boolean = true,
         temperature: Double = 0.15,
         maxTokens: Int = 4096,
-        overrideConfig: LibraryAiConfig? = null
+        overrideConfig: LibraryAiConfig? = null,
+        timeoutSec: Int = 65
     ): LibraryAiResponse {
         val cfg = overrideConfig ?: effectiveConfig()
             ?: return LibraryAiResponse(-1, null, "No API key configured")
         if (cfg.apiKey.isBlank()) return LibraryAiResponse(-1, null, "API key is empty")
+        val http = httpFor(timeoutSec)
         return when (cfg.provider) {
-            LibraryAiProvider.GEMINI -> callGemini(cfg, systemPrompt, userPrompt, expectJson, temperature, maxTokens)
-            LibraryAiProvider.CLAUDE -> callClaude(cfg, systemPrompt, userPrompt, temperature, maxTokens)
+            LibraryAiProvider.GEMINI -> callGemini(http, cfg, systemPrompt, userPrompt, expectJson, temperature, maxTokens)
+            LibraryAiProvider.CLAUDE -> callClaude(http, cfg, systemPrompt, userPrompt, temperature, maxTokens)
             LibraryAiProvider.OPENAI, LibraryAiProvider.OPENAI_COMPAT ->
-                callOpenAiCompat(cfg, systemPrompt, userPrompt, expectJson, temperature, maxTokens)
+                callOpenAiCompat(http, cfg, systemPrompt, userPrompt, expectJson, temperature, maxTokens)
         }
     }
 
     private fun callGemini(
+        http: okhttp3.OkHttpClient,
         cfg: LibraryAiConfig,
         sys: String,
         user: String,
@@ -320,7 +331,7 @@ object LibraryAiClient {
                 .header("x-goog-api-key", cfg.apiKey.trim())
                 .post(makeBody(withJsonMime).toString().toRequestBody(JSON_MEDIA))
                 .build()
-            client.newCall(req).execute().use { r ->
+            http.newCall(req).execute().use { r ->
                 val txt = r.body?.string().orEmpty()
                 val json = runCatching { JSONObject(txt) }.getOrNull()
                 if (!r.isSuccessful) {
@@ -349,6 +360,7 @@ object LibraryAiClient {
     }
 
     private fun callClaude(
+        http: okhttp3.OkHttpClient,
         cfg: LibraryAiConfig,
         sys: String,
         user: String,
@@ -373,7 +385,7 @@ object LibraryAiClient {
                 .header("anthropic-version", "2023-06-01")
                 .post(buildBody(withTemp).toString().toRequestBody(JSON_MEDIA))
                 .build()
-            client.newCall(req).execute().use { r ->
+            http.newCall(req).execute().use { r ->
                 val txt = r.body?.string().orEmpty()
                 val json = runCatching { JSONObject(txt) }.getOrNull()
                 if (!r.isSuccessful) {
@@ -407,6 +419,7 @@ object LibraryAiClient {
     }
 
     private fun callOpenAiCompat(
+        http: okhttp3.OkHttpClient,
         cfg: LibraryAiConfig,
         sys: String,
         user: String,
@@ -447,7 +460,7 @@ object LibraryAiClient {
                 .header("HTTP-Referer", HTTPS + "github." + "com/FixPlot/Resona")
                 .post(body.toString().toRequestBody(JSON_MEDIA))
                 .build()
-            client.newCall(req).execute().use { r ->
+            http.newCall(req).execute().use { r ->
                 val txt = r.body?.string().orEmpty()
                 val trimmed = txt.trim()
                 if (!r.isSuccessful) {

@@ -461,10 +461,22 @@ object LyricsTranslator {
             TranslateStyle.POETIC -> "Translate poetically and lyrically, keeping flow, rhythm, and emotional weight."
             TranslateStyle.LITERAL -> "Translate closely and accurately to the literal wording so the listener can follow the original language."
         }
+        val genderNote = when (cfg.voiceGender) {
+            TranslateGender.AUTO ->
+                "Grammatical gender is CRITICAL for gendered target languages (like Russian, Ukrainian, French, Spanish): " +
+                    "infer the gender of the singer(s) AND the addressee ('you') from the artist name(s), known persona/VTuber/character lore, and duet context. " +
+                    "Do NOT default to masculine forms when the singer or character is female. " +
+                    "In a duet between two female singers/characters (e.g., Neuro-sama & Evil Neuro), use feminine grammatical forms for both the speaker and the person being addressed unless lyrics clearly indicate otherwise."
+            TranslateGender.FEMALE ->
+                "Grammatical gender rule: ALWAYS use feminine grammatical forms for the singer/narrator ('I') in gendered target languages (and feminine for the addressee if it is a female duet/context)."
+            TranslateGender.MALE ->
+                "Grammatical gender rule: use masculine grammatical forms for the singer/narrator ('I') in gendered target languages."
+        }
         val sysText = buildString {
             appendLine("You are an expert song lyrics translator.")
             appendLine("Translate each numbered song lyric line into " + targetName + ".")
             appendLine(styleNote)
+            appendLine(genderNote)
             if (cfg.customPrompt.isNotBlank()) {
                 appendLine("Extra user instruction: " + cfg.customPrompt.trim())
             }
@@ -507,7 +519,8 @@ object LyricsTranslator {
                 expectJson = true,
                 temperature = slot.temperature.toDouble(),
                 maxTokens = 8192,
-                overrideConfig = aiCfg
+                overrideConfig = aiCfg,
+                timeoutSec = 95
             )
             if (res.isSuccess) return parseChunkJson(res.text.orEmpty())
             lastErr = slot.provider.shortLabel + " (" + res.code + "): " + (res.error ?: "error")

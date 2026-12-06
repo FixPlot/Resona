@@ -129,6 +129,7 @@ enum class LyricsTranslateProvider(
 
 enum class TranslateDisplayMode { BELOW, REPLACE }
 enum class TranslateStyle { NATURAL, POETIC, LITERAL }
+enum class TranslateGender { AUTO, FEMALE, MALE }
 
 data class TranslateLangOption(
     val code: String,
@@ -196,6 +197,7 @@ data class LyricsTranslateConfig(
     val targetLang: String = "auto",
     val displayMode: TranslateDisplayMode = TranslateDisplayMode.BELOW,
     val style: TranslateStyle = TranslateStyle.NATURAL,
+    val voiceGender: TranslateGender = TranslateGender.AUTO,
     val customPrompt: String = "",
     val wordBreakdown: Boolean = true,
     val fontScale: Float = 1.0f,
@@ -266,6 +268,9 @@ object LyricsTranslateStore {
             style = runCatching {
                 TranslateStyle.valueOf(p.getString("style", TranslateStyle.NATURAL.name)!!)
             }.getOrDefault(TranslateStyle.NATURAL),
+            voiceGender = runCatching {
+                TranslateGender.valueOf(p.getString("voiceGender", TranslateGender.AUTO.name)!!)
+            }.getOrDefault(TranslateGender.AUTO),
             customPrompt = p.getString("customPrompt", "") ?: "",
             wordBreakdown = p.getBoolean("wordBreakdown", themeSnap.lyricsWordBreakdown),
             fontScale = p.getFloat("fontScale", 1.0f).coerceIn(0.80f, 1.30f),
@@ -406,6 +411,7 @@ object LyricsTranslateStore {
             .putString("targetLang", c.targetLang)
             .putString("displayMode", c.displayMode.name)
             .putString("style", c.style.name)
+            .putString("voiceGender", c.voiceGender.name)
             .putString("customPrompt", c.customPrompt)
             .putBoolean("wordBreakdown", c.wordBreakdown)
             .putFloat("fontScale", c.fontScale)
@@ -440,6 +446,7 @@ object LyricsTranslateStore {
             .put("targetLang", c.targetLang)
             .put("displayMode", c.displayMode.name)
             .put("style", c.style.name)
+            .put("voiceGender", c.voiceGender.name)
             .put("customPrompt", c.customPrompt)
             .put("wordBreakdown", c.wordBreakdown)
             .put("fontScale", c.fontScale.toDouble())
@@ -478,6 +485,7 @@ object LyricsTranslateStore {
                 targetLang = o.optString("targetLang", cur.targetLang),
                 displayMode = runCatching { TranslateDisplayMode.valueOf(o.optString("displayMode", cur.displayMode.name)) }.getOrDefault(cur.displayMode),
                 style = runCatching { TranslateStyle.valueOf(o.optString("style", cur.style.name)) }.getOrDefault(cur.style),
+                voiceGender = runCatching { TranslateGender.valueOf(o.optString("voiceGender", cur.voiceGender.name)) }.getOrDefault(cur.voiceGender),
                 customPrompt = o.optString("customPrompt", cur.customPrompt),
                 wordBreakdown = o.optBoolean("wordBreakdown", cur.wordBreakdown),
                 fontScale = o.optDouble("fontScale", cur.fontScale.toDouble()).toFloat().coerceIn(0.80f, 1.30f),

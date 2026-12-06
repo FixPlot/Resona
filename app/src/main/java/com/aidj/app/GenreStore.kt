@@ -420,7 +420,7 @@ object GenreStore {
             _scanState.value = GenreScanState(true, 0, total, if (hasAiKey) aiStageLabel else "Web", "")
             try {
                 if (effAi != null) {
-                    val batches = todo.keys.toList().chunked(20)
+                    val batches = todo.keys.toList().chunked(15)
                     var consecutiveFails = 0
                     for ((bIdx, batch) in batches.withIndex()) {
                         ensureActive()
@@ -589,7 +589,8 @@ object GenreStore {
                 expectJson = true,
                 temperature = 0.05,
                 maxTokens = 2048,
-                overrideConfig = cfg
+                overrideConfig = cfg,
+                timeoutSec = 35
             )
             if (res.isSuccess) {
                 rawText = res.text.orEmpty()
@@ -597,7 +598,10 @@ object GenreStore {
                 break
             }
             lastErr = cfg.provider.shortLabel + " (" + res.code + "): " + (res.error ?: "error")
-            if (res.code == 429 || res.code == 503 || res.code == 502 || res.code == 504 || res.code < 0) {
+            val errLow = res.error.orEmpty().lowercase(Locale.ROOT)
+            val transientHttp = res.code == 429 || res.code == 502 || res.code == 503 || res.code == 504
+            val hardNetErr = "unable to resolve" in errLow || "timeout" in errLow || "timed out" in errLow
+            if (transientHttp && !hardNetErr) {
                 delay(2200L * (attempt + 1))
             } else {
                 break

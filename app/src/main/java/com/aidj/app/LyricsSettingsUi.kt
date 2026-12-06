@@ -253,6 +253,26 @@ private fun LyricsTranslationTab(cfg: LyricsTranslateConfig, accent: Color) {
                     LyricsTranslateStore.update { it.copy(style = st) }
                 }
 
+                SectionLabel(if (en) "Singer voice gender" else "Род / голос (AI)")
+                SegmentedChoice(
+                    options = listOf(
+                        TranslateGender.AUTO to (if (en) "Auto" else "Авто"),
+                        TranslateGender.FEMALE to (if (en) "Female" else "Женский"),
+                        TranslateGender.MALE to (if (en) "Male" else "Мужской")
+                    ),
+                    selected = cfg.voiceGender,
+                    accent = accent
+                ) { g ->
+                    Haptics.tick(ctx, view)
+                    LyricsTranslateStore.update { it.copy(voiceGender = g) }
+                }
+                Text(
+                    if (en) "Auto detects singer/character & duet gender from artist names and lore"
+                    else "Авто определяет род исполнителя, персонажа и дуэта по артисту и контексту",
+                    color = Color.White.copy(alpha = 0.50f),
+                    fontSize = 10.5.sp
+                )
+
                 ToggleRow(
                     if (en) "Word-by-word breakdown" else "Пословный разбор под строкой",
                     if (en) "Phrase gloss cards under the active line" else "Карточки оригинал / перевод под активной строкой",
