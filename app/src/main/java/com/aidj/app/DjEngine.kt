@@ -573,6 +573,7 @@ object DjEngine {
         if (isDeckA) deckAPreferFfmpeg = preferFfmpeg else deckBPreferFfmpeg = preferFfmpeg
         val rf = object : DefaultRenderersFactory(ctx) {
             init {
+                setEnableDecoderFallback(true)
                 setExtensionRendererMode(
                     if (preferFfmpeg) EXTENSION_RENDERER_MODE_PREFER else EXTENSION_RENDERER_MODE_OFF
                 )
@@ -614,6 +615,9 @@ object DjEngine {
             override fun onPlayerError(error: PlaybackException) {
                 if (activeDeck() === player) handleActiveDeckError(error)
                 else {
+                    android.util.Log.w("ResonaAudio", "Spare deck error: ${error.errorCodeName}", error)
+                    val spareUsesFfmpeg = if (activeIsA) deckBPreferFfmpeg else deckAPreferFfmpeg
+                    if (spareUsesFfmpeg) queue.getOrNull(queueIndex + 1)?.id?.let { ffmpegFailedTrackIds.add(it) }
                     mixJob?.cancel(); mixJob = null; player.stop(); spareProc().resetTransition(); setDeckVol(player, 0f)
                     if (_state.value.isMixing) { _mixProgress.value = 0f; _state.update { it.copy(isMixing = false, mixProgress = 0f, status = AppStrings.current().statusOnAir) } }
                 }
@@ -628,26 +632,32 @@ object DjEngine {
         val errMsg = error.errorCodeName.ifBlank { "Playback error" }
         mixJob?.cancel(); mixJob = null; cancelTail(); procA.resetTransition(); procB.resetTransition()
 
+        android.util.Log.e("ResonaAudio", "Active deck error on ${cur?.fileName}: $errMsg (code=${error.errorCode})", error)
         val activeUsesFfmpeg = if (activeIsA) deckAPreferFfmpeg else deckBPreferFfmpeg
-        val isDecoderOrFormatErr = error.errorCode == PlaybackException.ERROR_CODE_DECODER_INIT_FAILED ||
-            error.errorCode == PlaybackException.ERROR_CODE_DECODING_FAILED ||
-            error.errorCode == PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED ||
-            error.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED ||
-            error.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED ||
-            error.errorCode == PlaybackException.ERROR_CODE_AUDIO_TRACK_INIT_FAILED
+        val isHardIoErr = error.errorCode == PlaybackException.ERROR_CODE_IO_FILE_NOT_FOUND ||
+            error.errorCode == PlaybackException.ERROR_CODE_IO_NO_PERMISSION
 
-        if (cur != null && activeUsesFfmpeg && isDecoderOrFormatErr && ffmpegFailedTrackIds.add(cur.id)) {
+        if (cur != null && activeUsesFfmpeg && !isHardIoErr && ffmpegFailedTrackIds.add(cur.id)) {
             ensureDeckDecoderMode(activeIsA, cur.id)
             startDirect(cur)
             return
         }
 
+        val rootCause = generateSequence(error.cause) { it.cause }.lastOrNull()
+        val causeHint = rootCause?.let { rc ->
+            val cls = rc.javaClass.simpleName.ifBlank { "Error" }
+            val msg = rc.message?.take(48)?.takeIf { it.isNotBlank() }
+            if (msg != null) "$cls: $msg" else cls
+        }
         val en = AppStrings.current().isEn
-        val detail = cur?.title?.take(28)?.let { "$it · $errMsg" } ?: errMsg
+        val detail = buildString {
+            cur?.title?.take(24)?.let { append(it).append(" · ") }
+            append(causeHint ?: errMsg)
+        }
         AppToast.show(
-            if (en) "Playback error: $detail" else "Ошибка воспроизведения: $detail",
+            if (en) "Playback error: $detail" else "Ошибка: $detail",
             isError = true,
-            durationMs = 3500L
+            durationMs = 4500L
         )
         if (st.isPlaying && queueIndex + 1 in queue.indices && consecutiveErrors < 3) {
             consecutiveErrors++
