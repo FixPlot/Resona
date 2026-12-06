@@ -354,12 +354,33 @@ object TrackRepository {
         val c2 = parseCamelot(k2) ?: return 0f
         val step = (c2.first - c1.first + 12) % 12
         return when {
-            c1.first == c2.first && c1.second == c2.second -> 28f
-            (step == 1 || step == 11) && c1.second == c2.second -> 24f
-            c1.first == c2.first && c1.second != c2.second -> 20f
-            step == 2 && c1.second == c2.second -> 11f
+            c1.first == c2.first && c1.second == c2.second -> 24f
+            (step == 1 || step == 11) && c1.second == c2.second -> 20f
+            c1.first == c2.first && c1.second != c2.second -> 17f
+            step == 2 && c1.second == c2.second -> 9f
             else -> 0f
         }
+    }
+
+    // 1 = Cyrillic, 2 = Latin, 0 = neutral/mixed
+    private fun detectScript(t: Track): Int {
+        var cyr = 0
+        var lat = 0
+        fun scan(s: String) {
+            for (ch in s) {
+                when (ch) {
+                    in 'Ѐ'..'ӿ' -> cyr++
+                    in 'A'..'Z', in 'a'..'z' -> lat++
+                }
+            }
+        }
+        scan(t.title)
+        scan(t.artist)
+        val total = cyr + lat
+        if (total < 3) return 0
+        if (cyr * 3 >= total * 2) return 1
+        if (lat * 3 >= total * 2) return 2
+        return 0
     }
 
     fun pickNext(
@@ -369,17 +390,22 @@ object TrackRepository {
         vibeShift: Boolean,
         discoveryMode: DjDiscoveryMode = DjDiscoveryMode.BALANCED,
         recentArtists: List<String> = emptyList(),
-        ignoreTopPenalty: Boolean = false
+        ignoreTopPenalty: Boolean = false,
+        vibeAnchor: List<Track> = emptyList()
     ): Track? {
         if (pool.isEmpty()) return null
         val noCur = if (current != null && pool.size > 1) pool.filter { it.id != current.id } else pool
         val fresh = noCur.filter { it.id !in recent }.ifEmpty { noCur }
+        val genreCache = GenreStore.artistGenres.value
+        val curGenre = current?.let { GenreStore.genreFor(it, genreCache) }.orEmpty()
+
         if (current == null || vibeShift) {
             val diff = if (current != null) fresh.filter {
                 val pArt = splitTrackArtists(it.artist).firstOrNull().orEmpty()
+                val gOk = curGenre.isEmpty() || GenreStore.genreCompatibility(curGenre, GenreStore.genreFor(it, genreCache)) < 0.45f
                 !it.artist.equals(current.artist, true) &&
                     recentArtists.take(4).none { ra -> ra.equals(pArt, true) } &&
-                    (current.bpm <= 0f || it.bpm <= 0f || abs(it.bpm - current.bpm) > 14f)
+                    (gOk || current.bpm <= 0f || it.bpm <= 0f || abs(it.bpm - current.bpm) > 14f)
             } else fresh
             val base = diff.ifEmpty { fresh }
             val scored = base.map { t ->
@@ -387,22 +413,78 @@ object TrackRepository {
             }
             return PlaybackStatsStore.weightedPick(scored, topK = 10) ?: base.random()
         }
+
+        // Build vibe anchor profile from the last 3-4 played tracks to prevent genre/energy drift
+        val anchorList = vibeAnchor.ifEmpty { listOf(current) }
+        val anchorGenre = run {
+            val counts = HashMap<String, Int>()
+            for (tr in anchorList) {
+                val g = GenreStore.genreFor(tr, genreCache)
+                if (g.isNotEmpty()) counts[g] = (counts[g] ?: 0) + 1
+            }
+            counts.maxByOrNull { it.value }?.key ?: curGenre
+        }
+        val anchorEnergy = anchorList.map { it.energy }.average().toFloat()
+        val curScript = detectScript(current)
+
         val topT = arrayOfNulls<Track>(8)
         val topS = FloatArray(8) { Float.NEGATIVE_INFINITY }
         var found = 0
         for (t in fresh) {
             if (t.id == current.id) continue
-            var score = (Math.random() * 10.0).toFloat()
+            var score = (Math.random() * 8.0).toFloat()
+
+            val candGenre = GenreStore.genreFor(t, genreCache)
+            val genreCompat = GenreStore.genreCompatibility(curGenre, candGenre)
+            val anchorCompat = if (anchorGenre.isNotEmpty() && anchorGenre != curGenre) {
+                GenreStore.genreCompatibility(anchorGenre, candGenre)
+            } else genreCompat
+
+            // 1. Genre & anchor coherence
+            score += genreCompat * 46f
+            score += anchorCompat * 22f
+
+            // 2. Energy flow (current + anchor + whiplash guard)
+            val eDiff = abs(t.energy - current.energy)
+            score += (1f - eDiff.coerceIn(0f, 1f)) * 18f
+            score += (1f - abs(t.energy - anchorEnergy).coerceIn(0f, 1f)) * 10f
+            if (eDiff > 0.34f) {
+                score -= ((eDiff - 0.34f) / 0.34f).coerceAtMost(1.5f) * 16f
+            }
+
+            // 3. BPM matching: 1:1 strongly preferred; 0.5x/2x ONLY allowed if genre & energy match
             if (current.bpm > 0f && t.bpm > 0f) {
                 val ratio = t.bpm / current.bpm
-                val diff = minOf(abs(ratio - 1f), abs(ratio - 0.5f), abs(ratio - 2f))
-                score += (1f - (diff / 0.12f).coerceIn(0f, 1f)) * 64f
+                val d1 = abs(ratio - 1f)
+                val directScore = (1f - (d1 / 0.14f).coerceIn(0f, 1f)) * 52f
+                val allowHalfDouble = (curGenre.isEmpty() || candGenre.isEmpty() || genreCompat >= 0.25f) && eDiff <= 0.24f
+                val hdScore = if (allowHalfDouble) {
+                    val dHd = minOf(abs(ratio - 0.5f), abs(ratio - 2f))
+                    (1f - (dHd / 0.08f).coerceIn(0f, 1f)) * 26f
+                } else 0f
+                val bpmBonus = maxOf(directScore, hdScore)
+                score += bpmBonus
+                if (bpmBonus < 1f && d1 > 0.28f) score -= 10f
             } else {
-                score += 24f
+                score += 18f
             }
+
+            // 4. Harmonic Camelot key
             score += camelotScore(current.key, t.key)
-            score += (1f - abs(t.energy - current.energy)) * 22f
+
+            // 5. Outro -> Intro bass handoff for smooth Auto-Mix transitions
+            score += (1f - abs(current.outroBass - t.introBass).coerceIn(0f, 1f)) * 10f
+
+            // 6. Soft script/language affinity
+            if (curScript != 0) {
+                val candScript = detectScript(t)
+                if (candScript == curScript) score += 7f
+                else if (candScript != 0) score -= 4f
+            }
+
+            // 7. Rotation, artist cooldown & session skip feedback
             score += PlaybackStatsStore.scoreTrackRotation(t, pool.size, discoveryMode, recentArtists, ignoreTopPenalty)
+
             var minIdx = 0
             for (i in 1 until 8) if (topS[i] < topS[minIdx]) minIdx = i
             if (score > topS[minIdx]) {

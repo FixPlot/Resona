@@ -674,6 +674,136 @@ object GenreStore {
         map
     }.getOrDefault(emptyMap())
 
+    private val GENRE_FAMILY: Map<String, String> = mapOf(
+        "Phonk" to "PHONK",
+        "Drum & Bass" to "EDM_BASS",
+        "Color Bass / Melodic" to "EDM_BASS",
+        "Dubstep / Bass" to "EDM_BASS",
+        "Hyperpop / Digicore" to "EDM_BASS",
+        "Synthwave / Retrowave" to "EDM_BASS",
+        "House" to "EDM_CLUB",
+        "Techno / Hard" to "EDM_CLUB",
+        "Trance" to "EDM_CLUB",
+        "Electronic" to "EDM_CLUB",
+        "Lo-Fi / Chill" to "CHILL",
+        "Ambient" to "CHILL",
+        "Instrumental" to "CHILL",
+        "Jazz / Blues" to "CHILL",
+        "Soundtrack / OST" to "CHILL",
+        "Metal" to "HEAVY",
+        "Rock" to "GUITAR",
+        "Alternative" to "GUITAR",
+        "Indie" to "GUITAR",
+        "Post-Punk" to "GUITAR",
+        "Punk / Emo" to "GUITAR",
+        "Folk / Acoustic" to "GUITAR",
+        "Hip-Hop / Rap" to "URBAN",
+        "R&B / Funk" to "URBAN",
+        "Pop" to "URBAN",
+        "Brazilian" to "URBAN",
+        "Latin" to "URBAN",
+        "Reggae" to "URBAN",
+        "World" to "CHILL",
+        "Spoken / Comedy" to "SPOKEN"
+    )
+
+    private val PAIR_AFFINITY: Map<String, Float> = buildMap {
+        fun link(a: String, b: String, w: Float) {
+            put("$a|$b", w)
+            put("$b|$a", w)
+        }
+        link("Color Bass / Melodic", "Dubstep / Bass", 0.72f)
+        link("Color Bass / Melodic", "Electronic", 0.58f)
+        link("Color Bass / Melodic", "Drum & Bass", 0.44f)
+        link("Color Bass / Melodic", "Hyperpop / Digicore", 0.36f)
+        link("Dubstep / Bass", "Electronic", 0.50f)
+        link("Dubstep / Bass", "Drum & Bass", 0.42f)
+        link("Dubstep / Bass", "Techno / Hard", 0.30f)
+        link("Drum & Bass", "Electronic", 0.42f)
+        link("Drum & Bass", "Techno / Hard", 0.25f)
+        link("House", "Electronic", 0.62f)
+        link("House", "Trance", 0.55f)
+        link("House", "Techno / Hard", 0.46f)
+        link("House", "Pop", 0.25f)
+        link("Techno / Hard", "Trance", 0.50f)
+        link("Techno / Hard", "Electronic", 0.46f)
+        link("Trance", "Electronic", 0.55f)
+        link("Synthwave / Retrowave", "Electronic", 0.52f)
+        link("Synthwave / Retrowave", "Post-Punk", 0.42f)
+        link("Synthwave / Retrowave", "Lo-Fi / Chill", 0.32f)
+        link("Synthwave / Retrowave", "Pop", 0.26f)
+        link("Hyperpop / Digicore", "Electronic", 0.42f)
+        link("Hyperpop / Digicore", "Pop", 0.34f)
+        link("Hyperpop / Digicore", "Hip-Hop / Rap", 0.22f)
+        link("Phonk", "Brazilian", 0.52f)
+        link("Phonk", "Hip-Hop / Rap", 0.34f)
+        link("Phonk", "Techno / Hard", 0.20f)
+        link("Phonk", "Dubstep / Bass", 0.12f)
+        link("Lo-Fi / Chill", "Ambient", 0.66f)
+        link("Lo-Fi / Chill", "Instrumental", 0.48f)
+        link("Lo-Fi / Chill", "Jazz / Blues", 0.42f)
+        link("Lo-Fi / Chill", "Indie", 0.24f)
+        link("Ambient", "Instrumental", 0.65f)
+        link("Ambient", "Soundtrack / OST", 0.56f)
+        link("Soundtrack / OST", "Instrumental", 0.56f)
+        link("Soundtrack / OST", "Electronic", 0.22f)
+        link("Soundtrack / OST", "Pop", 0.18f)
+        link("Indie", "Alternative", 0.72f)
+        link("Indie", "Post-Punk", 0.62f)
+        link("Indie", "Rock", 0.50f)
+        link("Indie", "Pop", 0.38f)
+        link("Indie", "Folk / Acoustic", 0.42f)
+        link("Alternative", "Rock", 0.72f)
+        link("Alternative", "Post-Punk", 0.60f)
+        link("Alternative", "Punk / Emo", 0.60f)
+        link("Alternative", "Metal", 0.34f)
+        link("Alternative", "Pop", 0.34f)
+        link("Post-Punk", "Rock", 0.52f)
+        link("Post-Punk", "Punk / Emo", 0.45f)
+        link("Punk / Emo", "Rock", 0.66f)
+        link("Punk / Emo", "Metal", 0.46f)
+        link("Rock", "Metal", 0.56f)
+        link("Rock", "Folk / Acoustic", 0.26f)
+        link("Pop", "R&B / Funk", 0.54f)
+        link("Pop", "Hip-Hop / Rap", 0.30f)
+        link("Pop", "Electronic", 0.30f)
+        link("Hip-Hop / Rap", "R&B / Funk", 0.52f)
+        link("Hip-Hop / Rap", "Latin", 0.25f)
+        link("R&B / Funk", "Jazz / Blues", 0.45f)
+        link("Latin", "Brazilian", 0.60f)
+        link("Latin", "Reggae", 0.45f)
+        link("Folk / Acoustic", "Instrumental", 0.35f)
+        link("Folk / Acoustic", "World", 0.40f)
+    }
+
+    fun genreCompatibility(raw1: String, raw2: String): Float {
+        if (raw1.isEmpty() || raw2.isEmpty()) return 0f
+        if (raw1 == raw2) return 1f
+        val g1 = normalizeGenre(raw1)
+        val g2 = normalizeGenre(raw2)
+        if (g1.isEmpty() || g2.isEmpty()) return 0f
+        if (g1 == g2) return 1f
+        PAIR_AFFINITY["$g1|$g2"]?.let { return it }
+        val f1 = GENRE_FAMILY[g1] ?: return -0.35f
+        val f2 = GENRE_FAMILY[g2] ?: return -0.35f
+        if (f1 == f2) {
+            return when (f1) {
+                "EDM_BASS", "EDM_CLUB" -> 0.16f
+                "CHILL" -> 0.18f
+                "GUITAR", "URBAN" -> 0.10f
+                else -> 0.10f
+            }
+        }
+        val pair = if (f1 < f2) "$f1|$f2" else "$f2|$f1"
+        return when (pair) {
+            "EDM_BASS|EDM_CLUB" -> 0.08f
+            "CHILL|PHONK", "GUITAR|PHONK", "HEAVY|PHONK", "EDM_BASS|PHONK" -> -0.85f
+            "CHILL|HEAVY", "HEAVY|URBAN", "EDM_CLUB|HEAVY" -> -0.82f
+            "CHILL|EDM_BASS", "EDM_BASS|GUITAR", "EDM_CLUB|GUITAR" -> -0.72f
+            else -> -0.58f
+        }
+    }
+
     private fun saveCache(ctx: Context, map: Map<String, String>) {
         runCatching {
             val o = JSONObject()

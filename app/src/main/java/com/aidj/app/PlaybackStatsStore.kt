@@ -29,7 +29,10 @@ object PlaybackStatsStore {
     @Volatile private var statsRev = 0
     @Volatile private var cachedTop100Rev = -1
     @Volatile private var cachedTop100Ranks: Map<Long, Int> = emptyMap()
+    private data class SkippedVibe(val tsMs: Long, val genre: String, val energy: Float)
     private val sessionSkippedArtists = java.util.concurrent.ConcurrentHashMap<String, Long>()
+    private val sessionSkippedGenres = java.util.concurrent.ConcurrentHashMap<String, Pair<Long, Int>>()
+    private val sessionSkippedVibes = java.util.concurrent.CopyOnWriteArrayList<SkippedVibe>()
 
     @Volatile private var sessionTrackId = -1L
     private var sessionListenedMs = 0L
@@ -127,6 +130,11 @@ object PlaybackStatsStore {
             countedPlay = true
             updateStat(track.id, incPlay = true)
             sessionEventTsMs = LocalStatsStore.recordPlay(track, sessionListenedMs)
+            val listenedGenre = GenreStore.genreFor(track)
+            if (listenedGenre.isNotEmpty()) {
+                sessionSkippedGenres.remove(listenedGenre)
+                sessionSkippedVibes.removeAll { it.genre == listenedGenre }
+            }
         }
     }
 
@@ -180,6 +188,15 @@ object PlaybackStatsStore {
         val primaryArt = splitTrackArtists(track.artist).firstOrNull()?.lowercase(java.util.Locale.ROOT)
         if (!primaryArt.isNullOrBlank() && primaryArt != "unknown") {
             sessionSkippedArtists[primaryArt] = now
+        }
+        val skippedGenre = GenreStore.genreFor(track)
+        if (skippedGenre.isNotEmpty()) {
+            val prev = sessionSkippedGenres[skippedGenre]
+            val cnt = if (prev != null && now - prev.first < 900_000L) (prev.second + 1).coerceAtMost(4) else 1
+            sessionSkippedGenres[skippedGenre] = now to cnt
+            sessionSkippedVibes.removeAll { now - it.tsMs > 900_000L }
+            sessionSkippedVibes.add(SkippedVibe(now, skippedGenre, track.energy))
+            while (sessionSkippedVibes.size > 12) sessionSkippedVibes.removeAt(0)
         }
         scheduleSave(snap)
     }
@@ -289,6 +306,33 @@ object PlaybackStatsStore {
             if (artSkipTs > 0L && now - artSkipTs < 1_200_000L) {
                 delta -= 36f * (1f - (now - artSkipTs).toFloat() / 1_200_000f)
             }
+        }
+        if (sessionSkippedGenres.isNotEmpty()) {
+            val trGenre = GenreStore.genreFor(track)
+            if (trGenre.isNotEmpty()) {
+                val gEntry = sessionSkippedGenres[trGenre]
+                if (gEntry != null) {
+                    val age = now - gEntry.first
+                    if (age in 0L..900_000L) {
+                        val decay = 1f - (age.toFloat() / 900_000f)
+                        val basePen = 20f + (gEntry.second - 1).coerceAtMost(3) * 14f
+                        delta -= basePen * decay
+                    }
+                }
+                var vibePen = 0f
+                for (sv in sessionSkippedVibes) {
+                    val age = now - sv.tsMs
+                    if (age !in 0L..900_000L) continue
+                    val compat = GenreStore.genreCompatibility(trGenre, sv.genre)
+                    if (compat >= 0.55f && kotlin.math.abs(track.energy - sv.energy) <= 0.16f) {
+                        val p = 12f * compat * (1f - age.toFloat() / 900_000f)
+                        if (p > vibePen) vibePen = p
+                    }
+                }
+                delta -= vibePen
+            }
+        }
+        if (primaryArtLow.isNotEmpty() && primaryArtLow != "unknown") {
             if (poolSize > 6 && recentArtists.isNotEmpty()) {
                 val rIdx = recentArtists.indexOfFirst { it.equals(primaryArtLow, ignoreCase = true) }
                 if (rIdx >= 0) {
