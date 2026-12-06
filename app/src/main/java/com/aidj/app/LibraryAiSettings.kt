@@ -206,6 +206,7 @@ object LibraryAiClient {
     private val client by lazy { AppHttp.withTimeouts(15, 65, 15) }
     private val fastClient by lazy { AppHttp.withTimeouts(12, 35, 12) }
     private val slowClient by lazy { AppHttp.withTimeouts(15, 95, 15) }
+    private val streamOnlyEndpoints = ConcurrentHashMap.newKeySet<String>()
 
     private fun httpFor(timeoutSec: Int) = when {
         timeoutSec <= 40 -> fastClient
@@ -266,7 +267,7 @@ object LibraryAiClient {
                 val obj = JSONObject(payload)
                 val ch0 = obj.optJSONArray("choices")?.optJSONObject(0) ?: return@runCatching
                 val delta = ch0.optJSONObject("delta") ?: ch0.optJSONObject("message") ?: return@runCatching
-                val txt = delta.optString("content", "")
+                val txt = if (delta.isNull("content")) "" else delta.optString("content", "")
                 if (txt.isNotEmpty()) sb.append(txt)
             }
         }
@@ -434,16 +435,24 @@ object LibraryAiClient {
             "reasoner" !in modelLow
         val initialUseTemp = "thinking" !in modelLow && !modelLow.startsWith("o1") && !modelLow.startsWith("o3")
 
-        fun buildBody(useJsonFormat: Boolean, useTemp: Boolean, useMaxCompletion: Boolean): JSONObject {
+        fun buildBody(
+            useJsonFormat: Boolean,
+            useTemp: Boolean,
+            useMaxCompletion: Boolean,
+            useStream: Boolean = false,
+            includeMaxTokens: Boolean = true
+        ): JSONObject {
             val msgs = JSONArray()
             if (sys.isNotBlank()) msgs.put(JSONObject().put("role", "system").put("content", sys))
             msgs.put(JSONObject().put("role", "user").put("content", user))
             return JSONObject().apply {
                 put("model", model)
                 put("messages", msgs)
-                put("stream", false)
+                put("stream", useStream)
                 if (useTemp) put("temperature", temp)
-                if (useMaxCompletion) put("max_completion_tokens", maxTokens) else put("max_tokens", maxTokens)
+                if (includeMaxTokens) {
+                    if (useMaxCompletion) put("max_completion_tokens", maxTokens) else put("max_tokens", maxTokens)
+                }
                 if (useJsonFormat) put("response_format", JSONObject().put("type", "json_object"))
             }
         }
@@ -468,7 +477,7 @@ object LibraryAiClient {
                         ?: ("HTTP " + r.code + (if (trimmed.isNotBlank() && !trimmed.startsWith("<")) (": " + trimmed.take(90)) else ""))
                     return@use LibraryAiResponse(r.code, null, msg)
                 }
-                val rawContent = if (trimmed.startsWith("data:")) {
+                val rawContent = if (trimmed.startsWith("data:") || trimmed.contains("\ndata:")) {
                     parseOpenAiSse(trimmed)
                 } else {
                     val json = runCatching { JSONObject(trimmed) }.getOrNull()
@@ -499,11 +508,17 @@ object LibraryAiClient {
             }
         }.getOrElse { LibraryAiResponse(-1, null, it.message?.take(140) ?: "Network error") }
 
+        fun initialBodyFor(endpoint: String): JSONObject = if (endpoint in streamOnlyEndpoints) {
+            buildBody(useJsonFormat = false, useTemp = false, useMaxCompletion = false, useStream = true, includeMaxTokens = false)
+        } else {
+            buildBody(useJsonFormat = safeJsonFormat, useTemp = initialUseTemp, useMaxCompletion = false)
+        }
+
         var ep = base + "/chat/completions"
-        var res = exec(ep, buildBody(useJsonFormat = safeJsonFormat, useTemp = initialUseTemp, useMaxCompletion = false))
+        var res = exec(ep, initialBodyFor(ep))
         if (res.code == 404) {
             val altEp = if (base.endsWith("/v1", true)) (base.dropLast(3) + "/chat/completions") else (base + "/v1/chat/completions")
-            val altRes = exec(altEp, buildBody(useJsonFormat = safeJsonFormat, useTemp = initialUseTemp, useMaxCompletion = false))
+            val altRes = exec(altEp, initialBodyFor(altEp))
             if (altRes.code != 404) {
                 ep = altEp
                 res = altRes
@@ -512,13 +527,27 @@ object LibraryAiClient {
         if (res.isSuccess) return res
 
         // Retry with stripped optional params on 400 / 422 / 500 (proxies rejecting response_format / temperature / max_tokens)
-        if (res.code == 400 || res.code == 422 || (safeJsonFormat && res.code == 500)) {
+        if (ep !in streamOnlyEndpoints && (res.code == 400 || res.code == 422 || (safeJsonFormat && res.code == 500))) {
             val errLow = res.error.orEmpty().lowercase(Locale.ROOT)
             val wantMaxComp = "max_completion_tokens" in errLow
             val dropTemp = "temperature" in errLow || wantMaxComp || !initialUseTemp
             val retry1 = exec(ep, buildBody(useJsonFormat = false, useTemp = !dropTemp, useMaxCompletion = wantMaxComp))
-            if (retry1.isSuccess || (retry1.code != 400 && retry1.code != 422)) return retry1
-            return exec(ep, buildBody(useJsonFormat = false, useTemp = false, useMaxCompletion = !wantMaxComp))
+            if (retry1.isSuccess) return retry1
+            res = retry1
+            if (retry1.code == 400 || retry1.code == 422) {
+                val retry2 = exec(ep, buildBody(useJsonFormat = false, useTemp = false, useMaxCompletion = !wantMaxComp))
+                if (retry2.isSuccess) return retry2
+                res = retry2
+            }
+        }
+
+        // Fallback to SSE streaming for proxies that only accept stream: true (e.g. 502/400 on stream: false)
+        if (ep !in streamOnlyEndpoints && res.code in setOf(400, 422, 500, 502)) {
+            val streamRes = exec(ep, buildBody(useJsonFormat = false, useTemp = false, useMaxCompletion = false, useStream = true, includeMaxTokens = false))
+            if (streamRes.isSuccess) {
+                streamOnlyEndpoints.add(ep)
+                return streamRes
+            }
         }
         return res
     }
