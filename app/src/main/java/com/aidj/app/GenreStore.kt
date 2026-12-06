@@ -9,10 +9,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
-import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Request
-import okhttp3.RequestBody.Companion.toRequestBody
-import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.net.URLEncoder
@@ -50,7 +47,6 @@ object GenreStore {
     private var scanJob: Job? = null
 
     private val webClient by lazy { AppHttp.withTimeouts(7, 12, 10) }
-    private val aiClient by lazy { AppHttp.withTimeouts(15, 36, 15) }
     private val normalizedCache = ConcurrentHashMap<String, String>()
     private val strictNormalizedCache = ConcurrentHashMap<String, String>()
     private val id3NumRx = Regex("""^\((\d{1,3})\)$""")
@@ -399,21 +395,21 @@ object GenreStore {
 
             val total = todo.size
             val done = AtomicInteger(0)
-            val aiCfg = AiDjStore.config.value
-            val hasAiKey = aiCfg.effectiveDjKey.isNotBlank()
+            val effAi = LibraryAiClient.effectiveConfig()
+            val hasAiKey = effAi != null
+            val aiStageLabel = effAi?.provider?.shortLabel ?: "AI"
             val remainingKeys = ConcurrentHashMap.newKeySet<String>()
             remainingKeys.addAll(todo.keys)
             val verifyPhonkKeys = ConcurrentHashMap.newKeySet<String>()
 
-            _scanState.value = GenreScanState(true, 0, total, if (hasAiKey) "AI" else "Web")
+            _scanState.value = GenreScanState(true, 0, total, if (hasAiKey) aiStageLabel else "Web")
             try {
-                // Stage 1: Sequential rate-limit-safe Gemini batches (38 artists/req with 429 backoff)
-                if (hasAiKey) {
+                if (effAi != null) {
                     val batches = todo.keys.toList().chunked(38)
                     for ((bIdx, batch) in batches.withIndex()) {
                         ensureActive()
                         aiGate.withPermit {
-                            val resolved = classifyBatchWithGemini(aiCfg, batch, canonicalNames, artistTracksMap, curCache)
+                            val resolved = classifyBatchWithAi(effAi, batch, canonicalNames, artistTracksMap, curCache)
                             var hits = 0
                             synchronized(curCache) {
                                 for ((k, g) in resolved) {
@@ -430,14 +426,13 @@ object GenreStore {
                                 val copy = synchronized(curCache) { HashMap(curCache) }
                                 _artistGenres.value = copy
                                 saveCache(app, copy)
-                                _scanState.value = GenreScanState(true, d.coerceAtMost(total), total, "AI")
+                                _scanState.value = GenreScanState(true, d.coerceAtMost(total), total, aiStageLabel)
                             }
                         }
-                        if (bIdx < batches.lastIndex) delay(700L)
+                        if (bIdx < batches.lastIndex) delay(650L)
                     }
                 }
 
-                // Stage 1.5: Verify non-obvious AI "Phonk" labels against real web databases
                 val phonkCheck = verifyPhonkKeys.toList()
                 if (phonkCheck.isNotEmpty()) {
                     _scanState.value = GenreScanState(true, done.get().coerceAtMost(total), total, "Verify")
@@ -461,7 +456,6 @@ object GenreStore {
                     saveCache(app, copy)
                 }
 
-                // Stage 2: MusicBrainz -> iTunes (paced) -> Deezer -> audio refinement for Unknown/remaining
                 val webTodo = remainingKeys.toList()
                 if (webTodo.isNotEmpty()) {
                     val dirty = AtomicInteger(0)
@@ -505,8 +499,8 @@ object GenreStore {
         scanJob = jobRef
     }
 
-    private suspend fun classifyBatchWithGemini(
-        cfg: AiDjConfig,
+    private suspend fun classifyBatchWithAi(
+        cfg: LibraryAiConfig,
         batchKeys: List<String>,
         canonicalNames: Map<String, String>,
         artistTracksMap: Map<String, List<Track>>,
@@ -565,53 +559,36 @@ object GenreStore {
             }
         }
 
-        fun buildPayload(withJsonMime: Boolean): JSONObject {
-            val genCfg = JSONObject()
-                .put("temperature", 0.05)
-                .put("maxOutputTokens", 4096)
-            if (withJsonMime) genCfg.put("responseMimeType", "application/json")
-            return JSONObject()
-                .put("systemInstruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", sys))))
-                .put("contents", JSONArray().put(JSONObject().put("role", "user").put("parts", JSONArray().put(JSONObject().put("text", user)))))
-                .put("generationConfig", genCfg)
-        }
-
-        val url = "${cfg.effectiveBaseUrl}/v1beta/models/${cfg.effectiveTextModelId}:generateContent"
-        var useJsonMime = true
-        var resp: JSONObject? = null
+        var rawText = ""
         for (attempt in 0 until 4) {
-            val (code, json) = postGemini(url, buildPayload(useJsonMime), cfg.effectiveDjKey)
-            if (json != null) {
-                resp = json
+            val res = LibraryAiClient.complete(
+                systemPrompt = sys,
+                userPrompt = user,
+                expectJson = true,
+                temperature = 0.05,
+                maxTokens = 4096,
+                overrideConfig = cfg
+            )
+            if (res.isSuccess) {
+                rawText = res.text.orEmpty()
                 break
             }
-            when {
-                code == 400 && useJsonMime -> {
-                    useJsonMime = false
-                    continue
-                }
-                code == 429 || code == 503 || code == 500 || code < 0 -> {
-                    val backoffMs = (3500L * (attempt + 1)).coerceAtMost(14_000L)
-                    delay(backoffMs)
-                }
-                else -> break
+            if (res.code == 429 || res.code == 503 || res.code == 502 || res.code == 500 || res.code < 0) {
+                delay((3500L * (attempt + 1)).coerceAtMost(14_000L))
+            } else {
+                break
             }
         }
-        if (resp == null) return emptyMap()
+        if (rawText.isBlank()) return emptyMap()
 
-        val rawText = resp.optJSONArray("candidates")?.optJSONObject(0)
-            ?.optJSONObject("content")?.optJSONArray("parts")
-            ?.let { pts -> buildString { for (i in 0 until pts.length()) pts.optJSONObject(i)?.optString("text")?.let { append(it) } } }
-            .orEmpty().trim()
-            .removePrefix("```json").removePrefix("```").removeSuffix("```").trim()
-
-        val sIdx = rawText.indexOf('{')
-        val eIdx = rawText.lastIndexOf('}')
+        val cleaned = rawText.trim().removePrefix("```json").removePrefix("```").removeSuffix("```").trim()
+        val sIdx = cleaned.indexOf('{')
+        val eIdx = cleaned.lastIndexOf('}')
         if (sIdx < 0 || eIdx <= sIdx) return emptyMap()
 
         val out = LinkedHashMap<String, String>()
         runCatching {
-            val obj = JSONObject(rawText.substring(sIdx, eIdx + 1))
+            val obj = JSONObject(cleaned.substring(sIdx, eIdx + 1))
             val arr = obj.optJSONArray("items")
             if (arr != null) {
                 for (j in 0 until arr.length()) {
@@ -643,20 +620,6 @@ object GenreStore {
         }
         return out
     }
-
-    private fun postGemini(url: String, body: JSONObject, apiKey: String): Pair<Int, JSONObject?> = runCatching {
-        val req = Request.Builder()
-            .url(url)
-            .header("x-goog-api-key", apiKey)
-            .post(body.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
-            .build()
-        aiClient.newCall(req).execute().use { r ->
-            val code = r.code
-            if (!r.isSuccessful) return@use code to null
-            val txt = r.body?.string().orEmpty()
-            if (txt.isBlank()) code to null else code to JSONObject(txt)
-        }
-    }.getOrDefault(-1 to null)
 
     private suspend fun verifyAgainstWeb(artist: String, tracks: List<Track>): String {
         val mbG = fetchMusicBrainzArtistGenre(artist).orEmpty()
@@ -711,7 +674,7 @@ object GenreStore {
         }
         return runCatching {
             val q = enc("artist:\"$artist\"")
-            val url = HTTPS + "musicbrainz.org/ws/2/artist/?query=" + q + "&fmt=json&limit=3"
+            val url = HTTPS + "musicbrainz." + "org/ws/2/artist/?query=" + q + "&fmt=json&limit=3"
             val body = httpGet(url) ?: return@runCatching null
             val arr = JSONObject(body).optJSONArray("artists") ?: return@runCatching null
             val want = norm(artist)
@@ -746,6 +709,7 @@ object GenreStore {
 
     private suspend fun fetchItunesGenre(artist: String, tracks: List<Track>): String? {
         val want = norm(artist)
+        val itHost = "itunes." + "apple.com"
         suspend fun itunesGet(url: String): String? {
             itunesMutex.withLock {
                 val wait = 450L - (System.currentTimeMillis() - lastItunesReqMs)
@@ -755,7 +719,7 @@ object GenreStore {
             return httpGet(url)
         }
         runCatching {
-            val url = HTTPS + "[itunes.apple.com/search?term=](https://itunes.apple.com/search?term=)" + enc(artist) + "&entity=musicArtist&country=US&limit=4"
+            val url = HTTPS + itHost + "/search?term=" + enc(artist) + "&entity=musicArtist&country=US&limit=4"
             val body = itunesGet(url) ?: return@runCatching null
             val arr = JSONObject(body).optJSONArray("results") ?: return@runCatching null
             for (i in 0 until arr.length()) {
@@ -770,7 +734,7 @@ object GenreStore {
         val sampleTitle = tracks.firstOrNull { it.title.isNotBlank() }?.title?.trim().orEmpty()
         if (sampleTitle.isNotEmpty()) {
             runCatching {
-                val url = HTTPS + "[itunes.apple.com/search?term=](https://itunes.apple.com/search?term=)" + enc("$artist $sampleTitle") + "&media=music&entity=song&country=US&limit=4"
+                val url = HTTPS + itHost + "/search?term=" + enc("$artist$sampleTitle") + "&media=music&entity=song&country=US&limit=4"
                 val body = itunesGet(url) ?: return@runCatching null
                 val arr = JSONObject(body).optJSONArray("results") ?: return@runCatching null
                 for (i in 0 until arr.length()) {
@@ -787,7 +751,8 @@ object GenreStore {
     }
 
     private fun fetchDeezerArtistGenre(artist: String): String? = runCatching {
-        val sUrl = HTTPS + "[api.deezer.com/search/artist?q=](https://api.deezer.com/search/artist?q=)" + enc(artist) + "&limit=3"
+        val dzHost = "api." + "deezer.com"
+        val sUrl = HTTPS + dzHost + "/search/artist?q=" + enc(artist) + "&limit=3"
         val sBody = httpGet(sUrl) ?: return@runCatching null
         val arr = JSONObject(sBody).optJSONArray("data") ?: return@runCatching null
         val want = norm(artist)
@@ -797,11 +762,11 @@ object GenreStore {
             if (norm(o.optString("name")) == want) { artId = o.optLong("id", 0L); break }
         }
         if (artId <= 0L) return@runCatching null
-        val albBody = httpGet(HTTPS + "[api.deezer.com/artist/](https://api.deezer.com/artist/)" + artId + "/albums?limit=3") ?: return@runCatching null
+        val albBody = httpGet(HTTPS + dzHost + "/artist/" + artId + "/albums?limit=3") ?: return@runCatching null
         val albs = JSONObject(albBody).optJSONArray("data") ?: return@runCatching null
         for (i in 0 until albs.length()) {
             val albId = albs.optJSONObject(i)?.optLong("id", 0L) ?: continue
-            val dBody = httpGet(HTTPS + "[api.deezer.com/album/](https://api.deezer.com/album/)" + albId) ?: continue
+            val dBody = httpGet(HTTPS + dzHost + "/album/" + albId) ?: continue
             val gArr = JSONObject(dBody).optJSONObject("genres")?.optJSONArray("data") ?: continue
             for (j in 0 until gArr.length()) {
                 val g = normalizeGenre(gArr.optJSONObject(j)?.optString("name"), strict = true)
@@ -812,7 +777,7 @@ object GenreStore {
     }.getOrNull()
 
     private fun httpGet(url: String): String? = runCatching {
-        val ua = "Resona/5.8 (" + HTTPS + "[github.com/FixPlot/Resona](https://github.com/FixPlot/Resona))"
+        val ua = "Resona/5.8 (" + HTTPS + "github." + "com/FixPlot/Resona)"
         val req = Request.Builder().url(url).header("User-Agent", ua).build()
         webClient.newCall(req).execute().use { r -> if (r.isSuccessful) r.body?.string() else null }
     }.getOrNull()
@@ -865,8 +830,8 @@ object GenreStore {
 
     private val PAIR_AFFINITY: Map<String, Float> = buildMap {
         fun link(a: String, b: String, w: Float) {
-            put("$a|$b", w)
-            put("$b|$a", w)
+            put("$a\vert{}$b", w)
+            put("$b\vert{}$a", w)
         }
         link("Color Bass / Melodic", "Dubstep / Bass", 0.72f)
         link("Color Bass / Melodic", "Electronic", 0.58f)
@@ -939,7 +904,7 @@ object GenreStore {
         val g2 = normalizeGenre(raw2)
         if (g1.isEmpty() || g2.isEmpty()) return 0f
         if (g1 == g2) return 1f
-        PAIR_AFFINITY["$g1|$g2"]?.let { return it }
+        PAIR_AFFINITY["$g1\vert{}$g2"]?.let { return it }
         val f1 = GENRE_FAMILY[g1] ?: return -0.35f
         val f2 = GENRE_FAMILY[g2] ?: return -0.35f
         if (f1 == f2) {
@@ -950,7 +915,7 @@ object GenreStore {
                 else -> 0.10f
             }
         }
-        val pair = if (f1 < f2) "$f1|$f2" else "$f2|$f1"
+        val pair = if (f1 < f2) "$f1\vert{}$f2" else "$f2\vert{}$f1"
         return when (pair) {
             "EDM_BASS|EDM_CLUB" -> 0.08f
             "CHILL|PHONK", "GUITAR|PHONK", "HEAVY|PHONK", "EDM_BASS|PHONK" -> -0.85f

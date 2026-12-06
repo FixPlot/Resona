@@ -184,6 +184,12 @@ object BackupManager {
             .put("freqMaxTracks", ai.freqMaxTracks)
             .put("transitionStyle", ai.transitionStyle.name)
 
+        val libAi = LibraryAiStore.config.value
+        val libAiObj = JSONObject()
+            .put("provider", libAi.provider.name)
+            .put("model", libAi.model)
+            .put("baseUrl", libAi.baseUrl)
+
         val rad = RadioStore.config.value
         val radioObj = JSONObject()
             .put("mode", rad.mode.name)
@@ -206,6 +212,7 @@ object BackupManager {
             .put("stats", statsArr)
             .put("listeningHistory", LocalStatsStore.exportBackupJson())
             .put("aiDj", aiObj)
+            .put("libraryAi", libAiObj)
             .put("radio", radioObj)
             .put("trackOverrides", TrackMetaStore.exportPortableBackupJson(allTracks))
 
@@ -213,6 +220,7 @@ object BackupManager {
             val lfm = LastFmStore.state.value
             val sec = JSONObject()
                 .put("djApiKey", ai.djApiKey)
+                .put("libraryAiKey", libAi.apiKey)
                 .put("ttsApiKey", ai.ttsApiKey)
                 .put("baseUrl", ai.baseUrl)
                 .put("spicyLyricsKey", th.spicyLyricsKey)
@@ -243,7 +251,7 @@ object BackupManager {
             playlistCount = o.optJSONArray("playlists")?.length() ?: 0,
             favoriteCount = o.optJSONArray("favorites")?.length() ?: 0,
             statsCount = o.optJSONArray("stats")?.length() ?: 0,
-            hasAiRadio = o.has("aiDj") || o.has("radio"),
+            hasAiRadio = o.has("aiDj") || o.has("radio") || o.has("libraryAi"),
             hasSecrets = o.has("secrets"),
             historyCount = o.optJSONArray("listeningHistory")?.length() ?: 0
         )
@@ -402,6 +410,16 @@ object BackupManager {
                 }
                 did = true
             }
+            root.optJSONObject("libraryAi")?.let { la ->
+                LibraryAiStore.update { cur ->
+                    cur.copy(
+                        provider = runCatching { LibraryAiProvider.valueOf(la.optString("provider", cur.provider.name)) }.getOrDefault(cur.provider),
+                        model = la.optString("model", cur.model),
+                        baseUrl = la.optString("baseUrl", cur.baseUrl)
+                    )
+                }
+                did = true
+            }
             root.optJSONObject("radio")?.let { r ->
                 RadioStore.update { cur ->
                     cur.copy(
@@ -425,6 +443,9 @@ object BackupManager {
                         ttsApiKey = s.optString("ttsApiKey", cur.ttsApiKey),
                         baseUrl = s.optString("baseUrl", cur.baseUrl)
                     )
+                }
+                LibraryAiStore.update { cur ->
+                    cur.copy(apiKey = s.optString("libraryAiKey", cur.apiKey))
                 }
                 ThemeStore.update { cur ->
                     cur.copy(spicyLyricsKey = s.optString("spicyLyricsKey", cur.spicyLyricsKey))

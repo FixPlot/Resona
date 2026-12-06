@@ -230,6 +230,7 @@ private fun SettingsRootMenu(
     val ctx = LocalContext.current
     val eq by EqStore.config.collectAsState()
     val ai by AiDjStore.config.collectAsState()
+    val libAi by LibraryAiStore.config.collectAsState()
     val radio by RadioStore.config.collectAsState()
     val lfm by LastFmStore.state.collectAsState()
     val localHist by LocalStatsStore.events.collectAsState()
@@ -257,7 +258,8 @@ private fun SettingsRootMenu(
     }
     val libSub = when {
         ana.isRunning && ana.isBatch -> if (en) "Analyzing ${ana.done}/${ana.total}..." else "Анализ ${ana.done}/${ana.total}..."
-        else -> if (en) "${st.tracksCount} tracks · BPM: ${st.indexedCount}" else "${st.tracksCount} треков · BPM: ${st.indexedCount}"
+        else -> (if (en) "${st.tracksCount} tracks · BPM: ${st.indexedCount}" else "${st.tracksCount} треков · BPM: ${st.indexedCount}") +
+            if (libAi.hasOwnKey) " · ${libAi.provider.shortLabel}" else ""
     }
     val lookSub = buildString {
         append(when (theme.colorMode) { ThemeColorMode.COVER -> s.paletteCover; ThemeColorMode.MATERIAL_YOU -> "Material You"; ThemeColorMode.AMOLED -> "AMOLED" })
@@ -929,6 +931,8 @@ private fun LibrarySettingsContent(
         }
 
         AudioAnalyzerCard(st, accent)
+
+        LibraryAiSettingsCard(st, accent)
 
         SettingsCard {
             Text("BPM: ${st.indexedCount} / ${st.tracksCount} · EQ: ${if (st.eqSessionCount > 0) s.eqActive else s.eqWaiting}", color = Color.White.copy(alpha = 0.65f), fontSize = 12.sp)

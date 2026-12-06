@@ -7,15 +7,11 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
-import okhttp3.MediaType.Companion.toMediaType
-import okhttp3.OkHttpClient
-import okhttp3.Request
-import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
-import java.util.concurrent.TimeUnit
 
 @Immutable
 data class WordGloss(
@@ -39,8 +35,6 @@ data class TrackLyricsTranslation(
 object LyricsTranslator {
     private val memCache = LruCache<String, TrackLyricsTranslation>(24)
     fun trimMemory(aggressive: Boolean) { memCache.trimToSize(if (aggressive) 0 else 6) }
-
-    private val client by lazy { AppHttp.withTimeouts(15, 45, 15) }
 
     private fun trDir(ctx: Context): File = File(ctx.filesDir, "lyrics_tr").apply { mkdirs() }
     private fun trFile(ctx: Context, trackId: Long, lang: String): File = File(trDir(ctx), "${trackId}_${lang}_v1.json")
@@ -110,13 +104,13 @@ object LyricsTranslator {
             invalidate(app, track.id, targetLang)
         }
 
-        val cfg = AiDjStore.config.value
+        val effAi = LibraryAiClient.effectiveConfig()
         val enUi = AppStrings.current().isEn
-        if (cfg.effectiveDjKey.isBlank()) {
+        if (effAi == null) {
             return@withContext Result.failure(
                 IllegalStateException(
-                    if (enUi) "Add a Gemini API key in AI DJ settings"
-                    else "Добавь Gemini API-ключ в настройках AI DJ"
+                    if (enUi) "Add an API key in Library & Analysis (or AI DJ)"
+                    else "Добавь API-ключ в Библиотека и анализ (или AI DJ)"
                 )
             )
         }
@@ -134,10 +128,10 @@ object LyricsTranslator {
         val merged = LinkedHashMap<Int, TranslatedLine>(indexedLines.size)
 
         try {
-            val chunks = indexedLines.chunked(20)
+            val chunks = indexedLines.chunked(22)
             for (pair in chunks.chunked(2)) {
                 val parts = coroutineScope {
-                    pair.map { ch -> async { translateChunk(cfg, track, ch, targetName) } }.awaitAll()
+                    pair.map { ch -> async { translateChunk(effAi, track, ch, targetName) } }.awaitAll()
                 }
                 parts.forEach { merged.putAll(it) }
             }
@@ -157,8 +151,8 @@ object LyricsTranslator {
         }
     }
 
-    private fun translateChunk(
-        cfg: AiDjConfig,
+    private suspend fun translateChunk(
+        cfg: LibraryAiConfig,
         track: Track,
         chunk: List<Pair<Int, String>>,
         targetName: String
@@ -173,56 +167,30 @@ object LyricsTranslator {
         }
 
         val userText = buildString {
-            appendLine("Song: ${track.artist} — ${track.title}")
+            appendLine("Song: ${track.artist} —${track.title}")
             appendLine("Lines:")
-            chunk.forEach { (idx, txt) -> appendLine("$idx: $txt") }
+            chunk.forEach { (idx, txt) -> appendLine("$idx:$txt") }
         }
 
-        fun buildBody(withJsonMime: Boolean): JSONObject {
-            val gen = JSONObject()
-                .put("temperature", 0.22)
-                .put("maxOutputTokens", 8192)
-            if (withJsonMime) gen.put("responseMimeType", "application/json")
-            return JSONObject()
-                .put("systemInstruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", sysText))))
-                .put("contents", JSONArray().put(JSONObject().put("role", "user").put("parts", JSONArray().put(JSONObject().put("text", userText)))))
-                .put("generationConfig", gen)
-        }
-
-        val url = "${cfg.effectiveBaseUrl}/v1beta/models/${cfg.effectiveTextModelId}:generateContent"
-        val rawResp = postGemini(url, buildBody(true), cfg.effectiveDjKey) ?: postGemini(url, buildBody(false), cfg.effectiveDjKey)
-            ?: throw IllegalStateException(AppStrings.current().errGeminiGeneric)
-
-        val text = rawResp.optJSONArray("candidates")
-            ?.optJSONObject(0)
-            ?.optJSONObject("content")
-            ?.optJSONArray("parts")
-            ?.let { parts ->
-                buildString {
-                    for (i in 0 until parts.length()) parts.optJSONObject(i)?.optString("text")?.let { append(it) }
-                }
-            }?.trim().orEmpty()
-
-        return parseChunkJson(text)
-    }
-
-    private fun postGemini(url: String, body: JSONObject, apiKey: String): JSONObject? {
-        val req = Request.Builder()
-            .url(url)
-            .apply { if (apiKey.isNotBlank()) header("x-goog-api-key", apiKey) }
-            .post(body.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
-            .build()
-        return client.newCall(req).execute().use { resp ->
-            val code = resp.code
-            val txt = resp.body?.string().orEmpty()
-            val json = runCatching { JSONObject(txt) }.getOrNull()
-            if (code == 400) return@use null
-            if (code !in 200..299) {
-                val msg = json?.optJSONObject("error")?.optString("message")?.take(120) ?: "HTTP $code"
-                throw IllegalStateException("Translate ($code): $msg")
+        var lastErr = AppStrings.current().errGeminiGeneric
+        for (attempt in 0 until 3) {
+            val res = LibraryAiClient.complete(
+                systemPrompt = sysText,
+                userPrompt = userText,
+                expectJson = true,
+                temperature = 0.22,
+                maxTokens = 8192,
+                overrideConfig = cfg
+            )
+            if (res.isSuccess) return parseChunkJson(res.text.orEmpty())
+            lastErr = "Translate (${res.code}):${res.error ?: "error"}"
+            if (res.code == 429 || res.code == 503 || res.code == 502 || res.code == 500) {
+                delay(2200L * (attempt + 1))
+            } else {
+                break
             }
-            json ?: throw IllegalStateException(AppStrings.current().errBadResponse)
         }
+        throw IllegalStateException(lastErr)
     }
 
     private fun extractLineObj(o: JSONObject, out: MutableMap<Int, TranslatedLine>) {
@@ -268,7 +236,6 @@ object LyricsTranslator {
             }
         }
 
-        // Resilient recovery if output was truncated mid-JSON: scan balanced top-level item objects inside "items"
         val itemsPos = cleaned.indexOf("\"items\"")
         val arrStart = if (itemsPos >= 0) cleaned.indexOf('[', itemsPos) else cleaned.indexOf('[')
         if (arrStart < 0) return out

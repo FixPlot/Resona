@@ -32,3 +32,4 @@
 -keep class com.aidj.app.OutputDeviceItem { *; }
 -keep class com.aidj.app.AudioOutputUiState { *; }
 -keep class com.aidj.app.ListenEvent { *; }
+-keep class com.aidj.app.LibraryAiConfig { *; }
