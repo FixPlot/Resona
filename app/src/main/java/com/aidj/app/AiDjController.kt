@@ -636,7 +636,8 @@ object AiDjController {
         val sysText = buildString {
             appendLine("You are an autonomous Spotify DJ X curator and voice host ($personaLine).")
             appendLine("Return ONLY a valid raw JSON object (no markdown fences):")
-            appendLine("""{"label":"2-3 word vibe badge in ${if (uiRu) "Russian" else "English"}","speech":"10-18 word natural DJ pivot in ${if (isRu) "Russian" else "English"} announcing the vibe shift and naming the lead artist first (no emojis, no quotes, no BPM numbers)","mixStyle":"BASS_SWAP_LONG|FILTER_WASH|ECHO_DROP|VINYL_BRAKE|DROP_SWAP|QUICK_CUT","exitPoint":"MID_BREAKDOWN|OUTRO","entryPoint":"INTRO|PRE_DROP","bars":6,"bpmMin":null,"bpmMax":null,"energyMin":null,"energyMax":null,"artists":["4 to 14 exact artist names from catalog, lead artist FIRST"],"excludeArtists":[],"genres":[],"albums":[],"keywords":[],"pickIds":[],"preferLastFmTop":false,"listFilter":""}""")
+            appendLine("""{"label":"2-3 word vibe badge in ${if (uiRu) "Russian" else "English"}","speech":"10-18 word natural DJ pivot in ${if (isRu) "Russian" else "English"} announcing the vibe shift and naming the lead artist first (no emojis, no quotes, no BPM numbers)","mixStyle":"BASS_SWAP_LONG|FILTER_WASH|ECHO_DROP|VINYL_BRAKE|DROP_SWAP|QUICK_CUT","exitPoint":"MID_BREAKDOWN|OUTRO","entryPoint":"INTRO|PRE_DROP","bars":6,"bpmMin":null,"bpmMax":null,"energyMin":null,"energyMax":null,"artists":["4 to 14 exact artist names from catalog, lead artist FIRST"],"excludeArtists":[],"genres":[],"excludeGenres":[],"albums":[],"keywords":[],"pickIds":[],"preferLastFmTop":false,"listFilter":""}""")
+            appendLine("Keep the wave sonically coherent: every artist in 'artists' must genuinely fit the chosen genre/vibe (use 'genres' and 'excludeGenres' when spotlighting a specific style).")
             appendLine("You also direct the DJ mixer console: pick mixStyle, bars (2-12), entryPoint (INTRO or PRE_DROP), and exitPoint (MID_BREAKDOWN to catch the track mid-way at the breakdown, or OUTRO).")
             if (mixLengthMode == MixLengthMode.CLUB_MID || willMidCut) {
                 appendLine("This transition cuts mid-track at the breakdown — your speech should casually reflect catching the track mid-way for pace (e.g. 'catching this one right at the break into...').")
@@ -720,9 +721,9 @@ object AiDjController {
         val sysText = buildString {
             appendLine("You are a music curator for the user's local library AND their voice DJ ($personaLine).")
             appendLine("Return ONLY a valid raw JSON object (no markdown fences) with keys:")
-            appendLine("""{"label":"2-3 word badge in ${if (uiRu) "Russian" else "English"}","speech":"10-18 word spoken DJ intro in ${if (isRu) "natural Russian" else "natural English"} acknowledging the request and naming the lead artist or vibe (no emojis, no quotes, no BPM numbers)","bpmMin":null,"bpmMax":null,"energyMin":null,"energyMax":null,"artists":["exact artist names from catalog, best FIRST"],"excludeArtists":[],"genres":["exact genre names from catalog if requested"],"albums":["exact album names from catalog if requested"],"keywords":[],"pickIds":[],"preferLastFmTop":false,"listFilter":""}""")
+            appendLine("""{"label":"2-3 word badge in ${if (uiRu) "Russian" else "English"}","speech":"10-18 word spoken DJ intro in ${if (isRu) "natural Russian" else "natural English"} acknowledging the request and naming the lead artist or vibe (no emojis, no quotes, no BPM numbers)","bpmMin":null,"bpmMax":null,"energyMin":null,"energyMax":null,"artists":["exact artist names from catalog, best FIRST"],"excludeArtists":[],"genres":["exact genre names from catalog if requested"],"excludeGenres":["exact genre names to block if they clash with the request"],"albums":["exact album names from catalog if requested"],"keywords":[],"pickIds":[],"preferLastFmTop":false,"listFilter":""}""")
             appendLine("""If user asks for recent, top/most-played, unplayed/not-yet-played, forgotten, newly added, or favorited tracks, set listFilter to: "recent", "top", "unplayed", "forgotten", "new", or "favorites" (otherwise "").""")
-            appendLine("Pick 3 to 20 matching artists from Library artists whenever possible, best opening artist FIRST.")
+            appendLine("STRICT FIDELITY: When the user asks for a specific genre or style (e.g. Phonk, Drum & Bass, Indie, Lo-Fi), ALWAYS fill 'genres' with the exact matching name(s) from Library genres, and ONLY put artists in 'artists' who genuinely belong to that style. NEVER pad 'artists' with unrelated genres just to reach a bigger count — 2-6 accurate artists is far better than mixing in wrong styles.")
         }
         val discMode = DjEngine.state.value.discoveryMode
         val catalog = DjRequestEngine.buildLibraryPromptContext(allTracks, prompt, emptySet(), discMode)
@@ -738,7 +739,7 @@ object AiDjController {
         val payload = JSONObject()
             .put("systemInstruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", sysText))))
             .put("contents", JSONArray().put(JSONObject().put("role", "user").put("parts", JSONArray().put(JSONObject().put("text", userText)))))
-            .put("generationConfig", JSONObject().put("temperature", 0.72).put("maxOutputTokens", 480))
+            .put("generationConfig", JSONObject().put("temperature", 0.55).put("maxOutputTokens", 520))
         val resp = postJson("${cfg.effectiveBaseUrl}/v1beta/models/${cfg.effectiveTextModelId}:generateContent", payload, 26_000, "DJ", cfg.effectiveDjKey)
         val raw = resp.optJSONArray("candidates")?.optJSONObject(0)?.optJSONObject("content")?.optJSONArray("parts")
             ?.let { parts -> buildString { for (i in 0 until parts.length()) parts.optJSONObject(i)?.optString("text")?.let { append(it) } } }?.trim().orEmpty()
