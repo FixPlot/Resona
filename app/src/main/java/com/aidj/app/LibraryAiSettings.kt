@@ -249,10 +249,6 @@ object LibraryAiClient {
                 u = u.dropLast(suf.length).trimEnd('/')
             }
         }
-        if (provider == LibraryAiProvider.OPENAI || provider == LibraryAiProvider.OPENAI_COMPAT || provider == LibraryAiProvider.CLAUDE) {
-            val afterScheme = u.substringAfter("://")
-            if ('/' !in afterScheme) u += "/v1"
-        }
         return u
     }
 

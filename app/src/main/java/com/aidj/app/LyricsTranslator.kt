@@ -349,10 +349,6 @@ object LyricsTranslator {
         for (suf in listOf("/chat/completions", "/completions", "/messages", "/models", "/translate")) {
             if (u.endsWith(suf, ignoreCase = true)) u = u.dropLast(suf.length).trimEnd('/')
         }
-        if (provider == LyricsTranslateProvider.OPENAI || provider == LyricsTranslateProvider.GROK || provider == LyricsTranslateProvider.CUSTOM || provider == LyricsTranslateProvider.CLAUDE) {
-            val afterScheme = u.substringAfter("://")
-            if ('/' !in afterScheme) u += "/v1"
-        }
         return u
     }
 
