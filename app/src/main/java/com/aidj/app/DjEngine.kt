@@ -15,10 +15,14 @@ import androidx.annotation.OptIn
 import androidx.compose.runtime.Immutable
 import androidx.media3.common.*
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.DefaultAudioSink
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
+import androidx.media3.extractor.DefaultExtractorsFactory
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -135,6 +139,7 @@ object DjEngine {
     private var deckAPreferFfmpeg = true
     private var deckBPreferFfmpeg = true
     private val ffmpegFailedTrackIds = HashSet<Long>()
+    private val zeroCueRetryTrackIds = HashSet<Long>()
     private var tracksSinceLastDj = 0
     private var nextDjTarget = 6
     private fun rollNextDjTarget() {
@@ -598,7 +603,28 @@ object DjEngine {
             }
         }
         val attrs = AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build()
-        val player = ExoPlayer.Builder(ctx, rf).build()
+        val extractors = DefaultExtractorsFactory()
+            .setConstantBitrateSeekingEnabled(true)
+            .setConstantBitrateSeekingAlwaysEnabled(true)
+        val loadControl = DefaultLoadControl.Builder()
+            .setBufferDurationsMs(10_000, 30_000, 250, 500)
+            .setTargetBufferBytes(32 * 1024 * 1024)
+            .setPrioritizeTimeOverSizeThresholds(true)
+            .build()
+        val trackSelector = DefaultTrackSelector(ctx).apply {
+            setParameters(
+                buildUponParameters()
+                    .setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, true)
+                    .setTrackTypeDisabled(C.TRACK_TYPE_IMAGE, true)
+                    .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
+                    .build()
+            )
+        }
+        val player = ExoPlayer.Builder(ctx, rf)
+            .setMediaSourceFactory(DefaultMediaSourceFactory(ctx, extractors))
+            .setLoadControl(loadControl)
+            .setTrackSelector(trackSelector)
+            .build()
         player.setAudioAttributes(attrs, false)
         AudioProfileManager.activeDeviceInfo()?.let { dev -> runCatching { player.setPreferredAudioDevice(dev) } }
         player.setWakeMode(C.WAKE_MODE_LOCAL)
@@ -639,6 +665,10 @@ object DjEngine {
 
         if (cur != null && activeUsesFfmpeg && !isHardIoErr && ffmpegFailedTrackIds.add(cur.id)) {
             ensureDeckDecoderMode(activeIsA, cur.id)
+            startDirect(cur)
+            return
+        }
+        if (cur != null && !isHardIoErr && (_playbackPosMs.value > 0L || cur.cueInMs > 1000L) && zeroCueRetryTrackIds.add(cur.id)) {
             startDirect(cur)
             return
         }
@@ -1742,7 +1772,10 @@ object DjEngine {
         cancelTail(); procA.resetTransition(); procB.resetTransition()
         ensureDeckDecoderMode(activeIsA, t.id)
         val d = activeDeck() ?: return
-        val cue = if (t.id == pendingRestoreTrackId && pendingRestorePosMs > 0L) {
+        val cue = if (t.id in zeroCueRetryTrackIds) {
+            pendingRestoreTrackId = -1L; pendingRestorePosMs = 0L
+            0L
+        } else if (t.id == pendingRestoreTrackId && pendingRestorePosMs > 0L) {
             val rp = pendingRestorePosMs
             pendingRestoreTrackId = -1L; pendingRestorePosMs = 0L
             rp
