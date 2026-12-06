@@ -29,7 +29,7 @@ data class GenreScanState(
 )
 
 object GenreStore {
-    private const val CACHE_FILE = "artist_genres_v3.json"
+    private const val CACHE_FILE = "artist_genres_v4.json"
     private const val HTTPS = "https" + "://"
 
     private val _artistGenres = MutableStateFlow(emptyMap<String, String>())
@@ -39,17 +39,20 @@ object GenreStore {
     val scanState = _scanState.asStateFlow()
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private val netGate = Semaphore(3)
-    private val aiGate = Semaphore(2)
+    private val netGate = Semaphore(2)
+    private val aiGate = Semaphore(1)
     private val mbMutex = Mutex()
+    private val itunesMutex = Mutex()
     @Volatile private var lastMbReqMs = 0L
+    @Volatile private var lastItunesReqMs = 0L
     private val missedArtists = ConcurrentHashMap.newKeySet<String>()
     private var appCtx: Context? = null
     private var scanJob: Job? = null
 
     private val webClient by lazy { AppHttp.withTimeouts(7, 12, 10) }
-    private val aiClient by lazy { AppHttp.withTimeouts(14, 32, 14) }
+    private val aiClient by lazy { AppHttp.withTimeouts(15, 36, 15) }
     private val normalizedCache = ConcurrentHashMap<String, String>()
+    private val strictNormalizedCache = ConcurrentHashMap<String, String>()
     private val id3NumRx = Regex("""^\((\d{1,3})\)$""")
     private val spacesRx = Regex("""\s+""")
 
@@ -62,8 +65,8 @@ object GenreStore {
     )
 
     private val BOUNDARY_KW = setOf(
-        "ost", "dub", "ska", "emo", "rap", "pop", "dnb", "d&b", "edm", "idm",
-        "rnb", "r&b", "acid", "funk", "soul", "рок", "поп", "рэп", "эмо", "ска"
+        "ost", "vgm", "dub", "ska", "emo", "rap", "pop", "dnb", "d&b", "edm", "idm",
+        "rnb", "r&b", "acid", "funk", "soul", "wave", "рок", "поп", "рэп", "эмо", "ска"
     )
 
     private val GENRE_RULES: List<Pair<String, List<String>>> = listOf(
@@ -90,11 +93,12 @@ object GenreStore {
         ),
         "Hyperpop / Digicore" to listOf(
             "hyperpop", "hyper-pop", "digicore", "glitchcore", "dariacore", "scenecore",
-            "krushclub", "sigilkore", "hexd", "glitch hop", "glitch",
+            "krushclub", "sigilkore", "hexd", "angelcore", "webcore", "glitch hop", "glitch",
             "гиперпоп", "диджикор", "глитчкор", "глитч", "крашклаб", "сиджилкор"
         ),
         "Synthwave / Retrowave" to listOf(
-            "synthwave", "retrowave", "darksynth", "vaporwave", "cyberpunk", "outrun", "coldwave",
+            "synthwave", "retrowave", "darksynth", "vaporwave", "cyberpunk", "outrun",
+            "coldwave", "hardwave", "wave",
             "синтвейв", "ретровейв", "вейпорвейв", "киберпанк"
         ),
         "House" to listOf(
@@ -114,20 +118,24 @@ object GenreStore {
         ),
         "Ambient" to listOf("ambient", "drone", "new age", "atmospheric", "эмбиент", "амбиент", "нью-эйдж", "атмосферная"),
         "Soundtrack / OST" to listOf(
-            "soundtrack", "ost", "video game", "game music", "score", "anime", "j-pop", "j-rock",
-            "vtuber", "vocaloid", "utaite", "doujin", "touhou",
+            "soundtrack", "ost", "vgm", "video game", "game music", "score", "anime",
+            "j-pop", "j-rock", "vtuber", "virtual youtuber", "vocaloid", "utaite", "doujin", "touhou",
             "саундтрек", "киномузыка", "игровая музыка", "аниме", "джей-поп", "вокалоид"
         ),
         "Electronic" to listOf(
-            "electronic", "edm", "electro", "dance", "idm", "complextro", "chiptune",
-            "nightcore", "breakbeat", "eurodance", "electronica",
+            "electronic", "eletronic", "edm", "electro", "dance", "idm", "complextro", "chiptune",
+            "nightcore", "breakbeat", "eurodance", "electronica", "future funk", "bitpop",
             "электронная", "электроника", "электро", "танцевальная", "клубная", "чиптюн", "найткор", "брейкбит"
         ),
         "Metal" to listOf("metal", "metalcore", "deathcore", "nu-metal", "nu metal", "heavy metal", "djent", "метал", "металл", "металкор", "дэткор"),
-        "Post-Punk" to listOf("post-punk", "post punk", "russian post-punk", "darkwave", "gothic rock", "пост-панк", "пост панк", "дарквейв"),
+        "Post-Punk" to listOf("post-punk", "post punk", "russian post-punk", "darkwave", "gothic rock", "new wave", "пост-панк", "пост панк", "дарквейв"),
         "Punk / Emo" to listOf("punk", "pop-punk", "pop punk", "emo", "skate punk", "панк", "поп-панк", "эмо"),
         "Indie" to listOf("indie rock", "indie pop", "indie", "shoegaze", "dream pop", "bedroom pop", "инди", "шугейз", "дрим-поп"),
-        "Alternative" to listOf("alternative", "alt rock", "alt-pop", "alt pop", "grunge", "britpop", "альтернатив", "альт-рок", "альт-поп", "гранж", "бритпоп", "брит-поп"),
+        "Alternative" to listOf(
+            "alternative", "alternativt", "alt rock", "alt-pop", "alt pop", "grunge", "britpop",
+            "neo-psychedelia", "neo psychedelia", "psychedelic", "rapcore", "rap rock", "art rock",
+            "альтернатив", "альт-рок", "альт-поп", "гранж", "бритпоп", "брит-поп"
+        ),
         "Rock" to listOf("rock", "hard rock", "classic rock", "post-rock", "progressive rock", "рок", "хард-рок", "пост-рок"),
         "Hip-Hop / Rap" to listOf(
             "hip-hop", "hip hop", "rap", "trap", "cloud rap", "boom bap", "drill", "russian rap", "emo rap",
@@ -137,10 +145,14 @@ object GenreStore {
         "Latin" to listOf("latin", "reggaeton", "salsa", "bachata", "латина", "латино", "реггетон", "сальса"),
         "Reggae" to listOf("reggae", "dancehall", "ska", "dub", "регги", "дэнсхолл", "ска"),
         "R&B / Funk" to listOf("r&b", "rnb", "soul", "funk", "neo-soul", "disco", "рнб", "соул", "фанк", "диско"),
-        "Pop" to listOf("pop", "synthpop", "electropop", "dark pop", "k-pop", "russian pop", "chanson", "поп", "синтипоп", "синти-поп", "электропоп", "кей-поп", "к-поп", "эстрада", "шансон"),
+        "Pop" to listOf(
+            "pop", "synthpop", "electropop", "dark pop", "europop", "adult contemporary",
+            "dance pop", "art pop", "k-pop", "russian pop", "chanson",
+            "поп", "синтипоп", "синти-поп", "электропоп", "кей-поп", "к-поп", "эстрада", "шансон"
+        ),
         "Jazz / Blues" to listOf("jazz", "blues", "swing", "bossa", "джаз", "блюз", "свинг", "босса"),
         "Instrumental" to listOf("classical", "orchestral", "piano", "instrumental", "классическая", "классика", "оркестровая", "фортепиано", "инструментал", "неоклассика"),
-        "Folk / Acoustic" to listOf("folk", "acoustic", "country", "фолк", "акустика", "акустическая", "кантри", "авторская песня", "народная", "бард"),
+        "Folk / Acoustic" to listOf("folk", "acoustic", "country", "singer-songwriter", "фолк", "акустика", "акустическая", "кантри", "авторская песня", "народная", "бард"),
         "World" to listOf("world", "ethnic", "celtic", "мировая", "этническая", "кельтская"),
         "Spoken / Comedy" to listOf("comedy", "spoken", "podcast", "комедия", "разговорный", "подкаст", "стендап")
     )
@@ -204,7 +216,8 @@ object GenreStore {
         "spotify", "under 2000 listeners", "all", "music", "good", "best", "check out",
         "russian", "english", "american", "british", "uk", "japanese", "german", "french",
         "swedish", "canadian", "australian", "male vocalists", "female vocalists",
-        "singer-songwriter", "90s", "00s", "2000s", "2010s", "2020s", "80s", "70s", "60s",
+        "90s", "00s", "2000s", "2010s", "2020s", "80s", "70s", "60s",
+        "furry", "monstercat", "seattle", "awesomename", "politically charged", "ncs",
         "разное", "другое", "неизвестно", "без жанра", "музыка", "песни", "новинки", "хиты"
     )
 
@@ -224,6 +237,7 @@ object GenreStore {
             runCatching {
                 File(app.filesDir, "artist_genres.json").delete()
                 File(app.filesDir, "artist_genres_v2.json").delete()
+                File(app.filesDir, "artist_genres_v3.json").delete()
             }
             val loaded = loadCache(app)
             if (loaded.isNotEmpty() && _artistGenres.value.isEmpty()) {
@@ -247,16 +261,17 @@ object GenreStore {
     private fun matchesKeyword(hay: String, kw: String): Boolean =
         if (kw in BOUNDARY_KW) containsWord(hay, kw) else hay.contains(kw)
 
-    fun normalizeGenre(raw: String?): String {
+    fun normalizeGenre(raw: String?, strict: Boolean = false): String {
         val clean = raw?.trim().orEmpty()
         if (clean.isEmpty()) return ""
-        normalizedCache[clean]?.let { return it }
-        val resolved = computeNormalizedGenre(clean)
-        if (normalizedCache.size < 2048) normalizedCache[clean] = resolved
+        val cache = if (strict) strictNormalizedCache else normalizedCache
+        cache[clean]?.let { return it }
+        val resolved = computeNormalizedGenre(clean, strict)
+        if (cache.size < 2048) cache[clean] = resolved
         return resolved
     }
 
-    private fun computeNormalizedGenre(clean: String): String {
+    private fun computeNormalizedGenre(clean: String, strict: Boolean): String {
         if (clean.equals("unknown", true) || clean.equals("<unknown>", true) || clean.equals("other", true) || clean.equals("none", true)) return ""
         id3NumRx.matchEntire(clean)?.groupValues?.get(1)?.toIntOrNull()?.let { code ->
             return ID3_GENRES[code].orEmpty()
@@ -266,6 +281,7 @@ object GenreStore {
         for ((label, keys) in GENRE_RULES) {
             for (k in keys) if (matchesKeyword(low, k)) return label
         }
+        if (strict) return ""
         return clean.split(' ').joinToString(" ") { w -> w.replaceFirstChar { it.uppercase() } }.take(26)
     }
 
@@ -310,19 +326,19 @@ object GenreStore {
 
     fun genreFor(track: Track, cache: Map<String, String> = _artistGenres.value): String {
         TrackMetaStore.getOverride(track.id)?.genre?.trim()?.takeIf { it.isNotEmpty() }?.let { manual ->
-            return normalizeGenre(manual).ifEmpty { manual }
+            return normalizeGenre(manual, strict = false).ifEmpty { manual }
         }
 
         val hint = detectTrackHintGenre(track)
         if (hint.isNotEmpty()) return hint
 
-        val emb = normalizeGenre(track.genre)
+        val emb = normalizeGenre(track.genre, strict = true)
         if (emb.isNotEmpty() && emb !in COARSE_GENRES) return emb
 
         val arts = splitTrackArtists(track.artist)
         var coarseCached = ""
         for (a in arts) {
-            val g = normalizeGenre(cache[a.lowercase(Locale.ROOT)])
+            val g = normalizeGenre(cache[a.lowercase(Locale.ROOT)], strict = true)
             if (g.isEmpty()) continue
             if (g !in COARSE_GENRES) return g
             if (coarseCached.isEmpty()) coarseCached = g
@@ -360,7 +376,7 @@ object GenreStore {
             for ((k, name) in canonicalNames) {
                 val tracksOfArt = artistTracksMap[k].orEmpty()
                 val specificEmb = tracksOfArt.asSequence()
-                    .map { normalizeGenre(it.genre) }
+                    .map { normalizeGenre(it.genre, strict = true) }
                     .firstOrNull { it.isNotEmpty() && it !in COARSE_GENRES }
                 if (specificEmb != null) {
                     if (curCache[k] != specificEmb) synchronized(curCache) { curCache[k] = specificEmb }
@@ -391,36 +407,33 @@ object GenreStore {
 
             _scanState.value = GenreScanState(true, 0, total, if (hasAiKey) "AI" else "Web")
             try {
-                // Stage 1: Gemini batch classification (22 artists/batch, allows "Unknown" to prevent hallucination)
+                // Stage 1: Sequential rate-limit-safe Gemini batches (38 artists/req with 429 backoff)
                 if (hasAiKey) {
-                    val batches = todo.keys.toList().chunked(22)
-                    coroutineScope {
-                        batches.map { batch ->
-                            async {
-                                aiGate.withPermit {
-                                    ensureActive()
-                                    val resolved = classifyBatchWithGemini(aiCfg, batch, canonicalNames, artistTracksMap, curCache)
-                                    var hits = 0
-                                    synchronized(curCache) {
-                                        for ((k, g) in resolved) {
-                                            curCache[k] = g
-                                            remainingKeys.remove(k)
-                                            if (g == "Phonk" && !hasExplicitPhonkHint(canonicalNames[k].orEmpty(), artistTracksMap[k].orEmpty())) {
-                                                verifyPhonkKeys.add(k)
-                                            }
-                                            hits++
-                                        }
+                    val batches = todo.keys.toList().chunked(38)
+                    for ((bIdx, batch) in batches.withIndex()) {
+                        ensureActive()
+                        aiGate.withPermit {
+                            val resolved = classifyBatchWithGemini(aiCfg, batch, canonicalNames, artistTracksMap, curCache)
+                            var hits = 0
+                            synchronized(curCache) {
+                                for ((k, g) in resolved) {
+                                    curCache[k] = g
+                                    remainingKeys.remove(k)
+                                    if (g == "Phonk" && !hasExplicitPhonkHint(canonicalNames[k].orEmpty(), artistTracksMap[k].orEmpty())) {
+                                        verifyPhonkKeys.add(k)
                                     }
-                                    if (hits > 0) {
-                                        val d = done.addAndGet(hits)
-                                        val copy = synchronized(curCache) { HashMap(curCache) }
-                                        _artistGenres.value = copy
-                                        saveCache(app, copy)
-                                        _scanState.value = GenreScanState(true, d.coerceAtMost(total), total, "AI")
-                                    }
+                                    hits++
                                 }
                             }
-                        }.awaitAll()
+                            if (hits > 0) {
+                                val d = done.addAndGet(hits)
+                                val copy = synchronized(curCache) { HashMap(curCache) }
+                                _artistGenres.value = copy
+                                saveCache(app, copy)
+                                _scanState.value = GenreScanState(true, d.coerceAtMost(total), total, "AI")
+                            }
+                        }
+                        if (bIdx < batches.lastIndex) delay(700L)
                     }
                 }
 
@@ -448,7 +461,7 @@ object GenreStore {
                     saveCache(app, copy)
                 }
 
-                // Stage 2: MusicBrainz -> iTunes (artist & song) -> Deezer -> audio refinement for Unknown/remaining
+                // Stage 2: MusicBrainz -> iTunes (paced) -> Deezer -> audio refinement for Unknown/remaining
                 val webTodo = remainingKeys.toList()
                 if (webTodo.isNotEmpty()) {
                     val dirty = AtomicInteger(0)
@@ -511,20 +524,22 @@ object GenreStore {
             appendLine("You are a precise music genre classifier for a DJ library.")
             appendLine("For each numbered artist, pick ONE accurate primary genre from this exact list:")
             appendLine(allowed.joinToString(", "))
-            appendLine("CRITICAL ANTI-HALLUCINATION RULES:")
-            appendLine("- If you are NOT genuinely familiar with an obscure/underground artist and their titles/tags do not clearly identify their style, return \"Unknown\". NEVER guess a random genre!")
-            appendLine("- STRICT PHONK RULE: Assign 'Phonk' ONLY to true Memphis Rap / Drift Phonk / Brazilian Phonk / Cowbell Phonk artists (e.g. Kordhell, DVRST, LXST CXNTURY, Pharmacist, Ghostface Playa, MoonDeity, INTERWORLD, Freddie Dredd, Hensonn, PlayaPhonk, KSLV Noh). NEVER assign 'Phonk' as a default/fallback, and NEVER put Hyperpop/Digicore, Color Bass, Dubstep, DnB, Indie, Alt-Pop, Vocaloid/VTuber, or unknown underground artists into 'Phonk'!")
-            appendLine("- 'Hyperpop / Digicore': digicore, hyperpop, glitchcore, krushclub, sigilkore, scenecore, dariacore (e.g. Odetari, 6arelyhuman, nightiger, glaive, ericdoa, 100 gecs, brakence, Jane Remover, midwxst, loveshy).")
-            appendLine("- 'Color Bass / Melodic': color bass, kawaii future bass, future riddim, melodic dubstep, melodic bass (e.g. Geoxor, Chime, Ace Aura, Virtual Riot, Au5, Skybreak, Steradlye, Chiru-san, Dakku, Paper Skies, Illenium, Seven Lions, Nurko, Snail's House).")
-            appendLine("- 'Drum & Bass': liquid DnB, neurofunk, jump up, dancefloor DnB, jungle, breakcore (e.g. Netsky, Sub Focus, Pendulum, Noisia, Fox Stevenson, Feint, Wilkinson, Muzz, Hybrid Minds, Dimension, Camo & Krooked, NCT, Rienk, Rameses B, goddard.).")
-            appendLine("- 'Soundtrack / OST': Vocaloid (Hatsune Miku, Kasane Teto, DECO*27), VTubers (Neuro-sama, Evil Neuro, Hololive), Anime OST/covers, Video Game OST (HOYO-MiX, Toby Fox, C418).")
-            appendLine("- 'Post-Punk': Russian/dark post-punk & coldwave (e.g. Молчат Дома, Кино, Буерак, Перемотка, Ploho).")
-            appendLine("- 'Indie' / 'Alternative' / 'Pop': indie pop/rock, dark alt-pop, modern pop (e.g. Stellar, John Michael Howell, Arctic Monkeys, The Marías, влад пиво, Три дня дождя, Дора, Мэйби Бэйби).")
+            appendLine("Classification guidelines:")
+            appendLine("- Classify every artist you recognize (mainstream, indie, EDM, NCS/Monstercat, Russian, anime/vocaloid, etc.) accurately.")
+            appendLine("- Only return \"Unknown\" if the artist is genuinely obscure/unrecognized AND titles/BPM/tags give no reliable clue.")
+            appendLine("- STRICT PHONK RULE: Assign 'Phonk' ONLY to true Memphis / Drift Phonk / Brazilian Phonk / Cowbell Phonk (e.g. Kordhell, DVRST, LXST CXNTURY, Pharmacist, Ghostface Playa, MoonDeity, INTERWORLD, Freddie Dredd, Hensonn, PlayaPhonk, ANGELPLAYA, SVRGE, ZEXSING, PINKII). NEVER use 'Phonk' as a fallback!")
+            appendLine("- 'Hyperpop / Digicore': digicore, hyperpop, glitchcore, krushclub, sigilkore, scenecore, dariacore (e.g. Odetari, 6arelyhuman, nightiger, loveshy, glaive, ericdoa, 100 gecs, brakence, Jane Remover).")
+            appendLine("- 'Color Bass / Melodic': color bass, kawaii future bass, future riddim, melodic dubstep/bass (e.g. Geoxor, Chime, Ace Aura, Virtual Riot, Au5, Skybreak, Steradlye, Chiru-san, Dakku, Kirara Magic, Paper Skies, Illenium, Seven Lions, Snail's House).")
+            appendLine("- 'Drum & Bass': liquid DnB, neurofunk, dancefloor DnB, jungle, breakcore (e.g. Netsky, Sub Focus, Pendulum, Noisia, Fox Stevenson, Feint, Wilkinson, Muzz, Hybrid Minds, Dimension, Camo & Krooked, Matrix & Futurebound, NCT, Rienk, Rameses B, goddard.).")
+            appendLine("- 'House': electro/bass/progressive/future house, UKG (e.g. Bad Computer, BEAUZ, Disclosure, Fred again..).")
+            appendLine("- 'Soundtrack / OST': Vocaloid (Hatsune Miku, Kasane Teto), VTubers (Neuro-sama, Evil Neuro, Hololive), Anime & Game OST (HOYO-MiX, Toby Fox, C418).")
+            appendLine("- 'Post-Punk': Russian/dark post-punk, coldwave, new wave (e.g. Молчат Дома, Кино, Буерак, Перемотка, Ploho).")
+            appendLine("- 'Indie' / 'Alternative' / 'Rock' / 'Metal' / 'Pop': e.g. SIAMES, Good Kid, JAWNY, Dominic Fike, Vance Joy, Bring Me The Horizon, Arctic Monkeys, The Marías, влад пиво, Три дня дождя, Дора.")
             appendLine("""Return ONLY valid raw JSON: {"items":[{"i":0,"g":"Exact Genre Or Unknown"}]}""")
         }
 
         val user = buildString {
-            appendLine("Classify these artists (use \"Unknown\" whenever unsure):")
+            appendLine("Classify these artists:")
             batchKeys.forEachIndexed { idx, k ->
                 val name = canonicalNames[k] ?: return@forEachIndexed
                 val trs = artistTracksMap[k].orEmpty()
@@ -538,7 +553,7 @@ object GenreStore {
                 val bpms = trs.mapNotNull { it.bpm.takeIf { b -> b > 45f } }.sorted()
                 val medBpm = if (bpms.isNotEmpty()) bpms[bpms.size / 2].toInt() else 0
                 val avgE = if (trs.isNotEmpty()) (trs.map { it.energy }.average() * 100).toInt() else 0
-                val embTag = trs.firstNotNullOfOrNull { normalizeGenre(it.genre).takeIf { s -> s.isNotEmpty() } }
+                val embTag = trs.firstNotNullOfOrNull { normalizeGenre(it.genre, strict = true).takeIf { s -> s.isNotEmpty() } }
                     ?: synchronized(curCache) { curCache[k].orEmpty() }
                 append("[").append(idx).append("] ").append(name)
                 if (coArts.isNotEmpty()) append(" | feat: ").append(coArts)
@@ -553,7 +568,7 @@ object GenreStore {
         fun buildPayload(withJsonMime: Boolean): JSONObject {
             val genCfg = JSONObject()
                 .put("temperature", 0.05)
-                .put("maxOutputTokens", 2048)
+                .put("maxOutputTokens", 4096)
             if (withJsonMime) genCfg.put("responseMimeType", "application/json")
             return JSONObject()
                 .put("systemInstruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", sys))))
@@ -562,10 +577,25 @@ object GenreStore {
         }
 
         val url = "${cfg.effectiveBaseUrl}/v1beta/models/${cfg.effectiveTextModelId}:generateContent"
-        var resp = postGemini(url, buildPayload(true), cfg.effectiveDjKey)
-        if (resp == null) {
-            delay(900L)
-            resp = postGemini(url, buildPayload(false), cfg.effectiveDjKey)
+        var useJsonMime = true
+        var resp: JSONObject? = null
+        for (attempt in 0 until 4) {
+            val (code, json) = postGemini(url, buildPayload(useJsonMime), cfg.effectiveDjKey)
+            if (json != null) {
+                resp = json
+                break
+            }
+            when {
+                code == 400 && useJsonMime -> {
+                    useJsonMime = false
+                    continue
+                }
+                code == 429 || code == 503 || code == 500 || code < 0 -> {
+                    val backoffMs = (3500L * (attempt + 1)).coerceAtMost(14_000L)
+                    delay(backoffMs)
+                }
+                else -> break
+            }
         }
         if (resp == null) return emptyMap()
 
@@ -590,7 +620,7 @@ object GenreStore {
                     if (idx !in batchKeys.indices) continue
                     val rawG = item.optString("g").trim()
                     if (rawG.equals("Unknown", true)) continue
-                    val g = normalizeGenre(rawG)
+                    val g = normalizeGenre(rawG, strict = true)
                     if (g.isNotEmpty()) out[batchKeys[idx]] = g
                 }
             } else {
@@ -599,7 +629,7 @@ object GenreStore {
                     val rawKey = it.next()
                     val rawG = obj.optString(rawKey).trim()
                     if (rawG.equals("Unknown", true)) continue
-                    val g = normalizeGenre(rawG)
+                    val g = normalizeGenre(rawG, strict = true)
                     if (g.isEmpty()) continue
                     val idx = rawKey.toIntOrNull()
                     if (idx != null && idx in batchKeys.indices) {
@@ -614,18 +644,19 @@ object GenreStore {
         return out
     }
 
-    private fun postGemini(url: String, body: JSONObject, apiKey: String): JSONObject? = runCatching {
+    private fun postGemini(url: String, body: JSONObject, apiKey: String): Pair<Int, JSONObject?> = runCatching {
         val req = Request.Builder()
             .url(url)
             .header("x-goog-api-key", apiKey)
             .post(body.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
             .build()
         aiClient.newCall(req).execute().use { r ->
-            if (!r.isSuccessful) return@use null
+            val code = r.code
+            if (!r.isSuccessful) return@use code to null
             val txt = r.body?.string().orEmpty()
-            if (txt.isBlank()) null else JSONObject(txt)
+            if (txt.isBlank()) code to null else code to JSONObject(txt)
         }
-    }.getOrNull()
+    }.getOrDefault(-1 to null)
 
     private suspend fun verifyAgainstWeb(artist: String, tracks: List<Track>): String {
         val mbG = fetchMusicBrainzArtistGenre(artist).orEmpty()
@@ -651,7 +682,7 @@ object GenreStore {
         if (deezerG.isNotEmpty() && deezerG !in COARSE_GENRES) return deezerG
 
         val coarse = mbG.ifEmpty { itunesG }.ifEmpty { deezerG }.ifEmpty {
-            tracks.asSequence().map { normalizeGenre(it.genre) }.firstOrNull { it.isNotEmpty() }.orEmpty()
+            tracks.asSequence().map { normalizeGenre(it.genre, strict = true) }.firstOrNull { it.isNotEmpty() }.orEmpty()
         }
         return refineCoarseArtistWithAudio(coarse, tracks)
     }
@@ -697,7 +728,7 @@ object GenreStore {
                 for (j in 0 until tags.length()) {
                     val to = tags.optJSONObject(j) ?: continue
                     val cnt = to.optInt("count", 0)
-                    val g = normalizeGenre(to.optString("name"))
+                    val g = normalizeGenre(to.optString("name"), strict = true)
                     if (g.isEmpty()) continue
                     if (g !in COARSE_GENRES && cnt > bestSpecificCnt) {
                         bestSpecific = g; bestSpecificCnt = cnt
@@ -713,17 +744,25 @@ object GenreStore {
         }.getOrNull()
     }
 
-    private fun fetchItunesGenre(artist: String, tracks: List<Track>): String? {
+    private suspend fun fetchItunesGenre(artist: String, tracks: List<Track>): String? {
         val want = norm(artist)
+        suspend fun itunesGet(url: String): String? {
+            itunesMutex.withLock {
+                val wait = 450L - (System.currentTimeMillis() - lastItunesReqMs)
+                if (wait > 0L) delay(wait)
+                lastItunesReqMs = System.currentTimeMillis()
+            }
+            return httpGet(url)
+        }
         runCatching {
             val url = HTTPS + "[itunes.apple.com/search?term=](https://itunes.apple.com/search?term=)" + enc(artist) + "&entity=musicArtist&country=US&limit=4"
-            val body = httpGet(url) ?: return@runCatching null
+            val body = itunesGet(url) ?: return@runCatching null
             val arr = JSONObject(body).optJSONArray("results") ?: return@runCatching null
             for (i in 0 until arr.length()) {
                 val o = arr.optJSONObject(i) ?: continue
                 val got = norm(o.optString("artistName"))
                 if (got == want || (want.length >= 4 && (got.startsWith(want) || want.startsWith(got)))) {
-                    val g = normalizeGenre(o.optString("primaryGenreName"))
+                    val g = normalizeGenre(o.optString("primaryGenreName"), strict = true)
                     if (g.isNotEmpty()) return g
                 }
             }
@@ -732,13 +771,13 @@ object GenreStore {
         if (sampleTitle.isNotEmpty()) {
             runCatching {
                 val url = HTTPS + "[itunes.apple.com/search?term=](https://itunes.apple.com/search?term=)" + enc("$artist $sampleTitle") + "&media=music&entity=song&country=US&limit=4"
-                val body = httpGet(url) ?: return@runCatching null
+                val body = itunesGet(url) ?: return@runCatching null
                 val arr = JSONObject(body).optJSONArray("results") ?: return@runCatching null
                 for (i in 0 until arr.length()) {
                     val o = arr.optJSONObject(i) ?: continue
                     val got = norm(o.optString("artistName"))
                     if (got == want || got.contains(want) || (want.length >= 4 && want.contains(got))) {
-                        val g = normalizeGenre(o.optString("primaryGenreName"))
+                        val g = normalizeGenre(o.optString("primaryGenreName"), strict = true)
                         if (g.isNotEmpty()) return g
                     }
                 }
@@ -765,7 +804,7 @@ object GenreStore {
             val dBody = httpGet(HTTPS + "[api.deezer.com/album/](https://api.deezer.com/album/)" + albId) ?: continue
             val gArr = JSONObject(dBody).optJSONObject("genres")?.optJSONArray("data") ?: continue
             for (j in 0 until gArr.length()) {
-                val g = normalizeGenre(gArr.optJSONObject(j)?.optString("name"))
+                val g = normalizeGenre(gArr.optJSONObject(j)?.optString("name"), strict = true)
                 if (g.isNotEmpty()) return@runCatching g
             }
         }
@@ -787,7 +826,7 @@ object GenreStore {
         val o = JSONObject(f.readText())
         val map = HashMap<String, String>(o.length())
         val it = o.keys()
-        while (it.hasNext()) { val k = it.next(); val v = normalizeGenre(o.optString(k)); if (v.isNotEmpty()) map[k] = v }
+        while (it.hasNext()) { val k = it.next(); val v = normalizeGenre(o.optString(k), strict = true); if (v.isNotEmpty()) map[k] = v }
         map
     }.getOrDefault(emptyMap())
 
