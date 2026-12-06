@@ -830,7 +830,9 @@ object GenreStore {
 
     private val PAIR_AFFINITY: Map<String, Float> = buildMap {
         fun link(a: String, b: String, w: Float) {
-            put("$a\vert{}$b", w)
+            put(a + "|" + b, w)
+            put(b + "|" + a, w)
+        }$b", w)
             put("$b\vert{}$a", w)
         }
         link("Color Bass / Melodic", "Dubstep / Bass", 0.72f)
@@ -904,7 +906,7 @@ object GenreStore {
         val g2 = normalizeGenre(raw2)
         if (g1.isEmpty() || g2.isEmpty()) return 0f
         if (g1 == g2) return 1f
-        PAIR_AFFINITY["$g1\vert{}$g2"]?.let { return it }
+        PAIR_AFFINITY[g1 + "|" + g2]?.let { return it }
         val f1 = GENRE_FAMILY[g1] ?: return -0.35f
         val f2 = GENRE_FAMILY[g2] ?: return -0.35f
         if (f1 == f2) {
@@ -915,7 +917,7 @@ object GenreStore {
                 else -> 0.10f
             }
         }
-        val pair = if (f1 < f2) "$f1\vert{}$f2" else "$f2\vert{}$f1"
+        val pair = if (f1 < f2) f1 + "|" + f2 else f2 + "|" + f1
         return when (pair) {
             "EDM_BASS|EDM_CLUB" -> 0.08f
             "CHILL|PHONK", "GUITAR|PHONK", "HEAVY|PHONK", "EDM_BASS|PHONK" -> -0.85f

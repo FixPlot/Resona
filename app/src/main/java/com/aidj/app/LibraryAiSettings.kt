@@ -180,8 +180,7 @@ object LibraryAiStore {
         prefs?.edit()?.putString("models_$k", JSONArray(models).toString())?.apply()
     }
 
-    private fun cacheKey(cfg: LibraryAiConfig): String =
-        "${cfg.provider.name}|${cfg.effectiveBaseUrl.lowercase(Locale.ROOT)}"
+    private fun cacheKey(cfg: LibraryAiConfig): String = cfg.provider.name + ":" + cfg.effectiveBaseUrl.lowercase(Locale.ROOT)
 
     private fun loadCachedModelsFor(cfg: LibraryAiConfig) {
         val k = cacheKey(cfg)
