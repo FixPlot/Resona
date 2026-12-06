@@ -91,8 +91,11 @@ object DjRequestEngine {
         val promptGenres = detectPromptGenres(promptLow, byGenre.keys)
         if (byGenre.isNotEmpty()) {
             val topGenres = byGenre.entries.sortedWith(
-                compareByDescending> { if (it.key in promptGenres) 1 else 0 }
-                    .thenByDescending { it.value }
+                Comparator { a, b ->
+                    val aHit = if (a.key in promptGenres) 1 else 0
+                    val bHit = if (b.key in promptGenres) 1 else 0
+                    if (bHit != aHit) bHit - aHit else b.value - a.value
+                }
             ).take(26)
             sb.append("Library genres (use exact names in 'genres' / 'excludeGenres'): ")
             sb.appendLine(topGenres.joinToString(", ") { "${it.key}(${it.value})" })
