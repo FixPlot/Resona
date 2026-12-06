@@ -519,18 +519,37 @@ fun LibraryScreenContent(
                         }.sortedWith(compareBy<GroupCardInfo> { it.key.isEmpty() }.thenByDescending { it.tracks.size }.thenBy { it.title.lowercase() })
                     }
                     Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.weight(1f)) {
-                            if (genreScan.isScanning) {
-                                CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp, color = accent)
-                                val stg = genreScan.stage.takeIf { it.isNotBlank() }?.let { " ($it)" }.orEmpty()
-                                Text(if (en) "Detecting genres$stg: ${genreScan.done}/${genreScan.total}" else "Определяю жанры$stg: ${genreScan.done}/${genreScan.total}", color = accent, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
-                            } else {
-                                IconGenreTag(accent, 15.dp)
-                                Text(if (en) "${groups.count { it.key.isNotEmpty() }} genres · Tags, MusicBrainz & AI" else "${groups.count { it.key.isNotEmpty() }} жанров · Теги, MusicBrainz и AI", color = Color.White.copy(alpha = 0.62f), fontSize = 11.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Column(Modifier.weight(1f).padding(end = 8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                if (genreScan.isScanning) {
+                                    CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp, color = accent)
+                                    val stg = genreScan.stage.takeIf { it.isNotBlank() }?.let { " (" + it + ")" }.orEmpty()
+                                    Text(
+                                        (if (en) "Detecting genres" else "Определяю жанры") + stg + ": " + genreScan.done + "/" + genreScan.total,
+                                        color = accent, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis
+                                    )
+                                } else {
+                                    IconGenreTag(accent, 15.dp)
+                                    Text(
+                                        groups.count { it.key.isNotEmpty() }.toString() + (if (en) " genres · Tags, MusicBrainz & AI" else " жанров · Теги, MusicBrainz и AI"),
+                                        color = Color.White.copy(alpha = 0.62f), fontSize = 11.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                            if (genreScan.lastError.isNotBlank()) {
+                                Text(genreScan.lastError, color = Color(0xFFF87171), fontSize = 10.5.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
                             }
                         }
-                        Box(Modifier.size(34.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.08f)).clickable { Haptics.tick(ctx, view); GenreStore.ensureResolved(ctx, st.allTracks, force = true) }, contentAlignment = Alignment.Center) {
-                            IconRefresh(Color.White.copy(alpha = 0.88f), 17.dp)
+                        Box(
+                            Modifier.size(34.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.08f)).clickable {
+                                Haptics.tick(ctx, view)
+                                if (genreScan.isScanning) GenreStore.stopScan()
+                                else GenreStore.ensureResolved(ctx, st.allTracks, force = true)
+                            },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            if (genreScan.isScanning) IconClose(Color(0xFFF87171), 14.dp)
+                            else IconRefresh(Color.White.copy(alpha = 0.88f), 17.dp)
                         }
                     }
                     GroupList(groups, accent, "lib_genres") { drill = LibDrillDown.GenreView(it.key) }

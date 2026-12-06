@@ -363,7 +363,7 @@ internal fun LibraryAiSettingsCard(st: DjUiState, accent: Color) {
             }
         }
 
-        // Status feedback
+        // Status & scan diagnostics feedback
         statusText?.let { (ok, msg) ->
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -379,8 +379,27 @@ internal fun LibraryAiSettingsCard(st: DjUiState, accent: Color) {
                 )
             }
         }
+        if (genreScan.isScanning) {
+            Text(
+                (if (en) "Scanning: " else "Сканирую: ") + genreScan.stage + " · " + genreScan.done + "/" + genreScan.total,
+                color = accent,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        if (genreScan.lastError.isNotBlank()) {
+            Text(
+                genreScan.lastError,
+                color = Color(0xFFF87171),
+                fontSize = 11.sp,
+                fontWeight = FontWeight.SemiBold,
+                lineHeight = 14.sp
+            )
+        }
 
-        // Action buttons: Test key + Re-scan genres
+        // Action buttons: Test key + Scan / Stop genres
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedButton(
                 onClick = {
@@ -390,7 +409,7 @@ internal fun LibraryAiSettingsCard(st: DjUiState, accent: Color) {
                     scope.launch {
                         val r = LibraryAiClient.testConnection(cfg)
                         testing = false
-                        r.onSuccess { info -> statusText = true to "OK · $info" }
+                        r.onSuccess { info -> statusText = true to ("OK · " + info) }
                             .onFailure { err -> statusText = false to (err.message?.take(120) ?: "Failed") }
                     }
                 },
@@ -412,29 +431,40 @@ internal fun LibraryAiSettingsCard(st: DjUiState, accent: Color) {
                 )
             }
 
-            Button(
-                onClick = {
-                    Haptics.snap(ctx, view)
-                    GenreStore.ensureResolved(ctx, st.allTracks, force = true)
-                    AppToast.show(if (en) "Re-scanning library genres..." else "Пересканирую жанры библиотеки...")
-                },
-                enabled = st.allTracks.isNotEmpty() && !genreScan.isScanning,
-                colors = ButtonDefaults.buttonColors(containerColor = accent),
-                shape = RoundedCornerShape(12.dp),
-                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
-                modifier = Modifier.weight(1.1f).height(40.dp)
-            ) {
-                if (genreScan.isScanning) {
-                    CircularProgressIndicator(Modifier.size(13.dp), strokeWidth = 2.dp, color = Color(0xFF0A0B0F))
+            if (genreScan.isScanning) {
+                OutlinedButton(
+                    onClick = {
+                        Haptics.snap(ctx, view)
+                        GenreStore.stopScan()
+                        AppToast.show(if (en) "Genre scan stopped" else "Скан жанров остановлен")
+                    },
+                    shape = RoundedCornerShape(12.dp),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                    modifier = Modifier.weight(1.1f).height(40.dp)
+                ) {
+                    CircularProgressIndicator(Modifier.size(12.dp), strokeWidth = 1.8.dp, color = Color(0xFFF87171))
                     Spacer(Modifier.width(6.dp))
                     Text(
-                        "${genreScan.stage} ${genreScan.done}/${genreScan.total}",
-                        color = Color(0xFF0A0B0F),
+                        (if (en) "Stop · " else "Стоп · ") + genreScan.done + "/" + genreScan.total,
+                        color = Color(0xFFF87171),
                         fontSize = 11.5.sp,
                         fontWeight = FontWeight.Bold,
                         maxLines = 1
                     )
-                } else {
+                }
+            } else {
+                Button(
+                    onClick = {
+                        Haptics.snap(ctx, view)
+                        GenreStore.ensureResolved(ctx, st.allTracks, force = true)
+                        AppToast.show(if (en) "Re-scanning library genres..." else "Пересканирую жанры библиотеки...")
+                    },
+                    enabled = st.allTracks.isNotEmpty(),
+                    colors = ButtonDefaults.buttonColors(containerColor = accent),
+                    shape = RoundedCornerShape(12.dp),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                    modifier = Modifier.weight(1.1f).height(40.dp)
+                ) {
                     Text(
                         if (en) "Scan genres" else "Скан жанров",
                         color = Color(0xFF0A0B0F),

@@ -177,15 +177,16 @@ object LibraryAiStore {
         val k = cacheKey(cfg)
         modelCache[k] = models
         if (cacheKey(_config.value) == k) _fetchedModels.value = models
-        prefs?.edit()?.putString("models_$k", JSONArray(models).toString())?.apply()
+        prefs?.edit()?.putString("models_" + k, JSONArray(models).toString())?.apply()
     }
 
-    private fun cacheKey(cfg: LibraryAiConfig): String = cfg.provider.name + ":" + cfg.effectiveBaseUrl.lowercase(Locale.ROOT)
+    private fun cacheKey(cfg: LibraryAiConfig): String =
+        cfg.provider.name + ":" + cfg.effectiveBaseUrl.lowercase(Locale.ROOT)
 
     private fun loadCachedModelsFor(cfg: LibraryAiConfig) {
         val k = cacheKey(cfg)
         modelCache[k]?.let { _fetchedModels.value = it; return }
-        val raw = prefs?.getString("models_$k", null)
+        val raw = prefs?.getString("models_" + k, null)
         val loaded = if (!raw.isNullOrBlank()) {
             runCatching {
                 val arr = JSONArray(raw)
@@ -202,7 +203,7 @@ object LibraryAiClient {
     private const val HTTP = "http" + "://"
     private val JSON_MEDIA = "application/json; charset=utf-8".toMediaType()
     private val THINK_RX = Regex("""<think>[\s\S]*?</think>""", RegexOption.IGNORE_CASE)
-    private val client by lazy { AppHttp.withTimeouts(15, 50, 15) }
+    private val client by lazy { AppHttp.withTimeouts(15, 65, 15) }
 
     fun effectiveConfig(): LibraryAiConfig? {
         val lib = LibraryAiStore.config.value
@@ -223,10 +224,10 @@ object LibraryAiClient {
 
     fun activeBadge(en: Boolean): String {
         val lib = LibraryAiStore.config.value
-        if (lib.hasOwnKey) return "${lib.provider.shortLabel} · ${lib.effectiveModel}"
+        if (lib.hasOwnKey) return lib.provider.shortLabel + " · " + lib.effectiveModel
         val dj = AiDjStore.config.value
         if (dj.effectiveDjKey.isNotBlank()) {
-            return if (en) "AI DJ key · ${dj.effectiveTextModelId}" else "Ключ AI DJ · ${dj.effectiveTextModelId}"
+            return if (en) ("AI DJ key · " + dj.effectiveTextModelId) else ("Ключ AI DJ · " + dj.effectiveTextModelId)
         }
         return if (en) "Not configured" else "Не настроено"
     }
@@ -249,6 +250,24 @@ object LibraryAiClient {
 
     private fun stripThink(raw: String): String =
         THINK_RX.replace(raw, "").trim()
+
+    private fun parseOpenAiSse(body: String): String {
+        val sb = StringBuilder()
+        body.lineSequence().forEach { line ->
+            val t = line.trim()
+            if (!t.startsWith("data:")) return@forEach
+            val payload = t.removePrefix("data:").trim()
+            if (payload.isEmpty() || payload == "[DONE]") return@forEach
+            runCatching {
+                val obj = JSONObject(payload)
+                val ch0 = obj.optJSONArray("choices")?.optJSONObject(0) ?: return@runCatching
+                val delta = ch0.optJSONObject("delta") ?: ch0.optJSONObject("message") ?: return@runCatching
+                val txt = delta.optString("content", "")
+                if (txt.isNotEmpty()) sb.append(txt)
+            }
+        }
+        return sb.toString()
+    }
 
     fun complete(
         systemPrompt: String,
@@ -279,7 +298,7 @@ object LibraryAiClient {
     ): LibraryAiResponse {
         val base = cleanBaseUrl(cfg.baseUrl, LibraryAiProvider.GEMINI)
         val model = cfg.effectiveModel.removePrefix("models/")
-        val url = "$base/v1beta/models/$model:generateContent"
+        val url = base + "/v1beta/models/" + model + ":generateContent"
 
         fun makeBody(withJsonMime: Boolean): JSONObject {
             val gen = JSONObject()
@@ -305,7 +324,7 @@ object LibraryAiClient {
                 val txt = r.body?.string().orEmpty()
                 val json = runCatching { JSONObject(txt) }.getOrNull()
                 if (!r.isSuccessful) {
-                    val msg = json?.optJSONObject("error")?.optString("message")?.take(160) ?: "HTTP ${r.code}"
+                    val msg = json?.optJSONObject("error")?.optString("message")?.take(160) ?: ("HTTP " + r.code)
                     return@use LibraryAiResponse(r.code, null, msg)
                 }
                 val out = json?.optJSONArray("candidates")?.optJSONObject(0)
@@ -325,7 +344,7 @@ object LibraryAiClient {
         }.getOrElse { LibraryAiResponse(-1, null, it.message?.take(140) ?: "Network error") }
 
         val first = exec(expectJson)
-        if (first.isSuccess || !expectJson || first.code != 400) return first
+        if (first.isSuccess || !expectJson || (first.code != 400 && first.code != 422)) return first
         return exec(false)
     }
 
@@ -342,7 +361,7 @@ object LibraryAiClient {
         fun buildBody(withTemp: Boolean): JSONObject = JSONObject().apply {
             put("model", model)
             put("max_tokens", maxTokens)
-            if (withTemp) put("temperature", temp)
+            if (withTemp) put("temperature", temp.coerceIn(0.0, 1.0))
             if (sys.isNotBlank()) put("system", sys)
             put("messages", JSONArray().put(JSONObject().put("role", "user").put("content", user)))
         }
@@ -358,7 +377,7 @@ object LibraryAiClient {
                 val txt = r.body?.string().orEmpty()
                 val json = runCatching { JSONObject(txt) }.getOrNull()
                 if (!r.isSuccessful) {
-                    val msg = json?.optJSONObject("error")?.optString("message")?.take(160) ?: "HTTP ${r.code}"
+                    val msg = json?.optJSONObject("error")?.optString("message")?.take(160) ?: ("HTTP " + r.code)
                     return@use LibraryAiResponse(r.code, null, msg)
                 }
                 val content = json?.optJSONArray("content")
@@ -375,12 +394,14 @@ object LibraryAiClient {
             }
         }.getOrElse { LibraryAiResponse(-1, null, it.message?.take(140) ?: "Network error") }
 
-        var res = exec("$base/messages", true)
+        var ep = base + "/messages"
+        var res = exec(ep, true)
         if (res.code == 404 && !base.endsWith("/v1", true)) {
-            res = exec("$base/v1/messages", true)
+            ep = base + "/v1/messages"
+            res = exec(ep, true)
         }
-        if (res.code == 400) {
-            res = exec("$base/messages", false)
+        if (res.code == 400 || res.code == 422) {
+            res = exec(ep, false)
         }
         return res
     }
@@ -395,6 +416,14 @@ object LibraryAiClient {
     ): LibraryAiResponse {
         val base = cleanBaseUrl(cfg.baseUrl, cfg.provider)
         val model = cfg.effectiveModel
+        val modelLow = model.lowercase(Locale.ROOT)
+        // Claude / thinking models on OpenAI-compatible proxies often reject response_format or temperature
+        val safeJsonFormat = expectJson &&
+            "claude" !in modelLow &&
+            "anthropic" !in modelLow &&
+            "thinking" !in modelLow &&
+            "reasoner" !in modelLow
+        val initialUseTemp = "thinking" !in modelLow && !modelLow.startsWith("o1") && !modelLow.startsWith("o3")
 
         fun buildBody(useJsonFormat: Boolean, useTemp: Boolean, useMaxCompletion: Boolean): JSONObject {
             val msgs = JSONArray()
@@ -403,6 +432,7 @@ object LibraryAiClient {
             return JSONObject().apply {
                 put("model", model)
                 put("messages", msgs)
+                put("stream", false)
                 if (useTemp) put("temperature", temp)
                 if (useMaxCompletion) put("max_completion_tokens", maxTokens) else put("max_tokens", maxTokens)
                 if (useJsonFormat) put("response_format", JSONObject().put("type", "json_object"))
@@ -412,31 +442,47 @@ object LibraryAiClient {
         fun exec(endpoint: String, body: JSONObject): LibraryAiResponse = runCatching {
             val req = Request.Builder()
                 .url(endpoint)
-                .header("Authorization", "Bearer ${cfg.apiKey.trim()}")
+                .header("Authorization", "Bearer " + cfg.apiKey.trim())
                 .header("X-Title", "Resona")
                 .header("HTTP-Referer", HTTPS + "github." + "com/FixPlot/Resona")
                 .post(body.toString().toRequestBody(JSON_MEDIA))
                 .build()
             client.newCall(req).execute().use { r ->
                 val txt = r.body?.string().orEmpty()
-                val json = runCatching { JSONObject(txt) }.getOrNull()
+                val trimmed = txt.trim()
                 if (!r.isSuccessful) {
+                    val json = runCatching { JSONObject(trimmed) }.getOrNull()
                     val errObj = json?.optJSONObject("error")
                     val msg = errObj?.optString("message")?.takeIf { it.isNotBlank() }?.take(160)
                         ?: json?.optString("message")?.takeIf { it.isNotBlank() }?.take(160)
-                        ?: "HTTP ${r.code}"
+                        ?: json?.optString("detail")?.takeIf { it.isNotBlank() }?.take(160)
+                        ?: ("HTTP " + r.code + (if (trimmed.isNotBlank() && !trimmed.startsWith("<")) (": " + trimmed.take(90)) else ""))
                     return@use LibraryAiResponse(r.code, null, msg)
                 }
-                val msgObj = json?.optJSONArray("choices")?.optJSONObject(0)?.optJSONObject("message")
-                val rawContent = when (val c = msgObj?.opt("content")) {
-                    is String -> c
-                    is JSONArray -> buildString {
-                        for (i in 0 until c.length()) {
-                            val part = c.optJSONObject(i) ?: continue
-                            if (part.optString("type", "text") == "text") append(part.optString("text"))
+                val rawContent = if (trimmed.startsWith("data:")) {
+                    parseOpenAiSse(trimmed)
+                } else {
+                    val json = runCatching { JSONObject(trimmed) }.getOrNull()
+                    val msgObj = json?.optJSONArray("choices")?.optJSONObject(0)?.optJSONObject("message")
+                    when (val c = msgObj?.opt("content")) {
+                        is String -> c
+                        is JSONArray -> buildString {
+                            for (i in 0 until c.length()) {
+                                val part = c.optJSONObject(i) ?: continue
+                                if (part.optString("type", "text") == "text") append(part.optString("text"))
+                            }
+                        }
+                        else -> {
+                            // Anthropic-style passthrough fallback
+                            val ca = json?.optJSONArray("content")
+                            if (ca != null) buildString {
+                                for (i in 0 until ca.length()) {
+                                    val blk = ca.optJSONObject(i) ?: continue
+                                    if (blk.optString("type") == "text") append(blk.optString("text"))
+                                }
+                            } else ""
                         }
                     }
-                    else -> ""
                 }
                 val out = stripThink(rawContent)
                 if (out.isBlank()) LibraryAiResponse(r.code, null, "Empty response")
@@ -444,24 +490,28 @@ object LibraryAiClient {
             }
         }.getOrElse { LibraryAiResponse(-1, null, it.message?.take(140) ?: "Network error") }
 
-        var ep = "$base/chat/completions"
-        var res = exec(ep, buildBody(useJsonFormat = expectJson, useTemp = true, useMaxCompletion = false))
+        var ep = base + "/chat/completions"
+        var res = exec(ep, buildBody(useJsonFormat = safeJsonFormat, useTemp = initialUseTemp, useMaxCompletion = false))
         if (res.code == 404) {
-            val altEp = if (base.endsWith("/v1", true)) "${base.dropLast(3)}/chat/completions" else "$base/v1/chat/completions"
-            val altRes = exec(altEp, buildBody(useJsonFormat = expectJson, useTemp = true, useMaxCompletion = false))
+            val altEp = if (base.endsWith("/v1", true)) (base.dropLast(3) + "/chat/completions") else (base + "/v1/chat/completions")
+            val altRes = exec(altEp, buildBody(useJsonFormat = safeJsonFormat, useTemp = initialUseTemp, useMaxCompletion = false))
             if (altRes.code != 404) {
                 ep = altEp
                 res = altRes
             }
         }
-        if (res.isSuccess || res.code != 400) return res
+        if (res.isSuccess) return res
 
-        val errLow = res.error.orEmpty().lowercase(Locale.ROOT)
-        val wantMaxComp = "max_completion_tokens" in errLow
-        val dropTemp = "temperature" in errLow || wantMaxComp
-        val retry1 = exec(ep, buildBody(useJsonFormat = false, useTemp = !dropTemp, useMaxCompletion = wantMaxComp))
-        if (retry1.isSuccess || retry1.code != 400) return retry1
-        return exec(ep, buildBody(useJsonFormat = false, useTemp = false, useMaxCompletion = true))
+        // Retry with stripped optional params on 400 / 422 / 500 (proxies rejecting response_format / temperature / max_tokens)
+        if (res.code == 400 || res.code == 422 || (safeJsonFormat && res.code == 500)) {
+            val errLow = res.error.orEmpty().lowercase(Locale.ROOT)
+            val wantMaxComp = "max_completion_tokens" in errLow
+            val dropTemp = "temperature" in errLow || wantMaxComp || !initialUseTemp
+            val retry1 = exec(ep, buildBody(useJsonFormat = false, useTemp = !dropTemp, useMaxCompletion = wantMaxComp))
+            if (retry1.isSuccess || (retry1.code != 400 && retry1.code != 422)) return retry1
+            return exec(ep, buildBody(useJsonFormat = false, useTemp = false, useMaxCompletion = !wantMaxComp))
+        }
+        return res
     }
 
     suspend fun fetchModels(cfg: LibraryAiConfig): Result<List<String>> = withContext(Dispatchers.IO) {
@@ -484,14 +534,14 @@ object LibraryAiClient {
     private fun fetchGeminiModels(cfg: LibraryAiConfig): List<String> {
         val base = cleanBaseUrl(cfg.baseUrl, LibraryAiProvider.GEMINI)
         val req = Request.Builder()
-            .url("$base/v1beta/models?pageSize=100")
+            .url(base + "/v1beta/models?pageSize=100")
             .header("x-goog-api-key", cfg.apiKey.trim())
             .get().build()
         val body = client.newCall(req).execute().use { r ->
             val t = r.body?.string().orEmpty()
             if (!r.isSuccessful) {
                 val msg = runCatching { JSONObject(t).optJSONObject("error")?.optString("message") }.getOrNull()?.take(120)
-                error(msg?.takeIf { it.isNotBlank() } ?: "HTTP ${r.code}")
+                error(msg?.takeIf { it.isNotBlank() } ?: ("HTTP " + r.code))
             }
             t
         }
@@ -516,7 +566,7 @@ object LibraryAiClient {
     private fun fetchClaudeModels(cfg: LibraryAiConfig): List<String> {
         val base = cleanBaseUrl(cfg.baseUrl, LibraryAiProvider.CLAUDE)
         val req = Request.Builder()
-            .url("$base/models?limit=100")
+            .url(base + "/models?limit=100")
             .header("x-api-key", cfg.apiKey.trim())
             .header("anthropic-version", "2023-06-01")
             .get().build()
@@ -524,7 +574,7 @@ object LibraryAiClient {
             val t = r.body?.string().orEmpty()
             if (!r.isSuccessful) {
                 val msg = runCatching { JSONObject(t).optJSONObject("error")?.optString("message") }.getOrNull()?.take(120)
-                error(msg?.takeIf { it.isNotBlank() } ?: "HTTP ${r.code}")
+                error(msg?.takeIf { it.isNotBlank() } ?: ("HTTP " + r.code))
             }
             t
         }
@@ -538,20 +588,21 @@ object LibraryAiClient {
         fun tryGet(url: String): Pair<Int, String> {
             val req = Request.Builder()
                 .url(url)
-                .header("Authorization", "Bearer ${cfg.apiKey.trim()}")
+                .header("Authorization", "Bearer " + cfg.apiKey.trim())
                 .header("X-Title", "Resona")
                 .get().build()
             return client.newCall(req).execute().use { r -> r.code to r.body?.string().orEmpty() }
         }
-        var (code, body) = tryGet("$base/models")
-        if (code == 404) {
-            val alt = if (base.endsWith("/v1", true)) "${base.dropLast(3)}/models" else "$base/v1/models"
-            val r2 = tryGet(alt)
-            code = r2.first; body = r2.second
+        var pair = tryGet(base + "/models")
+        if (pair.first == 404) {
+            val alt = if (base.endsWith("/v1", true)) (base.dropLast(3) + "/models") else (base + "/v1/models")
+            pair = tryGet(alt)
         }
+        val code = pair.first
+        val body = pair.second
         if (code !in 200..299) {
             val msg = runCatching { JSONObject(body).optJSONObject("error")?.optString("message") }.getOrNull()?.take(120)
-            error(msg?.takeIf { it.isNotBlank() } ?: "HTTP $code")
+            error(msg?.takeIf { it.isNotBlank() } ?: ("HTTP " + code))
         }
         val trimmed = body.trim()
         val arr = when {
@@ -580,15 +631,15 @@ object LibraryAiClient {
             ?: return@withContext Result.failure(IllegalStateException("No API key"))
         val t0 = System.currentTimeMillis()
         val res = complete(
-            systemPrompt = "Reply with only OK.",
+            systemPrompt = "Return ONLY raw JSON: {\"ok\":true}",
             userPrompt = "Ping",
-            expectJson = false,
+            expectJson = true,
             temperature = 0.0,
-            maxTokens = 16,
+            maxTokens = 32,
             overrideConfig = eff
         )
         val dt = (System.currentTimeMillis() - t0).coerceAtLeast(1L)
-        if (res.isSuccess) Result.success("${eff.provider.shortLabel} · ${eff.effectiveModel} (${dt} ms)")
-        else Result.failure(IllegalStateException(res.error ?: "HTTP ${res.code}"))
+        if (res.isSuccess) Result.success(eff.provider.shortLabel + " · " + eff.effectiveModel + " (" + dt + " ms)")
+        else Result.failure(IllegalStateException(res.error ?: ("HTTP " + res.code)))
     }
 }
