@@ -297,12 +297,30 @@ internal fun AiDjSettingsTab(st: DjUiState, accent: Color) {
     ) {
         Column(Modifier.fillMaxWidth().padding(bottom = 8.dp)) {
             SegmentedChoice(GeminiTextModel.entries.map { it to it.label }, cfg.textModel, accent) { m ->
-                AiDjStore.update { it.copy(textModel = m) }
+                AiDjStore.update { it.copy(textModel = m, customTextModel = "") }
             }
             Spacer(Modifier.height(8.dp))
+            OutlinedTextField(
+                value = cfg.customTextModel,
+                onValueChange = { v -> AiDjStore.update { it.copy(customTextModel = v) } },
+                label = { Text(if (s.isEn) "Custom Text Model ID (optional)" else "Своя текстовая модель (необяз.)", fontSize = 12.sp) },
+                placeholder = { Text(cfg.textModel.modelId, color = Color.White.copy(alpha = 0.35f), fontSize = 11.sp) },
+                singleLine = true, shape = RoundedCornerShape(12.dp), colors = fieldColors,
+                modifier = Modifier.fillMaxWidth()
+            )
+            Spacer(Modifier.height(8.dp))
             SegmentedChoice(GeminiTtsModel.entries.map { it to it.label }, cfg.ttsModel, accent) { m ->
-                AiDjStore.update { it.copy(ttsModel = m) }
+                AiDjStore.update { it.copy(ttsModel = m, customTtsModel = "") }
             }
+            Spacer(Modifier.height(8.dp))
+            OutlinedTextField(
+                value = cfg.customTtsModel,
+                onValueChange = { v -> AiDjStore.update { it.copy(customTtsModel = v) } },
+                label = { Text(if (s.isEn) "Custom TTS Model ID (optional)" else "Своя TTS-модель (необяз.)", fontSize = 12.sp) },
+                placeholder = { Text(cfg.ttsModel.modelId, color = Color.White.copy(alpha = 0.35f), fontSize = 11.sp) },
+                singleLine = true, shape = RoundedCornerShape(12.dp), colors = fieldColors,
+                modifier = Modifier.fillMaxWidth()
+            )
             Spacer(Modifier.height(8.dp))
             OutlinedTextField(
                 value = cfg.baseUrl,

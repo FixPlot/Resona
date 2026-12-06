@@ -96,6 +96,8 @@ object AudioProfileManager {
 
         val volReceiver = object : BroadcastReceiver() {
             override fun onReceive(context: Context?, intent: Intent?) {
+                val stream = intent?.getIntExtra("android.media.EXTRA_VOLUME_STREAM_TYPE", -1) ?: -1
+                if (stream != -1 && stream != AudioManager.STREAM_MUSIC) return
                 refreshDvcHeadroom()
             }
         }

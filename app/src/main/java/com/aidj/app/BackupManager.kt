@@ -166,6 +166,8 @@ object BackupManager {
             .put("enabled", ai.enabled)
             .put("textModel", ai.textModel.name)
             .put("ttsModel", ai.ttsModel.name)
+            .put("customTextModel", ai.customTextModel)
+            .put("customTtsModel", ai.customTtsModel)
             .put("economyMode", ai.economyMode)
             .put("economyTts", ai.economyTts.name)
             .put("edgeVoice", ai.edgeVoice.name)
@@ -379,6 +381,8 @@ object BackupManager {
                         enabled = a.optBoolean("enabled", cur.enabled),
                         textModel = runCatching { GeminiTextModel.valueOf(a.optString("textModel", cur.textModel.name)) }.getOrDefault(cur.textModel),
                         ttsModel = runCatching { GeminiTtsModel.valueOf(a.optString("ttsModel", cur.ttsModel.name)) }.getOrDefault(cur.ttsModel),
+                        customTextModel = a.optString("customTextModel", cur.customTextModel),
+                        customTtsModel = a.optString("customTtsModel", cur.customTtsModel),
                         economyMode = a.optBoolean("economyMode", cur.economyMode),
                         economyTts = runCatching { EconomyTtsEngine.valueOf(a.optString("economyTts", cur.economyTts.name)) }.getOrDefault(cur.economyTts),
                         edgeVoice = runCatching { EdgeVoice.valueOf(a.optString("edgeVoice", cur.edgeVoice.name)) }.getOrDefault(cur.edgeVoice),

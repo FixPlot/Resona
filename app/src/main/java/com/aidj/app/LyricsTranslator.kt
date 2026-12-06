@@ -150,6 +150,8 @@ object LyricsTranslator {
             saveToDisk(app, track.id, targetLang, result)
             memCache.put(key, result)
             Result.success(result)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: Exception) {
             Result.failure(e)
         }
@@ -187,8 +189,8 @@ object LyricsTranslator {
                 .put("generationConfig", gen)
         }
 
-        val url = "${cfg.effectiveBaseUrl}/v1beta/models/${cfg.textModel.modelId}:generateContent?key=${cfg.effectiveDjKey}"
-        val rawResp = postGemini(url, buildBody(true)) ?: postGemini(url, buildBody(false))
+        val url = "${cfg.effectiveBaseUrl}/v1beta/models/${cfg.effectiveTextModelId}:generateContent"
+        val rawResp = postGemini(url, buildBody(true), cfg.effectiveDjKey) ?: postGemini(url, buildBody(false), cfg.effectiveDjKey)
             ?: throw IllegalStateException(AppStrings.current().errGeminiGeneric)
 
         val text = rawResp.optJSONArray("candidates")
@@ -204,9 +206,10 @@ object LyricsTranslator {
         return parseChunkJson(text)
     }
 
-    private fun postGemini(url: String, body: JSONObject): JSONObject? {
+    private fun postGemini(url: String, body: JSONObject, apiKey: String): JSONObject? {
         val req = Request.Builder()
             .url(url)
+            .apply { if (apiKey.isNotBlank()) header("x-goog-api-key", apiKey) }
             .post(body.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
             .build()
         return client.newCall(req).execute().use { resp ->

@@ -72,6 +72,8 @@ data class PhoneConnectUiState(
     val serverEnabled: Boolean = false,
     val serverRunning: Boolean = false,
     val localIp: String = "127.0.0.1",
+    val lanPin: String = "",
+    val requireLanPin: Boolean = true,
     val pcAddress: String = "",
     val pcConnected: Boolean = false,
     val controlPcMode: Boolean = false,
@@ -129,9 +131,25 @@ object PhoneConnectManager {
         val p = c.getSharedPreferences("ai_dj_connect", Context.MODE_PRIVATE)
         val srvOn = p.getBoolean("srv_on", false)
         val pcAddr = p.getString("pc_addr", "") ?: ""
-        _state.update { it.copy(serverEnabled = srvOn, localIp = detectLanIp(), pcAddress = pcAddr) }
+        val pin = p.getString("lan_pin", null)?.takeIf { it.length in 4..12 }
+            ?: (100000 + java.security.SecureRandom().nextInt(900000)).toString().also {
+                p.edit().putString("lan_pin", it).apply()
+            }
+        val reqPin = p.getBoolean("req_pin", true)
+        _state.update { it.copy(serverEnabled = srvOn, localIp = detectLanIp(), lanPin = pin, requireLanPin = reqPin, pcAddress = pcAddr) }
         if (srvOn) startLibraryServer()
         if (pcAddr.isNotBlank()) connectPc(pcAddr, silent = true)
+    }
+
+    fun setRequireLanPin(enabled: Boolean) {
+        appCtx?.getSharedPreferences("ai_dj_connect", Context.MODE_PRIVATE)?.edit()?.putBoolean("req_pin", enabled)?.apply()
+        _state.update { it.copy(requireLanPin = enabled) }
+    }
+
+    fun regenerateLanPin() {
+        val pin = (100000 + java.security.SecureRandom().nextInt(900000)).toString()
+        appCtx?.getSharedPreferences("ai_dj_connect", Context.MODE_PRIVATE)?.edit()?.putString("lan_pin", pin)?.apply()
+        _state.update { it.copy(lanPin = pin) }
     }
 
     fun setServerEnabled(enabled: Boolean) {
@@ -241,6 +259,10 @@ object PhoneConnectManager {
                     if (serverRunning.get()) {
                         rb.header("X-AIDJ-Phone-Port", PHONE_HTTP_PORT.toString())
                         rb.header("X-AIDJ-Phone-Name", Build.MODEL.ifBlank { "Android Phone" })
+                        val stNow = _state.value
+                        if (stNow.requireLanPin && stNow.lanPin.isNotBlank()) {
+                            rb.header("X-Resona-Pin", stNow.lanPin)
+                        }
                     }
                     val body = lanClient.newCall(rb.build()).execute().use { r ->
                         if (!r.isSuccessful) error("HTTP ${r.code}")
@@ -380,6 +402,7 @@ object PhoneConnectManager {
                     .put("positionMs", pos)
                     .put("isPlaying", wasPlaying)
                     .put("phonePort", if (serverRunning.get()) PHONE_HTTP_PORT else 0)
+                    .put("phonePin", if (serverRunning.get() && _state.value.requireLanPin) _state.value.lanPin else "")
                 val req = Request.Builder()
                     .url("http://$addr/api/handoff")
                     .post(j.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
@@ -546,13 +569,39 @@ object PhoneConnectManager {
             val parts = reqLine.split(' ')
             if (parts.size < 2) return
             val method = parts[0]
-            val path = parts[1].substringBefore('?')
+            val rawTarget = parts[1]
+            val path = rawTarget.substringBefore('?')
+            val queryStr = rawTarget.substringAfter('?', "")
 
-            var contentLength = 0; var rangeHeader: String? = null
+            var contentLength = 0; var rangeHeader: String? = null; var providedPin = ""
             for (i in 1 until lines.size) {
                 val h = lines[i]; if (h.isEmpty()) break
-                if (h.startsWith("Content-Length:", ignoreCase = true)) contentLength = h.substringAfter(':').trim().toIntOrNull() ?: 0
-                else if (h.startsWith("Range:", ignoreCase = true)) rangeHeader = h.substringAfter(':').trim()
+                when {
+                    h.startsWith("Content-Length:", ignoreCase = true) ->
+                        contentLength = h.substringAfter(':').trim().toIntOrNull() ?: 0
+                    h.startsWith("Range:", ignoreCase = true) ->
+                        rangeHeader = h.substringAfter(':').trim()
+                    h.startsWith("X-Resona-Pin:", ignoreCase = true) || h.startsWith("X-AIDJ-Pin:", ignoreCase = true) ->
+                        providedPin = h.substringAfter(':').trim()
+                    h.startsWith("Authorization:", ignoreCase = true) -> {
+                        val v = h.substringAfter(':').trim()
+                        if (v.startsWith("Bearer ", ignoreCase = true) && providedPin.isEmpty()) {
+                            providedPin = v.substring(7).trim()
+                        }
+                    }
+                }
+            }
+            if (providedPin.isEmpty() && queryStr.isNotEmpty()) {
+                queryStr.split('&').forEach { kv ->
+                    if (kv.startsWith("pin=", ignoreCase = true)) providedPin = kv.substringAfter('=').trim()
+                }
+            }
+
+            val stSnap = _state.value
+            val isAuthorized = !stSnap.requireLanPin || stSnap.lanPin.isBlank() || providedPin == stSnap.lanPin
+            if (path != "/ping" && !isAuthorized) {
+                writeJson(out, 401, """{"ok":false,"error":"PIN required (X-Resona-Pin)"}""")
+                return
             }
 
             val allTracks = DjEngine.state.value.allTracks
@@ -560,8 +609,9 @@ object PhoneConnectManager {
                 method == "GET" && path == "/ping" -> {
                     val j = JSONObject()
                         .put("name", Build.MODEL.ifBlank { "Android Phone" })
-                        .put("tracks", allTracks.size)
+                        .put("tracks", if (isAuthorized) allTracks.size else 0)
                         .put("port", PHONE_HTTP_PORT)
+                        .put("authRequired", stSnap.requireLanPin)
                     writeJson(out, 200, j.toString())
                 }
                 method == "GET" && path == "/library" -> {
@@ -661,15 +711,16 @@ object PhoneConnectManager {
     }
 
     private fun writeJson(out: OutputStream, code: Int, body: String) {
-        val statusText = when (code) { 200 -> "OK"; 400 -> "Bad Request"; 404 -> "Not Found"; else -> "Error" }
+        val statusText = when (code) { 200 -> "OK"; 400 -> "Bad Request"; 401 -> "Unauthorized"; 403 -> "Forbidden"; 404 -> "Not Found"; else -> "Error" }
         val bytes = body.toByteArray(Charsets.UTF_8)
-        val hdr = "HTTP/1.1 $code $statusText\r\nContent-Type: application/json; charset=utf-8\r\nContent-Length:${bytes.size}\r\nConnection: close\r\n\r\n"
+        val hdr = "HTTP/1.1 $code $statusText\r\nContent-Type: application/json; charset=utf-8\r\nContent-Length: ${bytes.size}\r\nConnection: close\r\n\r\n"
         out.write(hdr.toByteArray(Charsets.US_ASCII))
         out.write(bytes); out.flush()
     }
 
     private fun writeStatus(out: OutputStream, code: Int) {
-        out.write("HTTP/1.1 $code Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".toByteArray(Charsets.US_ASCII))
+        val statusText = when (code) { 400 -> "Bad Request"; 401 -> "Unauthorized"; 403 -> "Forbidden"; 404 -> "Not Found"; 416 -> "Range Not Satisfiable"; else -> "Error" }
+        out.write("HTTP/1.1 $code $statusText\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".toByteArray(Charsets.US_ASCII))
         out.flush()
     }
 

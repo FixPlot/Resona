@@ -521,7 +521,8 @@ object AiDjController {
         var outFile: File? = null; var usedEngine = ""; var ttsFail = ""; var ttsSrc = "Gemini TTS"
         if (!cfg.economyMode && cfg.effectiveTtsKey.isNotBlank()) {
             val r = runCatching { synthesizeGeminiTts(ctx, cfg, script, stamp) }
-            r.getOrNull()?.takeIf { it.exists() && it.length() > 200 }?.let { outFile = it; usedEngine = "${cfg.ttsModel.label} · ${cfg.voice.apiName}" }
+            val ttsLbl = cfg.customTtsModel.trim().ifEmpty { cfg.ttsModel.label }
+            r.getOrNull()?.takeIf { it.exists() && it.length() > 200 }?.let { outFile = it; usedEngine = "$ttsLbl · ${cfg.voice.apiName}" }
                 ?: run { ttsFail = r.exceptionOrNull()?.message?.take(130).orEmpty() }
         }
         if (outFile == null && (!cfg.economyMode || cfg.economyTts == EconomyTtsEngine.EDGE)) {
@@ -673,7 +674,7 @@ object AiDjController {
             .put("systemInstruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", sysText))))
             .put("contents", JSONArray().put(JSONObject().put("role", "user").put("parts", JSONArray().put(JSONObject().put("text", userText)))))
             .put("generationConfig", JSONObject().put("temperature", 0.92).put("maxOutputTokens", 420))
-        val resp = postJson("${cfg.effectiveBaseUrl}/v1beta/models/${cfg.textModel.modelId}:generateContent?key=${cfg.effectiveDjKey}", payload, 24_000, "DJ")
+        val resp = postJson("${cfg.effectiveBaseUrl}/v1beta/models/${cfg.effectiveTextModelId}:generateContent", payload, 24_000, "DJ", cfg.effectiveDjKey)
         val raw = resp.optJSONArray("candidates")?.optJSONObject(0)?.optJSONObject("content")?.optJSONArray("parts")
             ?.let { parts -> buildString { for (i in 0 until parts.length()) parts.optJSONObject(i)?.optString("text")?.let { append(it) } } }?.trim().orEmpty()
         return if (raw.isNotBlank()) DjRequestEngine.parseGeminiJson(raw, "Auto vibe", allTracks) else null
@@ -738,7 +739,7 @@ object AiDjController {
             .put("systemInstruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", sysText))))
             .put("contents", JSONArray().put(JSONObject().put("role", "user").put("parts", JSONArray().put(JSONObject().put("text", userText)))))
             .put("generationConfig", JSONObject().put("temperature", 0.72).put("maxOutputTokens", 480))
-        val resp = postJson("${cfg.effectiveBaseUrl}/v1beta/models/${cfg.textModel.modelId}:generateContent?key=${cfg.effectiveDjKey}", payload, 26_000, "DJ")
+        val resp = postJson("${cfg.effectiveBaseUrl}/v1beta/models/${cfg.effectiveTextModelId}:generateContent", payload, 26_000, "DJ", cfg.effectiveDjKey)
         val raw = resp.optJSONArray("candidates")?.optJSONObject(0)?.optJSONObject("content")?.optJSONArray("parts")
             ?.let { parts -> buildString { for (i in 0 until parts.length()) parts.optJSONObject(i)?.optString("text")?.let { append(it) } } }?.trim().orEmpty()
         return if (raw.isNotBlank()) DjRequestEngine.parseGeminiJson(raw, prompt, allTracks) else null
@@ -773,8 +774,8 @@ object AiDjController {
             .put("systemInstruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", sysText))))
             .put("contents", JSONArray().put(JSONObject().put("role", "user").put("parts", JSONArray().put(JSONObject().put("text", userText)))))
             .put("generationConfig", JSONObject().put("temperature", 0.65).put("maxOutputTokens", 120))
-        val url = "${cfg.effectiveBaseUrl}/v1beta/models/${cfg.textModel.modelId}:generateContent?key=${cfg.effectiveDjKey}"
-        val resp = postJson(url, payload, timeoutMs = 15_000, stage = "MixDir")
+        val url = "${cfg.effectiveBaseUrl}/v1beta/models/${cfg.effectiveTextModelId}:generateContent"
+        val resp = postJson(url, payload, timeoutMs = 15_000, stage = "MixDir", apiKey = cfg.effectiveDjKey)
         val raw = resp.optJSONArray("candidates")?.optJSONObject(0)?.optJSONObject("content")?.optJSONArray("parts")
             ?.let { parts -> buildString { for (i in 0 until parts.length()) parts.optJSONObject(i)?.optString("text")?.let { append(it) } } }?.trim().orEmpty()
         return if (raw.isNotBlank()) DjRequestEngine.parseMixDirectiveJson(raw, current.id, next.id) else null
@@ -917,8 +918,8 @@ object AiDjController {
             .put("contents", JSONArray().put(JSONObject().put("role", "user").put("parts", JSONArray().put(JSONObject().put("text", userText)))))
             .put("generationConfig", genCfg)
 
-        val url = "${cfg.effectiveBaseUrl}/v1beta/models/${cfg.textModel.modelId}:generateContent?key=${cfg.effectiveDjKey}"
-        val resp = postJson(url, payload, timeoutMs = 30_000, stage = "DJ")
+        val url = "${cfg.effectiveBaseUrl}/v1beta/models/${cfg.effectiveTextModelId}:generateContent"
+        val resp = postJson(url, payload, timeoutMs = 30_000, stage = "DJ", apiKey = cfg.effectiveDjKey)
         val raw = resp.optJSONArray("candidates")
             ?.optJSONObject(0)
             ?.optJSONObject("content")
@@ -968,16 +969,16 @@ object AiDjController {
                 )
         }
 
-        val url = "${cfg.effectiveBaseUrl}/v1beta/models/${cfg.ttsModel.modelId}:generateContent?key=${cfg.effectiveTtsKey}"
+        val url = "${cfg.effectiveBaseUrl}/v1beta/models/${cfg.effectiveTtsModelId}:generateContent"
         val resp = try {
-            postJson(url, buildPayload(useShortVoice = false, withMeta = true), timeoutMs = 22_000, stage = "TTS")
+            postJson(url, buildPayload(useShortVoice = false, withMeta = true), timeoutMs = 22_000, stage = "TTS", apiKey = cfg.effectiveTtsKey)
         } catch (e: ApiHttpException) {
             if (e.code != 400) throw e
             try {
-                postJson(url, buildPayload(useShortVoice = true, withMeta = true), timeoutMs = 22_000, stage = "TTS")
+                postJson(url, buildPayload(useShortVoice = true, withMeta = true), timeoutMs = 22_000, stage = "TTS", apiKey = cfg.effectiveTtsKey)
             } catch (e2: ApiHttpException) {
                 if (e2.code != 400) throw e2
-                postJson(url, buildPayload(useShortVoice = false, withMeta = false), timeoutMs = 22_000, stage = "TTS")
+                postJson(url, buildPayload(useShortVoice = false, withMeta = false), timeoutMs = 22_000, stage = "TTS", apiKey = cfg.effectiveTtsKey)
             }
         }
 
@@ -1127,9 +1128,10 @@ object AiDjController {
         add("энергия ${(t.energy * 100).toInt()}%")
     }.joinToString(", ")
 
-    private fun postJson(urlStr: String, body: JSONObject, timeoutMs: Int, stage: String = "Gemini"): JSONObject {
+    private fun postJson(urlStr: String, body: JSONObject, timeoutMs: Int, stage: String = "Gemini", apiKey: String = ""): JSONObject {
         val req = Request.Builder()
             .url(urlStr)
+            .apply { if (apiKey.isNotBlank()) header("x-goog-api-key", apiKey) }
             .post(body.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
             .build()
         val cli = if (timeoutMs == 30_000) httpClient else httpClient.newBuilder().readTimeout(timeoutMs.toLong(), TimeUnit.MILLISECONDS).build()

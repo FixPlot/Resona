@@ -66,6 +66,36 @@ fun ConnectSettingsTab(st: DjUiState, accent: Color) {
                 else "ПК стримит FLAC, BPM, обложки и .lrc по Wi-Fi без хранения на диске",
                 color = Color.White.copy(alpha = 0.55f), fontSize = 11.sp
             )
+            Row(
+                Modifier.fillMaxWidth().padding(top = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(Modifier.weight(1f).padding(end = 8.dp)) {
+                    Text(if (en) "Require PIN on Wi-Fi" else "Защита PIN-кодом в Wi-Fi", color = Color.White, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+                    Text(
+                        if (conn.requireLanPin) "PIN: ${conn.lanPin} · X-Resona-Pin"
+                        else (if (en) "Open LAN (legacy PC clients)" else "Открытый LAN (для старых ПК-клиентов)"),
+                        color = if (conn.requireLanPin) accent else Color.White.copy(alpha = 0.48f),
+                        fontSize = 11.sp, fontWeight = if (conn.requireLanPin) FontWeight.Bold else FontWeight.Normal
+                    )
+                }
+                if (conn.requireLanPin) {
+                    Text(
+                        if (en) "New" else "Новый",
+                        color = accent, fontSize = 11.sp, fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(end = 10.dp).clip(RoundedCornerShape(8.dp))
+                            .background(accent.copy(alpha = 0.14f))
+                            .clickable { PhoneConnectManager.regenerateLanPin() }
+                            .padding(horizontal = 8.dp, vertical = 4.dp)
+                    )
+                }
+                Switch(
+                    checked = conn.requireLanPin,
+                    onCheckedChange = { PhoneConnectManager.setRequireLanPin(it) },
+                    colors = SwitchDefaults.colors(checkedTrackColor = accent, checkedThumbColor = Color(0xFF0A0B0F))
+                )
+            }
         }
 
         // 2. Подключение к ПК (Spotify Connect режим)

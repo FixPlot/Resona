@@ -181,7 +181,7 @@ object AppUpdater {
     fun downloadAndInstall(ctx: Context, info: ReleaseUpdateInfo) {
         val app = ctx.applicationContext
         appCtx = app
-        if (info.apkUrl.isBlank()) {
+        if (!info.apkUrl.startsWith("$REPO_URL/releases/download/", ignoreCase = true)) {
             openReleasePage(ctx, info.htmlUrl)
             return
         }
@@ -408,6 +408,7 @@ object AppUpdater {
                         val an = ao.optString("name", "")
                         if (!an.endsWith(".apk", ignoreCase = true)) continue
                         val url = ao.optString("browser_download_url", "")
+                        if (!url.startsWith("$REPO_URL/releases/download/", ignoreCase = true)) continue
                         val sz = ao.optLong("size", 0L)
                         val isBetter = apkUrl.isEmpty() ||
                             compareSemver(an, apkName) > 0 ||
@@ -476,7 +477,7 @@ object AppUpdater {
             client.newCall(assetsReq).execute().use { r -> if (r.isSuccessful) r.body?.string().orEmpty() else "" }
         }.getOrDefault("")
 
-        val apkRx = Regex("href=\"(/[^\"]+/releases/download/[^\"]+\\.apk)\"", RegexOption.IGNORE_CASE)
+        val apkRx = Regex("href=\"(/FixPlot/Resona/releases/download/[^\"]+\\.apk)\"", RegexOption.IGNORE_CASE)
         for (m in apkRx.findAll(assetsHtml + "\n" + html)) {
             val relHref = m.groupValues[1]
             val an = runCatching { URLDecoder.decode(relHref.substringAfterLast('/'), "UTF-8") }

@@ -293,8 +293,10 @@ object RadioEngine {
         val payload = JSONObject()
             .put("contents", JSONArray().put(JSONObject().put("role", "user").put("parts", JSONArray().put(JSONObject().put("text", prompt)))))
             .put("generationConfig", JSONObject().put("temperature", 0.95).put("maxOutputTokens", 520))
-        val url = cfg.effectiveBaseUrl + "/v1beta/models/" + cfg.textModel.modelId + ":generateContent?key=" + cfg.effectiveDjKey
-        val req = Request.Builder().url(url).post(payload.toString().toRequestBody("application/json; charset=utf-8".toMediaType())).build()
+        val url = cfg.effectiveBaseUrl + "/v1beta/models/" + cfg.effectiveTextModelId + ":generateContent"
+        val req = Request.Builder().url(url)
+            .header("x-goog-api-key", cfg.effectiveDjKey)
+            .post(payload.toString().toRequestBody("application/json; charset=utf-8".toMediaType())).build()
         val txt = httpClient.newCall(req).execute().use { r -> if (r.isSuccessful) r.body?.string().orEmpty() else "" }
         if (txt.isEmpty()) return@runCatching emptyList()
         val rawText = JSONObject(txt).optJSONArray("candidates")?.optJSONObject(0)

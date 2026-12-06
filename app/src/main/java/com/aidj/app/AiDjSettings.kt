@@ -64,6 +64,8 @@ data class AiDjConfig(
     val baseUrl: String = "",
     val textModel: GeminiTextModel = GeminiTextModel.FLASH_LITE,
     val ttsModel: GeminiTtsModel = GeminiTtsModel.FLASH_LITE_TTS,
+    val customTextModel: String = "",
+    val customTtsModel: String = "",
     val economyMode: Boolean = false,
     val economyTts: EconomyTtsEngine = EconomyTtsEngine.EDGE,
     val edgeVoice: EdgeVoice = EdgeVoice.RU_DMITRY,
@@ -83,6 +85,10 @@ data class AiDjConfig(
     val effectiveTtsKey: String get() = ttsApiKey.trim().ifEmpty { djApiKey.trim() }
     val effectiveDjKey: String get() = djApiKey.trim().ifEmpty { ttsApiKey.trim() }
     val effectiveEdgeVoice: EdgeVoice get() = if (edgeVoice.lang == language || edgeVoice.ml) edgeVoice else if (language == DjLanguage.RU) EdgeVoice.RU_DMITRY else EdgeVoice.EN_ANDREW
+    val effectiveTextModelId: String
+        get() = customTextModel.trim().ifEmpty { textModel.modelId }
+    val effectiveTtsModelId: String
+        get() = customTtsModel.trim().ifEmpty { ttsModel.modelId }
     val effectiveBaseUrl: String
         get() = baseUrl.trim().trimEnd('/').ifEmpty { "https://generativelanguage.googleapis.com" }
 }
@@ -103,6 +109,8 @@ object AiDjStore {
             baseUrl = p.getString("baseUrl", "") ?: "",
             textModel = runCatching { GeminiTextModel.valueOf(p.getString("textModel", "FLASH_LITE")!!) }.getOrDefault(GeminiTextModel.FLASH_LITE),
             ttsModel = runCatching { GeminiTtsModel.valueOf(p.getString("ttsModel", "FLASH_LITE_TTS")!!) }.getOrDefault(GeminiTtsModel.FLASH_LITE_TTS),
+            customTextModel = p.getString("customTextModel", "") ?: "",
+            customTtsModel = p.getString("customTtsModel", "") ?: "",
             economyMode = p.getBoolean("economyMode", false),
             economyTts = runCatching { EconomyTtsEngine.valueOf(p.getString("economyTts", "EDGE")!!) }.getOrDefault(EconomyTtsEngine.EDGE),
             edgeVoice = runCatching { EdgeVoice.valueOf(p.getString("edgeVoice", if (defaultAppLanguage() == AppLanguage.RU) "RU_DMITRY" else "EN_ANDREW")!!) }.getOrDefault(if (defaultAppLanguage() == AppLanguage.RU) EdgeVoice.RU_DMITRY else EdgeVoice.EN_ANDREW),
@@ -131,6 +139,8 @@ object AiDjStore {
             ?.putString("baseUrl", next.baseUrl)
             ?.putString("textModel", next.textModel.name)
             ?.putString("ttsModel", next.ttsModel.name)
+            ?.putString("customTextModel", next.customTextModel.trim())
+            ?.putString("customTtsModel", next.customTtsModel.trim())
             ?.putBoolean("economyMode", next.economyMode)
             ?.putString("economyTts", next.economyTts.name)
             ?.putString("edgeVoice", next.edgeVoice.name)

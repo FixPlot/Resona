@@ -307,10 +307,22 @@ object TrackAnalyzer {
         withContext(dispatcher) { analyzeWithRetry(ctx.applicationContext, track) }
 
     private suspend fun analyzeWithRetry(ctx: Context, track: Track): JSONObject? {
-        val first = runCatching { analyzeTrack(ctx, track) }.getOrNull()
+        val first = try {
+            analyzeTrack(ctx, track)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            null
+        }
         if (first != null) return first
         delay(120L)
-        return runCatching { analyzeTrack(ctx, track) }.getOrNull()
+        return try {
+            analyzeTrack(ctx, track)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            null
+        }
     }
 
     private suspend fun analyzeTrack(ctx: Context, track: Track): JSONObject? {

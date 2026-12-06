@@ -27,10 +27,22 @@ class DjService : Service() {
         const val ACT_CONNECT_KEEPALIVE = "com.aidj.CONNECT_KEEPALIVE"
         const val ACT_STOP = "com.aidj.STOP"
 
+        @Volatile private var running = false
+
         fun send(ctx: Context, action: String) {
+            if (action == ACT_STOP && !running) return
+            if (action == ACT_SYNC && !running &&
+                !DjEngine.state.value.isPlaying &&
+                !PhoneConnectManager.state.value.serverRunning
+            ) return
             val i = Intent(ctx, DjService::class.java).setAction(action)
-            runCatching {
-                if (Build.VERSION.SDK_INT >= 26) ctx.startForegroundService(i) else ctx.startService(i)
+            val useNormalStart = running || Build.VERSION.SDK_INT < 26
+            val ok = runCatching {
+                if (useNormalStart) ctx.startService(i) else ctx.startForegroundService(i)
+                true
+            }.getOrDefault(false)
+            if (!ok && !useNormalStart) {
+                runCatching { ctx.startService(i) }
             }
         }
     }
@@ -60,6 +72,7 @@ class DjService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        running = true
         DjEngine.init(this)
         val nm = getSystemService(NotificationManager::class.java)
         nm.createNotificationChannel(NotificationChannel(CH_ID, "Resona Playback", NotificationManager.IMPORTANCE_LOW))
@@ -227,6 +240,7 @@ class DjService : Service() {
     }
 
     override fun onDestroy() {
+        running = false
         runCatching { unregisterReceiver(noisyReceiver) }
         DjEngine.onStateChanged = null
         artJob?.cancel()
