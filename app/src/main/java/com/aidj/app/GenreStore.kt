@@ -588,9 +588,9 @@ object GenreStore {
                 userPrompt = user,
                 expectJson = true,
                 temperature = 0.05,
-                maxTokens = 2048,
+                maxTokens = 4096,
                 overrideConfig = cfg,
-                timeoutSec = 35
+                timeoutSec = 95
             )
             if (res.isSuccess) {
                 rawText = res.text.orEmpty()
@@ -600,8 +600,9 @@ object GenreStore {
             lastErr = cfg.provider.shortLabel + " (" + res.code + "): " + (res.error ?: "error")
             val errLow = res.error.orEmpty().lowercase(Locale.ROOT)
             val transientHttp = res.code == 429 || res.code == 502 || res.code == 503 || res.code == 504
-            val hardNetErr = "unable to resolve" in errLow || "timeout" in errLow || "timed out" in errLow
-            if (transientHttp && !hardNetErr) {
+            val isTimeout = res.code == -1 && ("timeout" in errLow || "timed out" in errLow)
+            val dnsErr = "unable to resolve" in errLow
+            if ((transientHttp || isTimeout) && !dnsErr) {
                 delay(2200L * (attempt + 1))
             } else {
                 break

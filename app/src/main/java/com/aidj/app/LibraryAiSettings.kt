@@ -541,8 +541,10 @@ object LibraryAiClient {
             }
         }
 
-        // Fallback to SSE streaming for proxies that only accept stream: true (e.g. 502/400 on stream: false)
-        if (ep !in streamOnlyEndpoints && res.code in setOf(400, 422, 500, 502)) {
+        // Fallback to SSE streaming for proxies that only accept stream: true or timeout on stream: false
+        val errLowNow = res.error.orEmpty().lowercase(Locale.ROOT)
+        val isTimeoutErr = res.code == -1 && ("timeout" in errLowNow || "timed out" in errLowNow)
+        if (ep !in streamOnlyEndpoints && (res.code in setOf(400, 422, 500, 502, 504) || isTimeoutErr)) {
             val streamRes = exec(ep, buildBody(useJsonFormat = false, useTemp = false, useMaxCompletion = false, useStream = true, includeMaxTokens = false))
             if (streamRes.isSuccess) {
                 streamOnlyEndpoints.add(ep)
