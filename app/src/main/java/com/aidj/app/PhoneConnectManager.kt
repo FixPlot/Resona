@@ -100,6 +100,7 @@ object PhoneConnectManager {
     private var wifiLock: WifiManager.WifiLock? = null
     private var pollJob: Job? = null
     @Volatile private var appForeground = true
+    private val pinFailures = java.util.concurrent.ConcurrentHashMap<String, Pair<Int, Long>>()
 
     fun setAppForeground(fg: Boolean) {
         if (appForeground == fg) return
@@ -148,6 +149,7 @@ object PhoneConnectManager {
 
     fun regenerateLanPin() {
         val pin = (100000 + java.security.SecureRandom().nextInt(900000)).toString()
+        pinFailures.clear()
         appCtx?.getSharedPreferences("ai_dj_connect", Context.MODE_PRIVATE)?.edit()?.putString("lan_pin", pin)?.apply()
         _state.update { it.copy(lanPin = pin) }
     }
@@ -598,11 +600,32 @@ object PhoneConnectManager {
             }
 
             val stSnap = _state.value
-            val isAuthorized = !stSnap.requireLanPin || stSnap.lanPin.isBlank() || providedPin == stSnap.lanPin
+            val remoteIp = s.inetAddress?.hostAddress ?: "unknown"
+            val pinRequired = stSnap.requireLanPin && stSnap.lanPin.isNotBlank()
+            val nowMs = System.currentTimeMillis()
+            if (path != "/ping" && pinRequired) {
+                val blockedUntil = pinFailures[remoteIp]?.second ?: 0L
+                if (nowMs < blockedUntil) {
+                    val waitSec = ((blockedUntil - nowMs + 999L) / 1000L).coerceAtLeast(1L)
+                    writeJson(out, 429, """{"ok":false,"error":"Too many failed PIN attempts","retryAfterSec":$waitSec}""")
+                    return
+                }
+            }
+            val pinMatches = !pinRequired || java.security.MessageDigest.isEqual(
+                providedPin.toByteArray(Charsets.UTF_8),
+                stSnap.lanPin.toByteArray(Charsets.UTF_8)
+            )
+            val isAuthorized = pinMatches
             if (path != "/ping" && !isAuthorized) {
+                val prev = pinFailures[remoteIp]
+                val fails = (if (prev != null && nowMs >= prev.second) prev.first else 0) + 1
+                val lockUntil = if (fails >= 5) nowMs + 60_000L else 0L
+                pinFailures[remoteIp] = (if (fails >= 5) 0 else fails) to lockUntil
+                runCatching { Thread.sleep(300L) }
                 writeJson(out, 401, """{"ok":false,"error":"PIN required (X-Resona-Pin)"}""")
                 return
             }
+            if (path != "/ping" && pinRequired) pinFailures.remove(remoteIp)
 
             val allTracks = DjEngine.state.value.allTracks
             when {
@@ -711,7 +734,7 @@ object PhoneConnectManager {
     }
 
     private fun writeJson(out: OutputStream, code: Int, body: String) {
-        val statusText = when (code) { 200 -> "OK"; 400 -> "Bad Request"; 401 -> "Unauthorized"; 403 -> "Forbidden"; 404 -> "Not Found"; else -> "Error" }
+        val statusText = when (code) { 200 -> "OK"; 400 -> "Bad Request"; 401 -> "Unauthorized"; 403 -> "Forbidden"; 404 -> "Not Found"; 429 -> "Too Many Requests"; else -> "Error" }
         val bytes = body.toByteArray(Charsets.UTF_8)
         val hdr = "HTTP/1.1 $code $statusText\r\nContent-Type: application/json; charset=utf-8\r\nContent-Length: ${bytes.size}\r\nConnection: close\r\n\r\n"
         out.write(hdr.toByteArray(Charsets.US_ASCII))

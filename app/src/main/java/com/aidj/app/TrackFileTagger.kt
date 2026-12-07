@@ -789,11 +789,12 @@ object TrackFileTagger {
         if (pfdOk) return true
         return runCatching {
             val os = ctx.contentResolver.openOutputStream(uri, "wt") ?: return@runCatching false
+            var copied = 0L
             os.use { out ->
-                src.inputStream().use { it.copyTo(out, 65536) }
+                copied = src.inputStream().use { it.copyTo(out, 65536) }
                 out.flush()
             }
-            true
+            copied == expected
         }.getOrDefault(false)
     }
 
@@ -818,8 +819,12 @@ object TrackFileTagger {
             return true
         }
         // Roll back original audio file if write failed or produced invalid container
-        writeFileToUriTruncated(ctx, track.uri, bak)
-        runCatching { bak.delete() }
+        val restored = writeFileToUriTruncated(ctx, track.uri, bak) && hasValidAudioTrack(ctx, null, track.uri)
+        if (restored) {
+            runCatching { bak.delete() }
+        } else {
+            android.util.Log.e("ResonaTagger", "Rollback failed for track ${track.id}; backup kept at ${bak.absolutePath}")
+        }
         return false
     }
 

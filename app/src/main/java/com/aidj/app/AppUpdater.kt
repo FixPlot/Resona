@@ -49,7 +49,8 @@ data class ReleaseUpdateInfo(
     val apkUrl: String,
     val apkName: String,
     val apkSizeBytes: Long,
-    val htmlUrl: String
+    val htmlUrl: String,
+    val apkSha256: String = ""
 )
 
 @Immutable
@@ -216,6 +217,7 @@ object AppUpdater {
                     if (!resp.isSuccessful) error("Download HTTP ${resp.code}")
                     val body = resp.body ?: error("Empty APK body")
                     val total = body.contentLength().takeIf { it > 0L } ?: info.apkSizeBytes
+                    val md = java.security.MessageDigest.getInstance("SHA-256")
                     val buf = ByteArray(32768)
                     var readTotal = 0L
                     var lastUiMs = 0L
@@ -226,6 +228,7 @@ object AppUpdater {
                                 val n = ins.read(buf)
                                 if (n <= 0) break
                                 fos.write(buf, 0, n)
+                                md.update(buf, 0, n)
                                 readTotal += n
                                 val now = System.currentTimeMillis()
                                 if (now - lastUiMs >= 90L) {
@@ -237,6 +240,11 @@ object AppUpdater {
                         }
                     }
                     if (readTotal < 500_000L) error("Incomplete APK download")
+                    if (info.apkSizeBytes > 0L && readTotal != info.apkSizeBytes) error("APK size mismatch")
+                    if (info.apkSha256.length == 64) {
+                        val got = md.digest().joinToString("") { "%02x".format(it) }
+                        if (!got.equals(info.apkSha256, ignoreCase = true)) error("APK SHA-256 mismatch")
+                    }
                 }
                 if (outFile.exists()) outFile.delete()
                 if (!tmpFile.renameTo(outFile)) {
@@ -315,7 +323,35 @@ object AppUpdater {
         val f = File(dir, safeName)
         if (!f.exists() || f.length() < 500_000L) return null
         if (info.apkSizeBytes > 0L && f.length() != info.apkSizeBytes) return null
+        if (info.apkSha256.length == 64) {
+            val got = computeFileSha256(f)
+            if (!got.equals(info.apkSha256, ignoreCase = true)) {
+                runCatching { f.delete() }
+                return null
+            }
+        }
         return f
+    }
+
+    private fun computeFileSha256(f: File): String = runCatching {
+        val md = java.security.MessageDigest.getInstance("SHA-256")
+        val buf = ByteArray(32768)
+        f.inputStream().use { ins ->
+            while (true) {
+                val n = ins.read(buf)
+                if (n <= 0) break
+                md.update(buf, 0, n)
+            }
+        }
+        md.digest().joinToString("") { "%02x".format(it) }
+    }.getOrDefault("")
+
+    private val sha256Rx = Regex("(?i)(?:sha-?256[:\\s=]+)?\\b([0-9a-f]{64})\\b")
+
+    private fun extractApkSha256(rawDigest: String, changelog: String): String {
+        val d = rawDigest.trim().removePrefix("sha256:").removePrefix("SHA256:").trim()
+        if (d.length == 64 && d.all { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' }) return d.lowercase(Locale.US)
+        return sha256Rx.find(changelog)?.groupValues?.get(1)?.lowercase(Locale.US).orEmpty()
     }
 
     private fun cleanOldApks(ctx: Context) {
@@ -338,6 +374,7 @@ object AppUpdater {
             .put("apkName", info.apkName)
             .put("apkSize", info.apkSizeBytes)
             .put("htmlUrl", info.htmlUrl)
+            .put("apkSha256", info.apkSha256)
         prefs?.edit()?.apply {
             putString("cached_release", j.toString())
             if (!etag.isNullOrBlank()) putString("cached_etag", etag)
@@ -356,7 +393,8 @@ object AppUpdater {
             apkUrl = o.optString("apkUrl", ""),
             apkName = o.optString("apkName", ""),
             apkSizeBytes = o.optLong("apkSize", 0L),
-            htmlUrl = o.optString("htmlUrl", "$REPO_URL/releases")
+            htmlUrl = o.optString("htmlUrl", "$REPO_URL/releases"),
+            apkSha256 = o.optString("apkSha256", "")
         )
     }.getOrNull()
 
@@ -401,6 +439,7 @@ object AppUpdater {
                 var apkUrl = ""
                 var apkName = ""
                 var apkSize = 0L
+                var apkDigest = "" 
                 val assets = o.optJSONArray("assets")
                 if (assets != null) {
                     for (i in 0 until assets.length()) {
@@ -414,12 +453,12 @@ object AppUpdater {
                             compareSemver(an, apkName) > 0 ||
                             (compareSemver(an, apkName) == 0 && an.startsWith("Resona", true) && !apkName.startsWith("Resona", true))
                         if (isBetter) {
-                            apkUrl = url; apkName = an; apkSize = sz
+                            apkUrl = url; apkName = an; apkSize = sz; apkDigest = ao.optString("digest", "")
                         }
                     }
                 }
                 val resolvedTag = extractVersionTag(rawTag, apkName, name).ifEmpty { rawTag }
-                val info = ReleaseUpdateInfo(resolvedTag, name, changelog, apkUrl, apkName, apkSize, htmlUrl)
+                val info = ReleaseUpdateInfo(resolvedTag, name, changelog, apkUrl, apkName, apkSize, htmlUrl, extractApkSha256(apkDigest, changelog))
                 saveCachedRelease(info, resp.header("ETag"))
                 Result.success(info)
             }
@@ -504,7 +543,7 @@ object AppUpdater {
                 apkName = guessedName
             }
         }
-        ReleaseUpdateInfo(resolvedTag, title, changelog, apkUrl, apkName, 0L, finalUrl)
+        ReleaseUpdateInfo(resolvedTag, title, changelog, apkUrl, apkName, 0L, finalUrl, extractApkSha256("", changelog))
     }.getOrNull()
 
     private fun extractMarkdownBody(html: String): String {
