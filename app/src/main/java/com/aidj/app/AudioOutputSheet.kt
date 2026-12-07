@@ -606,6 +606,8 @@ fun JamHubSection(
                         if (jam.isHost) {
                             val pinTxt = if (conn.requireLanPin && conn.lanPin.isNotBlank()) " · PIN: ${conn.lanPin}" else ""
                             "${jam.hostAddress}$pinTxt"
+                        } else if (jam.isBufferingTrack) {
+                            if (en) "${jam.hostAddress} · Caching track..." else "${jam.hostAddress} · Загрузка трека..."
                         } else {
                             "${jam.hostAddress} · RTT ${jam.rttMs} ms · Δ ${jam.lastDriftMs} ms"
                         },

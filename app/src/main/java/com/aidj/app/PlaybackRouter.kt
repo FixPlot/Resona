@@ -42,7 +42,9 @@ data class UnifiedPlayerState(
     val remoteAccent: Color = Color(0xFF38BDF8),
     val matchedLocalTrack: Track? = null,
     val pcQueue: List<PcQueueItem> = emptyList(),
-    val pcQueueIndex: Int = 0
+    val pcQueueIndex: Int = 0,
+    val jamQueueIndex: Int = 0,
+    val jamQueueTotal: Int = 0
 ) {
     val isPcRemote: Boolean get() = target == PlaybackTarget.PC_REMOTE
     val isJamGuest: Boolean get() = target == PlaybackTarget.JAM_GUEST
@@ -146,7 +148,9 @@ fun rememberUnifiedPlayerState(
         autoMix = st.autoMix,
         activeMoodLabel = st.activeMoodLabel,
         isRadio = tr?.isRadio == true,
-        matchedLocalTrack = tr
+        matchedLocalTrack = tr,
+        jamQueueIndex = jam.globalQueueIndex,
+        jamQueueTotal = jam.queueTotal
     )
 }
 
@@ -234,7 +238,11 @@ object PlaybackRouter {
 
     fun jumpQueue(index: Int) {
         when {
-            JamManager.isGuestActive() -> JamManager.sendGuestCommand("jump", index)
+            JamManager.isGuestActive() -> {
+                val tr = DjEngine.state.value.queue.getOrNull(index)
+                val uid = tr?.let { JamManager.uidForTrackId(it.id) }
+                JamManager.sendGuestCommand("jump", value = index, trackUid = uid)
+            }
             isPcRemote() -> PhoneConnectManager.sendPcCommand("jump", index)
             else -> DjEngine.skipToIndex(index, autoPlayIfPaused = true)
         }

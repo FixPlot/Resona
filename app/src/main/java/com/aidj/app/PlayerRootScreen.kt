@@ -782,8 +782,11 @@ internal fun DjScreen(
                                                 val cntText = when {
                                                     unified.isPcRemote ->
                                                         "${(unified.pcQueueIndex + 1).coerceAtMost(unified.pcQueue.size.coerceAtLeast(1))} / ${unified.pcQueue.size.coerceAtLeast(1)}"
-                                                    unified.isJamGuest ->
-                                                        "${(st.queueIndex + 1).coerceAtMost(st.queue.size.coerceAtLeast(1))} / ${st.queue.size.coerceAtLeast(1)}"
+                                                    unified.isJamGuest -> {
+                                                        val tot = unified.jamQueueTotal.coerceAtLeast(st.queue.size).coerceAtLeast(1)
+                                                        val idx = if (unified.jamQueueTotal > 0) unified.jamQueueIndex else st.queueIndex
+                                                        "${(idx + 1).coerceIn(1, tot)} / $tot"
+                                                    }
                                                     else -> {
                                                         val ctxCnt = st.activeContextCount
                                                         if (ctxCnt > 0) "${(st.queueIndex % ctxCnt) + 1} / $ctxCnt" else "${st.queueIndex + 1} / ${st.tracksCount}"

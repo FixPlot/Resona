@@ -1,6 +1,7 @@
 package com.aidj.app
 
 import android.content.Context
+import android.net.Uri
 import android.os.Build
 import android.os.SystemClock
 import kotlinx.coroutines.*
@@ -8,6 +9,8 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
@@ -29,6 +32,7 @@ object JamManager {
     private val jsonMedia = "application/json; charset=utf-8".toMediaType()
     private val revGen = AtomicLong(1L)
     private val transIdGen = AtomicLong(1L)
+    private val snapshotMutex = Mutex()
 
     private var appCtx: Context? = null
     @Volatile private var selfId: String = ""
@@ -46,10 +50,15 @@ object JamManager {
     private var guestSyncJob: Job? = null
     private val guestSyncWake = Channel<Unit>(Channel.CONFLATED)
     private val ntpSamples = ArrayDeque<Pair<Long, Long>>() // (rttMs, clockOffsetMs)
+    private val trackUidById = ConcurrentHashMap<Long, String>()
+    private val failedDownloads = ConcurrentHashMap<Long, Long>()
     @Volatile private var clockOffsetMs: Long = 0L
     @Volatile private var lastExecutedTransitionId: Long = -1L
     @Volatile private var lastHostQueueSig: String = ""
     @Volatile private var lastAppliedRevision: Long = -1L
+    @Volatile private var latestSnapshotJson: JSONObject? = null
+    @Volatile private var desiredDownloadTrackId: Long = 0L
+    @Volatile private var activeDownloadTrackId: Long = 0L
 
     fun init(ctx: Context) {
         val app = ctx.applicationContext
@@ -71,6 +80,7 @@ object JamManager {
         return st.isGuest || (st.isHost && !st.allowAiDj)
     }
 
+    fun uidForTrackId(trackId: Long): String? = trackUidById[trackId]
     fun estimatedHostNowMs(): Long = SystemClock.elapsedRealtime() + clockOffsetMs
 
     fun reportGuestDrift(driftMs: Int) {
@@ -102,7 +112,7 @@ object JamManager {
 
     fun startHostSession() {
         val ctx = appCtx ?: return
-        if (_state.value.isGuest) stopSession()
+        if (_state.value.isGuest) stopSession(silent = true)
         if (PhoneConnectManager.state.value.controlPcMode) PhoneConnectManager.setControlPcMode(false)
         val ip = PhoneConnectManager.ensureServerForJam()
         peersMap.clear()
@@ -120,6 +130,9 @@ object JamManager {
                 peers = emptyList(),
                 allowAiDj = false,
                 sharedPool = true,
+                isBufferingTrack = false,
+                globalQueueIndex = 0,
+                queueTotal = 0,
                 lastError = null
             )
         }
@@ -160,10 +173,15 @@ object JamManager {
         }
 
         ntpSamples.clear()
+        trackUidById.clear()
+        failedDownloads.clear()
         clockOffsetMs = 0L
         lastExecutedTransitionId = -1L
         lastHostQueueSig = ""
         lastAppliedRevision = -1L
+        latestSnapshotJson = null
+        desiredDownloadTrackId = 0L
+        activeDownloadTrackId = 0L
 
         _state.update {
             it.copy(
@@ -173,12 +191,16 @@ object JamManager {
                 hostPin = "",
                 peers = emptyList(),
                 isConnecting = false,
+                isBufferingTrack = false,
+                globalQueueIndex = 0,
+                queueTotal = 0,
                 rttMs = 0,
                 lastDriftMs = 0,
                 lastError = null
             )
         }
         DjEngine.onJamEnded()
+        appCtx?.let { JamAudioCache.trimCache(it) }
         PhoneConnectManager.releaseServerForJam()
         if (!silent) {
             val en = AppStrings.current().isEn
@@ -251,7 +273,6 @@ object JamManager {
         _state.update { it.copy(isConnecting = true, lastError = null) }
         scope.launch {
             try {
-                // Start our own HTTP server for bidirectional library streaming + instant Host push
                 val myIp = PhoneConnectManager.ensureServerForJam()
                 val myPin = PhoneConnectManager.state.value.let { if (it.requireLanPin) it.lanPin else "" }
                 val localTracks = DjEngine.state.value.allTracks.filter { !it.isRadio && !it.isRemoteJam }
@@ -283,9 +304,14 @@ object JamManager {
                 }
 
                 ntpSamples.clear()
+                trackUidById.clear()
+                failedDownloads.clear()
                 lastExecutedTransitionId = -1L
                 lastHostQueueSig = ""
                 lastAppliedRevision = -1L
+                latestSnapshotJson = null
+                desiredDownloadTrackId = 0L
+                activeDownloadTrackId = 0L
 
                 val hostName = resp.optString("hostName", "Resona Host")
                 _state.update {
@@ -295,12 +321,12 @@ object JamManager {
                         hostAddress = addr,
                         hostPin = pin,
                         isConnecting = false,
+                        isBufferingTrack = false,
                         lastError = null
                     )
                 }
                 DjService.send(ctx, DjService.ACT_CONNECT_KEEPALIVE)
 
-                // Initial clock sample + 2 fast mini-NTP calibration pings
                 resp.optJSONObject("sync")?.let { syncObj ->
                     updateClockFilter(t0, t1, syncObj.optLong("hostNowMs", 0L))
                     applyHostSnapshot(syncObj, addr, pin)
@@ -405,6 +431,7 @@ object JamManager {
         return JSONObject()
             .put("ok", true)
             .put("revision", revGen.get())
+            .put("hostId", selfId)
             .put("hostNowMs", nowRt)
             .put("hostName", selfName)
             .put("isPlaying", dj.isPlaying)
@@ -414,6 +441,8 @@ object JamManager {
             .put("allowAiDj", jSt.allowAiDj)
             .put("sharedPool", jSt.sharedPool)
             .put("queueIndex", relIdx)
+            .put("globalQueueIndex", dj.queueIndex)
+            .put("queueTotal", dj.queue.size)
             .put("queue", qArr)
             .put("peers", pArr)
             .apply {
@@ -503,7 +532,6 @@ object JamManager {
         val jSt = _state.value
         val bodyStr = if (bodyBytes.isNotEmpty()) String(bodyBytes, Charsets.UTF_8) else ""
 
-        // Guest receives instant push from Host
         if (method == "POST" && path == "/jam/event") {
             if (!jSt.isGuest) return 200 to """{"ok":false}"""
             val o = runCatching { JSONObject(bodyStr) }.getOrNull() ?: return 400 to """{"ok":false}"""
@@ -543,7 +571,7 @@ object JamManager {
                     for (i in 0 until tArr.length()) {
                         tArr.optJSONObject(i)?.let { to ->
                             dtos.add(
-                                JamTrackDto.fromJson(to, fallbackHost = pHost, fallbackPin = pPin)
+                                JamTrackDto.fromJson(to, fallbackHost = pHost, fallbackPin = pPin, fallbackPort = pPort)
                                     .copy(ownerId = pid, ownerName = pName, ownerHost = pHost, ownerPort = pPort, ownerPin = pPin)
                             )
                         }
@@ -613,6 +641,7 @@ object JamManager {
                 val cmd = o.optString("cmd", "")
                 val trackObj = o.optJSONObject("track")
                 val fallbackHost = peer?.host ?: remoteIp
+                val fallbackPort = peer?.port ?: PhoneConnectManager.PHONE_HTTP_PORT
                 val fallbackPin = peer?.pin ?: ""
 
                 scope.launch(Dispatchers.Main) {
@@ -627,15 +656,22 @@ object JamManager {
                         "mix" -> DjEngine.toggleAutoMix()
                         "mixNow" -> DjEngine.mixNow(false)
                         "jump" -> {
+                            val uid = o.optString("uid", "").trim()
                             val rel = o.optInt("value", 0)
                             val dj = DjEngine.state.value
+                            val byUid = if (uid.isNotEmpty() && dj.queue.isNotEmpty()) {
+                                val lo = (dj.queueIndex - 5).coerceAtLeast(0)
+                                val hi = (dj.queueIndex + 30).coerceAtMost(dj.queue.lastIndex)
+                                (lo..hi).firstOrNull { idx -> trackToDto(dj.queue[idx]).uid == uid }
+                                    ?: dj.queue.indexOfFirst { t -> trackToDto(t).uid == uid }.takeIf { it >= 0 }
+                            } else null
                             val qStart = (dj.queueIndex - 2).coerceAtLeast(0)
-                            val absIdx = (qStart + rel).coerceIn(0, (dj.queue.size - 1).coerceAtLeast(0))
+                            val absIdx = byUid ?: (qStart + rel).coerceIn(0, (dj.queue.size - 1).coerceAtLeast(0))
                             DjEngine.skipToIndex(absIdx, autoPlayIfPaused = true)
                         }
                         "playTrack", "enqueueTrack" -> {
                             if (trackObj != null) {
-                                val dto = JamTrackDto.fromJson(trackObj, fallbackHost, fallbackPin)
+                                val dto = JamTrackDto.fromJson(trackObj, fallbackHost, fallbackPin, fallbackPort)
                                 val localTracks = DjEngine.state.value.allTracks
                                 val resolved = dto.toRemoteTrack(localTracks, selfId)
                                 if (resolved.isRemoteJam) trackDtoRegistry[resolved.id] = dto
@@ -652,7 +688,7 @@ object JamManager {
     }
 
     // ------------------------------------------------------------------
-    // Guest sync loop, mini-NTP filter & remote command forwarding
+    // Guest sync loop, mini-NTP filter, OkHttp local cache & remote commands
     // ------------------------------------------------------------------
     private fun startGuestSyncLoop(addr: String, pin: String) {
         guestSyncJob?.cancel()
@@ -711,21 +747,65 @@ object JamManager {
         _state.update { it.copy(rttMs = rtt.toInt()) }
     }
 
-    private suspend fun applyHostSnapshot(o: JSONObject, hostAddr: String, hostPin: String) {
-        if (!_state.value.isGuest) return
+    private fun scheduleGuestTrackDownload(ctx: Context, track: Track) {
+        desiredDownloadTrackId = track.id
+        if (activeDownloadTrackId == track.id) return
+        val failAt = failedDownloads[track.id] ?: 0L
+        if (failAt > 0L && SystemClock.elapsedRealtime() - failAt < 6_000L) return
+
+        activeDownloadTrackId = track.id
+        _state.update { it.copy(isBufferingTrack = true, lastError = null) }
+        scope.launch {
+            val res = JamAudioCache.ensureDownloaded(ctx, track)
+            if (activeDownloadTrackId == track.id) activeDownloadTrackId = 0L
+            res.onSuccess {
+                failedDownloads.remove(track.id)
+                if (desiredDownloadTrackId == track.id) {
+                    _state.update { it.copy(isBufferingTrack = false, lastError = null) }
+                    val stNow = _state.value
+                    val snap = latestSnapshotJson
+                    if (stNow.isGuest && snap != null) {
+                        applyHostSnapshot(snap, stNow.hostAddress, stNow.hostPin, forceReapply = true)
+                    }
+                }
+            }.onFailure { err ->
+                failedDownloads[track.id] = SystemClock.elapsedRealtime()
+                val msg = err.message?.take(120) ?: "Jam audio download failed"
+                if (desiredDownloadTrackId == track.id) {
+                    _state.update { it.copy(isBufferingTrack = false, lastError = msg) }
+                    AppToast.show(msg, isError = true)
+                }
+            }
+        }
+    }
+
+    private suspend fun applyHostSnapshot(
+        o: JSONObject,
+        hostAddr: String,
+        hostPin: String,
+        forceReapply: Boolean = false
+    ) = snapshotMutex.withLock {
+        val ctx = appCtx ?: return@withLock
+        if (!_state.value.isGuest) return@withLock
         val rev = o.optLong("revision", 0L)
-        if (rev > 0L && rev < lastAppliedRevision) return
-        if (rev > lastAppliedRevision) lastAppliedRevision = rev
+        if (!forceReapply && rev > 0L && rev < lastAppliedRevision) return@withLock
+        if (rev >= lastAppliedRevision) {
+            lastAppliedRevision = rev
+            latestSnapshotJson = o
+        }
 
         val hostHost = hostAddr.substringBefore(':')
+        val hostPort = hostAddr.substringAfter(':', "").toIntOrNull() ?: PhoneConnectManager.PHONE_HTTP_PORT
+        val hostOwnerId = o.optString("hostId", "")
         val hostNowMs = o.optLong("hostNowMs", 0L)
         val hostPlaying = o.optBoolean("isPlaying", false)
         val hostPosMs = o.optLong("posMs", 0L)
         val allowAiDj = o.optBoolean("allowAiDj", false)
         val sharedPool = o.optBoolean("sharedPool", true)
         val hostName = o.optString("hostName", _state.value.hostName)
+        val globalQIdx = o.optInt("globalQueueIndex", 0)
+        val queueTot = o.optInt("queueTotal", 0)
 
-        // Update peer list display
         val pArr = o.optJSONArray("peers")
         val peers = ArrayList<JamPeer>()
         if (pArr != null) {
@@ -744,7 +824,16 @@ object JamManager {
                 )
             }
         }
-        _state.update { it.copy(hostName = hostName, peers = peers, allowAiDj = allowAiDj, sharedPool = sharedPool) }
+        _state.update {
+            it.copy(
+                hostName = hostName,
+                peers = peers,
+                allowAiDj = allowAiDj,
+                sharedPool = sharedPool,
+                globalQueueIndex = globalQIdx,
+                queueTotal = queueTot
+            )
+        }
 
         val localTracks = DjEngine.state.value.allTracks
         val qArr = o.optJSONArray("queue")
@@ -754,8 +843,9 @@ object JamManager {
         if (qArr != null) {
             for (i in 0 until qArr.length()) {
                 val to = qArr.optJSONObject(i) ?: continue
-                val dto = JamTrackDto.fromJson(to, fallbackHost = hostHost, fallbackPin = hostPin)
+                val dto = JamTrackDto.fromJson(to, hostHost, hostPin, hostPort, hostOwnerId)
                 val tr = dto.toRemoteTrack(localTracks, selfId)
+                trackUidById[tr.id] = dto.uid
                 resolvedQueue.add(tr)
                 sigBuilder.append(tr.id).append(',')
             }
@@ -763,10 +853,30 @@ object JamManager {
         sigBuilder.append('#').append(qIdx)
         val sig = sigBuilder.toString()
 
-        val curDto = o.optJSONObject("current")?.let { JamTrackDto.fromJson(it, fallbackHost = hostHost, fallbackPin = hostPin) }
-        val targetTrack = curDto?.toRemoteTrack(localTracks, selfId) ?: resolvedQueue.getOrNull(qIdx)
+        val curDto = o.optJSONObject("current")?.let { JamTrackDto.fromJson(it, hostHost, hostPin, hostPort, hostOwnerId) }
+        val targetTrack = curDto?.toRemoteTrack(localTracks, selfId)?.also { trackUidById[it.id] = curDto.uid }
+            ?: resolvedQueue.getOrNull(qIdx)
         val trObj = o.optJSONObject("transition")
-        val activeTr = trObj?.let { JamActiveTransition.fromJson(it, fallbackHost = hostHost, fallbackPin = hostPin) }
+        val activeTr = trObj?.let { JamActiveTransition.fromJson(it, hostHost, hostPin, hostPort, hostOwnerId) }
+
+        // Background preload next 2 upcoming tracks so Auto-Mix & skips are instant from local cache
+        val upcomingToPreload = buildList {
+            for (k in 1..2) {
+                resolvedQueue.getOrNull(qIdx + k)?.let { if (it.isRemoteJam) add(it) }
+            }
+        }
+        if (upcomingToPreload.isNotEmpty()) {
+            JamAudioCache.preload(ctx, upcomingToPreload)
+        }
+
+        val needCacheTarget = targetTrack != null && targetTrack.isRemoteJam &&
+            JamAudioCache.getCachedFile(ctx, targetTrack.id, targetTrack.fileName) == null
+
+        val cachedPlayableTarget = if (targetTrack != null && targetTrack.isRemoteJam) {
+            JamAudioCache.getCachedFile(ctx, targetTrack.id, targetTrack.fileName)?.let { f ->
+                targetTrack.copy(uri = Uri.fromFile(f))
+            }
+        } else targetTrack
 
         withContext(Dispatchers.Main) {
             if (!_state.value.isGuest) return@withContext
@@ -778,20 +888,32 @@ object JamManager {
             val estHostNow = estimatedHostNowMs()
             if (activeTr != null && activeTr.id != lastExecutedTransitionId && hostPlaying) {
                 lastExecutedTransitionId = activeTr.id
-                val toTrack = activeTr.toTrack.toRemoteTrack(localTracks, selfId)
+                val rawTo = activeTr.toTrack.toRemoteTrack(localTracks, selfId)
+                val toTrack = if (rawTo.isRemoteJam) {
+                    JamAudioCache.getCachedFile(ctx, rawTo.id, rawTo.fileName)?.let { f ->
+                        rawTo.copy(uri = Uri.fromFile(f))
+                    } ?: rawTo
+                } else rawTo
                 DjEngine.executeGuestTransition(toTrack, activeTr, estHostNow)
                 return@withContext
             }
 
             if (targetTrack != null) {
-                val elapsed = if (hostPlaying && hostNowMs > 0L) (estHostNow - hostNowMs).coerceIn(0L, 4500L) else 0L
-                val targetPos = (hostPosMs + elapsed + _state.value.syncOffsetMs).coerceAtLeast(0L)
-                DjEngine.syncGuestPlayback(targetTrack, hostPlaying, targetPos)
+                if (needCacheTarget) {
+                    DjEngine.prepareGuestBuffering(targetTrack)
+                    scheduleGuestTrackDownload(ctx, targetTrack)
+                } else if (cachedPlayableTarget != null) {
+                    desiredDownloadTrackId = targetTrack.id
+                    if (_state.value.isBufferingTrack) _state.update { it.copy(isBufferingTrack = false) }
+                    val elapsed = if (hostPlaying && hostNowMs > 0L) (estHostNow - hostNowMs).coerceIn(0L, 15_000L) else 0L
+                    val targetPos = (hostPosMs + elapsed + _state.value.syncOffsetMs).coerceAtLeast(0L)
+                    DjEngine.syncGuestPlayback(cachedPlayableTarget, hostPlaying, targetPos)
+                }
             }
         }
     }
 
-    fun sendGuestCommand(cmd: String, value: Any? = null, track: Track? = null) {
+    fun sendGuestCommand(cmd: String, value: Any? = null, track: Track? = null, trackUid: String? = null) {
         val st = _state.value
         if (!st.isGuest || st.hostAddress.isBlank()) return
         scope.launch {
@@ -800,9 +922,10 @@ object JamManager {
                     .put("id", selfId)
                     .put("cmd", cmd)
                 if (value != null) j.put("value", value)
+                if (!trackUid.isNullOrBlank()) j.put("uid", trackUid)
                 if (track != null) {
                     val conn = PhoneConnectManager.state.value
-                    val myIp = PhoneConnectManager.detectLanIpPublic()
+                    val myIp = conn.localIp.takeIf { it.isNotBlank() && !it.startsWith("127.") } ?: PhoneConnectManager.detectLanIpPublic()
                     val myPin = if (conn.requireLanPin) conn.lanPin else ""
                     val dto = if (track.isRemoteJam) {
                         trackDtoRegistry[track.id] ?: JamTrackDto.fromLocalTrack(track, selfId, selfName, myIp, PhoneConnectManager.PHONE_HTTP_PORT, myPin)

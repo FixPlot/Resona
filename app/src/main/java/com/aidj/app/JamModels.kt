@@ -190,14 +190,29 @@ data class JamTrackDto(
             genre = t.genre
         )
 
-        fun fromJson(o: JSONObject, fallbackHost: String = "", fallbackPin: String = ""): JamTrackDto {
-            val h = o.optString("oh", "").trim().ifEmpty { fallbackHost }
-            val p = o.optString("opin", "").trim().ifEmpty { fallbackPin }
+        fun fromJson(
+            o: JSONObject,
+            fallbackHost: String = "",
+            fallbackPin: String = "",
+            fallbackPort: Int = PhoneConnectManager.PHONE_HTTP_PORT,
+            hostOwnerId: String = ""
+        ): JamTrackDto {
+            val oid = o.optString("oid", "")
+            val forceHost = hostOwnerId.isNotBlank() && oid == hostOwnerId && fallbackHost.isNotBlank()
+            val rawHost = o.optString("oh", "").trim()
+            val h = when {
+                forceHost -> fallbackHost
+                rawHost.isBlank() || rawHost.startsWith("127.") -> fallbackHost
+                else -> rawHost
+            }
+            val port = if (forceHost && fallbackPort > 0) fallbackPort else o.optInt("op", fallbackPort)
+            val rawPin = o.optString("opin", "").trim()
+            val p = if (forceHost && rawPin.isEmpty()) fallbackPin else rawPin.ifEmpty { fallbackPin }
             return JamTrackDto(
-                ownerId = o.optString("oid", ""),
+                ownerId = oid,
                 ownerName = o.optString("onm", "Peer"),
                 ownerHost = h,
-                ownerPort = o.optInt("op", PhoneConnectManager.PHONE_HTTP_PORT),
+                ownerPort = port,
                 ownerPin = p,
                 ownerTrackId = o.optLong("otid", 0L),
                 title = o.optString("t", ""),
@@ -314,13 +329,19 @@ data class JamActiveTransition(
             isMidCut = o.optBoolean("isMidCut", false)
         )
 
-        fun fromJson(o: JSONObject, fallbackHost: String, fallbackPin: String): JamActiveTransition? {
+        fun fromJson(
+            o: JSONObject,
+            fallbackHost: String,
+            fallbackPin: String,
+            fallbackPort: Int = PhoneConnectManager.PHONE_HTTP_PORT,
+            hostOwnerId: String = ""
+        ): JamActiveTransition? {
             val fromObj = o.optJSONObject("from") ?: return null
             val toObj = o.optJSONObject("to") ?: return null
             return JamActiveTransition(
                 id = o.optLong("id", 0L),
-                fromTrack = JamTrackDto.fromJson(fromObj, fallbackHost, fallbackPin),
-                toTrack = JamTrackDto.fromJson(toObj, fallbackHost, fallbackPin),
+                fromTrack = JamTrackDto.fromJson(fromObj, fallbackHost, fallbackPin, fallbackPort, hostOwnerId),
+                toTrack = JamTrackDto.fromJson(toObj, fallbackHost, fallbackPin, fallbackPort, hostOwnerId),
                 startedHostMs = o.optLong("startedHostMs", 0L),
                 fadeMs = o.optLong("fadeMs", 5000L),
                 isAutoMix = o.optBoolean("isAutoMix", true),
@@ -345,6 +366,9 @@ data class JamUiState(
     val sharedPool: Boolean = true,
     val isScanning: Boolean = false,
     val isConnecting: Boolean = false,
+    val isBufferingTrack: Boolean = false,
+    val globalQueueIndex: Int = 0,
+    val queueTotal: Int = 0,
     val discoveredJams: List<DiscoveredJam> = emptyList(),
     val syncOffsetMs: Int = 0,
     val rttMs: Int = 0,
