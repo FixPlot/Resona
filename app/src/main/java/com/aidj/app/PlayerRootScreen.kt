@@ -972,7 +972,7 @@ internal fun DjScreen(
                                             Box(
                                                 modifier = Modifier
                                                     .fillMaxWidth()
-                                                    .height(44.dp)
+                                                    .height(48.dp)
                                                     .padding(horizontal = 18.dp),
                                                 contentAlignment = Alignment.CenterStart
                                             ) {
@@ -1234,7 +1234,7 @@ internal fun DjScreen(
                 targetValue = when {
                     isLand -> 16.dp
                     activeScreen != ActiveScreen.PLAYER && (effPcRemote || st.current != null) -> 136.dp
-                    activeScreen == ActiveScreen.PLAYER && volumeHud.visible && !showDeskMode && !isVisStageOpen -> 116.dp
+                    activeScreen == ActiveScreen.PLAYER && (hasOutputPill || volumeHud.visible) && !showDeskMode && !isVisStageOpen -> 118.dp
                     else -> 72.dp
                 },
                 animationSpec = tween(220, easing = FastOutSlowInEasing),

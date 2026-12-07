@@ -23,10 +23,12 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
@@ -44,7 +46,6 @@ import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
-import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -333,9 +334,10 @@ private fun resolvePillDeviceLabel(
 }
 
 /**
- * Single continuous pill on the Player screen:
- * Collapsed: [ (icon) SY-BT1632 ]
- * Expanded:  same pill smoothly stretches right to reveal slider, DVC badge & %
+ * Single continuous morphing pill on the Player screen:
+ * - Left circular icon stays anchored in place (with a gentle pop on each key press).
+ * - Single device title glides smoothly from vertical center up to the top row (zero double-text).
+ * - Slider track smoothly unfurls along with the pill width; % fades in pinned to the right edge.
  */
 @Composable
 fun MorphingOutputVolumePill(
@@ -350,17 +352,14 @@ fun MorphingOutputVolumePill(
     val en = LocalStrings.current.isEn
     val ctx = LocalContext.current
     val view = LocalView.current
-    val eqCfg by EqStore.config.collectAsState()
-    val dvcHeadroom by AudioProfileManager.dvcHeadroomDb.collectAsState()
 
     val expanded = hud.visible
     val isPcActive = !jam.isActive && conn.controlPcMode && conn.pcConnected
     val isPcVol = hud.isPcMode && isPcActive
     val isHighlighted = jam.isActive || isPcActive || outState.activeRoute != AudioOutputRoute.SPEAKER
 
-    val baseLabel = resolvePillDeviceLabel(isPcActive, outState, conn, en)
-    val collapsedLabel = if (jam.isActive) "$baseLabel · Jam (${jam.memberCount})" else baseLabel
-    val expandedDeviceTitle = resolvePillDeviceLabel(isPcVol, outState, conn, en)
+    val baseLabel = resolvePillDeviceLabel(if (expanded) isPcVol else isPcActive, outState, conn, en)
+    val jamTag = if (jam.isActive) " · Jam (${jam.memberCount})" else ""
 
     val targetFrac = if (isPcVol) {
         if (hud.pcMuted) 0f else hud.pcVolume.coerceIn(0f, 1f)
@@ -371,48 +370,68 @@ fun MorphingOutputVolumePill(
     LaunchedEffect(expanded) { if (!expanded) dragFrac = null }
     val animFrac by animateFloatAsState(
         targetValue = targetFrac,
-        animationSpec = spring(dampingRatio = 0.86f, stiffness = 560f),
+        animationSpec = spring(dampingRatio = 0.84f, stiffness = 320f),
         label = "morphVolFrac"
     )
     val shownFrac = dragFrac ?: animFrac
     val isMutedNow = expanded && (shownFrac <= 0.005f || hud.isMuted)
-    val showDvcBadge = !isPcVol && eqCfg.dvcEnabled && eqCfg.dvcFloatHeadroom && dvcHeadroom > 0.1f
+
+    val iconPop = remember { Animatable(1f) }
+    LaunchedEffect(hud.interactionNonce) {
+        if (hud.interactionNonce != 0L && hud.visible) {
+            iconPop.snapTo(1.14f)
+            iconPop.animateTo(1f, spring(dampingRatio = 0.58f, stiffness = 420f))
+        }
+    }
 
     val progress by animateFloatAsState(
         targetValue = if (expanded) 1f else 0f,
-        animationSpec = spring(dampingRatio = 0.88f, stiffness = 440f),
+        animationSpec = if (expanded) {
+            spring(dampingRatio = 0.84f, stiffness = 235f)
+        } else {
+            spring(dampingRatio = 0.94f, stiffness = 260f)
+        },
         label = "pillMorphProg"
     )
-    val pClamped = progress.coerceIn(0f, 1f)
-    val showExpandedSlot = expanded || pClamped > 0.01f
+    val p = progress.coerceIn(0f, 1f)
+    val showExpandedSlot = expanded || p > 0.01f
+
+    val sliderAlpha = ((p - 0.14f) / 0.46f).coerceIn(0f, 1f)
+    val pctAlpha = ((p - 0.38f) / 0.46f).coerceIn(0f, 1f)
+    val chevAlpha = ((p - 0.34f) / 0.44f).coerceIn(0f, 1f)
+    val collapsedExtrasAlpha = (1f - p * 3.0f).coerceIn(0f, 1f)
+    val titleScale = 1f - 0.11f * p
 
     val mutedColor = Color(0xFFF87171)
     val baseFg = if (isHighlighted || expanded) accent else Color.White.copy(alpha = 0.88f)
     val activeTint by animateColorAsState(
         if (isMutedNow) mutedColor else baseFg,
-        tween(160), label = "morphTint"
+        tween(180), label = "morphTint"
+    )
+    val titleColor by animateColorAsState(
+        if (expanded) Color.White.copy(alpha = 0.90f) else baseFg,
+        tween(220), label = "morphTitleCol"
     )
     val pillBg by animateColorAsState(
-        Color(0xFF0E121D).copy(alpha = if (expanded) 0.72f else 0.56f),
-        tween(180), label = "morphBg"
+        Color(0xFF0E121D).copy(alpha = if (expanded) 0.76f else 0.56f),
+        tween(220), label = "morphBg"
     )
     val pillBorder by animateColorAsState(
-        if (isMutedNow) mutedColor.copy(alpha = 0.55f)
-        else if (isHighlighted || expanded) accent.copy(alpha = if (expanded) 0.52f else 0.42f)
+        if (isMutedNow) mutedColor.copy(alpha = 0.56f)
+        else if (isHighlighted || expanded) accent.copy(alpha = if (expanded) 0.54f else 0.42f)
         else Color.White.copy(alpha = 0.18f),
-        tween(180), label = "morphBrd"
+        tween(220), label = "morphBrd"
     )
 
     BoxWithConstraints(
-        modifier = modifier.fillMaxWidth().height(42.dp),
+        modifier = modifier.fillMaxWidth().height(48.dp),
         contentAlignment = Alignment.CenterStart
     ) {
         val maxFullW = maxWidth
         Box(
             modifier = Modifier
-                .height(42.dp)
                 .shadow(
-                    elevation = (3f + 9f * pClamped).dp,
+                    elevation = (3f + 9f * p).dp,
                     shape = RoundedCornerShape(50),
                     ambientColor = Color.Black,
                     spotColor = Color.Black
@@ -420,15 +439,25 @@ fun MorphingOutputVolumePill(
                 .clip(RoundedCornerShape(50))
                 .background(pillBg)
                 .border(0.8.dp, pillBorder, RoundedCornerShape(50))
+                .then(
+                    if (!expanded) Modifier.clickable {
+                        Haptics.tick(ctx, view)
+                        onOpenOutputSheet()
+                    } else Modifier
+                )
         ) {
             Layout(
                 content = {
-                    // Child 0: Fixed left 30.dp circular icon badge (never shifts!)
+                    // Child 0: Rock-solid anchored circular icon badge
                     Box(
                         modifier = Modifier
                             .size(30.dp)
+                            .graphicsLayer {
+                                val s = iconPop.value
+                                scaleX = s; scaleY = s
+                            }
                             .clip(CircleShape)
-                            .background(activeTint.copy(alpha = if (isMutedNow) 0.20f else 0.16f))
+                            .background(activeTint.copy(alpha = if (isMutedNow) 0.22f else 0.16f))
                             .clickable {
                                 if (expanded) {
                                     VolumeHudController.toggleMute(ctx)
@@ -447,86 +476,129 @@ fun MorphingOutputVolumePill(
                         }
                     }
 
-                    // Child 1: Collapsed output label
+                    // Child 1: Single device title that smoothly glides from center to top row
                     Row(
                         modifier = Modifier
-                            .fillMaxHeight()
-                            .graphicsLayer { alpha = (1f - pClamped * 2.4f).coerceIn(0f, 1f) }
+                            .graphicsLayer {
+                                scaleX = titleScale
+                                scaleY = titleScale
+                                transformOrigin = TransformOrigin(0f, 0.5f)
+                            }
+                            .clip(RoundedCornerShape(6.dp))
                             .then(
-                                if (!expanded) Modifier.clickable {
+                                if (expanded) Modifier.clickable {
                                     Haptics.tick(ctx, view)
+                                    VolumeHudController.dismiss()
                                     onOpenOutputSheet()
                                 } else Modifier
                             ),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(7.dp)
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
                     ) {
                         Text(
-                            text = collapsedLabel,
-                            color = activeTint,
+                            text = if (p < 0.25f && jamTag.isNotEmpty()) baseLabel + jamTag else baseLabel,
+                            color = titleColor,
                             fontSize = 12.sp,
                             fontWeight = FontWeight.Bold,
                             maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
                         )
-                        if (!isPcActive && !jam.isActive && conn.pcConnected) {
-                            Box(Modifier.size(6.dp).clip(CircleShape).background(Color(0xFF34D399)))
+                        if (chevAlpha > 0.02f) {
+                            Box(Modifier.graphicsLayer { alpha = chevAlpha }) {
+                                IconChevronDown(Color.White.copy(alpha = 0.52f), 12.dp)
+                            }
+                        } else if (!isPcActive && !jam.isActive && conn.pcConnected && collapsedExtrasAlpha > 0.02f) {
+                            Box(
+                                Modifier
+                                    .size(6.dp)
+                                    .graphicsLayer { alpha = collapsedExtrasAlpha }
+                                    .clip(CircleShape)
+                                    .background(Color(0xFF34D399))
+                            )
                         }
                     }
 
-                    // Child 2: Expanded volume slider + device header + %
+                    // Child 2: Right-pinned animated percentage
+                    Text(
+                        text = "${(shownFrac * 100f).roundToInt()}%",
+                        color = activeTint,
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        textAlign = TextAlign.End,
+                        maxLines = 1,
+                        modifier = Modifier
+                            .width(36.dp)
+                            .graphicsLayer {
+                                alpha = pctAlpha
+                                translationX = (1f - pctAlpha) * 6.dp.toPx()
+                            }
+                    )
+
+                    // Child 3: Unfurling smooth slider canvas
                     if (showExpandedSlot) {
-                        VolumeHudSliderBody(
-                            deviceTitle = expandedDeviceTitle,
+                        VolumeSliderCanvas(
                             isPc = isPcVol,
                             shownFrac = shownFrac,
                             isDragging = dragFrac != null,
                             barColor = activeTint,
-                            showDvcBadge = showDvcBadge,
-                            dvcHeadroom = dvcHeadroom,
                             interactive = expanded,
                             onDragFracChange = { dragFrac = it },
-                            onOpenOutputSheet = onOpenOutputSheet,
-                            modifier = Modifier
-                                .fillMaxHeight()
-                                .graphicsLayer { alpha = ((pClamped - 0.12f) / 0.55f).coerceIn(0f, 1f) }
+                            modifier = Modifier.graphicsLayer {
+                                alpha = sliderAlpha
+                                translationY = (1f - sliderAlpha) * 4.dp.toPx()
+                            }
                         )
                     }
                 }
             ) { measurables, constraints ->
-                val hPx = 42.dp.roundToPx()
+                val collapsedH = 40.dp.roundToPx()
+                val expandedH = 48.dp.roundToPx()
+                val curH = (collapsedH + (expandedH - collapsedH) * p).roundToInt()
+
                 val startPad = 6.dp.roundToPx()
                 val iconGap = 8.dp.roundToPx()
                 val collapsedEndPad = 14.dp.roundToPx()
-                val expandedEndPad = 12.dp.roundToPx()
+                val expandedEndPad = 13.dp.roundToPx()
 
-                val fullW = minOf(maxFullW.roundToPx(), constraints.maxWidth).coerceAtLeast(hPx)
+                val fullW = minOf(maxFullW.roundToPx(), constraints.maxWidth).coerceAtLeast(expandedH)
                 val iconSz = 30.dp.roundToPx()
                 val iconP = measurables[0].measure(Constraints.fixed(iconSz, iconSz))
                 val contentX = startPad + iconP.width + iconGap
 
-                val maxCollapsedContentW = (minOf(fullW, 250.dp.roundToPx()) - contentX - collapsedEndPad).coerceAtLeast(0)
-                val collapsedP = measurables[1].measure(
-                    Constraints(minWidth = 0, maxWidth = maxCollapsedContentW, minHeight = hPx, maxHeight = hPx)
+                val maxTitleW = (minOf(fullW, 250.dp.roundToPx()) - contentX - collapsedEndPad).coerceAtLeast(48.dp.roundToPx())
+                val titleP = measurables[1].measure(
+                    Constraints(minWidth = 0, maxWidth = maxTitleW, minHeight = 0, maxHeight = expandedH)
                 )
-                val collapsedTotalW = (contentX + collapsedP.width + collapsedEndPad).coerceIn(hPx, fullW)
-
-                val expandedContentW = (fullW - contentX - expandedEndPad).coerceAtLeast(0)
-                val expandedP = measurables.getOrNull(2)?.measure(
-                    Constraints.fixed(expandedContentW, hPx)
-                )
-
-                val curW = (collapsedTotalW + (fullW - collapsedTotalW) * pClamped)
+                val collapsedTotalW = (contentX + titleP.width + collapsedEndPad).coerceIn(collapsedH, fullW)
+                val curW = (collapsedTotalW + (fullW - collapsedTotalW) * p)
                     .roundToInt()
                     .coerceIn(collapsedTotalW, fullW)
 
-                layout(curW, hPx) {
-                    iconP.placeRelative(startPad, (hPx - iconP.height) / 2)
-                    if (pClamped < 0.99f) {
-                        collapsedP.placeRelative(contentX, 0)
+                val pctP = measurables[2].measure(
+                    Constraints(minWidth = 0, maxWidth = 44.dp.roundToPx(), minHeight = 0, maxHeight = curH)
+                )
+
+                val sliderY = 23.dp.roundToPx()
+                val sliderH = (curH - sliderY - 3.dp.roundToPx()).coerceAtLeast(0)
+                val sliderGapToPct = 6.dp.roundToPx()
+                val sliderW = (curW - contentX - pctP.width - sliderGapToPct - expandedEndPad).coerceAtLeast(0)
+                val sliderP = measurables.getOrNull(3)?.measure(
+                    Constraints.fixed(sliderW, sliderH)
+                )
+
+                val titleYCollapsed = (curH - titleP.height) / 2f
+                val titleYExpanded = 5.5.dp.toPx()
+                val titleY = (titleYCollapsed + (titleYExpanded - titleYCollapsed) * p).roundToInt()
+
+                layout(curW, curH) {
+                    iconP.placeRelative(startPad, (curH - iconP.height) / 2)
+                    titleP.placeRelative(contentX, titleY)
+                    if (pctAlpha > 0.01f) {
+                        pctP.placeRelative(curW - expandedEndPad - pctP.width, (curH - pctP.height) / 2)
                     }
-                    if (expandedP != null && pClamped > 0.01f) {
-                        expandedP.placeRelative(contentX, 0)
+                    if (sliderP != null && sliderAlpha > 0.01f && sliderW > 20) {
+                        sliderP.placeRelative(contentX, sliderY)
                     }
                 }
             }
@@ -586,8 +658,7 @@ fun VolumeHudPill(
 ) {
     val en = LocalStrings.current.isEn
     val ctx = LocalContext.current
-    val eqCfg by EqStore.config.collectAsState()
-    val dvcHeadroom by AudioProfileManager.dvcHeadroomDb.collectAsState()
+    val view = LocalView.current
 
     val isPc = hud.isPcMode && !jam.isActive && conn.controlPcMode && conn.pcConnected
     val targetFrac = if (isPc) {
@@ -600,34 +671,45 @@ fun VolumeHudPill(
     LaunchedEffect(hud.visible) { if (!hud.visible) dragFrac = null }
     val animFrac by animateFloatAsState(
         targetValue = targetFrac,
-        animationSpec = spring(dampingRatio = 0.86f, stiffness = 560f),
+        animationSpec = spring(dampingRatio = 0.84f, stiffness = 320f),
         label = "volFrac"
     )
     val shownFrac = dragFrac ?: animFrac
     val isMutedNow = shownFrac <= 0.005f || hud.isMuted
     val deviceTitle = resolvePillDeviceLabel(isPc, outState, conn, en)
-    val showDvcBadge = !isPc && eqCfg.dvcEnabled && eqCfg.dvcFloatHeadroom && dvcHeadroom > 0.1f
+
+    val iconPop = remember { Animatable(1f) }
+    LaunchedEffect(hud.interactionNonce) {
+        if (hud.interactionNonce != 0L && hud.visible) {
+            iconPop.snapTo(1.14f)
+            iconPop.animateTo(1f, spring(dampingRatio = 0.58f, stiffness = 420f))
+        }
+    }
 
     val mutedColor = Color(0xFFF87171)
-    val barColor by animateColorAsState(if (isMutedNow) mutedColor else accent, tween(160), label = "volCol")
-    val pillBg = if (glassOnPlayer) Color(0xFF0E121D).copy(alpha = 0.72f) else Color(0xFF121622).copy(alpha = 0.92f)
+    val barColor by animateColorAsState(if (isMutedNow) mutedColor else accent, tween(180), label = "volCol")
+    val pillBg = if (glassOnPlayer) Color(0xFF0E121D).copy(alpha = 0.76f) else Color(0xFF121622).copy(alpha = 0.92f)
 
     Row(
         modifier = modifier
-            .height(42.dp)
+            .height(48.dp)
             .shadow(12.dp, RoundedCornerShape(50), ambientColor = Color.Black, spotColor = Color.Black)
             .clip(RoundedCornerShape(50))
             .background(pillBg)
-            .border(0.8.dp, barColor.copy(alpha = 0.52f), RoundedCornerShape(50))
-            .padding(start = 6.dp, end = 12.dp),
+            .border(0.8.dp, barColor.copy(alpha = 0.54f), RoundedCornerShape(50))
+            .padding(start = 6.dp, end = 13.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         Box(
             modifier = Modifier
                 .size(30.dp)
+                .graphicsLayer {
+                    val s = iconPop.value
+                    scaleX = s; scaleY = s
+                }
                 .clip(CircleShape)
-                .background(barColor.copy(alpha = if (isMutedNow) 0.20f else 0.16f))
+                .background(barColor.copy(alpha = if (isMutedNow) 0.22f else 0.16f))
                 .clickable { VolumeHudController.toggleMute(ctx) },
             contentAlignment = Alignment.Center
         ) {
@@ -638,50 +720,6 @@ fun VolumeHudPill(
             }
         }
 
-        VolumeHudSliderBody(
-            deviceTitle = deviceTitle,
-            isPc = isPc,
-            shownFrac = shownFrac,
-            isDragging = dragFrac != null,
-            barColor = barColor,
-            showDvcBadge = showDvcBadge,
-            dvcHeadroom = dvcHeadroom,
-            interactive = true,
-            onDragFracChange = { dragFrac = it },
-            onOpenOutputSheet = onOpenOutputSheet,
-            modifier = Modifier.weight(1f).fillMaxHeight()
-        )
-    }
-}
-
-@Composable
-private fun VolumeHudSliderBody(
-    deviceTitle: String,
-    isPc: Boolean,
-    shownFrac: Float,
-    isDragging: Boolean,
-    barColor: Color,
-    showDvcBadge: Boolean,
-    dvcHeadroom: Float,
-    interactive: Boolean,
-    onDragFracChange: (Float?) -> Unit,
-    onOpenOutputSheet: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val ctx = LocalContext.current
-    val view = LocalView.current
-    val curIsPc by rememberUpdatedState(isPc)
-    val curInteractive by rememberUpdatedState(interactive)
-    val curOnDrag by rememberUpdatedState(onDragFracChange)
-
-    val trackH by animateDpAsState(if (isDragging) 6.dp else 4.2.dp, tween(120), label = "volTrH")
-    val thumbR by animateDpAsState(if (isDragging) 7.dp else 5.2.dp, tween(120), label = "volThR")
-
-    Row(
-        modifier = modifier,
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
         Column(
             modifier = Modifier.weight(1f),
             verticalArrangement = Arrangement.Center
@@ -690,130 +728,141 @@ private fun VolumeHudSliderBody(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(6.dp))
-                    .then(
-                        if (interactive) Modifier.clickable {
-                            Haptics.tick(ctx, view)
-                            VolumeHudController.dismiss()
-                            onOpenOutputSheet()
-                        } else Modifier
-                    )
+                    .clickable {
+                        Haptics.tick(ctx, view)
+                        VolumeHudController.dismiss()
+                        onOpenOutputSheet()
+                    }
                     .padding(horizontal = 2.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 Text(
                     text = deviceTitle,
-                    color = Color.White.copy(alpha = 0.88f),
-                    fontSize = 10.5.sp,
+                    color = Color.White.copy(alpha = 0.90f),
+                    fontSize = 11.sp,
                     fontWeight = FontWeight.Bold,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f, fill = false)
                 )
-                IconChevronDown(Color.White.copy(alpha = 0.45f), 11.dp)
-                Spacer(Modifier.weight(1f))
-                if (showDvcBadge) {
-                    Box(
-                        Modifier
-                            .clip(RoundedCornerShape(50))
-                            .background(Color(0xFF34D399).copy(alpha = 0.16f))
-                            .border(0.5.dp, Color(0xFF34D399).copy(alpha = 0.45f), RoundedCornerShape(50))
-                            .padding(horizontal = 5.dp, vertical = 0.5.dp)
-                    ) {
-                        Text(
-                            text = String.format(Locale.US, "DVC +%.1f dB", dvcHeadroom),
-                            color = Color(0xFF34D399),
-                            fontSize = 8.5.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            lineHeight = 11.sp,
-                            maxLines = 1
-                        )
-                    }
-                }
+                IconChevronDown(Color.White.copy(alpha = 0.50f), 11.dp)
             }
 
-            Canvas(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(18.dp)
-                    .pointerInput(Unit) {
-                        awaitEachGesture {
-                            val down = awaitFirstDown(requireUnconsumed = false)
-                            if (!curInteractive) return@awaitEachGesture
-                            down.consume()
-                            VolumeHudController.setDragging(true)
-                            try {
-                                val padX = 7.dp.toPx()
-                                val usableW = (size.width - padX * 2f).coerceAtLeast(1f)
-                                fun fracForX(x: Float): Float = ((x - padX) / usableW).coerceIn(0f, 1f)
-
-                                var lastF = fracForX(down.position.x)
-                                curOnDrag(lastF)
-                                if (curIsPc) VolumeHudController.setPcVolumeFraction(ctx, lastF, commit = false)
-                                else VolumeHudController.setLocalVolumeFraction(ctx, lastF)
-
-                                while (true) {
-                                    val ev = awaitPointerEvent()
-                                    val ch = ev.changes.firstOrNull { it.id == down.id } ?: break
-                                    if (!ch.pressed) {
-                                        ch.consume()
-                                        if (curIsPc) VolumeHudController.setPcVolumeFraction(ctx, lastF, commit = true)
-                                        break
-                                    }
-                                    ch.consume()
-                                    lastF = fracForX(ch.position.x)
-                                    curOnDrag(lastF)
-                                    if (curIsPc) VolumeHudController.setPcVolumeFraction(ctx, lastF, commit = false)
-                                    else VolumeHudController.setLocalVolumeFraction(ctx, lastF)
-                                }
-                            } finally {
-                                curOnDrag(null)
-                                VolumeHudController.setDragging(false)
-                            }
-                        }
-                    }
-            ) {
-                val padX = 7.dp.toPx()
-                val usableW = (size.width - padX * 2f).coerceAtLeast(1f)
-                val cy = size.height / 2f
-                val th = trackH.toPx()
-                val rad = CornerRadius(th / 2f, th / 2f)
-
-                drawRoundRect(
-                    color = Color.White.copy(alpha = if (isDragging) 0.24f else 0.16f),
-                    topLeft = Offset(padX, cy - th / 2f),
-                    size = Size(usableW, th),
-                    cornerRadius = rad
-                )
-
-                val fillW = usableW * shownFrac.coerceIn(0f, 1f)
-                if (fillW > 0.5f) {
-                    drawRoundRect(
-                        color = barColor,
-                        topLeft = Offset(padX, cy - th / 2f),
-                        size = Size(fillW, th),
-                        cornerRadius = rad
-                    )
-                }
-
-                val tr = thumbR.toPx()
-                val tx = padX + fillW
-                if (isDragging) {
-                    drawCircle(barColor.copy(alpha = 0.26f), tr * 1.65f, Offset(tx, cy))
-                }
-                drawCircle(barColor, tr, Offset(tx, cy))
-                drawCircle(Color.White, tr * 0.40f, Offset(tx, cy))
-            }
+            VolumeSliderCanvas(
+                isPc = isPc,
+                shownFrac = shownFrac,
+                isDragging = dragFrac != null,
+                barColor = barColor,
+                interactive = true,
+                onDragFracChange = { dragFrac = it },
+                modifier = Modifier.fillMaxWidth().height(21.dp)
+            )
         }
 
         Text(
             text = "${(shownFrac * 100f).roundToInt()}%",
             color = barColor,
-            fontSize = 12.sp,
+            fontSize = 12.5.sp,
             fontWeight = FontWeight.ExtraBold,
             textAlign = TextAlign.End,
             maxLines = 1,
-            modifier = Modifier.widthIn(min = 34.dp)
+            modifier = Modifier.width(36.dp)
         )
+    }
+}
+
+@Composable
+private fun VolumeSliderCanvas(
+    isPc: Boolean,
+    shownFrac: Float,
+    isDragging: Boolean,
+    barColor: Color,
+    interactive: Boolean,
+    onDragFracChange: (Float?) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val ctx = LocalContext.current
+    val curIsPc by rememberUpdatedState(isPc)
+    val curInteractive by rememberUpdatedState(interactive)
+    val curOnDrag by rememberUpdatedState(onDragFracChange)
+
+    val trackH by animateDpAsState(if (isDragging) 6.dp else 4.2.dp, spring(0.85f, 420f), label = "volTrH")
+    val thumbR by animateDpAsState(if (isDragging) 7.dp else 5.2.dp, spring(0.82f, 420f), label = "volThR")
+
+    Canvas(
+        modifier = modifier.pointerInput(Unit) {
+            awaitEachGesture {
+                val down = awaitFirstDown(requireUnconsumed = false)
+                if (!curInteractive) return@awaitEachGesture
+                down.consume()
+                VolumeHudController.setDragging(true)
+                try {
+                    val padX = 7.dp.toPx()
+                    val usableW = (size.width - padX * 2f).coerceAtLeast(1f)
+                    fun fracForX(x: Float): Float = ((x - padX) / usableW).coerceIn(0f, 1f)
+
+                    var lastF = fracForX(down.position.x)
+                    curOnDrag(lastF)
+                    if (curIsPc) VolumeHudController.setPcVolumeFraction(ctx, lastF, commit = false)
+                    else VolumeHudController.setLocalVolumeFraction(ctx, lastF)
+
+                    while (true) {
+                        val ev = awaitPointerEvent()
+                        val ch = ev.changes.firstOrNull { it.id == down.id } ?: break
+                        if (!ch.pressed) {
+                            ch.consume()
+                            if (curIsPc) VolumeHudController.setPcVolumeFraction(ctx, lastF, commit = true)
+                            break
+                        }
+                        ch.consume()
+                        lastF = fracForX(ch.position.x)
+                        curOnDrag(lastF)
+                        if (curIsPc) VolumeHudController.setPcVolumeFraction(ctx, lastF, commit = false)
+                        else VolumeHudController.setLocalVolumeFraction(ctx, lastF)
+                    }
+                } finally {
+                    curOnDrag(null)
+                    VolumeHudController.setDragging(false)
+                }
+            }
+        }
+    ) {
+        val padX = 7.dp.toPx()
+        val usableW = (size.width - padX * 2f).coerceAtLeast(1f)
+        val cy = size.height / 2f
+        val th = trackH.toPx()
+        val rad = CornerRadius(th / 2f, th / 2f)
+
+        drawRoundRect(
+            color = Color.White.copy(alpha = if (isDragging) 0.22f else 0.14f),
+            topLeft = Offset(padX, cy - th / 2f),
+            size = Size(usableW, th),
+            cornerRadius = rad
+        )
+
+        val fillW = usableW * shownFrac.coerceIn(0f, 1f)
+        if (fillW > 0.5f) {
+            drawRoundRect(
+                brush = Brush.horizontalGradient(
+                    colors = listOf(barColor.copy(alpha = 0.72f), barColor),
+                    startX = padX,
+                    endX = padX + fillW
+                ),
+                topLeft = Offset(padX, cy - th / 2f),
+                size = Size(fillW, th),
+                cornerRadius = rad
+            )
+        }
+
+        val tr = thumbR.toPx()
+        val tx = padX + fillW
+        drawCircle(
+            color = barColor.copy(alpha = if (isDragging) 0.30f else 0.16f),
+            radius = tr * (if (isDragging) 1.72f else 1.42f),
+            center = Offset(tx, cy)
+        )
+        drawCircle(barColor, tr, Offset(tx, cy))
+        drawCircle(Color.White, tr * 0.40f, Offset(tx, cy))
     }
 }

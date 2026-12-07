@@ -82,7 +82,7 @@ fun PlayerOutputPill(
 
     Row(
         modifier = modifier
-            .height(42.dp)
+            .height(40.dp)
             .widthIn(max = 250.dp)
             .clip(RoundedCornerShape(50))
             .background(bg)
