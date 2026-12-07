@@ -71,19 +71,24 @@ public:
 
     double currentDvcScale() const { return curDvcScale_; }
 
-    void resetStates() {
+    void clearFilterStates() {
         for (int s = 0; s < 2; ++s) {
             std::memset(eqSlots_[s].z1L, 0, sizeof(eqSlots_[s].z1L));
             std::memset(eqSlots_[s].z2L, 0, sizeof(eqSlots_[s].z2L));
             std::memset(eqSlots_[s].z1R, 0, sizeof(eqSlots_[s].z1R));
             std::memset(eqSlots_[s].z2R, 0, sizeof(eqSlots_[s].z2R));
         }
-        eqXfadeRem_ = 0;
-        pendingEqValid_ = false;
         dcXL_ = dcYL_ = dcXR_ = dcYR_ = 0.0;
         compRmsSq_ = 0.0; compEnvDb_ = 0.0; compScL_ = 0.0; compScR_ = 0.0;
         swSideLp_ = 0.0;
         resetLimiter();
+    }
+
+    void resetStates() {
+        clearFilterStates();
+        eqXfadeRem_ = 0;
+        pendingEqValid_ = false;
+        bypassed_ = true;
         clipPeakDb_ = 0.0;
         clipHoldLeft_ = 0;
     }
@@ -174,6 +179,10 @@ public:
             std::abs(curPreampGain_ - 1.0) > 1e-3 || std::abs(curOutBoost_ - 1.0) > 1e-3;
 
         if (!needProcess) {
+            if (!bypassed_) {
+                clearFilterStates();
+                bypassed_ = true;
+            }
             curDvcScale_ = tgtDvcScale;
             updatePublishedLimLatency();
             decayClip(nFrames);
@@ -187,6 +196,7 @@ public:
             }
             return;
         }
+        bypassed_ = false;
 
         const double ceil = std::clamp(cfg_.limiterCeiling, 0.5, 0.995);
         const double invXfade = 1.0 / static_cast<double>(eqXfadeTotal_);
@@ -444,6 +454,7 @@ private:
 
     double fs_ = 48000.0;
     bool initialized_ = false;
+    bool bypassed_ = true;
     MasterDspParams cfg_;
     double peakBoostDb_ = 0.0;
     bool anyDspActive_ = false;

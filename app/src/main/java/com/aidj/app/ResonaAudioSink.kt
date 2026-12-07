@@ -35,6 +35,7 @@ class ResonaAudioSink(
     private var startPtsUs = C.TIME_UNSET
     private var submittedInputFrames = 0L
     private var lastReportedPosUs = C.TIME_UNSET
+    private var pendingDiscontinuity = false
     private var byteScratch = ByteArray(0)
     private var lastReconnectAttemptMs = 0L
     private var sinkListener: AudioSink.Listener? = null
@@ -199,7 +200,7 @@ class ResonaAudioSink(
 
     override fun handleDiscontinuity() {
         if (!useNative) { super.handleDiscontinuity(); return }
-        startPtsUs = C.TIME_UNSET
+        pendingDiscontinuity = true
     }
 
     override fun handleBuffer(buffer: ByteBuffer, presentationTimeUs: Long, encodedAccessUnitCount: Int): Boolean {
@@ -227,6 +228,11 @@ class ResonaAudioSink(
             startPtsUs = presentationTimeUs
             submittedInputFrames = 0L
             lastReportedPosUs = presentationTimeUs
+            pendingDiscontinuity = false
+        } else if (pendingDiscontinuity) {
+            startPtsUs = presentationTimeUs - (submittedInputFrames * 1_000_000L) / inSampleRate
+            lastReportedPosUs = C.TIME_UNSET
+            pendingDiscontinuity = false
         }
 
         val written = if (buffer.isDirect) {
@@ -262,7 +268,7 @@ class ResonaAudioSink(
         }
         val buffered = NativeAudioEngine.getBufferedInputFrames(h).coerceAtLeast(0L)
         val played = (submittedInputFrames - buffered).coerceAtLeast(0L)
-        var posUs = startPtsUs + (played * 1_000_000L) / inSampleRate
+        var posUs = (startPtsUs + (played * 1_000_000L) / inSampleRate).coerceAtLeast(0L)
         if (lastReportedPosUs != C.TIME_UNSET && posUs < lastReportedPosUs) {
             posUs = if (lastReportedPosUs - posUs > 500_000L) posUs else lastReportedPosUs
         }
@@ -344,6 +350,7 @@ class ResonaAudioSink(
         startPtsUs = C.TIME_UNSET
         submittedInputFrames = 0L
         lastReportedPosUs = C.TIME_UNSET
+        pendingDiscontinuity = false
         draining = false
         drainEmptyAtMs = 0L
     }

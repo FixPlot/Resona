@@ -29,6 +29,7 @@ import androidx.compose.ui.unit.sp
 fun QueueModalSheet(
     st: DjUiState,
     conn: PhoneConnectUiState = PhoneConnectManager.state.value,
+    jam: JamUiState = JamManager.state.value,
     accent: Color,
     onJumpQueue: (Int) -> Unit,
     onMoveQueue: (Int, Int) -> Unit,
@@ -41,7 +42,8 @@ fun QueueModalSheet(
     val en = s.isEn
     val ctx = LocalContext.current
     val view = LocalView.current
-    val isPc = conn.controlPcMode && conn.pcConnected
+    val isPc = !jam.isActive && conn.controlPcMode && conn.pcConnected
+    val isJamGuest = jam.isGuest
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -141,22 +143,31 @@ fun QueueModalSheet(
         ) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
                 Column(Modifier.weight(1f)) {
-                    Text(if (en) "Play Queue" else "Очередь воспроизведения", fontSize = 18.sp, fontWeight = FontWeight.Bold)
-                    val badge = st.activeMoodLabel.ifEmpty { st.activeContextLabel }
                     Text(
-                        "${(st.queueIndex + 1).coerceAtMost(st.queue.size.coerceAtLeast(1))} / ${st.queue.size}" +
-                            if (badge.isNotEmpty()) " · $badge" else "",
+                        if (isJamGuest) (if (en) "Jam Queue · ${jam.hostName}" else "Очередь Jam · ${jam.hostName}")
+                        else (if (en) "Play Queue" else "Очередь воспроизведения"),
+                        fontSize = 18.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis
+                    )
+                    val badge = if (isJamGuest) "" else st.activeMoodLabel.ifEmpty { st.activeContextLabel }
+                    val qTot = if (isJamGuest) jam.queueTotal.coerceAtLeast(st.queue.size).coerceAtLeast(1) else st.queue.size
+                    val qPos = if (isJamGuest && jam.queueTotal > 0) (jam.globalQueueIndex + 1).coerceIn(1, qTot) else (st.queueIndex + 1).coerceAtMost(st.queue.size.coerceAtLeast(1))
+                    Text(
+                        "$qPos / $qTot" + if (badge.isNotEmpty()) " · $badge" else "",
                         color = Color.White.copy(alpha = 0.56f), fontSize = 11.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis
                     )
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    TextButton(onClick = { Haptics.tick(ctx, view); onRegenQueue() }) {
-                        Text(s.rebuildBtn, color = Color.White.copy(alpha = 0.82f), fontSize = 12.sp)
+                    if (!isJamGuest) {
+                        TextButton(onClick = { Haptics.tick(ctx, view); onRegenQueue() }) {
+                            Text(s.rebuildBtn, color = Color.White.copy(alpha = 0.82f), fontSize = 12.sp)
+                        }
                     }
-                    TextButton(onClick = { Haptics.snap(ctx, view); onVibe(); onDismiss() }) {
-                        IconSparkle(accent, 14.dp)
-                        Spacer(Modifier.width(4.dp))
-                        Text(s.vibeChip, color = accent, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    if (!isJamGuest || jam.canControlPlayback) {
+                        TextButton(onClick = { Haptics.snap(ctx, view); onVibe(); onDismiss() }) {
+                            IconSparkle(accent, 14.dp)
+                            Spacer(Modifier.width(4.dp))
+                            Text(s.vibeChip, color = accent, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        }
                     }
                 }
             }
@@ -246,28 +257,30 @@ fun QueueModalSheet(
                         Column(Modifier.weight(1f).padding(end = 4.dp)) {
                             Text(tr.title, color = Color.White, fontSize = 13.5.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             Text(
-                                (if (tr.isRadio) "RADIO · " else "") + tr.artist + if (tr.bpm > 0f) " · ${tr.bpm.toInt()} BPM" else "",
+                                (if (tr.isRemoteJam) "JAM · " else if (tr.isRadio) "RADIO · " else "") + tr.artist + if (tr.bpm > 0f) " · ${tr.bpm.toInt()} BPM" else "",
                                 color = Color.White.copy(alpha = 0.56f), fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis
                             )
                         }
-                        Box(
-                            Modifier.size(30.dp).clip(CircleShape).clickable(enabled = canUp) {
-                                Haptics.tick(ctx, view); onMoveQueue(realIdx, realIdx - 1)
-                            },
-                            contentAlignment = Alignment.Center
-                        ) { IconArrowUp(Color.White.copy(alpha = if (canUp) 0.72f else 0.18f), 14.dp) }
-                        Box(
-                            Modifier.size(30.dp).clip(CircleShape).clickable(enabled = canDown) {
-                                Haptics.tick(ctx, view); onMoveQueue(realIdx, realIdx + 1)
-                            },
-                            contentAlignment = Alignment.Center
-                        ) { IconArrowDown(Color.White.copy(alpha = if (canDown) 0.72f else 0.18f), 14.dp) }
-                        Box(
-                            Modifier.size(30.dp).clip(CircleShape).clickable {
-                                Haptics.tick(ctx, view); onRemoveQueue(realIdx)
-                            },
-                            contentAlignment = Alignment.Center
-                        ) { IconClose(Color.White.copy(alpha = 0.52f), 13.dp) }
+                        if (!isJamGuest) {
+                            Box(
+                                Modifier.size(30.dp).clip(CircleShape).clickable(enabled = canUp) {
+                                    Haptics.tick(ctx, view); onMoveQueue(realIdx, realIdx - 1)
+                                },
+                                contentAlignment = Alignment.Center
+                            ) { IconArrowUp(Color.White.copy(alpha = if (canUp) 0.72f else 0.18f), 14.dp) }
+                            Box(
+                                Modifier.size(30.dp).clip(CircleShape).clickable(enabled = canDown) {
+                                    Haptics.tick(ctx, view); onMoveQueue(realIdx, realIdx + 1)
+                                },
+                                contentAlignment = Alignment.Center
+                            ) { IconArrowDown(Color.White.copy(alpha = if (canDown) 0.72f else 0.18f), 14.dp) }
+                            Box(
+                                Modifier.size(30.dp).clip(CircleShape).clickable {
+                                    Haptics.tick(ctx, view); onRemoveQueue(realIdx)
+                                },
+                                contentAlignment = Alignment.Center
+                            ) { IconClose(Color.White.copy(alpha = 0.52f), 13.dp) }
+                        }
                     }
                 }
             }

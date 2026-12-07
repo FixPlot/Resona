@@ -758,7 +758,7 @@ internal fun DjScreen(
                                                     },
                                                     onLongClick = {
                                                         val tr = likeTarget ?: return@combinedClickable
-                                                        if (!tr.isRadio) {
+                                                        if (!tr.isRadio && !tr.isRemoteJam) {
                                                             Haptics.snap(ctx, view)
                                                             addToPlaylistTrack = tr
                                                         }
@@ -990,7 +990,7 @@ internal fun DjScreen(
                                         bgMid = bgMid,
                                         accent = accent,
                                         isUiActive = playerUiActive,
-                                        onSeek = onSeek,
+                                        onSeek = { PlaybackRouter.seekTo(it) },
                                         onImportLrc = { onImportLrc(tr) },
                                         onRefresh = { LyricsLoader.invalidateForRefresh(ctx, tr.id, hardClear = false) },
                                         onHardRefresh = { LyricsLoader.invalidateForRefresh(ctx, tr.id, hardClear = true) },
@@ -1042,11 +1042,12 @@ internal fun DjScreen(
                             activeScreen = activeScreen,
                             st = st,
                             conn = conn,
+                            jam = jam,
                             eqActive = eqActive,
                             hasUpdate = updState.hasUpdate,
                             outState = outState,
                             pcConnected = pcConnected,
-                            pcRemoteActive = pcRemoteActive,
+                            pcRemoteActive = effPcRemote,
                             dockBg = dockBg,
                             accent = accent,
                             onSelectScreen = { target ->
@@ -1062,6 +1063,7 @@ internal fun DjScreen(
                             onOpenPlayer = { activeScreen = ActiveScreen.PLAYER },
                             onTogglePlay = { PlaybackRouter.togglePlay(ctx) },
                             onOpenPcSettings = { openSettings(SettingsSection.PC_CONNECT) },
+                            onOpenJamHub = { showOutputSheet = true },
                             onOpenDeskMode = { Haptics.snap(ctx, view); showDeskMode = true }
                         )
                     }
@@ -1074,13 +1076,14 @@ internal fun DjScreen(
 
                     // Persistent swipeable Mini-Player above the bottom bar on all non-player screens
                     AnimatedVisibility(
-                        visible = activeScreen != ActiveScreen.PLAYER && (pcRemoteActive || st.current != null),
+                        visible = activeScreen != ActiveScreen.PLAYER && (effPcRemote || st.current != null),
                         enter = expandVertically(tween(220, easing = FastOutSlowInEasing)) + fadeIn(tween(180)),
                         exit = shrinkVertically(tween(180, easing = FastOutSlowInEasing)) + fadeOut(tween(130))
                     ) {
                         MiniPlayerBar(
                             st = st,
                             conn = conn,
+                            jam = jam,
                             accent = accent,
                             onToggle = { PlaybackRouter.togglePlay(ctx) },
                             onExpand = { activeScreen = ActiveScreen.PLAYER }
@@ -1152,7 +1155,7 @@ internal fun DjScreen(
             val toastBottomPad by animateDpAsState(
                 targetValue = when {
                     isLand -> 16.dp
-                    activeScreen != ActiveScreen.PLAYER && (pcRemoteActive || st.current != null) -> 136.dp
+                    activeScreen != ActiveScreen.PLAYER && (effPcRemote || st.current != null) -> 136.dp
                     else -> 72.dp
                 },
                 animationSpec = tween(220, easing = FastOutSlowInEasing),
@@ -1240,7 +1243,7 @@ internal fun DjScreen(
         }
         if (showQueueSheet) {
             QueueModalSheet(
-                st = st, conn = conn, accent = accent,
+                st = st, conn = conn, jam = jam, accent = accent,
                 onJumpQueue = { PlaybackRouter.jumpQueue(it) },
                 onMoveQueue = { f, t -> DjEngine.moveQueueItem(f, t) },
                 onRemoveQueue = { DjEngine.removeFromQueue(it) },
@@ -1341,7 +1344,7 @@ internal fun DjScreen(
                     onOpenEditTags = { trackModal = Triple(liveTr, TrackModalKind.EDIT_TAGS, fromPl) },
                     onOpenLyrics = {
                         trackModal = null
-                        if (liveTr.id != st.current?.id) DjEngine.playTrackFromLibrary(liveTr)
+                        if (liveTr.id != st.current?.id) PlaybackRouter.playTrackFromLibrary(liveTr)
                         if (isLand) {
                             activeScreen = ActiveScreen.PLAYER
                             showInlineLyrics = true
@@ -1363,8 +1366,12 @@ internal fun DjScreen(
                         }
                     },
                     onPlayNext = {
-                        DjEngine.enqueueNext(liveTr)
+                        PlaybackRouter.enqueueNext(liveTr)
                         AppToast.show("${s.upNextPrefix}${liveTr.title}")
+                        trackModal = null
+                    },
+                    onSaveJamTrack = {
+                        JamManager.saveRemoteTrackToDevice(ctx, liveTr)
                         trackModal = null
                     },
                     removeFromPlaylistName = fromPl?.name,

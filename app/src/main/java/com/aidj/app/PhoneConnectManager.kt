@@ -413,10 +413,11 @@ object PhoneConnectManager {
         _state.update { st ->
             val pc = st.pcState
             val upd = when (cmd) {
-                "toggle" -> {
+                "toggle", "play", "pause" -> {
                     val el = if (pc.isPlaying && pc.syncedAtMs > 0L) (now - pc.syncedAtMs).coerceIn(0L, 4000L) else 0L
                     val curPos = if (pc.durMs > 0L) (pc.posMs + el).coerceIn(0L, pc.durMs) else (pc.posMs + el)
-                    pc.copy(isPlaying = !pc.isPlaying, posMs = curPos, syncedAtMs = now)
+                    val nextPlaying = when (cmd) { "play" -> true; "pause" -> false; else -> !pc.isPlaying }
+                    pc.copy(isPlaying = nextPlaying, posMs = curPos, syncedAtMs = now)
                 }
                 "seek" -> {
                     val target = (value as? Number)?.toLong()?.coerceAtLeast(0L) ?: pc.posMs

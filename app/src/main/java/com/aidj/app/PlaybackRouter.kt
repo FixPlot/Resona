@@ -166,29 +166,50 @@ object PlaybackRouter {
         return false
     }
 
-    fun togglePlay(ctx: Context) {
+    fun play(ctx: Context) {
+        if (!checkJamControlAllowed()) return
+        when {
+            JamManager.isGuestActive() -> JamManager.sendGuestCommand("play")
+            isPcRemote() -> PhoneConnectManager.sendPcCommand("play")
+            else -> DjEngine.play(ctx)
+        }
+    }
+
+    fun pause() {
+        if (!checkJamControlAllowed()) return
+        when {
+            JamManager.isGuestActive() -> JamManager.sendGuestCommand("pause")
+            isPcRemote() -> PhoneConnectManager.sendPcCommand("pause")
+            else -> DjEngine.pause()
+        }
+    }
+
+    fun togglePlay(ctx: Context, directLocal: Boolean = false) {
         if (!checkJamControlAllowed()) return
         when {
             JamManager.isGuestActive() -> JamManager.sendGuestCommand("toggle")
             isPcRemote() -> PhoneConnectManager.sendPcCommand("toggle")
+            directLocal -> DjEngine.togglePlay(ctx)
             else -> DjService.send(ctx, DjService.ACT_TOGGLE)
         }
     }
 
-    fun prev(ctx: Context) {
+    fun prev(ctx: Context, directLocal: Boolean = false) {
         if (!checkJamControlAllowed()) return
         when {
             JamManager.isGuestActive() -> JamManager.sendGuestCommand("prev")
             isPcRemote() -> PhoneConnectManager.sendPcCommand("prev")
+            directLocal -> DjEngine.previousQuick(false)
             else -> DjService.send(ctx, DjService.ACT_PREV)
         }
     }
 
-    fun next(ctx: Context) {
+    fun next(ctx: Context, directLocal: Boolean = false) {
         if (!checkJamControlAllowed()) return
         when {
             JamManager.isGuestActive() -> JamManager.sendGuestCommand("next")
             isPcRemote() -> PhoneConnectManager.sendPcCommand("next")
+            directLocal -> DjEngine.nextQuick()
             else -> DjService.send(ctx, DjService.ACT_NEXT)
         }
     }
@@ -202,7 +223,7 @@ object PlaybackRouter {
         }
     }
 
-    fun vibe(ctx: Context) {
+    fun vibe(ctx: Context, directLocal: Boolean = false) {
         if (!checkJamControlAllowed()) return
         when {
             JamManager.isGuestActive() -> {
@@ -215,15 +236,17 @@ object PlaybackRouter {
                 val en = AppStrings.current().isEn
                 AppToast.show(if (en) "Vibe shift on PC" else "Смена вайба на ПК")
             }
+            directLocal -> DjEngine.mixNow(true)
             else -> DjService.send(ctx, DjService.ACT_VIBE)
         }
     }
 
-    fun mixNow(ctx: Context) {
+    fun mixNow(ctx: Context, directLocal: Boolean = false) {
         if (!checkJamControlAllowed()) return
         when {
             JamManager.isGuestActive() -> JamManager.sendGuestCommand("mixNow")
             isPcRemote() -> PhoneConnectManager.sendPcCommand("mix")
+            directLocal -> DjEngine.mixNow(false)
             else -> DjService.send(ctx, DjService.ACT_MIX)
         }
     }

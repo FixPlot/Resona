@@ -36,6 +36,7 @@ import kotlin.math.abs
 fun MiniPlayerBar(
     st: DjUiState,
     conn: PhoneConnectUiState = PhoneConnectManager.state.value,
+    jam: JamUiState = JamManager.state.value,
     accent: Color,
     onToggle: () -> Unit,
     onExpand: () -> Unit
@@ -44,7 +45,7 @@ fun MiniPlayerBar(
     val th by ThemeStore.config.collectAsState()
     val ctx = LocalContext.current
     val view = LocalView.current
-    val isPc = conn.controlPcMode && conn.pcConnected
+    val isPc = !jam.isActive && conn.controlPcMode && conn.pcConnected
     val pageCount = st.queue.size.coerceAtLeast(1)
     val pagerState = rememberPagerState(
         initialPage = st.queueIndex.coerceIn(0, pageCount - 1),

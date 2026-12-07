@@ -60,6 +60,7 @@ fun TrackActionMenuSheet(
     onGoGenre: (String) -> Unit,
     onDeleteTrack: () -> Unit,
     onPlayNext: (() -> Unit)? = null,
+    onSaveJamTrack: (() -> Unit)? = null,
     removeFromPlaylistName: String? = null,
     onRemoveFromPlaylist: (() -> Unit)? = null,
     onDismiss: () -> Unit
@@ -69,7 +70,7 @@ fun TrackActionMenuSheet(
     val view = LocalView.current
     val favIds by FavoritesStore.ids.collectAsState()
     val genreMap by GenreStore.artistGenres.collectAsState()
-    val isFav = track.id in favIds
+    val isFav = !track.isRemoteJam && track.id in favIds
     val genre = remember(track.id, track.genre, genreMap) { GenreStore.genreFor(track, genreMap) }
     val primaryArtist = remember(track.artist) { splitTrackArtists(track.artist).firstOrNull().orEmpty() }
     val ext = track.fileName.substringAfterLast('.', "").uppercase(Locale.US)
@@ -104,11 +105,20 @@ fun TrackActionMenuSheet(
                 }
             }
 
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                ActionTile(if (en) "Playlist" else "Плейлист", accent, Modifier.weight(1f), { IconPlus(accent, 19.dp) }) { Haptics.tick(ctx, view); onAddToPlaylist() }
-                ActionTile(if (en) "Cover Art" else "Обложка", accent, Modifier.weight(1f), { IconPalette(accent, 19.dp) }) { Haptics.tick(ctx, view); onOpenCoverPicker() }
-                ActionTile(if (en) "Info / Tags" else "Инфо/Теги", accent, Modifier.weight(1f), { IconSliders(accent, 19.dp) }) { Haptics.tick(ctx, view); onOpenInfo() }
-                ActionTile(if (en) "Lyrics" else "Слова", accent, Modifier.weight(1f), { IconLyrics(accent, 19.dp) }) { Haptics.tick(ctx, view); onOpenLyrics() }
+            if (track.isRemoteJam) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (onSaveJamTrack != null) {
+                        ActionTile(if (en) "Save track" else "Сохранить", accent, Modifier.weight(1f), { IconArrowDown(accent, 19.dp) }) { Haptics.snap(ctx, view); onSaveJamTrack() }
+                    }
+                    ActionTile(if (en) "Lyrics" else "Слова", accent, Modifier.weight(1f), { IconLyrics(accent, 19.dp) }) { Haptics.tick(ctx, view); onOpenLyrics() }
+                }
+            } else {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ActionTile(if (en) "Playlist" else "Плейлист", accent, Modifier.weight(1f), { IconPlus(accent, 19.dp) }) { Haptics.tick(ctx, view); onAddToPlaylist() }
+                    ActionTile(if (en) "Cover Art" else "Обложка", accent, Modifier.weight(1f), { IconPalette(accent, 19.dp) }) { Haptics.tick(ctx, view); onOpenCoverPicker() }
+                    ActionTile(if (en) "Info / Tags" else "Инфо/Теги", accent, Modifier.weight(1f), { IconSliders(accent, 19.dp) }) { Haptics.tick(ctx, view); onOpenInfo() }
+                    ActionTile(if (en) "Lyrics" else "Слова", accent, Modifier.weight(1f), { IconLyrics(accent, 19.dp) }) { Haptics.tick(ctx, view); onOpenLyrics() }
+                }
             }
 
             Column(
@@ -116,43 +126,54 @@ fun TrackActionMenuSheet(
                     .background(Color.White.copy(alpha = 0.045f))
                     .border(0.6.dp, Color.White.copy(alpha = 0.09f), RoundedCornerShape(14.dp))
             ) {
+                var hasRow = false
+                @Composable
+                fun rowDiv() { if (hasRow) MenuLineDiv(); hasRow = true }
+
                 if (onPlayNext != null) {
+                    rowDiv()
                     MenuActionRow(if (en) "Play next" else "Играть следующим", accent, { IconPlayOutline(accent, 17.dp) }) { Haptics.tick(ctx, view); onPlayNext() }
-                    MenuLineDiv()
                 }
-                MenuActionRow(if (en) "Edit Tags & DJ Metadata" else "Редактировать теги и BPM", accent, { IconEdit(accent, 17.dp) }) { Haptics.tick(ctx, view); onOpenEditTags() }
-                MenuLineDiv()
-                MenuActionRow(
-                    if (isFav) (if (en) "Remove from Favorites" else "Убрать из избранного") else (if (en) "Add to Favorites" else "В избранное"),
-                    if (isFav) Color(0xFFF43F5E) else Color.White,
-                    { IconHeart(if (isFav) Color(0xFFF43F5E) else Color.White.copy(alpha = 0.8f), filled = isFav, size = 17.dp) }
-                ) { Haptics.snap(ctx, view); FavoritesStore.toggle(track.id); onDismiss() }
+                if (track.isRemoteJam && onSaveJamTrack != null) {
+                    rowDiv()
+                    MenuActionRow(if (en) "Save to Music/Resona Jam" else "Сохранить в Music/Resona Jam", accent, { IconArrowDown(accent, 17.dp) }) { Haptics.snap(ctx, view); onSaveJamTrack() }
+                }
+                if (!track.isRemoteJam) {
+                    rowDiv()
+                    MenuActionRow(if (en) "Edit Tags & DJ Metadata" else "Редактировать теги и BPM", accent, { IconEdit(accent, 17.dp) }) { Haptics.tick(ctx, view); onOpenEditTags() }
+                    rowDiv()
+                    MenuActionRow(
+                        if (isFav) (if (en) "Remove from Favorites" else "Убрать из избранного") else (if (en) "Add to Favorites" else "В избранное"),
+                        if (isFav) Color(0xFFF43F5E) else Color.White,
+                        { IconHeart(if (isFav) Color(0xFFF43F5E) else Color.White.copy(alpha = 0.8f), filled = isFav, size = 17.dp) }
+                    ) { Haptics.snap(ctx, view); FavoritesStore.toggle(track.id); onDismiss() }
+                }
                 if (primaryArtist.isNotBlank() && !primaryArtist.equals("Unknown", true)) {
-                    MenuLineDiv()
+                    rowDiv()
                     MenuActionRow((if (en) "Artist: " else "Исполнитель: ") + primaryArtist, Color.White, { IconMic(Color.White.copy(alpha = 0.8f), 17.dp) }) { Haptics.tick(ctx, view); onGoArtist(primaryArtist) }
                 }
                 if (track.album.isNotBlank()) {
-                    MenuLineDiv()
+                    rowDiv()
                     MenuActionRow((if (en) "Album: " else "Альбом: ") + track.album, Color.White, { IconAlbum(Color.White.copy(alpha = 0.8f), 17.dp) }) { Haptics.tick(ctx, view); onGoAlbum(track.album) }
                 }
                 if (genre.isNotBlank()) {
-                    MenuLineDiv()
+                    rowDiv()
                     MenuActionRow((if (en) "Genre: " else "Жанр: ") + GenreStore.displayGenre(genre, en), Color.White, { IconMusicNote(Color.White.copy(alpha = 0.8f), 17.dp) }) { Haptics.tick(ctx, view); onGoGenre(genre) }
                 }
-                if (track.folderPath.isNotBlank() && !track.isRadio) {
-                    MenuLineDiv()
+                if (track.folderPath.isNotBlank() && !track.isRadio && !track.isRemoteJam) {
+                    rowDiv()
                     MenuActionRow((if (en) "Folder: " else "Папка: ") + track.folderPath.substringAfterLast('/'), Color.White, { IconFolder(Color.White.copy(alpha = 0.8f), 17.dp) }) { Haptics.tick(ctx, view); onGoFolder(track.folderPath) }
                 }
                 if (removeFromPlaylistName != null && onRemoveFromPlaylist != null) {
-                    MenuLineDiv()
+                    rowDiv()
                     MenuActionRow(
                         if (en) "Remove from «$removeFromPlaylistName»" else "Убрать из «$removeFromPlaylistName»",
                         Color(0xFFF87171),
                         { IconClose(Color(0xFFF87171), 16.dp) }
                     ) { Haptics.tick(ctx, view); onRemoveFromPlaylist() }
                 }
-                if (!track.isRadio) {
-                    MenuLineDiv()
+                if (!track.isRadio && !track.isRemoteJam) {
+                    rowDiv()
                     MenuActionRow(if (en) "Delete file" else "Удалить файл", Color(0xFFF87171), { IconClose(Color(0xFFF87171), 16.dp) }) { Haptics.snap(ctx, view); confirmDelete = true }
                 }
             }

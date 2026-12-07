@@ -272,7 +272,7 @@ object JamManager {
         AppToast.show(if (en) "Jam session started" else "Сессия Jam создана")
     }
 
-    fun stopSession(silent: Boolean = false) {
+    fun stopSession(silent: Boolean = false, fromRelease: Boolean = false) {
         val cur = _state.value
         if (!cur.isActive) return
         hostMaintenanceJob?.cancel(); hostMaintenanceJob = null
@@ -330,7 +330,7 @@ object JamManager {
                 lastError = null
             )
         }
-        DjEngine.onJamEnded()
+        if (!fromRelease) DjEngine.onJamEnded()
         appCtx?.let { JamAudioCache.trimCache(it) }
         PhoneConnectManager.releaseServerForJam()
         if (!silent) {

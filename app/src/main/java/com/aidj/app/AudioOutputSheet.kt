@@ -135,7 +135,7 @@ fun AudioOutputModalSheet(
         }
     }
 
-    val isPcActive = conn.controlPcMode && conn.pcConnected
+    val isPcActive = !jam.isActive && conn.controlPcMode && conn.pcConnected
     val activeLocalItem = outState.devices.firstOrNull { it.id == outState.activeDeviceId }
         ?: outState.devices.firstOrNull()
 
@@ -882,6 +882,7 @@ fun AudioOutputPopupMenu(
     jam: JamUiState = JamManager.state.value,
     accent: Color,
     onOpenPcSettings: () -> Unit,
+    onOpenJamHub: () -> Unit = onOpenPcSettings,
     onDismiss: () -> Unit
 ) {
     val en = LocalStrings.current.isEn
@@ -897,7 +898,7 @@ fun AudioOutputPopupMenu(
         }
     }
 
-    val isPcActive = conn.controlPcMode && conn.pcConnected
+    val isPcActive = !jam.isActive && conn.controlPcMode && conn.pcConnected
     val activeLocalItem = outState.devices.firstOrNull { it.id == outState.activeDeviceId }
         ?: outState.devices.firstOrNull()
     var draggingPcVol by remember { mutableStateOf<Float?>(null) }
@@ -1121,9 +1122,9 @@ fun AudioOutputPopupMenu(
                     .background(if (jam.isActive) accent.copy(alpha = 0.16f) else Color.White.copy(alpha = 0.045f))
                     .border(0.6.dp, if (jam.isActive) accent.copy(alpha = 0.45f) else Color.White.copy(alpha = 0.08f), RoundedCornerShape(10.dp))
                     .clickable {
-                        Haptics.snap(ctx, view)
-                        if (jam.isActive) JamManager.stopSession() else JamManager.startHostSession()
+                        Haptics.tick(ctx, view)
                         onDismiss()
+                        onOpenJamHub()
                     }
                     .padding(horizontal = 9.dp, vertical = 7.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -1137,11 +1138,12 @@ fun AudioOutputPopupMenu(
                         color = if (jam.isActive) accent else Color.White, fontSize = 12.5.sp, fontWeight = FontWeight.Bold, maxLines = 1
                     )
                     Text(
-                        if (jam.isActive) (if (en) "Tap to leave" else "Нажми, чтобы выйти")
-                        else (if (en) "Tap to host · or open PC Connect" else "Создать сессию (или в Настройках)"),
+                        if (jam.isActive) (if (en) "Manage room, QR & members" else "Комната, QR и участники")
+                        else (if (en) "Host, join by QR or Wi-Fi" else "Создать, войти по QR или Wi-Fi"),
                         color = Color.White.copy(alpha = 0.52f), fontSize = 10.sp, maxLines = 1
                     )
                 }
+                IconChevronRight(if (jam.isActive) accent else Color.White.copy(alpha = 0.55f), 14.dp)
             }
 
             // Quick utility pills

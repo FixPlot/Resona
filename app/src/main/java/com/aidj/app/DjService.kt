@@ -88,12 +88,12 @@ class DjService : Service() {
 
         session = MediaSession(this, "AIDJSession").apply {
             setCallback(object : MediaSession.Callback() {
-                override fun onPlay() = DjEngine.play(this@DjService)
-                override fun onPause() = DjEngine.pause()
-                override fun onSkipToNext() = DjEngine.nextQuick()
-                override fun onSkipToPrevious() = DjEngine.previousQuick(false)
+                override fun onPlay() = PlaybackRouter.play(this@DjService)
+                override fun onPause() = PlaybackRouter.pause()
+                override fun onSkipToNext() = PlaybackRouter.next(this@DjService, directLocal = true)
+                override fun onSkipToPrevious() = PlaybackRouter.prev(this@DjService, directLocal = true)
                 override fun onSeekTo(pos: Long) {
-                    DjEngine.seekTo(pos)
+                    PlaybackRouter.seekTo(pos)
                     updateNotification()
                 }
             })
@@ -107,11 +107,11 @@ class DjService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
-            ACT_TOGGLE -> DjEngine.togglePlay(this)
-            ACT_MIX -> DjEngine.mixNow(false)
-            ACT_PREV -> DjEngine.previousQuick(false)
-            ACT_NEXT -> DjEngine.nextQuick()
-            ACT_VIBE -> DjEngine.mixNow(true)
+            ACT_TOGGLE -> PlaybackRouter.togglePlay(this, directLocal = true)
+            ACT_MIX -> PlaybackRouter.mixNow(this, directLocal = true)
+            ACT_PREV -> PlaybackRouter.prev(this, directLocal = true)
+            ACT_NEXT -> PlaybackRouter.next(this, directLocal = true)
+            ACT_VIBE -> PlaybackRouter.vibe(this, directLocal = true)
             ACT_SYNC, ACT_CONNECT_KEEPALIVE -> {}
             ACT_STOP -> {
                 DjEngine.pause(smooth = false)

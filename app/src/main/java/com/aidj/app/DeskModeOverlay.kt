@@ -505,7 +505,7 @@ internal fun DeskModeOverlay(
                             enter = fadeIn(tween(180)) + expandVertically(tween(180)),
                             exit = fadeOut(tween(180)) + shrinkVertically(tween(180))
                         ) {
-                            val isFav = track != null && track.id in favIds
+                            val isFav = track != null && !track.isRemoteJam && !track.isRadio && track.id in favIds
                             Row(
                                 Modifier.fillMaxWidth(),
                                 verticalAlignment = Alignment.CenterVertically,
@@ -517,7 +517,16 @@ internal fun DeskModeOverlay(
                                     if (st.isPlaying) IconPause(Color(0xFF0A0B0F), 22.dp) else IconPlay(Color(0xFF0A0B0F), 22.dp)
                                 }
                                 Box(Modifier.size(40.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.08f)).clickable { Haptics.tick(ctx, view); onNextQuick() }, contentAlignment = Alignment.Center) { IconNext(Color.White, 19.dp) }
-                                Box(Modifier.size(40.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.08f)).clickable(enabled = track != null) { track?.let { Haptics.snap(ctx, view); FavoritesStore.toggle(it.id) } }, contentAlignment = Alignment.Center) {
+                                Box(Modifier.size(40.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.08f)).clickable(enabled = track != null) {
+                                    track?.let { tr ->
+                                        Haptics.snap(ctx, view)
+                                        when {
+                                            tr.isRemoteJam -> JamManager.saveRemoteTrackToDevice(ctx, tr)
+                                            tr.isRadio -> RadioEngine.likeTrack(ctx, tr)
+                                            else -> FavoritesStore.toggle(tr.id)
+                                        }
+                                    }
+                                }, contentAlignment = Alignment.Center) {
                                     IconHeart(if (isFav) Color(0xFFF43F5E) else Color.White.copy(alpha = 0.78f), filled = isFav, size = 18.dp)
                                 }
                             }

@@ -499,9 +499,13 @@ object DjEngine {
         procA.resetTransition(); procB.resetTransition()
 
         if (cur != null) {
-            pendingRestoreTrackId = cur.id
-            pendingRestorePosMs = resumePos
-            if (wasPlaying) startDirect(cur)
+            if (JamManager.isGuestActive()) {
+                startGuestDirect(cur, resumePos, wasPlaying)
+            } else {
+                pendingRestoreTrackId = cur.id
+                pendingRestorePosMs = resumePos
+                if (wasPlaying) startDirect(cur)
+            }
         }
     }
 
@@ -2391,6 +2395,8 @@ object DjEngine {
 
     fun release() {
         savePlaybackCheckpoint()
+        JamManager.stopSession(silent = true, fromRelease = true)
+        PhoneConnectManager.stopLibraryServer(fromServiceStop = true)
         pendingVibeTrackId = -1L
         AudioSpectrumBus.clear()
         abandonAudioFocus()

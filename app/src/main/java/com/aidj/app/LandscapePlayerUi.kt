@@ -162,6 +162,7 @@ internal fun LandscapeNavigationRail(
     activeScreen: ActiveScreen,
     st: DjUiState,
     conn: PhoneConnectUiState = PhoneConnectManager.state.value,
+    jam: JamUiState = JamManager.state.value,
     eqActive: Boolean,
     hasUpdate: Boolean,
     outState: AudioOutputUiState,
@@ -174,14 +175,15 @@ internal fun LandscapeNavigationRail(
     onOpenPlayer: () -> Unit,
     onTogglePlay: () -> Unit,
     onOpenPcSettings: () -> Unit,
+    onOpenJamHub: () -> Unit = onOpenPcSettings,
     onOpenDeskMode: () -> Unit
 ) {
     val ctx = LocalContext.current
     val view = LocalView.current
     var showOutputPopup by remember { mutableStateOf(false) }
 
-    val isPcActive = pcRemoteActive
-    val isExternalActive = isPcActive || outState.activeRoute != AudioOutputRoute.SPEAKER
+    val isPcActive = !jam.isActive && pcRemoteActive
+    val isExternalActive = jam.isActive || isPcActive || outState.activeRoute != AudioOutputRoute.SPEAKER
 
     Row(
         modifier = Modifier
@@ -276,9 +278,12 @@ internal fun LandscapeNavigationRail(
                     contentAlignment = Alignment.Center
                 ) {
                     val iconTint = if (isExternalActive || showOutputPopup) accent else Color.White.copy(alpha = 0.82f)
-                    if (isPcActive) IconLaptop(iconTint, 18.dp)
-                    else DeviceKindIcon(outState.activeKind, iconTint, 18.dp)
-                    if (!isPcActive && pcConnected) {
+                    when {
+                        jam.isActive -> IconRadio(iconTint, 18.dp)
+                        isPcActive -> IconLaptop(iconTint, 18.dp)
+                        else -> DeviceKindIcon(outState.activeKind, iconTint, 18.dp)
+                    }
+                    if (!isPcActive && !jam.isActive && pcConnected) {
                         Box(
                             Modifier
                                 .align(Alignment.TopEnd)
@@ -295,8 +300,10 @@ internal fun LandscapeNavigationRail(
                         st = st,
                         outState = outState,
                         conn = conn,
+                        jam = jam,
                         accent = accent,
                         onOpenPcSettings = { showOutputPopup = false; onOpenPcSettings() },
+                        onOpenJamHub = { showOutputPopup = false; onOpenJamHub() },
                         onDismiss = { showOutputPopup = false }
                     )
                 }
@@ -858,7 +865,7 @@ internal fun LandscapePlayerView(
                                             }
                                         }
                                     },
-                                    onLongClick = { val tr = likeTarget ?: return@combinedClickable; if (!tr.isRadio) { Haptics.snap(ctx, view); onOpenAddToPlaylist(tr) } }
+                                    onLongClick = { val tr = likeTarget ?: return@combinedClickable; if (!tr.isRadio && !tr.isRemoteJam) { Haptics.snap(ctx, view); onOpenAddToPlaylist(tr) } }
                                 ),
                                 contentAlignment = Alignment.Center
                             ) {
