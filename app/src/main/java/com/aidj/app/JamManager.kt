@@ -24,7 +24,8 @@ object JamManager {
     private val _state = MutableStateFlow(JamUiState())
     val state = _state.asStateFlow()
 
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val errHandler = CoroutineExceptionHandler { _, e -> android.util.Log.e("ResonaJam", "Jam bg error", e) }
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO + errHandler)
     private val jsonMedia = "application/json; charset=utf-8".toMediaType()
     private val revGen = AtomicLong(1L)
     private val transIdGen = AtomicLong(1L)
@@ -379,7 +380,7 @@ object JamManager {
             trackDtoRegistry[t.id]?.let { return it }
         }
         val conn = PhoneConnectManager.state.value
-        val ip = PhoneConnectManager.detectLanIpPublic()
+        val ip = conn.localIp.takeIf { it.isNotBlank() && !it.startsWith("127.") } ?: PhoneConnectManager.detectLanIpPublic()
         val pin = if (conn.requireLanPin) conn.lanPin else ""
         return JamTrackDto.fromLocalTrack(t, selfId, selfName, ip, PhoneConnectManager.PHONE_HTTP_PORT, pin)
     }
@@ -422,12 +423,14 @@ object JamManager {
     }
 
     fun onHostPlaybackChanged() {
-        if (!_state.value.isHost || peersMap.isEmpty()) return
+        if (!_state.value.isHost) return
+        if (!DjEngine.state.value.isMixing && activeTransition != null) activeTransition = null
+        if (peersMap.isEmpty()) return
         revGen.incrementAndGet()
         pushDebounceJob?.cancel()
         pushDebounceJob = scope.launch {
             delay(45L)
-            broadcastEventToPeers("state")
+            runCatching { broadcastEventToPeers("state") }
         }
     }
 

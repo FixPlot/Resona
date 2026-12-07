@@ -36,6 +36,15 @@ object DjEngine {
     val state = _state.asStateFlow()
     private val _playbackPosMs = MutableStateFlow(0L)
     val playbackPosMs = _playbackPosMs.asStateFlow()
+    @Volatile private var lastPosSnapshotMs = 0L
+    @Volatile private var lastPosSnapshotRtMs = 0L
+
+    private fun publishPlaybackPos(ms: Long) {
+        val safe = ms.coerceAtLeast(0L)
+        _playbackPosMs.value = safe
+        lastPosSnapshotMs = safe
+        lastPosSnapshotRtMs = SystemClock.elapsedRealtime()
+    }
     private val _mixProgress = MutableStateFlow(0f)
     val mixProgress = _mixProgress.asStateFlow()
     private val _sleepTimer = MutableStateFlow(SleepTimerState())
@@ -164,8 +173,23 @@ object DjEngine {
         (if (activeIsA) nativeSessionA else nativeSessionB).takeIf { it > 0 } ?: (activeDeck()?.audioSessionId ?: 0)
 
     fun currentPositionMs(): Long {
-        val d = activeDeck()
-        return if (_state.value.isPlaying && d != null) d.currentPosition.coerceAtLeast(0L) else _playbackPosMs.value
+        val st = _state.value
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            val d = activeDeck()
+            if (st.isPlaying && d != null) {
+                val p = d.currentPosition.coerceAtLeast(0L)
+                lastPosSnapshotMs = p
+                lastPosSnapshotRtMs = SystemClock.elapsedRealtime()
+                return p
+            }
+            return _playbackPosMs.value
+        }
+        val base = lastPosSnapshotMs
+        if (!st.isPlaying) return _playbackPosMs.value
+        val rt = lastPosSnapshotRtMs
+        val delta = if (rt > 0L) (SystemClock.elapsedRealtime() - rt).coerceIn(0L, 1200L) else 0L
+        val dur = st.durationMs
+        return if (dur > 0L) (base + delta).coerceIn(0L, dur) else (base + delta)
     }
 
     suspend fun <T> withSafeFileWrite(trackId: Long, block: suspend () -> T): T {
@@ -935,7 +959,7 @@ object DjEngine {
     }
 
     private fun syncQueueState(isPlaying: Boolean, isMixing: Boolean, posMs: Long? = null, status: String? = null) {
-        if (posMs != null) _playbackPosMs.value = posMs
+        if (posMs != null) publishPlaybackPos(posMs)
         if (!isMixing) _mixProgress.value = 0f
         val cur = queue.getOrNull(queueIndex)
         val nxt = queue.getOrNull(queueIndex + 1)
@@ -1488,7 +1512,7 @@ object DjEngine {
             pauseFadeMultiplier = startM
             setActiveLufsGain(lufsGain(cur)); setDeckVol(d, 1f)
             if (!d.isPlaying) d.play()
-            syncQueueState(isPlaying = true, isMixing = false, status = AppStrings.current().statusOnAir)
+            syncQueueState(isPlaying = true, isMixing = false, posMs = d.currentPosition.coerceAtLeast(0L), status = AppStrings.current().statusOnAir)
             if (startM < 0.99f) launchFadeIn(startM)
         }
     }
@@ -1584,7 +1608,7 @@ object DjEngine {
                 if (marker != st.activeMidOutMs) _state.update { it.copy(activeMidOutMs = marker) }
             }
         }
-        _playbackPosMs.value = clamped
+        publishPlaybackPos(clamped)
         savePlaybackCheckpoint(clamped)
         if (JamManager.isHostActive()) JamManager.onHostPlaybackChanged()
         onStateChanged?.invoke()
@@ -2187,7 +2211,7 @@ object DjEngine {
                     val d = activeDeck() ?: continue
                     val pos = d.currentPosition.coerceAtLeast(0L)
                     val dur = d.duration.takeIf { it > 0L } ?: (st.current?.durationMs ?: 0L)
-                    _playbackPosMs.value = pos
+                    publishPlaybackPos(pos)
                     if (System.currentTimeMillis() - lastCheckpointAtMs > 5000L) savePlaybackCheckpoint(pos)
                     LastFmStore.onPlaybackTick(st.current, pos, dur)
                     PlaybackStatsStore.onPlaybackTick(st.current, pos, dur)
@@ -2573,7 +2597,7 @@ object DjEngine {
         setActiveLufsGain(lufsGain(t))
         d.setPlaybackParameters(PlaybackParameters.DEFAULT)
         setDeckVol(d, 1f)
-        d.setMediaItem(MediaItem.fromUri(t.uri), safePos)
+        d.setMediaItem(MediaItem.Builder().setUri(t.uri).setMediaId(t.id.toString()).build(), safePos)
         d.prepare()
         if (shouldPlay && requestAudioFocus()) {
             d.play()
@@ -2589,8 +2613,8 @@ object DjEngine {
         if (_state.value.isMixing && activeGuestTransitionId != -1L) return
         ensureDecksReady()
         val d = activeDeck() ?: return
-        val cur = queue.getOrNull(queueIndex)
-        val sameTrackLoaded = cur?.id == targetTrack.id && d.currentMediaItem != null && d.playbackState != Player.STATE_IDLE
+        val loadedId = d.currentMediaItem?.mediaId
+        val sameTrackLoaded = loadedId == targetTrack.id.toString() && d.playbackState != Player.STATE_IDLE
 
         if (!sameTrackLoaded) {
             val foundIdx = queue.indexOfFirst { it.id == targetTrack.id }
@@ -2618,7 +2642,12 @@ object DjEngine {
             pause(abandonFocus = false, smooth = false)
             if (abs(d.currentPosition - clampedTarget) > 250L) {
                 d.seekTo(clampedTarget)
-                _playbackPosMs.value = clampedTarget
+                publishPlaybackPos(clampedTarget)
+            }
+        } else if (!hostPlaying && !_state.value.isPlaying) {
+            if (abs(d.currentPosition - clampedTarget) > 350L || abs(_playbackPosMs.value - clampedTarget) > 350L) {
+                d.seekTo(clampedTarget)
+                publishPlaybackPos(clampedTarget)
             }
         } else if (hostPlaying && _state.value.isPlaying && d.playbackState == Player.STATE_READY) {
             val localPos = d.currentPosition.coerceAtLeast(0L)
@@ -2630,7 +2659,7 @@ object DjEngine {
                     lastGuestHardSeekMs = nowRt
                     setJamSyncSpeed(1.0f)
                     d.seekTo(clampedTarget)
-                    _playbackPosMs.value = clampedTarget
+                    publishPlaybackPos(clampedTarget)
                 }
                 abs(drift) > 22L -> {
                     val nudge = (drift.toFloat() / 1600f).coerceIn(-0.020f, 0.020f)
@@ -2696,7 +2725,7 @@ object DjEngine {
 
                     readyInD.stop()
                     readyInD.setPlaybackParameters(PlaybackParameters(plan.matchSpeed))
-                    readyInD.setMediaItem(MediaItem.fromUri(toTrack.uri), cue)
+                    readyInD.setMediaItem(MediaItem.Builder().setUri(toTrack.uri).setMediaId(toTrack.id.toString()).build(), cue)
                     readyInD.playWhenReady = false
                     setDeckVol(readyInD, 0f)
                     readyInD.prepare()
@@ -2756,7 +2785,7 @@ object DjEngine {
                     inP.bassGain = if (tr.useBassSwap) 0f else 1f
                     setDeckVol(readyInD, 0f)
                     readyInD.setPlaybackParameters(PlaybackParameters(tr.matchSpeed))
-                    readyInD.setMediaItem(MediaItem.fromUri(toTrack.uri), cue)
+                    readyInD.setMediaItem(MediaItem.Builder().setUri(toTrack.uri).setMediaId(toTrack.id.toString()).build(), cue)
                     readyInD.prepare(); readyInD.play(); broadcastEq(ctx, readyInD.audioSessionId)
                     while (isActive) {
                         val p = ((JamManager.estimatedHostNowMs() - tr.startedHostMs).toFloat() / fadeMs).coerceIn(0f, 1f)
@@ -2790,8 +2819,11 @@ object DjEngine {
             activeGuestTransitionId = -1L
             setJamSyncSpeed(1.0f)
             val cur = queue.getOrNull(queueIndex)
-            if (cur?.isRemoteJam == true) {
+            val clearedRemote = cur?.isRemoteJam == true
+            if (clearedRemote) {
                 pause(smooth = false)
+                deckA?.stop(); deckA?.clearMediaItems()
+                deckB?.stop(); deckB?.clearMediaItems()
                 queue.clear()
                 queueIndex = 0
                 ensureQueueAhead()
@@ -2803,7 +2835,7 @@ object DjEngine {
                 }
                 ensureQueueAhead()
             }
-            syncQueueState(_state.value.isPlaying, false)
+            syncQueueState(_state.value.isPlaying, false, posMs = if (clearedRemote) 0L else null)
         }
     }
 

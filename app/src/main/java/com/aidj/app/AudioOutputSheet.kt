@@ -731,13 +731,13 @@ fun JamHubSection(
                         label = { Text("IP (:17480)", fontSize = 11.sp) },
                         placeholder = { Text("192.168.43.1", color = Color.White.copy(alpha = 0.35f), fontSize = 11.sp) },
                         singleLine = true, shape = RoundedCornerShape(10.dp), colors = fieldColors,
-                        modifier = Modifier.weight(1.3f)
+                        modifier = Modifier.weight(1.48f)
                     )
                     OutlinedTextField(
                         value = pinInput, onValueChange = { pinInput = it },
                         label = { Text("PIN", fontSize = 11.sp) },
                         singleLine = true, shape = RoundedCornerShape(10.dp), colors = fieldColors,
-                        modifier = Modifier.weight(0.8f)
+                        modifier = Modifier.weight(0.72f)
                     )
                 }
                 Button(

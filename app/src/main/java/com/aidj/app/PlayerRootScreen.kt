@@ -488,7 +488,7 @@ internal fun DjScreen(
                                     onToggle = { PlaybackRouter.togglePlay(ctx) },
                                     onPrev = { PlaybackRouter.prev(ctx) },
                                     onNextQuick = { PlaybackRouter.next(ctx) },
-                                    onMix = onMix,
+                                    onMix = { PlaybackRouter.mixNow(ctx) },
                                     onVibe = { PlaybackRouter.vibe(ctx) },
                                     onSeek = { PlaybackRouter.seekTo(it) },
                                     onOpenLibrary = { libraryTab = 1; activeScreen = ActiveScreen.LIBRARY },
@@ -779,11 +779,15 @@ internal fun DjScreen(
                                                 }
                                             }
                                             Box(Modifier.tourTarget("queue").clip(RoundedCornerShape(50)).clickable { showQueueSheet = true }.padding(horizontal = 10.dp, vertical = 4.dp)) {
-                                                val cntText = if (unified.isPcRemote) {
-                                                    "${(unified.pcQueueIndex + 1).coerceAtMost(unified.pcQueue.size.coerceAtLeast(1))} / ${unified.pcQueue.size.coerceAtLeast(1)}"
-                                                } else {
-                                                    val ctxCnt = st.activeContextCount
-                                                    if (ctxCnt > 0) "${(st.queueIndex % ctxCnt) + 1} / $ctxCnt" else "${st.queueIndex + 1} / ${st.tracksCount}"
+                                                val cntText = when {
+                                                    unified.isPcRemote ->
+                                                        "${(unified.pcQueueIndex + 1).coerceAtMost(unified.pcQueue.size.coerceAtLeast(1))} / ${unified.pcQueue.size.coerceAtLeast(1)}"
+                                                    unified.isJamGuest ->
+                                                        "${(st.queueIndex + 1).coerceAtMost(st.queue.size.coerceAtLeast(1))} / ${st.queue.size.coerceAtLeast(1)}"
+                                                    else -> {
+                                                        val ctxCnt = st.activeContextCount
+                                                        if (ctxCnt > 0) "${(st.queueIndex % ctxCnt) + 1} / $ctxCnt" else "${st.queueIndex + 1} / ${st.tracksCount}"
+                                                    }
                                                 }
                                                 Text(cntText, color = Color.White.copy(alpha = 0.9f), fontSize = 12.sp, fontWeight = FontWeight.Bold)
                                             }
@@ -843,7 +847,7 @@ internal fun DjScreen(
                                                     st = st,
                                                     accent = accent,
                                                     onDismiss = { showOrderMenu = false },
-                                                    onMix = onMix,
+                                                    onMix = { PlaybackRouter.mixNow(ctx) },
                                                     onOpenDeskMode = { showDeskMode = true }
                                                 )
                                             }
@@ -1202,11 +1206,11 @@ internal fun DjScreen(
                     bgTop = bgTop,
                     bgMid = bgMid,
                     accent = accent,
-                    onToggle = onToggle,
-                    onPrev = onPrev,
-                    onNextQuick = onNextQuick,
-                    onVibe = onVibe,
-                    onSeek = onSeek,
+                    onToggle = { PlaybackRouter.togglePlay(ctx) },
+                    onPrev = { PlaybackRouter.prev(ctx) },
+                    onNextQuick = { PlaybackRouter.next(ctx) },
+                    onVibe = { PlaybackRouter.vibe(ctx) },
+                    onSeek = { PlaybackRouter.seekTo(it) },
                     onClose = { showDeskMode = false }
                 )
             }

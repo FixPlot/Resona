@@ -870,11 +870,15 @@ internal fun LandscapePlayerView(
                             }
 
                             Box(Modifier.clip(RoundedCornerShape(50)).clickable { onOpenQueue() }.padding(horizontal = 10.dp, vertical = 4.dp)) {
-                                val cntText = if (unified.isPcRemote) {
-                                    "${(unified.pcQueueIndex + 1).coerceAtMost(unified.pcQueue.size.coerceAtLeast(1))} / ${unified.pcQueue.size.coerceAtLeast(1)}"
-                                } else {
-                                    val ctxCnt = st.activeContextCount
-                                    if (ctxCnt > 0) "${(st.queueIndex % ctxCnt) + 1} / $ctxCnt" else "${st.queueIndex + 1} / ${st.tracksCount}"
+                                val cntText = when {
+                                    unified.isPcRemote ->
+                                        "${(unified.pcQueueIndex + 1).coerceAtMost(unified.pcQueue.size.coerceAtLeast(1))} / ${unified.pcQueue.size.coerceAtLeast(1)}"
+                                    unified.isJamGuest ->
+                                        "${(st.queueIndex + 1).coerceAtMost(st.queue.size.coerceAtLeast(1))} / ${st.queue.size.coerceAtLeast(1)}"
+                                    else -> {
+                                        val ctxCnt = st.activeContextCount
+                                        if (ctxCnt > 0) "${(st.queueIndex % ctxCnt) + 1} / $ctxCnt" else "${st.queueIndex + 1} / ${st.tracksCount}"
+                                    }
                                 }
                                 Text(cntText, color = Color.White.copy(alpha = 0.9f), fontSize = 12.sp, fontWeight = FontWeight.Bold)
                             }
