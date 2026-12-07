@@ -25,6 +25,7 @@ import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.*
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.pager.HorizontalPager
@@ -218,10 +219,15 @@ internal fun OnAirCoverOverlay(accent: Color, isRequestBusy: Boolean = false, mo
 }
 
 @Composable
-internal fun MixBadge(accent: Color, styleLabel: String = "", modifier: Modifier = Modifier) {
+internal fun MixBadge(accent: Color, styleLabel: String = "", modifier: Modifier = Modifier, showPercent: Boolean = true) {
     val progress by DjEngine.mixProgress.collectAsState()
     val pct = (progress * 100).toInt()
-    val lbl = if (styleLabel.isNotBlank()) "MIX · $styleLabel · $pct%" else "MIX · $pct%"
+    val lbl = when {
+        !showPercent && styleLabel.isNotBlank() -> "MIX · $styleLabel"
+        !showPercent -> "MIX"
+        styleLabel.isNotBlank() -> "MIX · $styleLabel · $pct%"
+        else -> "MIX · $pct%"
+    }
     Box(
         modifier.clip(RoundedCornerShape(50))
             .background(Color.Black.copy(alpha = 0.74f))
@@ -375,21 +381,29 @@ internal fun DjScreen(
         }
     }
 
-    val shownTrack = if (activeScreen == ActiveScreen.PLAYER && !showDeskMode) {
+    val conn by PhoneConnectManager.state.collectAsState()
+    LaunchedEffect(pcRemoteActive) {
+        if (pcRemoteActive) {
+            showInlineLyrics = false
+            if (activeScreen == ActiveScreen.LYRICS) activeScreen = ActiveScreen.PLAYER
+        }
+    }
+    val shownTrack = if (activeScreen == ActiveScreen.PLAYER && !showDeskMode && !pcRemoteActive) {
         st.queue.getOrNull(pagerState.currentPage) ?: st.current
     } else {
         st.current
     }
+    val unified = rememberUnifiedPlayerState(st, conn, shownTrack)
     val lyricsRev by LyricsLoader.revision.collectAsState()
     val artRev by TrackMetaStore.artworkRevision.collectAsState()
-    var visuals by remember(shownTrack?.id, artRev) { mutableStateOf(shownTrack?.let { ArtworkLoader.getCached(it.id) } ?: TrackVisuals()) }
+    var localVisuals by remember(shownTrack?.id, artRev) { mutableStateOf(shownTrack?.let { ArtworkLoader.getCached(it.id) } ?: TrackVisuals()) }
     var lyrics by remember(shownTrack?.id, lyricsRev) { mutableStateOf(shownTrack?.let { LyricsLoader.getCached(it.id) }) }
 
     LaunchedEffect(shownTrack?.id, artRev, lyricsRev, theme.lyricsOnlineRich) {
         if (shownTrack != null) {
             val visDef = async { ArtworkLoader.load(ctx, shownTrack) }
             val localLyr = LyricsLoader.load(ctx, shownTrack, allowOnline = false)
-            visuals = visDef.await()
+            localVisuals = visDef.await()
             lyrics = localLyr
             if (theme.lyricsOnlineRich && !localLyr.isRichSynced) {
                 if (shownTrack.id != st.current?.id) kotlinx.coroutines.delay(450L)
@@ -401,6 +415,7 @@ internal fun DjScreen(
             if (activeScreen == ActiveScreen.LYRICS) activeScreen = ActiveScreen.PLAYER
         }
     }
+    val visuals = if (unified.isPcRemote) unified.toTrackVisuals() else localVisuals
 
     val palette = remember(theme.colorMode, visuals.bgTop, visuals.bgMid, visuals.accent) {
         when (theme.colorMode) {
@@ -428,7 +443,7 @@ internal fun DjScreen(
     CompositionLocalProvider(LocalStrings provides s, LocalAppForeground provides isForeground) {
         Box(Modifier.fillMaxSize().background(bgMid)) {
             if (!(activeScreen == ActiveScreen.LYRICS && theme.lyricsFluidBg)) {
-                PlayerBackground(shownTrack?.id ?: 0L, visuals.bgBitmap, visuals.defaultBlurBg, theme, bgTop, bgMid, accent, activeScreen == ActiveScreen.PLAYER)
+                PlayerBackground(visuals.trackId, visuals.bgBitmap, visuals.defaultBlurBg, theme, bgTop, bgMid, accent, activeScreen == ActiveScreen.PLAYER)
             }
 
             val mainScreenContent: @Composable () -> Unit = {
@@ -448,19 +463,10 @@ internal fun DjScreen(
                         label = "mainScreen"
                     ) { screen ->
                         when (screen) {
-                            ActiveScreen.PLAYER -> if (pcRemoteActive) {
-                                val conn by PhoneConnectManager.state.collectAsState()
-                                PcRemotePlayerView(
-                                    conn = conn,
-                                    outState = outState,
-                                    theme = theme,
-                                    accent = accent,
-                                    onOpenOutputSheet = { Haptics.tick(ctx, view); showOutputSheet = true },
-                                    onOpenConnectSettings = { openSettings(SettingsSection.PC_CONNECT) }
-                                )
-                            } else if (isLand) {
+                            ActiveScreen.PLAYER -> if (isLand) {
                                 LandscapePlayerView(
                                     st = st,
+                                    unified = unified,
                                     shownTrack = shownTrack,
                                     lyrics = lyrics,
                                     theme = theme,
@@ -477,13 +483,14 @@ internal fun DjScreen(
                                     onImportLrc = onImportLrc,
                                     onRefreshLyrics = { tr, hard -> LyricsLoader.invalidateForRefresh(ctx, tr.id, hardClear = hard) },
                                     onOpenLyricsEditor = { showLyricsEditor = true },
-                                    onToggle = onToggle,
-                                    onPrev = onPrev,
-                                    onNextQuick = onNextQuick,
+                                    onToggle = { PlaybackRouter.togglePlay(ctx) },
+                                    onPrev = { PlaybackRouter.prev(ctx) },
+                                    onNextQuick = { PlaybackRouter.next(ctx) },
                                     onMix = onMix,
-                                    onVibe = onVibe,
-                                    onSeek = onSeek,
+                                    onVibe = { PlaybackRouter.vibe(ctx) },
+                                    onSeek = { PlaybackRouter.seekTo(it) },
                                     onOpenLibrary = { libraryTab = 1; activeScreen = ActiveScreen.LIBRARY },
+                                    onOpenOutputSheet = { Haptics.tick(ctx, view); showOutputSheet = true },
                                     onOpenTrackMenu = { tr -> trackModal = Triple(tr, TrackModalKind.MENU, null) },
                                     onOpenDjRequest = { showDjRequest = true },
                                     onOpenAddToPlaylist = { tr -> addToPlaylistTrack = tr },
@@ -499,89 +506,175 @@ internal fun DjScreen(
                                     val horizPad = ((maxWidth - coverSize) / 2f).coerceAtLeast(12.dp)
 
                                     Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
-                                        HorizontalPager(
-                                            state = pagerState,
-                                            contentPadding = PaddingValues(horizontal = horizPad),
-                                            pageSpacing = 12.dp,
-                                            beyondViewportPageCount = 1,
-                                            modifier = Modifier.fillMaxWidth().height(coverSize).pointerInput(Unit) {
-                                                var dy = 0f
-                                                detectVerticalDragGestures(
-                                                    onDragStart = { dy = 0f },
-                                                    onVerticalDrag = { _, a -> dy += a },
-                                                    onDragEnd = {
-                                                        if (dy < -100f || dy > 100f) {
-                                                            libraryTab = 1
-                                                            activeScreen = ActiveScreen.LIBRARY
-                                                        }
-                                                    }
-                                                )
-                                            }
-                                        ) { page ->
-                                            val pageTrack = st.queue.getOrNull(page)
-                                            var pageVis by remember(pageTrack?.id, artRev) { mutableStateOf(pageTrack?.let { ArtworkLoader.getCached(it.id) } ?: TrackVisuals()) }
-                                            LaunchedEffect(pageTrack?.id, artRev) { if (pageTrack != null) pageVis = ArtworkLoader.load(ctx, pageTrack) }
+                                        if (unified.isPcRemote) {
                                             val shape = RoundedCornerShape(theme.coverCornerDp.dp)
+                                            var pcDragX by remember { mutableFloatStateOf(0f) }
+                                            val pcShift by animateFloatAsState((pcDragX * 0.35f).coerceIn(-90f, 90f), tween(80), label = "pcPortDrag")
                                             Box(
-                                                Modifier.fillMaxSize().graphicsLayer {
-                                                    val off = ((pagerState.currentPage - page) + pagerState.currentPageOffsetFraction).absoluteValue.coerceIn(0f, 1f)
-                                                    val sc = 1f - 0.05f * off
-                                                    scaleX = sc; scaleY = sc; alpha = 1f - 0.22f * off
-                                                },
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .height(coverSize)
+                                                    .padding(horizontal = horizPad)
+                                                    .pointerInput(Unit) {
+                                                        var dy = 0f
+                                                        detectVerticalDragGestures(
+                                                            onDragStart = { dy = 0f },
+                                                            onVerticalDrag = { _, a -> dy += a },
+                                                            onDragEnd = {
+                                                                if (dy < -100f || dy > 100f) {
+                                                                    libraryTab = 1
+                                                                    activeScreen = ActiveScreen.LIBRARY
+                                                                }
+                                                            }
+                                                        )
+                                                    }
+                                                    .pointerInput(Unit) {
+                                                        detectHorizontalDragGestures(
+                                                            onDragStart = { pcDragX = 0f },
+                                                            onHorizontalDrag = { _, dx -> pcDragX += dx },
+                                                            onDragEnd = {
+                                                                if (pcDragX < -85f) { Haptics.snap(ctx, view); PlaybackRouter.next(ctx) }
+                                                                else if (pcDragX > 85f) { Haptics.snap(ctx, view); PlaybackRouter.prev(ctx) }
+                                                                pcDragX = 0f
+                                                            },
+                                                            onDragCancel = { pcDragX = 0f }
+                                                        )
+                                                    },
                                                 contentAlignment = Alignment.Center
                                             ) {
                                                 Box(
-                                                    modifier = Modifier.fillMaxSize()
-                                                        .then(if (page == pagerState.currentPage) Modifier.tourTarget("cover") else Modifier)
-                                                        .shadow(14.dp, shape, ambientColor = Color.Black, spotColor = Color.Black).clip(shape)
+                                                    modifier = Modifier
+                                                        .fillMaxSize()
+                                                        .graphicsLayer { translationX = pcShift }
+                                                        .tourTarget("cover")
+                                                        .shadow(14.dp, shape, ambientColor = Color.Black, spotColor = Color.Black)
+                                                        .clip(shape)
                                                         .border(
-                                                            if (st.isMixing && page == st.queueIndex) 2.dp else 0.5.dp,
-                                                            if (st.isMixing && page == st.queueIndex) accent else Color.White.copy(alpha = 0.14f),
+                                                            if (unified.isMixing) 2.dp else 0.5.dp,
+                                                            if (unified.isMixing) accent else Color.White.copy(alpha = 0.14f),
                                                             shape
                                                         )
                                                         .background(Color(0xFF161A25))
                                                 ) {
-                                                    val img = pageVis.imageBitmap
+                                                    val img = unified.remoteArt
                                                     if (img != null) Image(img, "Cover", contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
                                                     else Box(Modifier.fillMaxSize().background(Brush.linearGradient(listOf(bgTop, Color(0xFF10131C)))), contentAlignment = Alignment.Center) {
-                                                        Text("RESONA", color = Color.White.copy(alpha = 0.25f), fontSize = 34.sp, fontWeight = FontWeight.Black, letterSpacing = 5.sp)
-                                                    }
-
-                                                    if (page == st.queueIndex) {
-                                                        OnAirCoverOverlay(accent, st.isRequestBusy, Modifier.align(Alignment.TopStart))
-                                                    }
-                                                    if (pageTrack?.isRadio == true) {
-                                                        Row(Modifier.align(Alignment.TopEnd).padding(12.dp).clip(RoundedCornerShape(50)).background(Color.Black.copy(alpha = 0.68f)).border(0.7.dp, accent.copy(alpha = 0.65f), RoundedCornerShape(50)).padding(horizontal = 10.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                                                            IconRadio(accent, 12.dp); Text("RADIO", color = accent, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.8.sp)
-                                                        }
-                                                    }
-                                                    if (st.isMixing && page == st.queueIndex) {
-                                                        MixBadge(accent, st.activeMixStyleLabel, Modifier.align(Alignment.BottomStart).padding(12.dp))
+                                                        Text("RESONA PC", color = Color.White.copy(alpha = 0.28f), fontSize = 28.sp, fontWeight = FontWeight.Black, letterSpacing = 4.sp)
                                                     }
 
                                                     Row(
-                                                        modifier = Modifier.align(Alignment.BottomEnd).padding(10.dp),
-                                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                                        verticalAlignment = Alignment.CenterVertically
+                                                        Modifier.align(Alignment.TopEnd).padding(12.dp).clip(RoundedCornerShape(50))
+                                                            .background(Color.Black.copy(alpha = 0.68f))
+                                                            .border(0.7.dp, accent.copy(alpha = 0.65f), RoundedCornerShape(50))
+                                                            .clickable { Haptics.tick(ctx, view); showOutputSheet = true }
+                                                            .padding(horizontal = 10.dp, vertical = 4.dp),
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                        horizontalArrangement = Arrangement.spacedBy(5.dp)
                                                     ) {
-                                                        AnimatedVisibility(
-                                                            visible = page == pagerState.currentPage && lyrics?.hasLyrics == true,
-                                                            enter = fadeIn(tween(200)) + scaleIn(tween(200), initialScale = 0.85f),
-                                                            exit = fadeOut(tween(140)) + scaleOut(tween(140), targetScale = 0.85f)
+                                                        IconLaptop(accent, 12.dp)
+                                                        Text("PC", color = accent, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.8.sp)
+                                                    }
+                                                    if (unified.isMixing) {
+                                                        MixBadge(accent, unified.mixStyleLabel, Modifier.align(Alignment.BottomStart).padding(12.dp), showPercent = false)
+                                                    }
+                                                    Box(
+                                                        modifier = Modifier.align(Alignment.BottomEnd).padding(10.dp).size(34.dp).clip(CircleShape)
+                                                            .background(Color.Black.copy(alpha = 0.30f))
+                                                            .clickable {
+                                                                Haptics.tick(ctx, view)
+                                                                val m = unified.matchedLocalTrack
+                                                                if (m != null) trackModal = Triple(m, TrackModalKind.MENU, null)
+                                                                else showOutputSheet = true
+                                                            },
+                                                        contentAlignment = Alignment.Center
+                                                    ) { IconMoreVert(Color.White, 18.dp) }
+                                                }
+                                            }
+                                        } else {
+                                            HorizontalPager(
+                                                state = pagerState,
+                                                contentPadding = PaddingValues(horizontal = horizPad),
+                                                pageSpacing = 12.dp,
+                                                beyondViewportPageCount = 1,
+                                                modifier = Modifier.fillMaxWidth().height(coverSize).pointerInput(Unit) {
+                                                    var dy = 0f
+                                                    detectVerticalDragGestures(
+                                                        onDragStart = { dy = 0f },
+                                                        onVerticalDrag = { _, a -> dy += a },
+                                                        onDragEnd = {
+                                                            if (dy < -100f || dy > 100f) {
+                                                                libraryTab = 1
+                                                                activeScreen = ActiveScreen.LIBRARY
+                                                            }
+                                                        }
+                                                    )
+                                                }
+                                            ) { page ->
+                                                val pageTrack = st.queue.getOrNull(page)
+                                                var pageVis by remember(pageTrack?.id, artRev) { mutableStateOf(pageTrack?.let { ArtworkLoader.getCached(it.id) } ?: TrackVisuals()) }
+                                                LaunchedEffect(pageTrack?.id, artRev) { if (pageTrack != null) pageVis = ArtworkLoader.load(ctx, pageTrack) }
+                                                val shape = RoundedCornerShape(theme.coverCornerDp.dp)
+                                                Box(
+                                                    Modifier.fillMaxSize().graphicsLayer {
+                                                        val off = ((pagerState.currentPage - page) + pagerState.currentPageOffsetFraction).absoluteValue.coerceIn(0f, 1f)
+                                                        val sc = 1f - 0.05f * off
+                                                        scaleX = sc; scaleY = sc; alpha = 1f - 0.22f * off
+                                                    },
+                                                    contentAlignment = Alignment.Center
+                                                ) {
+                                                    Box(
+                                                        modifier = Modifier.fillMaxSize()
+                                                            .then(if (page == pagerState.currentPage) Modifier.tourTarget("cover") else Modifier)
+                                                            .shadow(14.dp, shape, ambientColor = Color.Black, spotColor = Color.Black).clip(shape)
+                                                            .border(
+                                                                if (st.isMixing && page == st.queueIndex) 2.dp else 0.5.dp,
+                                                                if (st.isMixing && page == st.queueIndex) accent else Color.White.copy(alpha = 0.14f),
+                                                                shape
+                                                            )
+                                                            .background(Color(0xFF161A25))
+                                                    ) {
+                                                        val img = pageVis.imageBitmap
+                                                        if (img != null) Image(img, "Cover", contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                                                        else Box(Modifier.fillMaxSize().background(Brush.linearGradient(listOf(bgTop, Color(0xFF10131C)))), contentAlignment = Alignment.Center) {
+                                                            Text("RESONA", color = Color.White.copy(alpha = 0.25f), fontSize = 34.sp, fontWeight = FontWeight.Black, letterSpacing = 5.sp)
+                                                        }
+
+                                                        if (page == st.queueIndex) {
+                                                            OnAirCoverOverlay(accent, st.isRequestBusy, Modifier.align(Alignment.TopStart))
+                                                        }
+                                                        if (pageTrack?.isRadio == true) {
+                                                            Row(Modifier.align(Alignment.TopEnd).padding(12.dp).clip(RoundedCornerShape(50)).background(Color.Black.copy(alpha = 0.68f)).border(0.7.dp, accent.copy(alpha = 0.65f), RoundedCornerShape(50)).padding(horizontal = 10.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                                                                IconRadio(accent, 12.dp); Text("RADIO", color = accent, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.8.sp)
+                                                            }
+                                                        }
+                                                        if (st.isMixing && page == st.queueIndex) {
+                                                            MixBadge(accent, st.activeMixStyleLabel, Modifier.align(Alignment.BottomStart).padding(12.dp))
+                                                        }
+
+                                                        Row(
+                                                            modifier = Modifier.align(Alignment.BottomEnd).padding(10.dp),
+                                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                                            verticalAlignment = Alignment.CenterVertically
                                                         ) {
+                                                            AnimatedVisibility(
+                                                                visible = page == pagerState.currentPage && lyrics?.hasLyrics == true,
+                                                                enter = fadeIn(tween(200)) + scaleIn(tween(200), initialScale = 0.85f),
+                                                                exit = fadeOut(tween(140)) + scaleOut(tween(140), targetScale = 0.85f)
+                                                            ) {
+                                                                Box(
+                                                                    modifier = Modifier.size(34.dp).clip(CircleShape)
+                                                                        .background(Color.Black.copy(alpha = 0.30f))
+                                                                        .clickable { activeScreen = ActiveScreen.LYRICS },
+                                                                    contentAlignment = Alignment.Center
+                                                                ) { IconLyrics(Color.White, 17.dp) }
+                                                            }
                                                             Box(
                                                                 modifier = Modifier.size(34.dp).clip(CircleShape)
                                                                     .background(Color.Black.copy(alpha = 0.30f))
-                                                                    .clickable { activeScreen = ActiveScreen.LYRICS },
+                                                                    .clickable { shownTrack?.let { Haptics.tick(ctx, view); trackModal = Triple(it, TrackModalKind.MENU, null) } },
                                                                 contentAlignment = Alignment.Center
-                                                            ) { IconLyrics(Color.White, 17.dp) }
+                                                            ) { IconMoreVert(Color.White, 18.dp) }
                                                         }
-                                                        Box(
-                                                            modifier = Modifier.size(34.dp).clip(CircleShape)
-                                                                .background(Color.Black.copy(alpha = 0.30f))
-                                                                .clickable { shownTrack?.let { Haptics.tick(ctx, view); trackModal = Triple(it, TrackModalKind.MENU, null) } },
-                                                            contentAlignment = Alignment.Center
-                                                        ) { IconMoreVert(Color.White, 18.dp) }
                                                     }
                                                 }
                                             }
@@ -591,11 +684,18 @@ internal fun DjScreen(
 
                                         Row(Modifier.fillMaxWidth().padding(horizontal = 22.dp), verticalAlignment = Alignment.CenterVertically) {
                                             Column(Modifier.weight(1f)) {
-                                                Text(shownTrack?.title ?: s.readyToPlay, color = Color.White, fontSize = 21.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                Text(unified.title, color = Color.White, fontSize = 21.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                                 Spacer(Modifier.height(2.dp))
-                                                Text(shownTrack?.artist ?: st.status, color = Color.White.copy(alpha = 0.78f), fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                val subLine = if (unified.isPcRemote) {
+                                                    buildString {
+                                                        append(unified.artist)
+                                                        if (unified.bpm > 0f) append(" · ${unified.bpm.toInt()} BPM")
+                                                        if (unified.key.isNotBlank()) append(" · ${unified.key}")
+                                                    }
+                                                } else unified.artist
+                                                Text(subLine, color = Color.White.copy(alpha = 0.78f), fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                             }
-                                            if (shownTrack?.isRadio == true) {
+                                            if (!unified.isPcRemote && shownTrack?.isRadio == true) {
                                                 val isLiked = RadioStore.normKey(shownTrack.artist, shownTrack.title) in radioLikedKeys
                                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(start = 8.dp)) {
                                                     Box(Modifier.size(38.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.09f)).border(0.6.dp, Color.White.copy(alpha = 0.14f), CircleShape).clickable { Haptics.snap(ctx, view); RadioEngine.dislikeTrack(ctx, shownTrack); AppToast.show(if (s.isEn) "Skipped & hidden" else "Пропущено и скрыто") }, contentAlignment = Alignment.Center) { IconThumbDown(Color.White.copy(alpha = 0.84f), 17.dp) }
@@ -611,17 +711,17 @@ internal fun DjScreen(
                                             verticalAlignment = Alignment.CenterVertically,
                                             horizontalArrangement = Arrangement.SpaceBetween
                                         ) {
-                                            val moodActive = st.activeMoodLabel.isNotEmpty() || radioCfg.mode != RadioMode.OFF
+                                            val moodActive = unified.activeMoodLabel.isNotEmpty() || (!unified.isPcRemote && radioCfg.mode != RadioMode.OFF)
                                             Box(
                                                 modifier = Modifier.size(44.dp).tourTarget("vibe").clip(CircleShape)
                                                     .then(if (moodActive) Modifier.background(accent.copy(alpha = 0.18f)).border(0.8.dp, accent.copy(alpha = 0.52f), CircleShape) else Modifier)
                                                     .combinedClickable(
-                                                        onClick = onVibe,
-                                                        onLongClick = { Haptics.snap(ctx, view); showDjRequest = true }
+                                                        onClick = { PlaybackRouter.vibe(ctx) },
+                                                        onLongClick = { if (!unified.isPcRemote) { Haptics.snap(ctx, view); showDjRequest = true } }
                                                     ),
                                                 contentAlignment = Alignment.Center
                                             ) { IconSparkle(accent, 22.dp) }
-                                            val likeTarget = shownTrack
+                                            val likeTarget = unified.matchedLocalTrack
                                             val isFavNow = when {
                                                 likeTarget == null -> false
                                                 likeTarget.isRadio -> RadioStore.normKey(likeTarget.artist, likeTarget.title) in radioLikedKeys
@@ -671,8 +771,12 @@ internal fun DjScreen(
                                                 }
                                             }
                                             Box(Modifier.tourTarget("queue").clip(RoundedCornerShape(50)).clickable { showQueueSheet = true }.padding(horizontal = 10.dp, vertical = 4.dp)) {
-                                                val ctxCnt = st.activeContextCount
-                                                val cntText = if (ctxCnt > 0) "${(st.queueIndex % ctxCnt) + 1} / $ctxCnt" else "${st.queueIndex + 1} / ${st.tracksCount}"
+                                                val cntText = if (unified.isPcRemote) {
+                                                    "${(unified.pcQueueIndex + 1).coerceAtMost(unified.pcQueue.size.coerceAtLeast(1))} / ${unified.pcQueue.size.coerceAtLeast(1)}"
+                                                } else {
+                                                    val ctxCnt = st.activeContextCount
+                                                    if (ctxCnt > 0) "${(st.queueIndex % ctxCnt) + 1} / $ctxCnt" else "${st.queueIndex + 1} / ${st.tracksCount}"
+                                                }
                                                 Text(cntText, color = Color.White.copy(alpha = 0.9f), fontSize = 12.sp, fontWeight = FontWeight.Bold)
                                             }
                                             SleepTimerActionButton(
@@ -680,39 +784,50 @@ internal fun DjScreen(
                                                 btnSize = 44.dp,
                                                 iconSize = 21.dp,
                                                 modifier = Modifier.tourTarget("sleep"),
-                                                onOpenSleepTimer = { showSleepTimer = true }
+                                                onOpenSleepTimer = {
+                                                    if (unified.isPcRemote) AppToast.show(if (s.isEn) "Sleep timer works on phone" else "Таймер сна работает на телефоне")
+                                                    else showSleepTimer = true
+                                                }
                                             )
                                             Box {
                                                 Box(
                                                     modifier = Modifier.size(44.dp).tourTarget("shuffle").clip(CircleShape).combinedClickable(
                                                         onClick = {
                                                             Haptics.tick(ctx, view)
-                                                            val m = DjEngine.cycleOrderMode()
-                                                            val lbl = when (m) {
-                                                                DjOrderMode.SEQUENTIAL -> if (s.isEn) "Play in order" else "По порядку"
-                                                                DjOrderMode.SHUFFLE -> if (s.isEn) "Standard Shuffle" else "Обычный шафл"
-                                                                DjOrderMode.SMART_SHUFFLE -> if (s.isEn) "Smart Shuffle" else "Умный шафл"
+                                                            if (unified.isPcRemote) {
+                                                                PlaybackRouter.toggleAutoMix(s.isEn)
+                                                            } else {
+                                                                val m = DjEngine.cycleOrderMode()
+                                                                val lbl = when (m) {
+                                                                    DjOrderMode.SEQUENTIAL -> if (s.isEn) "Play in order" else "По порядку"
+                                                                    DjOrderMode.SHUFFLE -> if (s.isEn) "Standard Shuffle" else "Обычный шафл"
+                                                                    DjOrderMode.SMART_SHUFFLE -> if (s.isEn) "Smart Shuffle" else "Умный шафл"
+                                                                }
+                                                                AppToast.show(lbl)
                                                             }
-                                                            AppToast.show(lbl)
                                                         },
-                                                        onLongClick = { Haptics.snap(ctx, view); showOrderMenu = true }
+                                                        onLongClick = { if (!unified.isPcRemote) { Haptics.snap(ctx, view); showOrderMenu = true } }
                                                     ),
                                                     contentAlignment = Alignment.Center
                                                 ) {
-                                                    when (st.orderMode) {
-                                                        DjOrderMode.SEQUENTIAL -> IconShuffle(Color.White.copy(alpha = 0.42f), 21.dp)
-                                                        DjOrderMode.SHUFFLE -> IconShuffle(accent, 21.dp)
-                                                        DjOrderMode.SMART_SHUFFLE -> IconSmartShuffle(accent, 22.dp)
-                                                    }
-                                                    if (st.repeatMode == DjRepeatMode.ONE) {
-                                                        Box(
-                                                            Modifier
-                                                                .align(Alignment.BottomEnd)
-                                                                .padding(7.dp)
-                                                                .size(7.dp)
-                                                                .clip(CircleShape)
-                                                                .background(accent)
-                                                        )
+                                                    if (unified.isPcRemote) {
+                                                        IconCrossfade(if (unified.autoMix || unified.isMixing) accent else Color.White.copy(alpha = 0.50f), 21.dp)
+                                                    } else {
+                                                        when (st.orderMode) {
+                                                            DjOrderMode.SEQUENTIAL -> IconShuffle(Color.White.copy(alpha = 0.42f), 21.dp)
+                                                            DjOrderMode.SHUFFLE -> IconShuffle(accent, 21.dp)
+                                                            DjOrderMode.SMART_SHUFFLE -> IconSmartShuffle(accent, 22.dp)
+                                                        }
+                                                        if (st.repeatMode == DjRepeatMode.ONE) {
+                                                            Box(
+                                                                Modifier
+                                                                    .align(Alignment.BottomEnd)
+                                                                    .padding(7.dp)
+                                                                    .size(7.dp)
+                                                                    .clip(CircleShape)
+                                                                    .background(accent)
+                                                            )
+                                                        }
                                                     }
                                                 }
                                                 OrderOptionsDropdownMenu(
@@ -730,29 +845,39 @@ internal fun DjScreen(
                                             Box(Modifier.fillMaxWidth().tourTarget("wave")) {
                                                 if (theme.waveformStyle == WaveformStyle.TAPE) {
                                                     PowerampTapeWaveform(
-                                                        trackId = st.current?.id ?: 0L,
-                                                        peaks = st.current?.waveform ?: "",
-                                                        durationMs = st.durationMs,
-                                                        isPlaying = st.isPlaying,
-                                                        isMixing = st.isMixing,
+                                                        trackId = unified.trackId,
+                                                        peaks = unified.waveform,
+                                                        durationMs = unified.durMs,
+                                                        isPlaying = unified.isPlaying,
+                                                        isMixing = unified.isMixing,
                                                         accent = accent,
                                                         showRemaining = theme.showRemaining,
-                                                        mixMarkerMs = st.activeMidOutMs,
+                                                        mixMarkerMs = unified.mixMarkerMs,
                                                         isUiActive = playerUiActive,
-                                                        onToggle = onToggle, onPrev = onPrev, onNext = onNextQuick, onSeek = onSeek
+                                                        externalPosMs = if (unified.isPcRemote) unified.posMs else null,
+                                                        externalSyncedAtMs = if (unified.isPcRemote) unified.syncedAtMs else 0L,
+                                                        onToggle = { PlaybackRouter.togglePlay(ctx) },
+                                                        onPrev = { PlaybackRouter.prev(ctx) },
+                                                        onNext = { PlaybackRouter.next(ctx) },
+                                                        onSeek = { PlaybackRouter.seekTo(it) }
                                                     )
                                                 } else {
                                                     StaticWaveformControls(
-                                                        trackId = st.current?.id ?: 0L,
-                                                        peaks = st.current?.waveform ?: "",
-                                                        durationMs = st.durationMs,
-                                                        isPlaying = st.isPlaying,
-                                                        isMixing = st.isMixing,
+                                                        trackId = unified.trackId,
+                                                        peaks = unified.waveform,
+                                                        durationMs = unified.durMs,
+                                                        isPlaying = unified.isPlaying,
+                                                        isMixing = unified.isMixing,
                                                         accent = accent,
                                                         showRemaining = theme.showRemaining,
-                                                        mixMarkerMs = st.activeMidOutMs,
+                                                        mixMarkerMs = unified.mixMarkerMs,
                                                         isUiActive = playerUiActive,
-                                                        onToggle = onToggle, onPrev = onPrev, onNext = onNextQuick, onSeek = onSeek
+                                                        externalPosMs = if (unified.isPcRemote) unified.posMs else null,
+                                                        externalSyncedAtMs = if (unified.isPcRemote) unified.syncedAtMs else 0L,
+                                                        onToggle = { PlaybackRouter.togglePlay(ctx) },
+                                                        onPrev = { PlaybackRouter.prev(ctx) },
+                                                        onNext = { PlaybackRouter.next(ctx) },
+                                                        onSeek = { PlaybackRouter.seekTo(it) }
                                                     )
                                                 }
                                             }
@@ -763,7 +888,6 @@ internal fun DjScreen(
                                             enter = fadeIn(tween(200)) + expandVertically(tween(200)),
                                             exit = fadeOut(tween(150)) + shrinkVertically(tween(150))
                                         ) {
-                                            val conn by PhoneConnectManager.state.collectAsState()
                                             Row(
                                                 modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp).padding(top = 2.dp),
                                                 verticalAlignment = Alignment.CenterVertically,
@@ -881,7 +1005,8 @@ internal fun DjScreen(
                                     onExportBackup = onExportBackup,
                                     onImportBackup = onImportBackup,
                                     onOpenUpdateSheet = { showUpdateSheet = true },
-                                    onPickIconImage = onPickCoverImage
+                                    onPickIconImage = onPickCoverImage,
+                                    onOpenPlayer = { activeScreen = ActiveScreen.PLAYER }
                                 )
                             }
                         }
@@ -906,6 +1031,7 @@ internal fun DjScreen(
                         LandscapeNavigationRail(
                             activeScreen = activeScreen,
                             st = st,
+                            conn = conn,
                             eqActive = eqActive,
                             hasUpdate = updState.hasUpdate,
                             outState = outState,
@@ -924,7 +1050,7 @@ internal fun DjScreen(
                             },
                             onLongSettings = { openSettings(SettingsSection.APPEARANCE) },
                             onOpenPlayer = { activeScreen = ActiveScreen.PLAYER },
-                            onTogglePlay = onToggle,
+                            onTogglePlay = { PlaybackRouter.togglePlay(ctx) },
                             onOpenPcSettings = { openSettings(SettingsSection.PC_CONNECT) },
                             onOpenDeskMode = { Haptics.snap(ctx, view); showDeskMode = true }
                         )
@@ -938,14 +1064,15 @@ internal fun DjScreen(
 
                     // Persistent swipeable Mini-Player above the bottom bar on all non-player screens
                     AnimatedVisibility(
-                        visible = activeScreen != ActiveScreen.PLAYER && st.current != null,
+                        visible = activeScreen != ActiveScreen.PLAYER && (pcRemoteActive || st.current != null),
                         enter = expandVertically(tween(220, easing = FastOutSlowInEasing)) + fadeIn(tween(180)),
                         exit = shrinkVertically(tween(180, easing = FastOutSlowInEasing)) + fadeOut(tween(130))
                     ) {
                         MiniPlayerBar(
                             st = st,
+                            conn = conn,
                             accent = accent,
-                            onToggle = onToggle,
+                            onToggle = { PlaybackRouter.togglePlay(ctx) },
                             onExpand = { activeScreen = ActiveScreen.PLAYER }
                         )
                     }
@@ -1015,7 +1142,7 @@ internal fun DjScreen(
             val toastBottomPad by animateDpAsState(
                 targetValue = when {
                     isLand -> 16.dp
-                    activeScreen != ActiveScreen.PLAYER && st.current != null -> 136.dp
+                    activeScreen != ActiveScreen.PLAYER && (pcRemoteActive || st.current != null) -> 136.dp
                     else -> 72.dp
                 },
                 animationSpec = tween(220, easing = FastOutSlowInEasing),
@@ -1091,7 +1218,6 @@ internal fun DjScreen(
         }
 
         if (showOutputSheet) {
-            val conn by PhoneConnectManager.state.collectAsState()
             AudioOutputModalSheet(
                 st = st,
                 outState = outState,
@@ -1103,12 +1229,12 @@ internal fun DjScreen(
         }
         if (showQueueSheet) {
             QueueModalSheet(
-                st = st, accent = accent,
-                onJumpQueue = { DjEngine.skipToIndex(it, autoPlayIfPaused = true) },
+                st = st, conn = conn, accent = accent,
+                onJumpQueue = { PlaybackRouter.jumpQueue(it) },
                 onMoveQueue = { f, t -> DjEngine.moveQueueItem(f, t) },
                 onRemoveQueue = { DjEngine.removeFromQueue(it) },
                 onRegenQueue = { DjEngine.regenerateQueue() },
-                onVibe = onVibe,
+                onVibe = { PlaybackRouter.vibe(ctx) },
                 onDismiss = { showQueueSheet = false }
             )
         }

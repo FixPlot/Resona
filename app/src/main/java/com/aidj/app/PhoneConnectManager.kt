@@ -2,11 +2,14 @@ package com.aidj.app
 
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.wifi.WifiManager
 import android.os.Build
 import androidx.compose.runtime.Immutable
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import kotlinx.coroutines.channels.Channel
 import androidx.compose.ui.graphics.asImageBitmap
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -64,7 +67,19 @@ data class PcRemoteState(
     val bpm: Float = 0f,
     val key: String = "",
     val art: ImageBitmap? = null,
+    val bgBitmap: Bitmap? = null,
+    val bgTop: Color = Color(0xFF1F2A44),
+    val bgMid: Color = Color(0xFF101522),
+    val accent: Color = Color(0xFF38BDF8),
     val queue: List<PcQueueItem> = emptyList()
+)
+
+private data class PcArtBundle(
+    val art: ImageBitmap,
+    val bgBitmap: Bitmap?,
+    val bgTop: Color,
+    val bgMid: Color,
+    val accent: Color
 )
 
 @Immutable
@@ -99,6 +114,7 @@ object PhoneConnectManager {
     private var multicastLock: WifiManager.MulticastLock? = null
     private var wifiLock: WifiManager.WifiLock? = null
     private var pollJob: Job? = null
+    private val pollWake = Channel<Unit>(Channel.CONFLATED)
     @Volatile private var appForeground = true
     private val pinFailures = java.util.concurrent.ConcurrentHashMap<String, Pair<Int, Long>>()
 
@@ -163,6 +179,7 @@ object PhoneConnectManager {
     fun setControlPcMode(enabled: Boolean) {
         if (enabled && !_state.value.pcConnected) return
         _state.update { it.copy(controlPcMode = enabled) }
+        if (enabled) pollWake.trySend(Unit)
     }
 
     fun normalizePcAddr(raw: String): String {
@@ -253,7 +270,11 @@ object PhoneConnectManager {
         pollJob?.cancel()
         if (!appForeground) return
         pollJob = scope.launch {
-            var lastArtId = -1L
+            val prevPc = _state.value.pcState
+            var lastArtId = if (prevPc.art != null && prevPc.trackId != 0L) prevPc.trackId else -1L
+            var artBundle: PcArtBundle? = if (lastArtId != -1L) {
+                PcArtBundle(prevPc.art!!, prevPc.bgBitmap, prevPc.bgTop, prevPc.bgMid, prevPc.accent)
+            } else null
             var failCount = 0
             while (isActive) {
                 try {
@@ -273,13 +294,12 @@ object PhoneConnectManager {
                     val o = JSONObject(body)
                     val tr = o.optJSONObject("track")
                     val tid = tr?.optLong("id", 0L) ?: 0L
-                    var artImg = _state.value.pcState.art
                     if (tid != 0L && tid != lastArtId) {
                         lastArtId = tid
-                        artImg = fetchPcArt(addr, tid)
+                        artBundle = fetchPcArt(addr, tid)
                     } else if (tid == 0L) {
                         lastArtId = -1L
-                        artImg = null
+                        artBundle = null
                     }
                     val qArr = o.optJSONArray("queue")
                     val qList = if (qArr != null) List(qArr.length()) { i ->
@@ -305,7 +325,11 @@ object PhoneConnectManager {
                         matchKey = tr?.optString("matchKey", "") ?: "",
                         bpm = tr?.optDouble("bpm", 0.0)?.toFloat() ?: 0f,
                         key = tr?.optString("key", "") ?: "",
-                        art = artImg,
+                        art = artBundle?.art,
+                        bgBitmap = artBundle?.bgBitmap,
+                        bgTop = artBundle?.bgTop ?: Color(0xFF1F2A44),
+                        bgMid = artBundle?.bgMid ?: Color(0xFF101522),
+                        accent = artBundle?.accent ?: Color(0xFF38BDF8),
                         queue = qList
                     )
                     failCount = 0
@@ -336,12 +360,12 @@ object PhoneConnectManager {
                     _state.value.controlPcMode -> 650L
                     else -> 2_200L
                 }
-                delay(waitMs)
+                withTimeoutOrNull(waitMs) { pollWake.receive() }
             }
         }
     }
 
-    private fun fetchPcArt(addr: String, trackId: Long): ImageBitmap? = runCatching {
+    private fun fetchPcArt(addr: String, trackId: Long): PcArtBundle? = runCatching {
         val req = Request.Builder().url("http://$addr/api/art?t=$trackId").get().build()
         lanClient.newCall(req).execute().use { r ->
             if (!r.isSuccessful) return@runCatching null
@@ -351,12 +375,42 @@ object PhoneConnectManager {
             var s = 1
             val maxSide = maxOf(bounds.outWidth, bounds.outHeight)
             while (maxSide / (s * 2) >= 640) s *= 2
-            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = s })?.asImageBitmap()
+            val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = s })
+                ?: return@runCatching null
+            val (top, mid, acc) = ArtworkLoader.extractPalette(bmp)
+            val bgSmall = runCatching {
+                val scaled = Bitmap.createScaledBitmap(bmp, 192, 192, true)
+                if (scaled.config == Bitmap.Config.ARGB_8888) scaled
+                else scaled.copy(Bitmap.Config.ARGB_8888, false).also { c -> if (scaled !== bmp) scaled.recycle(); c }
+            }.getOrNull()
+            PcArtBundle(bmp.asImageBitmap(), bgSmall, top, mid, acc)
         }
     }.getOrNull()
 
     fun sendPcCommand(cmd: String, value: Any? = null, text: String? = null) {
         val addr = _state.value.pcAddress.ifBlank { return }
+        val now = System.currentTimeMillis()
+        _state.update { st ->
+            val pc = st.pcState
+            val upd = when (cmd) {
+                "toggle" -> {
+                    val el = if (pc.isPlaying && pc.syncedAtMs > 0L) (now - pc.syncedAtMs).coerceIn(0L, 4000L) else 0L
+                    val curPos = if (pc.durMs > 0L) (pc.posMs + el).coerceIn(0L, pc.durMs) else (pc.posMs + el)
+                    pc.copy(isPlaying = !pc.isPlaying, posMs = curPos, syncedAtMs = now)
+                }
+                "seek" -> {
+                    val target = (value as? Number)?.toLong()?.coerceAtLeast(0L) ?: pc.posMs
+                    pc.copy(posMs = if (pc.durMs > 0L) target.coerceIn(0L, pc.durMs) else target, syncedAtMs = now)
+                }
+                "mix" -> pc.copy(autoMix = !pc.autoMix)
+                "volume" -> {
+                    val v = (value as? Number)?.toFloat()?.coerceIn(0f, 1f) ?: pc.volume
+                    pc.copy(volume = v, muted = v <= 0.001f)
+                }
+                else -> pc
+            }
+            if (upd === pc) st else st.copy(pcState = upd)
+        }
         scope.launch {
             runCatching {
                 val j = JSONObject().put("cmd", cmd)
@@ -368,10 +422,12 @@ object PhoneConnectManager {
                     .build()
                 lanClient.newCall(req).execute().close()
             }
+            delay(120L)
+            pollWake.trySend(Unit)
         }
     }
 
-    fun sendHandoffToPc() {
+    fun sendHandoffToPc(onSuccess: (() -> Unit)? = null) {
         val addr = _state.value.pcAddress.ifBlank { return }
         val dj = DjEngine.state.value
         val cur = dj.current ?: return
@@ -418,7 +474,9 @@ object PhoneConnectManager {
                 val en = AppStrings.current().isEn
                 if (ok) {
                     _state.update { it.copy(controlPcMode = true) }
+                    pollWake.trySend(Unit)
                     AppToast.show(if (en) "Playing on PC" else "Передано на ПК")
+                    onSuccess?.invoke()
                 } else {
                     AppToast.show(if (en) "Track not found on PC" else "Трек не найден на ПК", isError = true)
                 }

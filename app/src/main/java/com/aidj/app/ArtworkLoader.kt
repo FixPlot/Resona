@@ -368,7 +368,7 @@ object ArtworkLoader {
         return raw
     }
 
-    private fun extractPalette(bmp: Bitmap?): Triple<Color, Color, Color> {
+    internal fun extractPalette(bmp: Bitmap?): Triple<Color, Color, Color> {
         if (bmp == null) return Triple(Color(0xFF1F2A44), Color(0xFF101522), Color(0xFF38BDF8))
         val sm = Bitmap.createScaledBitmap(bmp, 24, 24, true)
         val hsv = FloatArray(3); var sSin = 0.0; var sCos = 0.0; var sSat = 0.0; var wSum = 0.0

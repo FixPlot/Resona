@@ -1,10 +1,8 @@
 package com.aidj.app
 
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalView
-
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
@@ -12,6 +10,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -21,6 +20,9 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -33,6 +35,7 @@ import kotlin.math.abs
 @Composable
 fun MiniPlayerBar(
     st: DjUiState,
+    conn: PhoneConnectUiState = PhoneConnectManager.state.value,
     accent: Color,
     onToggle: () -> Unit,
     onExpand: () -> Unit
@@ -41,6 +44,7 @@ fun MiniPlayerBar(
     val th by ThemeStore.config.collectAsState()
     val ctx = LocalContext.current
     val view = LocalView.current
+    val isPc = conn.controlPcMode && conn.pcConnected
     val pageCount = st.queue.size.coerceAtLeast(1)
     val pagerState = rememberPagerState(
         initialPage = st.queueIndex.coerceIn(0, pageCount - 1),
@@ -59,8 +63,8 @@ fun MiniPlayerBar(
         }
     }
 
-    LaunchedEffect(st.queueIndex, hasQueue) {
-        if (hasQueue && st.queueIndex in st.queue.indices &&
+    LaunchedEffect(st.queueIndex, hasQueue, isPc) {
+        if (!isPc && hasQueue && st.queueIndex in st.queue.indices &&
             (pagerState.currentPage != st.queueIndex || abs(pagerState.currentPageOffsetFraction) > 0.001f)
         ) {
             syncing = true
@@ -74,9 +78,9 @@ fun MiniPlayerBar(
         }
     }
 
-    LaunchedEffect(pagerState) {
+    LaunchedEffect(pagerState, isPc) {
         snapshotFlow { pagerState.isScrollInProgress to pagerState.settledPage }.collect { (scrolling, page) ->
-            if (!scrolling && userSwiped) {
+            if (!isPc && !scrolling && userSwiped) {
                 userSwiped = false
                 if (!syncing) {
                     val cur = DjEngine.state.value
@@ -102,7 +106,6 @@ fun MiniPlayerBar(
                 )
             }
     ) {
-        // Subtle top separator
         Box(Modifier.fillMaxWidth().height(0.6.dp).background(Color.White.copy(alpha = 0.10f)))
 
         Row(
@@ -112,51 +115,91 @@ fun MiniPlayerBar(
                 .padding(end = 10.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            HorizontalPager(
-                state = pagerState,
-                beyondViewportPageCount = 1,
-                modifier = Modifier.weight(1f).fillMaxHeight()
-            ) { page ->
-                val tr = st.queue.getOrNull(page) ?: st.current
-                if (tr != null) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .clickable { onExpand() }
-                            .padding(start = 12.dp, end = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically
+            if (isPc) {
+                val pc = conn.pcState
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .clickable { onExpand() }
+                        .padding(start = 12.dp, end = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(
+                        Modifier.size(44.dp).clip(RoundedCornerShape(10.dp)).background(accent.copy(alpha = 0.16f)),
+                        contentAlignment = Alignment.Center
                     ) {
-                        TrackThumb(tr, accent, 44.dp)
-                        Spacer(Modifier.width(12.dp))
-                        Column(Modifier.weight(1f)) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                if (page == st.queueIndex && aiUi.isSpeaking) {
-                                    Box(Modifier.size(7.dp).clip(CircleShape).background(Color(0xFFEF4444)))
+                        val art = pc.art
+                        if (art != null) Image(art, null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                        else IconLaptop(accent, 20.dp)
+                    }
+                    Spacer(Modifier.width(12.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            text = pc.title.ifBlank { "Resona Desktop" },
+                            color = Color.White,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = "PC · ${pc.artist.ifBlank { pc.deviceName }}",
+                            color = accent,
+                            fontSize = 12.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            } else {
+                HorizontalPager(
+                    state = pagerState,
+                    beyondViewportPageCount = 1,
+                    modifier = Modifier.weight(1f).fillMaxHeight()
+                ) { page ->
+                    val tr = st.queue.getOrNull(page) ?: st.current
+                    if (tr != null) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .clickable { onExpand() }
+                                .padding(start = 12.dp, end = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            TrackThumb(tr, accent, 44.dp)
+                            Spacer(Modifier.width(12.dp))
+                            Column(Modifier.weight(1f)) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    if (page == st.queueIndex && aiUi.isSpeaking) {
+                                        Box(Modifier.size(7.dp).clip(CircleShape).background(Color(0xFFEF4444)))
+                                    }
+                                    Text(
+                                        text = tr.title,
+                                        color = Color.White,
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
                                 }
                                 Text(
-                                    text = tr.title,
-                                    color = Color.White,
-                                    fontSize = 14.sp,
-                                    fontWeight = FontWeight.Bold,
+                                    text = if (page == st.queueIndex && st.isMixing) "MIX · ${tr.artist}" else tr.artist,
+                                    color = if (page == st.queueIndex && st.isMixing) accent else Color.White.copy(alpha = 0.64f),
+                                    fontSize = 12.sp,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
                             }
-                            Text(
-                                text = if (page == st.queueIndex && st.isMixing) "MIX · ${tr.artist}" else tr.artist,
-                                color = if (page == st.queueIndex && st.isMixing) accent else Color.White.copy(alpha = 0.64f),
-                                fontSize = 12.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
                         }
                     }
                 }
             }
 
+            val playingNow = if (isPc) conn.pcState.isPlaying else st.isPlaying
             Box(
                 modifier = Modifier
                     .size(44.dp)
@@ -164,15 +207,16 @@ fun MiniPlayerBar(
                     .clickable { onToggle() },
                 contentAlignment = Alignment.Center
             ) {
-                if (st.isPlaying) IconPause(Color.White, 22.dp) else IconPlay(Color.White, 22.dp)
+                if (playingNow) IconPause(Color.White, 22.dp) else IconPlay(Color.White, 22.dp)
             }
         }
 
-        // Native-refresh smooth 2dp progress hairline
         MiniProgressLine(
-            trackId = st.current?.id ?: 0L,
-            durationMs = st.durationMs,
-            isPlaying = st.isPlaying,
+            trackId = if (isPc) conn.pcState.trackId else (st.current?.id ?: 0L),
+            durationMs = if (isPc) conn.pcState.durMs else st.durationMs,
+            isPlaying = if (isPc) conn.pcState.isPlaying else st.isPlaying,
+            externalPosMs = if (isPc) conn.pcState.posMs else null,
+            externalSyncedAtMs = if (isPc) conn.pcState.syncedAtMs else 0L,
             accent = accent
         )
     }
@@ -183,22 +227,52 @@ private fun MiniProgressLine(
     trackId: Long,
     durationMs: Long,
     isPlaying: Boolean,
+    externalPosMs: Long? = null,
+    externalSyncedAtMs: Long = 0L,
     accent: Color
 ) {
-    val smooth = remember { mutableLongStateOf(DjEngine.currentPositionMs()) }
-    val anchor = remember { longArrayOf(DjEngine.currentPositionMs(), System.nanoTime()) }
+    val initPos = externalPosMs ?: DjEngine.currentPositionMs()
+    val smooth = remember { mutableLongStateOf(initPos) }
+    val anchor = remember { longArrayOf(initPos, System.nanoTime()) }
+    val lastExtTrack = remember { longArrayOf(Long.MIN_VALUE) }
     val playingState = rememberUpdatedState(isPlaying)
     val curDur by rememberUpdatedState(durationMs)
+    val isExternalMode = externalPosMs != null
+    val curExternal by rememberUpdatedState(isExternalMode)
 
-    LaunchedEffect(trackId) {
-        val cur = DjEngine.currentPositionMs()
-        smooth.longValue = cur
-        anchor[0] = cur
-        anchor[1] = System.nanoTime()
+    LaunchedEffect(trackId, isExternalMode) {
+        if (!isExternalMode) {
+            lastExtTrack[0] = Long.MIN_VALUE
+            val cur = DjEngine.currentPositionMs()
+            smooth.longValue = cur
+            anchor[0] = cur
+            anchor[1] = System.nanoTime()
+        }
+    }
+
+    LaunchedEffect(trackId, externalPosMs, externalSyncedAtMs, isPlaying, durationMs) {
+        if (externalPosMs != null) {
+            val elapsed = if (isPlaying && externalSyncedAtMs > 0L) {
+                (System.currentTimeMillis() - externalSyncedAtMs).coerceIn(0L, 4000L)
+            } else 0L
+            val est = if (durationMs > 0L) (externalPosMs + elapsed).coerceIn(0L, durationMs) else (externalPosMs + elapsed)
+            val diff = est - smooth.longValue
+            val trackChanged = lastExtTrack[0] != trackId
+            lastExtTrack[0] = trackId
+            if (!isPlaying || trackChanged || abs(diff) > 350L) {
+                smooth.longValue = est
+                anchor[0] = est
+                anchor[1] = System.nanoTime()
+            } else if (abs(diff) > 25L) {
+                anchor[0] = smooth.longValue + (diff * 0.35f).toLong()
+                anchor[1] = System.nanoTime()
+            }
+        }
     }
 
     LaunchedEffect(Unit) {
         DjEngine.playbackPosMs.collect { enginePos ->
+            if (curExternal) return@collect
             val diff = enginePos - smooth.longValue
             if (!playingState.value || abs(diff) > 260L) {
                 smooth.longValue = enginePos
@@ -212,7 +286,7 @@ private fun MiniProgressLine(
     }
 
     val isForeground = LocalAppForeground.current
-    LaunchedEffect(isPlaying, trackId, durationMs, isForeground) {
+    LaunchedEffect(isPlaying, trackId, durationMs, isForeground, isExternalMode) {
         if (!isPlaying || !isForeground) return@LaunchedEffect
         anchor[0] = smooth.longValue
         anchor[1] = System.nanoTime()

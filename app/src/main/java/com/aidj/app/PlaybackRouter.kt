@@ -1,0 +1,192 @@
+package com.aidj.app
+
+import android.content.Context
+import android.graphics.Bitmap
+import androidx.compose.runtime.*
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import java.util.Locale
+import kotlin.math.abs
+
+enum class PlaybackTarget {
+    LOCAL,
+    PC_REMOTE,
+    JAM_HOST,
+    JAM_GUEST
+}
+
+@Immutable
+data class UnifiedPlayerState(
+    val target: PlaybackTarget,
+    val deviceLabel: String,
+    val trackId: Long,
+    val title: String,
+    val artist: String,
+    val bpm: Float,
+    val key: String,
+    val isPlaying: Boolean,
+    val isMixing: Boolean,
+    val mixStyleLabel: String,
+    val posMs: Long,
+    val durMs: Long,
+    val syncedAtMs: Long,
+    val waveform: String,
+    val mixMarkerMs: Long,
+    val autoMix: Boolean,
+    val activeMoodLabel: String,
+    val isRadio: Boolean,
+    val remoteArt: ImageBitmap? = null,
+    val remoteBgBitmap: Bitmap? = null,
+    val remoteBgTop: Color = Color(0xFF1F2A44),
+    val remoteBgMid: Color = Color(0xFF101522),
+    val remoteAccent: Color = Color(0xFF38BDF8),
+    val matchedLocalTrack: Track? = null,
+    val pcQueue: List<PcQueueItem> = emptyList(),
+    val pcQueueIndex: Int = 0
+) {
+    val isPcRemote: Boolean get() = target == PlaybackTarget.PC_REMOTE
+
+    fun toTrackVisuals(): TrackVisuals {
+        val safeAbs = if (trackId == Long.MIN_VALUE) 0L else abs(trackId)
+        return TrackVisuals(
+            imageBitmap = remoteArt,
+            bgBitmap = remoteBgBitmap,
+            bgTop = remoteBgTop,
+            bgMid = remoteBgMid,
+            accent = remoteAccent,
+            audioSpec = deviceLabel,
+            trackId = -2_000_000_000L - safeAbs
+        )
+    }
+}
+
+@Composable
+fun rememberUnifiedPlayerState(
+    st: DjUiState,
+    conn: PhoneConnectUiState,
+    shownLocalTrack: Track?
+): UnifiedPlayerState {
+    val s = LocalStrings.current
+    val isPc = conn.controlPcMode && conn.pcConnected
+    if (isPc) {
+        val pc = conn.pcState
+        val matched = remember(pc.fileName, pc.matchKey, st.allTracks) {
+            if (st.allTracks.isEmpty()) null
+            else st.allTracks.firstOrNull {
+                pc.fileName.isNotBlank() && it.fileName.equals(pc.fileName, ignoreCase = true)
+            } ?: st.allTracks.firstOrNull {
+                pc.matchKey.isNotBlank() &&
+                    "${it.artist.trim().lowercase(Locale.ROOT)}::${it.title.trim().lowercase(Locale.ROOT)}" == pc.matchKey
+            }
+        }
+        val curIdx = remember(pc.queue) {
+            pc.queue.indexOfFirst { it.isCurrent }.coerceAtLeast(0)
+        }
+        return UnifiedPlayerState(
+            target = PlaybackTarget.PC_REMOTE,
+            deviceLabel = pc.deviceName.ifBlank { "Resona PC" },
+            trackId = pc.trackId,
+            title = pc.title.ifBlank { "Resona Desktop" },
+            artist = pc.artist.ifBlank { pc.deviceName.ifBlank { "Resona PC" } },
+            bpm = pc.bpm,
+            key = pc.key,
+            isPlaying = pc.isPlaying,
+            isMixing = pc.isMixing,
+            mixStyleLabel = "",
+            posMs = pc.posMs,
+            durMs = pc.durMs,
+            syncedAtMs = pc.syncedAtMs,
+            waveform = matched?.waveform.orEmpty(),
+            mixMarkerMs = 0L,
+            autoMix = pc.autoMix,
+            activeMoodLabel = pc.activeMood,
+            isRadio = false,
+            remoteArt = pc.art,
+            remoteBgBitmap = pc.bgBitmap,
+            remoteBgTop = pc.bgTop,
+            remoteBgMid = pc.bgMid,
+            remoteAccent = pc.accent,
+            matchedLocalTrack = matched,
+            pcQueue = pc.queue,
+            pcQueueIndex = curIdx
+        )
+    }
+
+    val tr = shownLocalTrack ?: st.current
+    return UnifiedPlayerState(
+        target = PlaybackTarget.LOCAL,
+        deviceLabel = "",
+        trackId = st.current?.id ?: 0L,
+        title = tr?.title ?: s.readyToPlay,
+        artist = tr?.artist ?: st.status,
+        bpm = tr?.bpm ?: 0f,
+        key = tr?.key.orEmpty(),
+        isPlaying = st.isPlaying,
+        isMixing = st.isMixing,
+        mixStyleLabel = st.activeMixStyleLabel,
+        posMs = st.positionMs,
+        durMs = st.durationMs,
+        syncedAtMs = 0L,
+        waveform = st.current?.waveform.orEmpty(),
+        mixMarkerMs = st.activeMidOutMs,
+        autoMix = st.autoMix,
+        activeMoodLabel = st.activeMoodLabel,
+        isRadio = tr?.isRadio == true,
+        matchedLocalTrack = tr
+    )
+}
+
+object PlaybackRouter {
+    fun isPcRemote(conn: PhoneConnectUiState = PhoneConnectManager.state.value): Boolean =
+        conn.controlPcMode && conn.pcConnected
+
+    fun togglePlay(ctx: Context) {
+        if (isPcRemote()) PhoneConnectManager.sendPcCommand("toggle")
+        else DjService.send(ctx, DjService.ACT_TOGGLE)
+    }
+
+    fun prev(ctx: Context) {
+        if (isPcRemote()) PhoneConnectManager.sendPcCommand("prev")
+        else DjService.send(ctx, DjService.ACT_PREV)
+    }
+
+    fun next(ctx: Context) {
+        if (isPcRemote()) PhoneConnectManager.sendPcCommand("next")
+        else DjService.send(ctx, DjService.ACT_NEXT)
+    }
+
+    fun seekTo(ms: Long) {
+        if (isPcRemote()) PhoneConnectManager.sendPcCommand("seek", ms)
+        else DjEngine.seekTo(ms)
+    }
+
+    fun vibe(ctx: Context) {
+        if (isPcRemote()) {
+            PhoneConnectManager.sendPcCommand("vibe")
+            val en = AppStrings.current().isEn
+            AppToast.show(if (en) "Vibe shift on PC" else "Смена вайба на ПК")
+        } else {
+            DjService.send(ctx, DjService.ACT_VIBE)
+        }
+    }
+
+    fun toggleAutoMix(en: Boolean) {
+        if (isPcRemote()) {
+            val next = !PhoneConnectManager.state.value.pcState.autoMix
+            PhoneConnectManager.sendPcCommand("mix")
+            AppToast.show(
+                if (next) (if (en) "PC Auto-Mix: On" else "Auto-Mix на ПК: Вкл")
+                else (if (en) "PC Auto-Mix: Off" else "Auto-Mix на ПК: Выкл")
+            )
+        } else {
+            val on = DjEngine.toggleAutoMix()
+            val s = AppStrings.current()
+            AppToast.show(if (on) s.autoMixOnToast else s.autoMixOffToast)
+        }
+    }
+
+    fun jumpQueue(index: Int) {
+        if (isPcRemote()) PhoneConnectManager.sendPcCommand("jump", index)
+        else DjEngine.skipToIndex(index, autoPlayIfPaused = true)
+    }
+}

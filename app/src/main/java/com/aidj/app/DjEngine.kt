@@ -1331,6 +1331,7 @@ object DjEngine {
 
     fun playTrackFromLibrary(track: Track) {
         val ctx = appCtx ?: return
+        if (PhoneConnectManager.state.value.controlPcMode) PhoneConnectManager.setControlPcMode(false)
         contextSource = null; contextLabel = ""
         if (queue.getOrNull(queueIndex)?.id == track.id) { seekTo(0L); if (!_state.value.isPlaying) togglePlay(ctx); return }
         if (queue.isEmpty()) { queue.add(track); queueIndex = 0; ensureQueueAhead(); skipToIndex(0, autoPlayIfPaused = true); return }
@@ -1661,6 +1662,7 @@ object DjEngine {
     private fun startDirect(t: Track, fadeIn: Boolean = false) {
         ensureDecksReady()
         if (!requestAudioFocus()) return
+        if (PhoneConnectManager.state.value.controlPcMode) PhoneConnectManager.setControlPcMode(false)
         fadeActionJob?.cancel(); fadeActionJob = null
         mixJob?.cancel(); mixJob = null; tailJob?.cancel(); tailJob = null
         pendingVibeTrackId = -1L; preSpokenSourceTrackId = -1L

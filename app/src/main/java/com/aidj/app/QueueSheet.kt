@@ -1,10 +1,12 @@
 package com.aidj.app
 
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -14,6 +16,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
@@ -25,6 +28,7 @@ import androidx.compose.ui.unit.sp
 @Composable
 fun QueueModalSheet(
     st: DjUiState,
+    conn: PhoneConnectUiState = PhoneConnectManager.state.value,
     accent: Color,
     onJumpQueue: (Int) -> Unit,
     onMoveQueue: (Int, Int) -> Unit,
@@ -37,8 +41,7 @@ fun QueueModalSheet(
     val en = s.isEn
     val ctx = LocalContext.current
     val view = LocalView.current
-    val upcomingStart = (st.queueIndex + 1).coerceAtMost(st.queue.size)
-    val upcoming = if (upcomingStart < st.queue.size) st.queue.subList(upcomingStart, st.queue.size) else emptyList()
+    val isPc = conn.controlPcMode && conn.pcConnected
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -46,6 +49,92 @@ fun QueueModalSheet(
         containerColor = Color(0xFF11141D),
         contentColor = Color.White
     ) {
+        if (isPc) {
+            val pc = conn.pcState
+            val curIdx = pc.queue.indexOfFirst { it.isCurrent }.coerceAtLeast(0)
+            Column(
+                Modifier.fillMaxWidth().fillMaxHeight(0.82f).navigationBarsPadding()
+                    .padding(horizontal = 18.dp).padding(bottom = 16.dp)
+            ) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                    Column(Modifier.weight(1f)) {
+                        Text(if (en) "PC Queue · ${pc.deviceName}" else "Очередь ПК · ${pc.deviceName}", fontSize = 18.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(
+                            "${(curIdx + 1).coerceAtMost(pc.queue.size.coerceAtLeast(1))} / ${pc.queue.size}",
+                            color = Color.White.copy(alpha = 0.56f), fontSize = 11.5.sp
+                        )
+                    }
+                    TextButton(onClick = { Haptics.snap(ctx, view); onVibe(); onDismiss() }) {
+                        IconSparkle(accent, 14.dp)
+                        Spacer(Modifier.width(4.dp))
+                        Text(s.vibeChip, color = accent, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+
+                Spacer(Modifier.height(10.dp))
+                Text(if (en) "NOW PLAYING ON PC" else "СЕЙЧАС НА ПК", color = accent, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.8.sp)
+                Spacer(Modifier.height(4.dp))
+                Row(
+                    Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
+                        .background(accent.copy(alpha = 0.16f))
+                        .border(0.7.dp, accent.copy(alpha = 0.45f), RoundedCornerShape(12.dp))
+                        .clickable { onDismiss() }
+                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(Modifier.size(42.dp).clip(RoundedCornerShape(10.dp)).background(accent.copy(alpha = 0.18f)), contentAlignment = Alignment.Center) {
+                        val art = pc.art
+                        if (art != null) Image(art, null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                        else IconLaptop(accent, 20.dp)
+                    }
+                    Spacer(Modifier.width(10.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(pc.title.ifBlank { "Resona Desktop" }, color = accent, fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(
+                            buildString {
+                                append(pc.artist.ifBlank { pc.deviceName })
+                                if (pc.bpm > 0f) append(" · ${pc.bpm.toInt()} BPM")
+                            },
+                            color = Color.White.copy(alpha = 0.68f), fontSize = 11.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+
+                Spacer(Modifier.height(12.dp))
+                Text(
+                    if (en) "QUEUE (${pc.queue.size})" else "ОЧЕРЕДЬ (${pc.queue.size})",
+                    color = Color.White.copy(alpha = 0.50f), fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.8.sp
+                )
+                Spacer(Modifier.height(6.dp))
+
+                LazyColumn(Modifier.fillMaxWidth().weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    items(pc.queue, key = { "${it.index}_${it.title}_${it.artist}" }) { q ->
+                        Row(
+                            Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
+                                .background(if (q.isCurrent) accent.copy(alpha = 0.16f) else Color.White.copy(alpha = 0.045f))
+                                .clickable {
+                                    Haptics.tick(ctx, view)
+                                    PlaybackRouter.jumpQueue(q.index)
+                                    onDismiss()
+                                }
+                                .padding(horizontal = 12.dp, vertical = 9.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(Modifier.weight(1f)) {
+                                Text(q.title, color = if (q.isCurrent) accent else Color.White, fontSize = 13.5.sp, fontWeight = if (q.isCurrent) FontWeight.Bold else FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(q.artist, color = Color.White.copy(alpha = 0.56f), fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                            if (q.isCurrent) IconCheck(accent, 15.dp)
+                        }
+                    }
+                }
+            }
+            return@ModalBottomSheet
+        }
+
+        val upcomingStart = (st.queueIndex + 1).coerceAtMost(st.queue.size)
+        val upcoming = if (upcomingStart < st.queue.size) st.queue.subList(upcomingStart, st.queue.size) else emptyList()
+
         Column(
             Modifier.fillMaxWidth().fillMaxHeight(0.82f).navigationBarsPadding()
                 .padding(horizontal = 18.dp).padding(bottom = 16.dp)

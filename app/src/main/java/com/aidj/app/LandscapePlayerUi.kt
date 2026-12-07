@@ -161,6 +161,7 @@ internal fun SleepTimerActionButton(
 internal fun LandscapeNavigationRail(
     activeScreen: ActiveScreen,
     st: DjUiState,
+    conn: PhoneConnectUiState = PhoneConnectManager.state.value,
     eqActive: Boolean,
     hasUpdate: Boolean,
     outState: AudioOutputUiState,
@@ -228,7 +229,8 @@ internal fun LandscapeNavigationRail(
 
             Spacer(Modifier.weight(1f))
 
-            if (activeScreen != ActiveScreen.PLAYER && st.current != null) {
+            if (activeScreen != ActiveScreen.PLAYER && (isPcActive || st.current != null)) {
+                val railPlaying = if (isPcActive) conn.pcState.isPlaying else st.isPlaying
                 Box(
                     modifier = Modifier
                         .size(36.dp)
@@ -237,18 +239,24 @@ internal fun LandscapeNavigationRail(
                         .clickable { Haptics.tick(ctx, view); onOpenPlayer() },
                     contentAlignment = Alignment.Center
                 ) {
-                    TrackThumb(st.current, accent, 36.dp)
+                    if (isPcActive) {
+                        val art = conn.pcState.art
+                        if (art != null) Image(art, null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                        else IconLaptop(accent, 18.dp)
+                    } else {
+                        st.current?.let { TrackThumb(it, accent, 36.dp) }
+                    }
                 }
                 Box(
                     modifier = Modifier
                         .size(34.dp)
                         .clip(CircleShape)
-                        .background(accent.copy(alpha = if (st.isPlaying) 0.22f else 0.12f))
+                        .background(accent.copy(alpha = if (railPlaying) 0.22f else 0.12f))
                         .border(0.7.dp, accent.copy(alpha = 0.48f), CircleShape)
                         .clickable { Haptics.tick(ctx, view); onTogglePlay() },
                     contentAlignment = Alignment.Center
                 ) {
-                    if (st.isPlaying) IconPause(accent, 16.dp) else IconPlay(accent, 16.dp)
+                    if (railPlaying) IconPause(accent, 16.dp) else IconPlay(accent, 16.dp)
                 }
             }
 
@@ -282,7 +290,6 @@ internal fun LandscapeNavigationRail(
                     }
                 }
                 if (showOutputPopup) {
-                    val conn by PhoneConnectManager.state.collectAsState()
                     AudioOutputPopupMenu(
                         expanded = true,
                         st = st,
@@ -523,6 +530,7 @@ internal fun OrderOptionsDropdownMenu(
 @Composable
 internal fun LandscapePlayerView(
     st: DjUiState,
+    unified: UnifiedPlayerState,
     shownTrack: Track?,
     lyrics: TrackLyrics?,
     theme: ThemeConfig,
@@ -546,6 +554,7 @@ internal fun LandscapePlayerView(
     onVibe: () -> Unit,
     onSeek: (Long) -> Unit,
     onOpenLibrary: () -> Unit,
+    onOpenOutputSheet: () -> Unit,
     onOpenTrackMenu: (Track) -> Unit,
     onOpenDjRequest: () -> Unit,
     onOpenAddToPlaylist: (Track) -> Unit,
@@ -572,7 +581,7 @@ internal fun LandscapePlayerView(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            // Left: Square Swipable Cover Art
+            // Left: Square Swipable Cover Art (Local Pager or PC Remote Card)
             Box(
                 modifier = Modifier
                     .size(coverSize)
@@ -587,91 +596,153 @@ internal fun LandscapePlayerView(
                     },
                 contentAlignment = Alignment.Center
             ) {
-                HorizontalPager(
-                    state = pagerState,
-                    pageSpacing = 12.dp,
-                    beyondViewportPageCount = 1,
-                    modifier = Modifier.fillMaxSize()
-                ) { page ->
-                    val pageTrack = st.queue.getOrNull(page)
-                    var pageVis by remember(pageTrack?.id, artRev) { mutableStateOf(pageTrack?.let { ArtworkLoader.getCached(it.id) } ?: TrackVisuals()) }
-                    LaunchedEffect(pageTrack?.id, artRev) { if (pageTrack != null) pageVis = ArtworkLoader.load(ctx, pageTrack) }
+                if (unified.isPcRemote) {
                     val shape = RoundedCornerShape(theme.coverCornerDp.dp)
-
+                    var pcDragX by remember { mutableFloatStateOf(0f) }
+                    val pcShift by animateFloatAsState((pcDragX * 0.35f).coerceIn(-70f, 70f), tween(80), label = "pcLandDrag")
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
-                            .graphicsLayer {
-                                val off = ((pagerState.currentPage - page) + pagerState.currentPageOffsetFraction).absoluteValue.coerceIn(0f, 1f)
-                                val sc = 1f - 0.05f * off
-                                scaleX = sc; scaleY = sc; alpha = 1f - 0.22f * off
+                            .graphicsLayer { translationX = pcShift }
+                            .pointerInput(Unit) {
+                                detectHorizontalDragGestures(
+                                    onDragStart = { pcDragX = 0f },
+                                    onHorizontalDrag = { _, dx -> pcDragX += dx },
+                                    onDragEnd = {
+                                        if (pcDragX < -75f) { Haptics.snap(ctx, view); onNextQuick() }
+                                        else if (pcDragX > 75f) { Haptics.snap(ctx, view); onPrev() }
+                                        pcDragX = 0f
+                                    },
+                                    onDragCancel = { pcDragX = 0f }
+                                )
                             }
                             .shadow(14.dp, shape, ambientColor = Color.Black, spotColor = Color.Black)
                             .clip(shape)
                             .border(
-                                if (st.isMixing && page == st.queueIndex) 2.dp else 0.5.dp,
-                                if (st.isMixing && page == st.queueIndex) accent else Color.White.copy(alpha = 0.14f),
+                                if (unified.isMixing) 2.dp else 0.6.dp,
+                                if (unified.isMixing) accent else Color.White.copy(alpha = 0.14f),
                                 shape
                             )
                             .background(Color(0xFF161A25))
                     ) {
-                        val img = pageVis.imageBitmap
+                        val img = unified.remoteArt
                         if (img != null) Image(img, "Cover", contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
                         else Box(Modifier.fillMaxSize().background(Brush.linearGradient(listOf(bgTop, Color(0xFF10131C)))), contentAlignment = Alignment.Center) {
-                            Text("RESONA", color = Color.White.copy(alpha = 0.25f), fontSize = 28.sp, fontWeight = FontWeight.Black, letterSpacing = 4.sp)
+                            Text("RESONA PC", color = Color.White.copy(alpha = 0.28f), fontSize = 24.sp, fontWeight = FontWeight.Black, letterSpacing = 3.sp)
                         }
-
-                        if (page == st.queueIndex) {
-                            OnAirCoverOverlay(accent, st.isRequestBusy, Modifier.align(Alignment.TopStart))
-                        }
-                        if (pageTrack?.isRadio == true) {
-                            Row(
-                                Modifier.align(Alignment.TopEnd).padding(10.dp).clip(RoundedCornerShape(50))
-                                    .background(Color.Black.copy(alpha = 0.68f))
-                                    .border(0.7.dp, accent.copy(alpha = 0.65f), RoundedCornerShape(50))
-                                    .padding(horizontal = 9.dp, vertical = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(5.dp)
-                            ) {
-                                IconRadio(accent, 11.dp)
-                                Text("RADIO", color = accent, fontSize = 9.5.sp, fontWeight = FontWeight.Bold)
-                            }
-                        }
-                        if (st.isMixing && page == st.queueIndex) {
-                            MixBadge(accent, st.activeMixStyleLabel, Modifier.align(Alignment.BottomStart).padding(10.dp))
-                        }
-
                         Row(
-                            modifier = Modifier.align(Alignment.BottomEnd).padding(9.dp),
-                            horizontalArrangement = Arrangement.spacedBy(7.dp),
-                            verticalAlignment = Alignment.CenterVertically
+                            Modifier.align(Alignment.TopEnd).padding(10.dp).clip(RoundedCornerShape(50))
+                                .background(Color.Black.copy(alpha = 0.68f))
+                                .border(0.7.dp, accent.copy(alpha = 0.65f), RoundedCornerShape(50))
+                                .clickable { Haptics.tick(ctx, view); onOpenOutputSheet() }
+                                .padding(horizontal = 9.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
                         ) {
-                            AnimatedVisibility(
-                                visible = page == pagerState.currentPage && (lyrics?.hasLyrics == true || showInlineLyrics),
-                                enter = fadeIn(tween(180)) + scaleIn(tween(180), initialScale = 0.85f),
-                                exit = fadeOut(tween(120)) + scaleOut(tween(120), targetScale = 0.85f)
+                            IconLaptop(accent, 11.dp)
+                            Text("PC", color = accent, fontSize = 9.5.sp, fontWeight = FontWeight.Bold)
+                        }
+                        if (unified.isMixing) {
+                            MixBadge(accent, unified.mixStyleLabel, Modifier.align(Alignment.BottomStart).padding(10.dp), showPercent = false)
+                        }
+                        Box(
+                            modifier = Modifier.align(Alignment.BottomEnd).padding(9.dp).size(34.dp).clip(CircleShape)
+                                .background(Color.Black.copy(alpha = 0.36f))
+                                .clickable {
+                                    Haptics.tick(ctx, view)
+                                    val m = unified.matchedLocalTrack
+                                    if (m != null) onOpenTrackMenu(m) else onOpenOutputSheet()
+                                },
+                            contentAlignment = Alignment.Center
+                        ) { IconMoreVert(Color.White, 17.dp) }
+                    }
+                } else {
+                    HorizontalPager(
+                        state = pagerState,
+                        pageSpacing = 12.dp,
+                        beyondViewportPageCount = 1,
+                        modifier = Modifier.fillMaxSize()
+                    ) { page ->
+                        val pageTrack = st.queue.getOrNull(page)
+                        var pageVis by remember(pageTrack?.id, artRev) { mutableStateOf(pageTrack?.let { ArtworkLoader.getCached(it.id) } ?: TrackVisuals()) }
+                        LaunchedEffect(pageTrack?.id, artRev) { if (pageTrack != null) pageVis = ArtworkLoader.load(ctx, pageTrack) }
+                        val shape = RoundedCornerShape(theme.coverCornerDp.dp)
+
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .graphicsLayer {
+                                    val off = ((pagerState.currentPage - page) + pagerState.currentPageOffsetFraction).absoluteValue.coerceIn(0f, 1f)
+                                    val sc = 1f - 0.05f * off
+                                    scaleX = sc; scaleY = sc; alpha = 1f - 0.22f * off
+                                }
+                                .shadow(14.dp, shape, ambientColor = Color.Black, spotColor = Color.Black)
+                                .clip(shape)
+                                .border(
+                                    if (st.isMixing && page == st.queueIndex) 2.dp else 0.5.dp,
+                                    if (st.isMixing && page == st.queueIndex) accent else Color.White.copy(alpha = 0.14f),
+                                    shape
+                                )
+                                .background(Color(0xFF161A25))
+                        ) {
+                            val img = pageVis.imageBitmap
+                            if (img != null) Image(img, "Cover", contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                            else Box(Modifier.fillMaxSize().background(Brush.linearGradient(listOf(bgTop, Color(0xFF10131C)))), contentAlignment = Alignment.Center) {
+                                Text("RESONA", color = Color.White.copy(alpha = 0.25f), fontSize = 28.sp, fontWeight = FontWeight.Black, letterSpacing = 4.sp)
+                            }
+
+                            if (page == st.queueIndex) {
+                                OnAirCoverOverlay(accent, st.isRequestBusy, Modifier.align(Alignment.TopStart))
+                            }
+                            if (pageTrack?.isRadio == true) {
+                                Row(
+                                    Modifier.align(Alignment.TopEnd).padding(10.dp).clip(RoundedCornerShape(50))
+                                        .background(Color.Black.copy(alpha = 0.68f))
+                                        .border(0.7.dp, accent.copy(alpha = 0.65f), RoundedCornerShape(50))
+                                        .padding(horizontal = 9.dp, vertical = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                ) {
+                                    IconRadio(accent, 11.dp)
+                                    Text("RADIO", color = accent, fontSize = 9.5.sp, fontWeight = FontWeight.Bold)
+                                }
+                            }
+                            if (st.isMixing && page == st.queueIndex) {
+                                MixBadge(accent, st.activeMixStyleLabel, Modifier.align(Alignment.BottomStart).padding(10.dp))
+                            }
+
+                            Row(
+                                modifier = Modifier.align(Alignment.BottomEnd).padding(9.dp),
+                                horizontalArrangement = Arrangement.spacedBy(7.dp),
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                val lyrBg by animateColorAsState(
-                                    if (showInlineLyrics) accent else Color.Black.copy(alpha = 0.36f),
-                                    tween(180), label = "landLyrBtnBg"
-                                )
-                                val lyrTint by animateColorAsState(
-                                    if (showInlineLyrics) Color(0xFF0A0B0F) else Color.White,
-                                    tween(180), label = "landLyrBtnTint"
-                                )
+                                AnimatedVisibility(
+                                    visible = page == pagerState.currentPage && (lyrics?.hasLyrics == true || showInlineLyrics),
+                                    enter = fadeIn(tween(180)) + scaleIn(tween(180), initialScale = 0.85f),
+                                    exit = fadeOut(tween(120)) + scaleOut(tween(120), targetScale = 0.85f)
+                                ) {
+                                    val lyrBg by animateColorAsState(
+                                        if (showInlineLyrics) accent else Color.Black.copy(alpha = 0.36f),
+                                        tween(180), label = "landLyrBtnBg"
+                                    )
+                                    val lyrTint by animateColorAsState(
+                                        if (showInlineLyrics) Color(0xFF0A0B0F) else Color.White,
+                                        tween(180), label = "landLyrBtnTint"
+                                    )
+                                    Box(
+                                        modifier = Modifier.size(34.dp).clip(CircleShape)
+                                            .background(lyrBg)
+                                            .clickable { Haptics.tick(ctx, view); onToggleInlineLyrics() },
+                                        contentAlignment = Alignment.Center
+                                    ) { IconLyrics(lyrTint, 16.dp) }
+                                }
                                 Box(
                                     modifier = Modifier.size(34.dp).clip(CircleShape)
-                                        .background(lyrBg)
-                                        .clickable { Haptics.tick(ctx, view); onToggleInlineLyrics() },
+                                        .background(Color.Black.copy(alpha = 0.36f))
+                                        .clickable { shownTrack?.let { Haptics.tick(ctx, view); onOpenTrackMenu(it) } },
                                     contentAlignment = Alignment.Center
-                                ) { IconLyrics(lyrTint, 16.dp) }
+                                ) { IconMoreVert(Color.White, 17.dp) }
                             }
-                            Box(
-                                modifier = Modifier.size(34.dp).clip(CircleShape)
-                                    .background(Color.Black.copy(alpha = 0.36f))
-                                    .clickable { shownTrack?.let { Haptics.tick(ctx, view); onOpenTrackMenu(it) } },
-                                contentAlignment = Alignment.Center
-                            ) { IconMoreVert(Color.White, 17.dp) }
                         }
                     }
                 }
@@ -717,7 +788,7 @@ internal fun LandscapePlayerView(
                         Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                             Column(Modifier.weight(1f)) {
                                 Text(
-                                    shownTrack?.title ?: s.readyToPlay,
+                                    unified.title,
                                     color = Color.White,
                                     fontSize = if (compactH) 21.sp else 24.sp,
                                     fontWeight = FontWeight.Bold,
@@ -727,9 +798,9 @@ internal fun LandscapePlayerView(
                                 Spacer(Modifier.height(3.dp))
                                 Text(
                                     buildString {
-                                        append(shownTrack?.artist ?: st.status)
-                                        if (shownTrack != null && shownTrack.bpm > 0f) append(" · ${shownTrack.bpm.toInt()} BPM")
-                                        if (shownTrack != null && shownTrack.key.isNotEmpty()) append(" · ${shownTrack.key}")
+                                        append(unified.artist)
+                                        if (unified.bpm > 0f) append(" · ${unified.bpm.toInt()} BPM")
+                                        if (unified.key.isNotEmpty()) append(" · ${unified.key}")
                                     },
                                     color = Color.White.copy(alpha = 0.78f),
                                     fontSize = 14.sp,
@@ -752,15 +823,18 @@ internal fun LandscapePlayerView(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
-                            val moodActive = st.activeMoodLabel.isNotEmpty() || radioCfg.mode != RadioMode.OFF
+                            val moodActive = unified.activeMoodLabel.isNotEmpty() || (!unified.isPcRemote && radioCfg.mode != RadioMode.OFF)
                             Box(
                                 modifier = Modifier.size(42.dp).clip(CircleShape)
                                     .then(if (moodActive) Modifier.background(accent.copy(alpha = 0.18f)).border(0.8.dp, accent.copy(alpha = 0.52f), CircleShape) else Modifier)
-                                    .combinedClickable(onClick = onVibe, onLongClick = { Haptics.snap(ctx, view); onOpenDjRequest() }),
+                                    .combinedClickable(
+                                        onClick = onVibe,
+                                        onLongClick = { if (!unified.isPcRemote) { Haptics.snap(ctx, view); onOpenDjRequest() } }
+                                    ),
                                 contentAlignment = Alignment.Center
                             ) { IconSparkle(accent, 21.dp) }
 
-                            val likeTarget = shownTrack
+                            val likeTarget = unified.matchedLocalTrack
                             val isFavNow = when {
                                 likeTarget == null -> false
                                 likeTarget.isRadio -> RadioStore.normKey(likeTarget.artist, likeTarget.title) in radioLikedKeys
@@ -790,8 +864,12 @@ internal fun LandscapePlayerView(
                             }
 
                             Box(Modifier.clip(RoundedCornerShape(50)).clickable { onOpenQueue() }.padding(horizontal = 10.dp, vertical = 4.dp)) {
-                                val ctxCnt = st.activeContextCount
-                                val cntText = if (ctxCnt > 0) "${(st.queueIndex % ctxCnt) + 1} / $ctxCnt" else "${st.queueIndex + 1} / ${st.tracksCount}"
+                                val cntText = if (unified.isPcRemote) {
+                                    "${(unified.pcQueueIndex + 1).coerceAtMost(unified.pcQueue.size.coerceAtLeast(1))} / ${unified.pcQueue.size.coerceAtLeast(1)}"
+                                } else {
+                                    val ctxCnt = st.activeContextCount
+                                    if (ctxCnt > 0) "${(st.queueIndex % ctxCnt) + 1} / $ctxCnt" else "${st.queueIndex + 1} / ${st.tracksCount}"
+                                }
                                 Text(cntText, color = Color.White.copy(alpha = 0.9f), fontSize = 12.sp, fontWeight = FontWeight.Bold)
                             }
 
@@ -799,7 +877,10 @@ internal fun LandscapePlayerView(
                                 accent = accent,
                                 btnSize = 42.dp,
                                 iconSize = 20.dp,
-                                onOpenSleepTimer = onOpenSleepTimer
+                                onOpenSleepTimer = {
+                                    if (unified.isPcRemote) AppToast.show(if (s.isEn) "Sleep timer works on phone" else "Таймер сна работает на телефоне")
+                                    else onOpenSleepTimer()
+                                }
                             )
 
                             Box {
@@ -807,25 +888,33 @@ internal fun LandscapePlayerView(
                                     modifier = Modifier.size(42.dp).clip(CircleShape).combinedClickable(
                                         onClick = {
                                             Haptics.tick(ctx, view)
-                                            val m = DjEngine.cycleOrderMode()
-                                            val lbl = when (m) {
-                                                DjOrderMode.SEQUENTIAL -> if (s.isEn) "Play in order" else "По порядку"
-                                                DjOrderMode.SHUFFLE -> if (s.isEn) "Standard Shuffle" else "Обычный шафл"
-                                                DjOrderMode.SMART_SHUFFLE -> if (s.isEn) "Smart Shuffle" else "Умный шафл"
+                                            if (unified.isPcRemote) {
+                                                PlaybackRouter.toggleAutoMix(s.isEn)
+                                            } else {
+                                                val m = DjEngine.cycleOrderMode()
+                                                val lbl = when (m) {
+                                                    DjOrderMode.SEQUENTIAL -> if (s.isEn) "Play in order" else "По порядку"
+                                                    DjOrderMode.SHUFFLE -> if (s.isEn) "Standard Shuffle" else "Обычный шафл"
+                                                    DjOrderMode.SMART_SHUFFLE -> if (s.isEn) "Smart Shuffle" else "Умный шафл"
+                                                }
+                                                AppToast.show(lbl)
                                             }
-                                            AppToast.show(lbl)
                                         },
-                                        onLongClick = { Haptics.snap(ctx, view); showOrderMenu = true }
+                                        onLongClick = { if (!unified.isPcRemote) { Haptics.snap(ctx, view); showOrderMenu = true } }
                                     ),
                                     contentAlignment = Alignment.Center
                                 ) {
-                                    when (st.orderMode) {
-                                        DjOrderMode.SEQUENTIAL -> IconShuffle(Color.White.copy(alpha = 0.42f), 20.dp)
-                                        DjOrderMode.SHUFFLE -> IconShuffle(accent, 20.dp)
-                                        DjOrderMode.SMART_SHUFFLE -> IconSmartShuffle(accent, 21.dp)
-                                    }
-                                    if (st.repeatMode == DjRepeatMode.ONE) {
-                                        Box(Modifier.align(Alignment.BottomEnd).padding(6.dp).size(7.dp).clip(CircleShape).background(accent))
+                                    if (unified.isPcRemote) {
+                                        IconCrossfade(if (unified.autoMix || unified.isMixing) accent else Color.White.copy(alpha = 0.50f), 20.dp)
+                                    } else {
+                                        when (st.orderMode) {
+                                            DjOrderMode.SEQUENTIAL -> IconShuffle(Color.White.copy(alpha = 0.42f), 20.dp)
+                                            DjOrderMode.SHUFFLE -> IconShuffle(accent, 20.dp)
+                                            DjOrderMode.SMART_SHUFFLE -> IconSmartShuffle(accent, 21.dp)
+                                        }
+                                        if (st.repeatMode == DjRepeatMode.ONE) {
+                                            Box(Modifier.align(Alignment.BottomEnd).padding(6.dp).size(7.dp).clip(CircleShape).background(accent))
+                                        }
                                     }
                                 }
                                 OrderOptionsDropdownMenu(
@@ -843,29 +932,33 @@ internal fun LandscapePlayerView(
                         Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
                             if (theme.waveformStyle == WaveformStyle.TAPE) {
                                 PowerampTapeWaveform(
-                                    trackId = st.current?.id ?: 0L,
-                                    peaks = st.current?.waveform ?: "",
-                                    durationMs = st.durationMs,
-                                    isPlaying = st.isPlaying,
-                                    isMixing = st.isMixing,
+                                    trackId = unified.trackId,
+                                    peaks = unified.waveform,
+                                    durationMs = unified.durMs,
+                                    isPlaying = unified.isPlaying,
+                                    isMixing = unified.isMixing,
                                     accent = accent,
                                     showRemaining = theme.showRemaining,
-                                    mixMarkerMs = st.activeMidOutMs,
+                                    mixMarkerMs = unified.mixMarkerMs,
                                     heightDp = if (compactH) 118.dp else 138.dp,
                                     isUiActive = isUiActive,
+                                    externalPosMs = if (unified.isPcRemote) unified.posMs else null,
+                                    externalSyncedAtMs = if (unified.isPcRemote) unified.syncedAtMs else 0L,
                                     onToggle = onToggle, onPrev = onPrev, onNext = onNextQuick, onSeek = onSeek
                                 )
                             } else {
                                 StaticWaveformControls(
-                                    trackId = st.current?.id ?: 0L,
-                                    peaks = st.current?.waveform ?: "",
-                                    durationMs = st.durationMs,
-                                    isPlaying = st.isPlaying,
-                                    isMixing = st.isMixing,
+                                    trackId = unified.trackId,
+                                    peaks = unified.waveform,
+                                    durationMs = unified.durMs,
+                                    isPlaying = unified.isPlaying,
+                                    isMixing = unified.isMixing,
                                     accent = accent,
                                     showRemaining = theme.showRemaining,
-                                    mixMarkerMs = st.activeMidOutMs,
+                                    mixMarkerMs = unified.mixMarkerMs,
                                     isUiActive = isUiActive,
+                                    externalPosMs = if (unified.isPcRemote) unified.posMs else null,
+                                    externalSyncedAtMs = if (unified.isPcRemote) unified.syncedAtMs else 0L,
                                     onToggle = onToggle, onPrev = onPrev, onNext = onNextQuick, onSeek = onSeek
                                 )
                             }

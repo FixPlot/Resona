@@ -71,7 +71,8 @@ fun SettingsScreenContent(
     onExportBackup: (includeSecrets: Boolean) -> Unit = {},
     onImportBackup: () -> Unit = {},
     onOpenUpdateSheet: () -> Unit = {},
-    onPickIconImage: ((Uri) -> Unit) -> Unit = {}
+    onPickIconImage: ((Uri) -> Unit) -> Unit = {},
+    onOpenPlayer: () -> Unit = {}
 ) {
     val s = LocalStrings.current
     val en = s.isEn
@@ -104,7 +105,7 @@ fun SettingsScreenContent(
                     onPlayTrack = { tr -> DjEngine.playTrackFromLibrary(tr); AppToast.show("▶ ${tr.title}") }
                 )
                 SettingsSection.LASTFM -> ListenBrainzSettingsTab(accent)
-                SettingsSection.PC_CONNECT -> ConnectSettingsTab(st, accent)
+                SettingsSection.PC_CONNECT -> ConnectSettingsTab(st, accent, onOpenPlayer = onOpenPlayer)
                 SettingsSection.APP_SYSTEM -> AppSystemSettingsContent(
                     accent = accent,
                     onExportBackup = onExportBackup,

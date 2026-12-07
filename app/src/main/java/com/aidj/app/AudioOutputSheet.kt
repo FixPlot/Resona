@@ -234,6 +234,46 @@ fun AudioOutputModalSheet(
                         )
                         Text("${(shownVol * 100).toInt()}%", color = accent, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                     }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(
+                            onClick = {
+                                Haptics.snap(ctx, view)
+                                PhoneConnectManager.pullHandoffFromPc()
+                                onDismiss()
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = accent),
+                            shape = RoundedCornerShape(11.dp),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                            modifier = Modifier.weight(1.3f).height(36.dp)
+                        ) {
+                            Text(
+                                if (en) "Take over here" else "Забрать на телефон",
+                                color = Color(0xFF0A0B0F),
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                Haptics.tick(ctx, view)
+                                PhoneConnectManager.setControlPcMode(false)
+                                onDismiss()
+                            },
+                            shape = RoundedCornerShape(11.dp),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                            modifier = Modifier.weight(0.9f).height(36.dp)
+                        ) {
+                            Text(
+                                if (en) "Phone UI" else "К телефону",
+                                color = Color.White,
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1
+                            )
+                        }
+                    }
                 }
             }
 
@@ -587,6 +627,48 @@ fun AudioOutputPopupMenu(
                             modifier = Modifier.weight(1f).height(22.dp)
                         )
                         Text("${(shownVol * 100).toInt()}%", color = accent, fontSize = 10.5.sp, fontWeight = FontWeight.Bold)
+                    }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Box(
+                            modifier = Modifier
+                                .weight(1.25f)
+                                .clip(RoundedCornerShape(9.dp))
+                                .background(accent)
+                                .clickable {
+                                    Haptics.snap(ctx, view)
+                                    PhoneConnectManager.pullHandoffFromPc()
+                                    onDismiss()
+                                }
+                                .padding(vertical = 6.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                if (en) "Take over" else "На телефон",
+                                color = Color(0xFF0A0B0F),
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .weight(0.9f)
+                                .clip(RoundedCornerShape(9.dp))
+                                .background(Color.White.copy(alpha = 0.10f))
+                                .clickable {
+                                    Haptics.tick(ctx, view)
+                                    PhoneConnectManager.setControlPcMode(false)
+                                    onDismiss()
+                                }
+                                .padding(vertical = 6.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                if (en) "Phone UI" else "Пульт выкл",
+                                color = Color.White,
+                                fontSize = 10.5.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
                     }
                 }
             }
