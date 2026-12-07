@@ -77,24 +77,30 @@ fun PlayerOutputPill(
     val label = if (jam.isActive) "$baseLabel · Jam (${jam.memberCount})" else baseLabel
 
     val fg = if (isHighlighted) accent else Color.White.copy(alpha = 0.88f)
-    val bg = if (isHighlighted) Color.Black.copy(alpha = 0.34f) else Color.Black.copy(alpha = 0.26f)
-    val brd = if (isHighlighted) accent.copy(alpha = 0.45f) else Color.White.copy(alpha = 0.16f)
+    val bg = Color(0xFF0E121D).copy(alpha = 0.56f)
+    val brd = if (isHighlighted) accent.copy(alpha = 0.42f) else Color.White.copy(alpha = 0.18f)
 
     Row(
         modifier = modifier
+            .height(42.dp)
             .widthIn(max = 250.dp)
             .clip(RoundedCornerShape(50))
             .background(bg)
-            .border(0.7.dp, brd, RoundedCornerShape(50))
+            .border(0.8.dp, brd, RoundedCornerShape(50))
             .clickable { onClick() }
-            .padding(horizontal = 11.dp, vertical = 6.dp),
+            .padding(start = 6.dp, end = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(7.dp)
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        when {
-            jam.isActive -> IconRadio(fg, 16.dp)
-            isPcActive -> IconLaptop(fg, 16.dp)
-            else -> DeviceKindIcon(outState.activeKind, fg, 16.dp)
+        Box(
+            Modifier.size(30.dp).clip(CircleShape).background(fg.copy(alpha = 0.16f)),
+            contentAlignment = Alignment.Center
+        ) {
+            when {
+                jam.isActive -> IconRadio(fg, 16.dp)
+                isPcActive -> IconLaptop(fg, 16.dp)
+                else -> DeviceKindIcon(outState.activeKind, fg, 16.dp)
+            }
         }
         Text(
             text = label,
