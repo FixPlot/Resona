@@ -29,69 +29,10 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlin.math.*
 
-enum class DjRepeatMode { OFF, ONE }
-enum class DjOrderMode { SEQUENTIAL, SHUFFLE, SMART_SHUFFLE }
-enum class SleepTimerMode { OFF, COUNTDOWN, AT_TIME, END_OF_TRACK, END_OF_PLAYLIST, END_OF_QUEUE }
-
-@Immutable
-data class SleepTimerState(
-    val mode: SleepTimerMode = SleepTimerMode.OFF,
-    val remainingMs: Long = 0L,
-    val targetClockMs: Long = 0L,
-    val tracksLeft: Int = 0,
-    val isFadingOut: Boolean = false
-) {
-    val isActive: Boolean get() = mode != SleepTimerMode.OFF
-}
-
-@Immutable
-data class DjUiState(
-    val tracksCount: Int = 0,
-    val allTracks: List<Track> = emptyList(),
-    val libraryRev: Int = 0,
-    val indexedCount: Int = 0,
-    val queue: List<Track> = emptyList(),
-    val queueIndex: Int = 0,
-    val current: Track? = null,
-    val next: Track? = null,
-    val isPlaying: Boolean = false,
-    val isMixing: Boolean = false,
-    val mixProgress: Float = 0f,
-    val positionMs: Long = 0L,
-    val durationMs: Long = 0L,
-    val crossfadeSec: Float = 9f,
-    val quickFadeMs: Int = 250,
-    val playPauseFadeMs: Int = 350,
-    val autoMix: Boolean = true,
-    val bassSwap: Boolean = true,
-    val vocalDuckMix: Boolean = true,
-    val repeatMode: DjRepeatMode = DjRepeatMode.OFF,
-    val smartDj: Boolean = true,
-    val orderMode: DjOrderMode = DjOrderMode.SMART_SHUFFLE,
-    val discoveryMode: DjDiscoveryMode = DjDiscoveryMode.BALANCED,
-    val mixLengthMode: MixLengthMode = MixLengthMode.FULL,
-    val mixFxProfile: MixFxProfile = MixFxProfile.SMOOTH,
-    val activeMixStyleLabel: String = "",
-    val activeMidOutMs: Long = 0L,
-    val tempoMatch: Boolean = true,
-    val lufsNorm: Boolean = true,
-    val lufsTarget: Float = -11f,
-    val prevRewinds: Boolean = true,
-    val autoAnalyze: Boolean = true,
-    val eqSessionCount: Int = 0,
-    val tracksSinceLastDj: Int = 0,
-    val nextDjTarget: Int = 6,
-    val activeMoodLabel: String = "",
-    val activeContextLabel: String = "",
-    val activeContextCount: Int = 0,
-    val isRequestBusy: Boolean = false,
-    val activeOutputSpec: String = "",
-    val status: String = "Tap Play — DJ is ready",
-)
 
 @OptIn(UnstableApi::class)
 object DjEngine {
-    private val _state = MutableStateFlow(DjUiState())
+    internal val _state = MutableStateFlow(DjUiState())
     val state = _state.asStateFlow()
     private val _playbackPosMs = MutableStateFlow(0L)
     val playbackPosMs = _playbackPosMs.asStateFlow()
@@ -104,8 +45,8 @@ object DjEngine {
     private var sleepTargetClockMs = 0L
     private var sleepTracksAfterCurrent = 0
 
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
-    private var appCtx: Context? = null
+    internal val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    internal var appCtx: Context? = null
     private var deckA: ExoPlayer? = null
     private var deckB: ExoPlayer? = null
     private val procA = DeckFxBridge(0)
@@ -172,8 +113,8 @@ object DjEngine {
     private var lastRadioCountedId: Long = -1L
 
     private var tracks: List<Track> = emptyList()
-    private val queue = ArrayList<Track>()
-    private var queueIndex = 0
+    internal val queue = ArrayList<Track>()
+    internal var queueIndex = 0
     private val openSessions = HashSet<Int>()
     private var tickerJob: Job? = null
     private var mixJob: Job? = null
@@ -196,7 +137,7 @@ object DjEngine {
     private fun spareDeck() = if (activeIsA) deckB else deckA
     private fun activeProc() = if (activeIsA) procA else procB
     private fun spareProc() = if (activeIsA) procB else procA
-    private fun setActiveLufsGain(g: Float) {
+    internal fun setActiveLufsGain(g: Float) {
         if (activeIsA) { lufsGainA = g; sinkA?.setLufsGain(g) } else { lufsGainB = g; sinkB?.setLufsGain(g) }
     }
     private fun setSpareLufsGain(g: Float) {
@@ -267,14 +208,9 @@ object DjEngine {
         deckA?.volume = va; deckB?.volume = vb
     }
 
-    private fun isCallMode(mode: Int): Boolean =
-        mode == AudioManager.MODE_RINGTONE ||
-            mode == AudioManager.MODE_IN_CALL ||
-            mode == AudioManager.MODE_IN_COMMUNICATION ||
-            (android.os.Build.VERSION.SDK_INT >= 33 && mode == AudioManager.MODE_CALL_SCREENING)
+    private fun isCallMode(mode: Int): Boolean = DjAudioFocusController.isCallMode(mode)
 
-    private fun isCallActive(am: AudioManager? = audioManager): Boolean =
-        am != null && isCallMode(am.mode)
+    private fun isCallActive(am: AudioManager? = audioManager): Boolean = DjAudioFocusController.isCallActive(am)
 
     private fun scheduleFocusResume(delayMs: Long = 650L) {
         focusResumeJob?.cancel()
@@ -1150,7 +1086,7 @@ object DjEngine {
         }
     }
 
-    private fun lufsGain(t: Track): Float {
+    internal fun lufsGain(t: Track): Float {
         if (!_state.value.lufsNorm) return 1f
         val raw = 10f.pow(((_state.value.lufsTarget - t.lufs).coerceIn(-12f, 4f)) / 20f)
         val maxSafe = (0.98f / (if (t.peak > 0.05f) t.peak else 1f)).coerceIn(0.45f, 1.58f)
@@ -1168,63 +1104,6 @@ object DjEngine {
         lastCheckpointAtMs = System.currentTimeMillis()
     }
 
-    private fun saveMixer() {
-        val st = _state.value
-        appCtx?.getSharedPreferences("ai_dj_mixer", Context.MODE_PRIVATE)?.edit()
-            ?.putFloat("cf", st.crossfadeSec)?.putInt("qf", st.quickFadeMs)?.putInt("ppf", st.playPauseFadeMs)
-            ?.putBoolean("amix", st.autoMix)?.putBoolean("bs", st.bassSwap)?.putBoolean("vduck", st.vocalDuckMix)?.putBoolean("sdj", st.smartDj)?.putString("ord", st.orderMode.name)?.putString("disc_mode", st.discoveryMode.name)?.putString("mix_len", st.mixLengthMode.name)?.putString("mix_fx", st.mixFxProfile.name)?.putBoolean("tm", st.tempoMatch)
-            ?.putBoolean("ln", st.lufsNorm)?.putFloat("lufs_t", st.lufsTarget)?.putBoolean("pr", st.prevRewinds)?.putBoolean("auto_ana", st.autoAnalyze)?.apply()
-    }
-
-    fun exportMixerJson(): org.json.JSONObject {
-        val st = _state.value
-        return org.json.JSONObject()
-            .put("cf", st.crossfadeSec.toDouble())
-            .put("qf", st.quickFadeMs)
-            .put("ppf", st.playPauseFadeMs)
-            .put("amix", st.autoMix)
-            .put("bs", st.bassSwap)
-            .put("vduck", st.vocalDuckMix)
-            .put("ord", st.orderMode.name)
-            .put("disc_mode", st.discoveryMode.name)
-            .put("mix_len", st.mixLengthMode.name)
-            .put("mix_fx", st.mixFxProfile.name)
-            .put("tm", st.tempoMatch)
-            .put("ln", st.lufsNorm)
-            .put("lufs_t", st.lufsTarget.toDouble())
-            .put("pr", st.prevRewinds)
-            .put("auto_ana", st.autoAnalyze)
-    }
-
-    fun importMixerJson(o: org.json.JSONObject) {
-        val cur = _state.value
-        val ord = runCatching { DjOrderMode.valueOf(o.optString("ord", cur.orderMode.name)) }.getOrDefault(cur.orderMode)
-        val disc = runCatching { DjDiscoveryMode.valueOf(o.optString("disc_mode", cur.discoveryMode.name)) }.getOrDefault(cur.discoveryMode)
-        val mLen = runCatching { MixLengthMode.valueOf(o.optString("mix_len", cur.mixLengthMode.name)) }.getOrDefault(cur.mixLengthMode)
-        val mFx = runCatching { MixFxProfile.valueOf(o.optString("mix_fx", cur.mixFxProfile.name)) }.getOrDefault(cur.mixFxProfile)
-        _state.update {
-            it.copy(
-                crossfadeSec = o.optDouble("cf", cur.crossfadeSec.toDouble()).toFloat().coerceIn(4f, 14f),
-                quickFadeMs = o.optInt("qf", cur.quickFadeMs).coerceIn(0, 500),
-                playPauseFadeMs = o.optInt("ppf", cur.playPauseFadeMs).coerceIn(0, 800),
-                autoMix = o.optBoolean("amix", cur.autoMix),
-                bassSwap = o.optBoolean("bs", cur.bassSwap),
-                vocalDuckMix = o.optBoolean("vduck", cur.vocalDuckMix),
-                orderMode = ord,
-                smartDj = ord == DjOrderMode.SMART_SHUFFLE,
-                discoveryMode = disc,
-                mixLengthMode = mLen,
-                mixFxProfile = mFx,
-                tempoMatch = o.optBoolean("tm", cur.tempoMatch),
-                lufsNorm = o.optBoolean("ln", cur.lufsNorm),
-                lufsTarget = o.optDouble("lufs_t", cur.lufsTarget.toDouble()).toFloat().coerceIn(-16f, -8f),
-                prevRewinds = o.optBoolean("pr", cur.prevRewinds),
-                autoAnalyze = o.optBoolean("auto_ana", cur.autoAnalyze)
-            )
-        }
-        saveMixer()
-        scope.launch { queue.getOrNull(queueIndex)?.let { setActiveLufsGain(lufsGain(it)) } }
-    }
     fun setCrossfade(sec: Float) { _state.update { it.copy(crossfadeSec = sec.coerceIn(4f, 14f)) }; saveMixer() }
     fun setQuickFade(ms: Int) { _state.update { it.copy(quickFadeMs = ms.coerceIn(0, 500)) }; saveMixer() }
     fun setPlayPauseFade(ms: Int) { _state.update { it.copy(playPauseFadeMs = ms.coerceIn(0, 800)) }; saveMixer() }
@@ -1267,8 +1146,7 @@ object DjEngine {
     }
 
     private fun isFinalSleepTrack(mode: SleepTimerMode = _sleepTimer.value.mode): Boolean =
-        mode == SleepTimerMode.END_OF_TRACK ||
-            ((mode == SleepTimerMode.END_OF_PLAYLIST || mode == SleepTimerMode.END_OF_QUEUE) && sleepTracksAfterCurrent <= 0)
+        DjSleepTimerController.isFinalSleepTrack(mode, sleepTracksAfterCurrent)
 
     private fun onAdvancedTrackForSleep(delta: Int = 1) {
         if (delta == 0) return
