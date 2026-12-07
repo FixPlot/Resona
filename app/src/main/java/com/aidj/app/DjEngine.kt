@@ -1384,9 +1384,11 @@ object DjEngine {
         skipToIndex((queueIndex + 1).coerceIn(0, queue.lastIndex), autoPlayIfPaused = true)
     }
 
-    fun enqueueNext(track: Track) {
-        val ctx = appCtx ?: return
-        if (queue.isEmpty()) { queue.add(track); queueIndex = 0; ensureQueueAhead(); syncQueueState(_state.value.isPlaying, _state.value.isMixing); return }
+    fun enqueueNext(track: Track): Boolean {
+        val ctx = appCtx ?: return false
+        if (queue.isEmpty()) { queue.add(track); queueIndex = 0; ensureQueueAhead(); syncQueueState(_state.value.isPlaying, _state.value.isMixing); return true }
+        if (queue.getOrNull(queueIndex)?.id == track.id) return false
+        if (queue.getOrNull(queueIndex + 1)?.id == track.id) return false
         queue.add((queueIndex + 1).coerceAtMost(queue.size), track)
         if (_sleepTimer.value.mode == SleepTimerMode.END_OF_QUEUE) {
             sleepTracksAfterCurrent++
@@ -1396,6 +1398,7 @@ object DjEngine {
             )
         }
         preloadAround(ctx); syncQueueState(_state.value.isPlaying, _state.value.isMixing)
+        return true
     }
 
     fun removeFromQueue(index: Int) {
@@ -2639,6 +2642,7 @@ object DjEngine {
                 ensureQueueAhead(); preloadAround(ctx)
                 skipToIndex((queueIndex + 1).coerceIn(0, queue.lastIndex), autoPlayIfPaused = true)
             } else {
+                if (queue.getOrNull(queueIndex)?.id == playable.id || queue.getOrNull(queueIndex + 1)?.id == playable.id) return@launch
                 queue.add((queueIndex + 1).coerceAtMost(queue.size), playable)
                 preloadAround(ctx)
                 syncQueueState(_state.value.isPlaying, _state.value.isMixing)

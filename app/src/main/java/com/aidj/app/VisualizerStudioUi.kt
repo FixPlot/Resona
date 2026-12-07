@@ -32,46 +32,6 @@ import kotlin.math.cos
 import kotlin.math.roundToInt
 import kotlin.math.sin
 
-@OptIn(ExperimentalFoundationApi::class)
-@Composable
-fun PlayerVisualizerPill(
-    cfg: VisualizerConfig,
-    preset: VisualizerPreset,
-    accent: Color,
-    onClick: () -> Unit,
-    onLongClick: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val active = cfg.isActive
-    val fg = if (active) accent else Color.White.copy(alpha = 0.84f)
-    val bg = if (active) accent.copy(alpha = 0.16f) else Color.Black.copy(alpha = 0.26f)
-    val brd = if (active) accent.copy(alpha = 0.50f) else Color.White.copy(alpha = 0.16f)
-
-    Row(
-        modifier = modifier
-            .clip(RoundedCornerShape(50))
-            .background(bg)
-            .border(0.7.dp, brd, RoundedCornerShape(50))
-            .combinedClickable(onClick = onClick, onLongClick = onLongClick)
-            .padding(horizontal = if (active) 10.dp else 9.dp, vertical = 6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp)
-    ) {
-        IconVisualizer(fg, 16.dp)
-        if (active) {
-            Text(
-                text = preset.name,
-                color = fg,
-                fontSize = 11.5.sp,
-                fontWeight = FontWeight.Bold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.widthIn(max = 96.dp)
-            )
-        }
-    }
-}
-
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun VisualizerStudioSheet(
@@ -80,6 +40,7 @@ fun VisualizerStudioSheet(
     isPlaying: Boolean,
     onImportFile: () -> Unit,
     onExportRvis: (fileName: String, content: String) -> Unit,
+    onEnterStage: () -> Unit = {},
     onDismiss: () -> Unit
 ) {
     val en = LocalStrings.current.isEn
@@ -195,7 +156,10 @@ fun VisualizerStudioSheet(
             ) { pl ->
                 Haptics.tick(ctx, view)
                 VisualizerStore.update { it.copy(placement = pl) }
-                if (pl == VisualizerPlacement.IMMERSIVE) onDismiss()
+                if (pl == VisualizerPlacement.IMMERSIVE) {
+                    onEnterStage()
+                    onDismiss()
+                }
             }
 
             // Error notice if imported GLSL failed to compile

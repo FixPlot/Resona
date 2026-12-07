@@ -94,7 +94,7 @@ fun SettingsScreenContent(
                 SettingsSection.AUDIO_OUTPUT -> AudioOutputSettingsContent(st, accent)
                 SettingsSection.MIXER -> MixerSettingsContent(st, accent)
                 SettingsSection.LIBRARY -> LibrarySettingsContent(st, theme, accent, onOpenFolders, onImportIndex, onRescan)
-                SettingsSection.APPEARANCE -> AppearanceSettingsContent(theme, accent, onOpenVisualizer) { showGradColorPicker = true }
+                SettingsSection.APPEARANCE -> AppearanceSettingsContent(theme, accent) { showGradColorPicker = true }
                 SettingsSection.APP_ICON -> AppIconSettingsContent(accent = accent, onPickGalleryImage = onPickIconImage)
                 SettingsSection.LYRICS -> LyricsSettingsPanel(st, theme, accent)
                 SettingsSection.AI_DJ -> AiDjSettingsTab(st, accent)
@@ -135,7 +135,8 @@ fun SettingsScreenContent(
                         selectedSection = activeSec,
                         onOpenGuide = { Haptics.tick(ctx, view); onOpenGuide() },
                         onOpenOnboarding = { Haptics.tick(ctx, view); onOpenOnboarding() },
-                        onOpenUpdateSheet = { Haptics.tick(ctx, view); onOpenUpdateSheet() }
+                        onOpenUpdateSheet = { Haptics.tick(ctx, view); onOpenUpdateSheet() },
+                        onOpenVisualizer = { Haptics.tick(ctx, view); onOpenVisualizer() }
                     ) { target ->
                         Haptics.tick(ctx, view)
                         onSelectSection(target)
@@ -177,7 +178,8 @@ fun SettingsScreenContent(
                         accent = accent,
                         onOpenGuide = { Haptics.tick(ctx, view); onOpenGuide() },
                         onOpenOnboarding = { Haptics.tick(ctx, view); onOpenOnboarding() },
-                        onOpenUpdateSheet = { Haptics.tick(ctx, view); onOpenUpdateSheet() }
+                        onOpenUpdateSheet = { Haptics.tick(ctx, view); onOpenUpdateSheet() },
+                        onOpenVisualizer = { Haptics.tick(ctx, view); onOpenVisualizer() }
                     ) { target ->
                         Haptics.tick(ctx, view)
                         onSelectSection(target)
@@ -225,6 +227,7 @@ private fun SettingsRootMenu(
     onOpenGuide: () -> Unit = {},
     onOpenOnboarding: () -> Unit = {},
     onOpenUpdateSheet: () -> Unit = {},
+    onOpenVisualizer: () -> Unit = {},
     onOpen: (SettingsSection) -> Unit
 ) {
     val s = LocalStrings.current
@@ -241,6 +244,9 @@ private fun SettingsRootMenu(
     val ana by TrackAnalyzer.state.collectAsState()
     val upd by AppUpdater.state.collectAsState()
     val appId by AppIconManager.state.collectAsState()
+    val visCfg by VisualizerStore.config.collectAsState()
+    val visPresets by VisualizerStore.presets.collectAsState()
+    val activeVis = remember(visCfg.activePresetId, visPresets) { VisualizerStore.activePreset(visCfg, visPresets) }
     val versionName = upd.currentVersion.ifBlank {
         remember(ctx) { runCatching { ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName ?: "" }.getOrDefault("") }
     }
@@ -358,6 +364,23 @@ private fun SettingsRootMenu(
             SettingsMenuRow(sectionTitle(SettingsSection.LIBRARY, en), libSub, accent, active = ana.isRunning, selected = selectedSection == SettingsSection.LIBRARY, icon = { IconFolder(accent, 19.dp) }) { onOpen(SettingsSection.LIBRARY) }
             SettingsDivider()
             SettingsMenuRow(sectionTitle(SettingsSection.APPEARANCE, en), lookSub, accent, selected = selectedSection == SettingsSection.APPEARANCE, icon = { IconPalette(accent, 19.dp) }) { onOpen(SettingsSection.APPEARANCE) }
+            SettingsDivider()
+            val visSub = if (visCfg.isActive) {
+                val modeLbl = when (visCfg.placement) {
+                    VisualizerPlacement.BACKGROUND -> if (en) "Backdrop" else "Фон"
+                    VisualizerPlacement.COVER -> if (en) "Cover" else "Обложка"
+                    VisualizerPlacement.IMMERSIVE -> if (en) "Stage" else "Экран"
+                    VisualizerPlacement.OFF -> ""
+                }
+                "${activeVis.name} · $modeLbl"
+            } else (if (en) "Off · OpenGL scenes & .glsl shaders" else "Выкл · OpenGL сцены и .glsl шейдеры")
+            SettingsMenuRow(
+                title = if (en) "Visualizer" else "Визуализатор",
+                subtitle = visSub,
+                accent = accent,
+                active = visCfg.isActive,
+                icon = { IconVisualizer(accent, 19.dp) }
+            ) { onOpenVisualizer() }
             SettingsDivider()
             SettingsMenuRow(sectionTitle(SettingsSection.LYRICS, en), lyricsSub, accent, active = theme.lyricsOnlineRich, selected = selectedSection == SettingsSection.LYRICS, icon = { IconLyrics(accent, 18.dp) }) { onOpen(SettingsSection.LYRICS) }
         }
@@ -479,58 +502,10 @@ private fun SettingsMenuRow(
 }
 
 @Composable
-private fun AppearanceSettingsContent(
-    theme: ThemeConfig,
-    accent: Color,
-    onOpenVisualizer: () -> Unit,
-    onOpenColorPicker: () -> Unit
-) {
+private fun AppearanceSettingsContent(theme: ThemeConfig, accent: Color, onOpenColorPicker: () -> Unit) {
     val s = LocalStrings.current
-    val visCfg by VisualizerStore.config.collectAsState()
-    val visPresets by VisualizerStore.presets.collectAsState()
-    val activeVis = remember(visCfg.activePresetId, visPresets) { VisualizerStore.activePreset(visCfg, visPresets) }
 
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(14.dp))
-                .background(if (visCfg.isActive) accent.copy(alpha = 0.12f) else Color.White.copy(alpha = 0.045f))
-                .border(
-                    0.7.dp,
-                    if (visCfg.isActive) accent.copy(alpha = 0.45f) else Color.White.copy(alpha = 0.09f),
-                    RoundedCornerShape(14.dp)
-                )
-                .clickable { onOpenVisualizer() }
-                .padding(horizontal = 14.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            Box(
-                Modifier
-                    .size(36.dp)
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(accent.copy(alpha = if (visCfg.isActive) 0.22f else 0.12f)),
-                contentAlignment = Alignment.Center
-            ) { IconVisualizer(accent, 19.dp) }
-            Column(Modifier.weight(1f)) {
-                Text(
-                    if (s.isEn) "OpenGL Visualizer" else "OpenGL Визуализатор",
-                    color = Color.White,
-                    fontSize = 14.5.sp,
-                    fontWeight = FontWeight.Bold
-                )
-                Text(
-                    if (visCfg.isActive) "${activeVis.name} · ${visCfg.placement.name}"
-                    else (if (s.isEn) "GPU shaders, trails & .glsl import" else "GPU-сцены, шлейфы и импорт .glsl"),
-                    color = if (visCfg.isActive) accent else Color.White.copy(alpha = 0.56f),
-                    fontSize = 11.5.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-            IconChevronRight(accent, 16.dp)
-        }
         SettingsCard(if (s.isEn) "Theme & Background" else "Тема и фон") {
             SectionLabel(s.appLanguage)
             SegmentedChoice(listOf(AppLanguage.RU to "Русский", AppLanguage.EN to "English"), theme.appLanguage, accent) { lang -> ThemeStore.update { it.copy(appLanguage = lang) } }

@@ -547,8 +547,7 @@ internal fun DjScreen(
                                     onOpenDeskMode = { showDeskMode = true },
                                     visCfg = visCfg,
                                     visPreset = activeVisPreset,
-                                    visKeepAlive = showVisualizerSheet,
-                                    onOpenVisualizer = { showVisualizerSheet = true }
+                                    visKeepAlive = showVisualizerSheet
                                 )
                             } else {
                                 BoxWithConstraints(
@@ -913,8 +912,6 @@ internal fun DjScreen(
                                                     accent = accent,
                                                     onDismiss = { showOrderMenu = false },
                                                     onMix = { PlaybackRouter.mixNow(ctx) },
-                                                    visActive = visCfg.isActive,
-                                                    onOpenVisualizer = { showVisualizerSheet = true },
                                                     onOpenDeskMode = { showDeskMode = true }
                                                 )
                                             }
@@ -962,12 +959,16 @@ internal fun DjScreen(
                                             }
                                         }
 
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp).padding(top = 2.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.SpaceBetween
-                                        ) {
-                                            Box(Modifier.weight(1f).padding(end = 8.dp), contentAlignment = Alignment.CenterStart) {
+                                        val showOutputPill = outState.hasExternalDevices ||
+                                            outState.activeRoute != AudioOutputRoute.SPEAKER ||
+                                            conn.pcConnected ||
+                                            jam.isActive
+                                        if (showOutputPill) {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp).padding(top = 2.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.Start
+                                            ) {
                                                 PlayerOutputPill(
                                                     outState = outState,
                                                     conn = conn,
@@ -976,20 +977,6 @@ internal fun DjScreen(
                                                     onClick = { Haptics.tick(ctx, view); showOutputSheet = true }
                                                 )
                                             }
-                                            PlayerVisualizerPill(
-                                                cfg = visCfg,
-                                                preset = activeVisPreset,
-                                                accent = accent,
-                                                onClick = { Haptics.tick(ctx, view); showVisualizerSheet = true },
-                                                onLongClick = {
-                                                    Haptics.snap(ctx, view)
-                                                    val on = VisualizerStore.toggleQuick()
-                                                    AppToast.show(
-                                                        if (on) (if (s.isEn) "Visualizer: ${activeVisPreset.name}" else "Визуализатор: ${activeVisPreset.name}")
-                                                        else (if (s.isEn) "Visualizer off" else "Визуализатор выключен")
-                                                    )
-                                                }
-                                            )
                                         }
                                     }
                                 }
@@ -1006,8 +993,9 @@ internal fun DjScreen(
                                     onPlayTrack = { PlaybackRouter.playTrackFromLibrary(it) },
                                     onPlayFromList = { list, idx, label -> PlaybackRouter.playTrackInContext(list, idx, label) },
                                     onEnqueueNext = { tr ->
-                                        PlaybackRouter.enqueueNext(tr)
-                                        AppToast.show("${s.upNextPrefix}${tr.title}")
+                                        if (PlaybackRouter.enqueueNext(tr)) {
+                                            AppToast.show("${s.upNextPrefix}${tr.title}")
+                                        }
                                     },
                                     onVibe = onVibe,
                                     onRegenQueue = { DjEngine.regenerateQueue() },
@@ -1037,8 +1025,9 @@ internal fun DjScreen(
                                     accent = accent,
                                     onPlayTrack = { PlaybackRouter.playTrackFromLibrary(it) },
                                     onEnqueueNext = { tr ->
-                                        PlaybackRouter.enqueueNext(tr)
-                                        AppToast.show("${s.upNextPrefix}${tr.title}")
+                                        if (PlaybackRouter.enqueueNext(tr)) {
+                                            AppToast.show("${s.upNextPrefix}${tr.title}")
+                                        }
                                     },
                                     onOpenPlayer = { activeScreen = ActiveScreen.PLAYER },
                                     onOpenArtist = { artName ->
@@ -1145,8 +1134,6 @@ internal fun DjScreen(
                             onTogglePlay = { PlaybackRouter.togglePlay(ctx) },
                             onOpenPcSettings = { openSettings(SettingsSection.PC_CONNECT) },
                             onOpenJamHub = { showOutputSheet = true },
-                            visActive = visCfg.isActive,
-                            onOpenVisualizer = { Haptics.tick(ctx, view); showVisualizerSheet = true },
                             onOpenDeskMode = { Haptics.snap(ctx, view); showDeskMode = true }
                         )
                     }
@@ -1469,11 +1456,14 @@ internal fun DjScreen(
                             }
                         }
                     },
-                    onPlayNext = {
-                        PlaybackRouter.enqueueNext(liveTr)
-                        AppToast.show("${s.upNextPrefix}${liveTr.title}")
-                        trackModal = null
-                    },
+                    onPlayNext = if (liveTr.id != st.current?.id) {
+                        {
+                            if (PlaybackRouter.enqueueNext(liveTr)) {
+                                AppToast.show("${s.upNextPrefix}${liveTr.title}")
+                            }
+                            trackModal = null
+                        }
+                    } else null,
                     onSaveJamTrack = {
                         JamManager.saveRemoteTrackToDevice(ctx, liveTr)
                         trackModal = null
@@ -1550,6 +1540,7 @@ internal fun DjScreen(
                 isPlaying = unified.isPlaying,
                 onImportFile = onImportVisualizerPreset,
                 onExportRvis = onExportVisualizerPreset,
+                onEnterStage = { activeScreen = ActiveScreen.PLAYER },
                 onDismiss = { showVisualizerSheet = false }
             )
         }

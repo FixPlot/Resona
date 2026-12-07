@@ -176,8 +176,6 @@ internal fun LandscapeNavigationRail(
     onTogglePlay: () -> Unit,
     onOpenPcSettings: () -> Unit,
     onOpenJamHub: () -> Unit = onOpenPcSettings,
-    visActive: Boolean = false,
-    onOpenVisualizer: () -> Unit = {},
     onOpenDeskMode: () -> Unit
 ) {
     val ctx = LocalContext.current
@@ -186,6 +184,8 @@ internal fun LandscapeNavigationRail(
 
     val isPcActive = !jam.isActive && pcRemoteActive
     val isExternalActive = jam.isActive || isPcActive || outState.activeRoute != AudioOutputRoute.SPEAKER
+    val showOutputTrigger = outState.hasExternalDevices || outState.activeRoute != AudioOutputRoute.SPEAKER || pcConnected || jam.isActive
+    LaunchedEffect(showOutputTrigger) { if (!showOutputTrigger) showOutputPopup = false }
 
     Row(
         modifier = Modifier
@@ -264,69 +264,55 @@ internal fun LandscapeNavigationRail(
                 }
             }
 
-            // Output device popup trigger (compact button right inside the rail)
-            Box(contentAlignment = Alignment.Center) {
-                Box(
-                    modifier = Modifier
-                        .size(38.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(if (isExternalActive || showOutputPopup) accent.copy(alpha = 0.16f) else Color.White.copy(alpha = 0.07f))
-                        .border(
-                            0.7.dp,
-                            if (isExternalActive || showOutputPopup) accent.copy(alpha = 0.46f) else Color.White.copy(alpha = 0.12f),
-                            RoundedCornerShape(12.dp)
-                        )
-                        .clickable { Haptics.tick(ctx, view); showOutputPopup = true },
-                    contentAlignment = Alignment.Center
-                ) {
-                    val iconTint = if (isExternalActive || showOutputPopup) accent else Color.White.copy(alpha = 0.82f)
-                    when {
-                        jam.isActive -> IconRadio(iconTint, 18.dp)
-                        isPcActive -> IconLaptop(iconTint, 18.dp)
-                        else -> DeviceKindIcon(outState.activeKind, iconTint, 18.dp)
+            if (showOutputTrigger) {
+                Box(contentAlignment = Alignment.Center) {
+                    Box(
+                        modifier = Modifier
+                            .size(38.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(if (isExternalActive || showOutputPopup) accent.copy(alpha = 0.16f) else Color.White.copy(alpha = 0.07f))
+                            .border(
+                                0.7.dp,
+                                if (isExternalActive || showOutputPopup) accent.copy(alpha = 0.46f) else Color.White.copy(alpha = 0.12f),
+                                RoundedCornerShape(12.dp)
+                            )
+                            .clickable { Haptics.tick(ctx, view); showOutputPopup = true },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        val iconTint = if (isExternalActive || showOutputPopup) accent else Color.White.copy(alpha = 0.82f)
+                        when {
+                            jam.isActive -> IconRadio(iconTint, 18.dp)
+                            isPcActive -> IconLaptop(iconTint, 18.dp)
+                            else -> DeviceKindIcon(outState.activeKind, iconTint, 18.dp)
+                        }
+                        if (!isPcActive && !jam.isActive && pcConnected) {
+                            Box(
+                                Modifier
+                                    .align(Alignment.TopEnd)
+                                    .padding(5.dp)
+                                    .size(5.dp)
+                                    .clip(CircleShape)
+                                    .background(Color(0xFF34D399))
+                            )
+                        }
                     }
-                    if (!isPcActive && !jam.isActive && pcConnected) {
-                        Box(
-                            Modifier
-                                .align(Alignment.TopEnd)
-                                .padding(5.dp)
-                                .size(5.dp)
-                                .clip(CircleShape)
-                                .background(Color(0xFF34D399))
+                    if (showOutputPopup) {
+                        AudioOutputPopupMenu(
+                            expanded = true,
+                            st = st,
+                            outState = outState,
+                            conn = conn,
+                            jam = jam,
+                            accent = accent,
+                            onOpenPcSettings = { showOutputPopup = false; onOpenPcSettings() },
+                            onOpenJamHub = { showOutputPopup = false; onOpenJamHub() },
+                            onDismiss = { showOutputPopup = false }
                         )
                     }
-                }
-                if (showOutputPopup) {
-                    AudioOutputPopupMenu(
-                        expanded = true,
-                        st = st,
-                        outState = outState,
-                        conn = conn,
-                        jam = jam,
-                        accent = accent,
-                        onOpenPcSettings = { showOutputPopup = false; onOpenPcSettings() },
-                        onOpenJamHub = { showOutputPopup = false; onOpenJamHub() },
-                        onDismiss = { showOutputPopup = false }
-                    )
                 }
             }
 
             if (activeScreen == ActiveScreen.PLAYER) {
-                Box(
-                    modifier = Modifier
-                        .size(38.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(if (visActive) accent.copy(alpha = 0.20f) else Color.White.copy(alpha = 0.07f))
-                        .border(
-                            0.7.dp,
-                            if (visActive) accent.copy(alpha = 0.52f) else Color.White.copy(alpha = 0.12f),
-                            RoundedCornerShape(12.dp)
-                        )
-                        .clickable { onOpenVisualizer() },
-                    contentAlignment = Alignment.Center
-                ) {
-                    IconVisualizer(if (visActive) accent else Color.White.copy(alpha = 0.84f), 19.dp)
-                }
                 Box(
                     modifier = Modifier
                         .size(38.dp)
@@ -387,8 +373,6 @@ internal fun OrderOptionsDropdownMenu(
     accent: Color,
     onDismiss: () -> Unit,
     onMix: () -> Unit,
-    visActive: Boolean = false,
-    onOpenVisualizer: () -> Unit = {},
     onOpenDeskMode: () -> Unit
 ) {
     val s = LocalStrings.current
@@ -540,18 +524,6 @@ internal fun OrderOptionsDropdownMenu(
         DropdownMenuItem(
             text = {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    IconVisualizer(if (visActive) accent else Color.White.copy(alpha = 0.82f), 18.dp)
-                    Column(Modifier.weight(1f)) {
-                        Text(if (s.isEn) "Visualizer Studio" else "Визуализатор (GPU)", color = if (visActive) accent else Color.White, fontSize = 13.5.sp, fontWeight = if (visActive) FontWeight.Bold else FontWeight.SemiBold)
-                        Text(if (s.isEn) "OpenGL scenes, shaders & tuning" else "OpenGL сцены, .glsl и тюнинг", color = Color.White.copy(alpha = 0.55f), fontSize = 11.sp)
-                    }
-                }
-            },
-            onClick = { Haptics.tick(ctx, view); onDismiss(); onOpenVisualizer() }
-        )
-        DropdownMenuItem(
-            text = {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     IconDeskMode(accent, 18.dp)
                     Column(Modifier.weight(1f)) {
                         Text(if (s.isEn) "Desk Mode" else "Настольный режим", color = accent, fontSize = 13.5.sp, fontWeight = FontWeight.Bold)
@@ -601,8 +573,7 @@ internal fun LandscapePlayerView(
     onOpenDeskMode: () -> Unit,
     visCfg: VisualizerConfig = VisualizerConfig(),
     visPreset: VisualizerPreset? = null,
-    visKeepAlive: Boolean = false,
-    onOpenVisualizer: () -> Unit = {}
+    visKeepAlive: Boolean = false
 ) {
     val s = LocalStrings.current
     val ctx = LocalContext.current
@@ -990,8 +961,6 @@ internal fun LandscapePlayerView(
                                     accent = accent,
                                     onDismiss = { showOrderMenu = false },
                                     onMix = onMix,
-                                    visActive = visCfg.isActive,
-                                    onOpenVisualizer = onOpenVisualizer,
                                     onOpenDeskMode = onOpenDeskMode
                                 )
                             }

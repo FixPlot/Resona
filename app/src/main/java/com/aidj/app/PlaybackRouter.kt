@@ -291,6 +291,7 @@ object PlaybackRouter {
         if (JamManager.isGuestActive()) {
             val en = AppStrings.current().isEn
             if (!JamManager.state.value.canControlPlayback) {
+                if (DjEngine.state.value.current?.id == track.id) return
                 JamManager.sendGuestCommand("enqueueTrack", track = track)
                 AppToast.show(if (en) "Requested next: ${track.title}" else "В очередь Jam: ${track.title}")
                 return
@@ -311,11 +312,14 @@ object PlaybackRouter {
         }
     }
 
-    fun enqueueNext(track: Track) {
+    fun enqueueNext(track: Track): Boolean {
+        val st = DjEngine.state.value
+        if (st.current?.id == track.id) return false
         if (JamManager.isGuestActive()) {
+            if (st.next?.id == track.id) return false
             JamManager.sendGuestCommand("enqueueTrack", track = track)
-        } else {
-            DjEngine.enqueueNext(track)
+            return true
         }
+        return DjEngine.enqueueNext(track)
     }
 }
