@@ -237,7 +237,7 @@ fun MiniPlayerBar(
                     }
                 }
 
-                AnimatedVisibility(
+                androidx.compose.animation.AnimatedVisibility(
                     visible = showInlineVolume,
                     enter = fadeIn(tween(160, easing = FastOutSlowInEasing)) +
                         slideInVertically(tween(190, easing = FastOutSlowInEasing)) { it / 3 },
