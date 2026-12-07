@@ -546,8 +546,31 @@ fun JamHubSection(
     val ctx = LocalContext.current
     val view = LocalView.current
     var showManualJoin by remember { mutableStateOf(false) }
+    var showQrDialog by remember { mutableStateOf(false) }
+    var showQrScanner by remember { mutableStateOf(false) }
     var ipInput by remember { mutableStateOf("") }
     var pinInput by remember { mutableStateOf("") }
+    val djSt by DjEngine.state.collectAsState()
+
+    if (showQrDialog && jam.isHost) {
+        JamQrShowDialog(
+            hostAddress = jam.hostAddress,
+            pin = if (conn.requireLanPin) conn.lanPin else "",
+            hostName = jam.hostName,
+            accent = accent,
+            onDismiss = { showQrDialog = false }
+        )
+    }
+    if (showQrScanner) {
+        JamQrScannerDialog(
+            accent = accent,
+            onScanned = { addr, pin ->
+                showQrScanner = false
+                JamManager.joinSession(addr, pin)
+            },
+            onDismiss = { showQrScanner = false }
+        )
+    }
 
     val fieldColors = OutlinedTextFieldDefaults.colors(
         focusedBorderColor = accent, unfocusedBorderColor = Color.White.copy(alpha = 0.20f),
@@ -616,12 +639,92 @@ fun JamHubSection(
                 }
             }
 
+            if (jam.isHost) {
+                OutlinedButton(
+                    onClick = { Haptics.tick(ctx, view); showQrDialog = true },
+                    shape = RoundedCornerShape(11.dp),
+                    modifier = Modifier.fillMaxWidth().height(38.dp)
+                ) {
+                    Text(
+                        if (en) "Show QR Code" else "Показать QR-код",
+                        color = accent, fontSize = 12.sp, fontWeight = FontWeight.Bold
+                    )
+                }
+            }
+
             if (jam.peers.isNotEmpty()) {
-                val names = jam.peers.joinToString(", ") { "${it.name} (${it.trackCount})" }
+                Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                    jam.peers.forEach { peer ->
+                        val isDj = peer.rank != JamMemberRank.LISTENER
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(Color.White.copy(alpha = 0.05f))
+                                .padding(horizontal = 10.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Column(Modifier.weight(1f)) {
+                                Text(peer.name, color = Color.White, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(
+                                    "${peer.trackCount} ${if (en) "tracks" else "треков"}",
+                                    color = Color.White.copy(alpha = 0.50f), fontSize = 10.5.sp
+                                )
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(50))
+                                    .background(if (isDj) accent.copy(alpha = 0.20f) else Color.White.copy(alpha = 0.10f))
+                                    .border(0.6.dp, if (isDj) accent.copy(alpha = 0.55f) else Color.White.copy(alpha = 0.20f), RoundedCornerShape(50))
+                                    .then(
+                                        if (jam.isHost) Modifier.clickable {
+                                            Haptics.tick(ctx, view)
+                                            JamManager.setPeerRank(peer.id, if (isDj) JamMemberRank.LISTENER else JamMemberRank.CO_DJ)
+                                        } else Modifier
+                                    )
+                                    .padding(horizontal = 9.dp, vertical = 3.dp)
+                            ) {
+                                Text(
+                                    if (isDj) (if (en) "DJ" else "Диджей") else (if (en) "Listener" else "Слушатель"),
+                                    color = if (isDj) accent else Color.White.copy(alpha = 0.78f),
+                                    fontSize = 10.5.sp, fontWeight = FontWeight.Bold
+                                )
+                            }
+                            if (jam.isHost) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(24.dp)
+                                        .clip(CircleShape)
+                                        .clickable { Haptics.snap(ctx, view); JamManager.kickPeer(peer.id) },
+                                    contentAlignment = Alignment.Center
+                                ) { IconClose(Color.White.copy(alpha = 0.55f), 12.dp) }
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (jam.isGuest) {
+                val roleName = if (jam.myRank == JamMemberRank.LISTENER) (if (en) "Listener (queue only)" else "Слушатель (только заказ)") else (if (en) "Co-DJ (full control)" else "Диджей (полный контроль)")
                 Text(
-                    (if (en) "Members: " else "Участники: ") + names,
-                    color = Color.White.copy(alpha = 0.72f), fontSize = 11.sp, maxLines = 2, overflow = TextOverflow.Ellipsis
+                    (if (en) "Your role: " else "Твоя роль: ") + roleName,
+                    color = Color.White.copy(alpha = 0.72f), fontSize = 11.sp, fontWeight = FontWeight.Medium
                 )
+            }
+
+            val curRemote = djSt.current?.takeIf { it.isRemoteJam }
+            if (curRemote != null) {
+                OutlinedButton(
+                    onClick = { Haptics.snap(ctx, view); JamManager.saveRemoteTrackToDevice(ctx, curRemote) },
+                    shape = RoundedCornerShape(11.dp),
+                    modifier = Modifier.fillMaxWidth().height(38.dp)
+                ) {
+                    Text(
+                        if (en) "Save «${curRemote.title.take(22)}» to phone" else "Сохранить «${curRemote.title.take(22)}» себе",
+                        color = accent, fontSize = 11.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis
+                    )
+                }
             }
 
             if (jam.isHost) {
@@ -679,21 +782,31 @@ fun JamHubSection(
                 .padding(12.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 Button(
                     onClick = { Haptics.snap(ctx, view); JamManager.startHostSession() },
                     colors = ButtonDefaults.buttonColors(containerColor = accent),
                     shape = RoundedCornerShape(11.dp),
-                    modifier = Modifier.weight(1.1f).height(40.dp)
+                    contentPadding = PaddingValues(horizontal = 8.dp),
+                    modifier = Modifier.weight(1.15f).height(40.dp)
                 ) {
-                    Text(if (en) "Create Jam" else "Создать Jam", color = Color(0xFF0A0B0F), fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
+                    Text(if (en) "Create Jam" else "Создать", color = Color(0xFF0A0B0F), fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                }
+                OutlinedButton(
+                    onClick = { Haptics.tick(ctx, view); showQrScanner = true },
+                    shape = RoundedCornerShape(11.dp),
+                    contentPadding = PaddingValues(horizontal = 8.dp),
+                    modifier = Modifier.weight(0.75f).height(40.dp)
+                ) {
+                    Text("QR", color = accent, fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1)
                 }
                 OutlinedButton(
                     onClick = { Haptics.tick(ctx, view); showManualJoin = !showManualJoin },
                     shape = RoundedCornerShape(11.dp),
-                    modifier = Modifier.weight(0.9f).height(40.dp)
+                    contentPadding = PaddingValues(horizontal = 8.dp),
+                    modifier = Modifier.weight(0.85f).height(40.dp)
                 ) {
-                    Text(if (en) "Join IP" else "По IP", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    Text(if (en) "IP" else "По IP", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
                 }
             }
 

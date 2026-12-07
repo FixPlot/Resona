@@ -362,6 +362,7 @@ data class JamUiState(
     val hostAddress: String = "",
     val hostPin: String = "",
     val peers: List<JamPeer> = emptyList(),
+    val myRank: JamMemberRank = JamMemberRank.CO_DJ,
     val allowAiDj: Boolean = false,
     val sharedPool: Boolean = true,
     val isScanning: Boolean = false,
@@ -378,6 +379,7 @@ data class JamUiState(
     val isActive: Boolean get() = role != JamRole.NONE
     val isHost: Boolean get() = role == JamRole.HOST
     val isGuest: Boolean get() = role == JamRole.GUEST
+    val canControlPlayback: Boolean get() = role == JamRole.HOST || (role == JamRole.GUEST && myRank != JamMemberRank.LISTENER)
     val memberCount: Int
         get() = when (role) {
             JamRole.NONE -> 0

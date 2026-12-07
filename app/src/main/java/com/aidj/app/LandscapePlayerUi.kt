@@ -850,7 +850,7 @@ internal fun LandscapePlayerView(
                                         val tr = likeTarget ?: return@combinedClickable
                                         Haptics.snap(ctx, view)
                                         when {
-                                            tr.isRemoteJam -> AppToast.show(if (s.isEn) "Streamed from ${tr.jamOwnerName}" else "Трек с телефона ${tr.jamOwnerName}")
+                                            tr.isRemoteJam -> JamManager.saveRemoteTrackToDevice(ctx, tr)
                                             tr.isRadio -> RadioEngine.likeTrack(ctx, tr)
                                             else -> {
                                                 val added = FavoritesStore.toggle(tr.id)

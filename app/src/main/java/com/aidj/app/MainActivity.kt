@@ -301,6 +301,7 @@ class MainActivity : ComponentActivity() {
         DjEngine.init(this)
         PhoneConnectManager.init(this)
         JamManager.init(this)
+        JamManager.handleDeepLink(intent?.data)
         AppUpdater.init(this)
         AppUpdater.checkIfDue(this)
         val hasAudio = hasAudioPermissionNow()

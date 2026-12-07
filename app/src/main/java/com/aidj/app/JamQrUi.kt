@@ -1,0 +1,370 @@
+package com.aidj.app
+
+import android.Manifest
+import android.annotation.SuppressLint
+import android.content.Context
+import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.Color as AndroidColor
+import android.graphics.ImageFormat
+import android.graphics.SurfaceTexture
+import android.hardware.camera2.*
+import android.media.ImageReader
+import android.net.Uri
+import android.os.Handler
+import android.os.HandlerThread
+import android.view.Surface
+import android.view.TextureView
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.window.Dialog
+import androidx.core.content.ContextCompat
+import com.google.zxing.*
+import com.google.zxing.common.HybridBinarizer
+import com.google.zxing.qrcode.QRCodeWriter
+import java.net.URLEncoder
+import java.util.concurrent.atomic.AtomicBoolean
+
+object JamQrCodec {
+    fun encode(hostAddress: String, pin: String): String {
+        val clean = hostAddress.trim()
+        val ip = clean.substringBefore(':')
+        val port = clean.substringAfter(':', "").toIntOrNull() ?: PhoneConnectManager.PHONE_HTTP_PORT
+        return buildString {
+            append("resona://jam?ip=").append(URLEncoder.encode(ip, "UTF-8"))
+            append("&port=").append(port)
+            if (pin.isNotBlank()) append("&pin=").append(URLEncoder.encode(pin.trim(), "UTF-8"))
+        }
+    }
+
+    fun decode(raw: String): Pair<String, String>? {
+        val s = raw.trim()
+        if (s.isEmpty()) return null
+        if (s.startsWith("resona://jam", ignoreCase = true)) {
+            val u = runCatching { Uri.parse(s) }.getOrNull() ?: return null
+            val ip = u.getQueryParameter("ip")?.trim().orEmpty()
+            if (ip.isEmpty()) return null
+            val port = u.getQueryParameter("port")?.toIntOrNull() ?: PhoneConnectManager.PHONE_HTTP_PORT
+            val pin = u.getQueryParameter("pin")?.trim().orEmpty()
+            return "$ip:$port" to pin
+        }
+        val parts = s.split('|')
+        val addr = JamManager.normalizeJamAddr(parts[0])
+        if (addr.count { it == '.' } >= 3) {
+            return addr to (parts.getOrNull(1)?.trim().orEmpty())
+        }
+        return null
+    }
+
+    fun generateQrBitmap(text: String, sizePx: Int = 640): Bitmap? = runCatching {
+        val hints = mapOf(EncodeHintType.MARGIN to 1)
+        val matrix = QRCodeWriter().encode(text, BarcodeFormat.QR_CODE, sizePx, sizePx, hints)
+        val w = matrix.width
+        val h = matrix.height
+        val pixels = IntArray(w * h)
+        for (y in 0 until h) {
+            val rowOff = y * w
+            for (x in 0 until w) {
+                pixels[rowOff + x] = if (matrix.get(x, y)) AndroidColor.BLACK else AndroidColor.WHITE
+            }
+        }
+        Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888).apply {
+            setPixels(pixels, 0, w, 0, 0, w, h)
+        }
+    }.getOrNull()
+}
+
+@Composable
+fun JamQrShowDialog(
+    hostAddress: String,
+    pin: String,
+    hostName: String,
+    accent: Color,
+    onDismiss: () -> Unit
+) {
+    val en = LocalStrings.current.isEn
+    val payload = remember(hostAddress, pin) { JamQrCodec.encode(hostAddress, pin) }
+    val qrImg = remember(payload) { JamQrCodec.generateQrBitmap(payload, 640)?.asImageBitmap() }
+
+    Dialog(onDismissRequest = onDismiss) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(22.dp))
+                .background(Color(0xFF141824))
+                .border(0.8.dp, accent.copy(alpha = 0.45f), RoundedCornerShape(22.dp))
+                .padding(20.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Text(
+                if (en) "Join Resona Jam" else "Подключение к Jam",
+                color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold
+            )
+            Text(
+                hostName.ifBlank { "Resona Host" },
+                color = accent, fontSize = 13.sp, fontWeight = FontWeight.SemiBold
+            )
+            Box(
+                modifier = Modifier
+                    .size(232.dp)
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(Color.White)
+                    .padding(12.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                if (qrImg != null) {
+                    Image(qrImg, "Jam QR", modifier = Modifier.fillMaxSize())
+                } else {
+                    Text("QR Error", color = Color.Black, fontSize = 13.sp)
+                }
+            }
+            Text(
+                buildString {
+                    append(hostAddress)
+                    if (pin.isNotBlank()) append("  ·  PIN: $pin")
+                },
+                color = Color.White.copy(alpha = 0.78f),
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Medium,
+                textAlign = TextAlign.Center
+            )
+            Button(
+                onClick = onDismiss,
+                colors = ButtonDefaults.buttonColors(containerColor = accent),
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.fillMaxWidth().height(42.dp)
+            ) {
+                Text(if (en) "Done" else "Готово", color = Color(0xFF0A0B0F), fontWeight = FontWeight.Bold)
+            }
+        }
+    }
+}
+
+@Composable
+fun JamQrScannerDialog(
+    accent: Color,
+    onScanned: (address: String, pin: String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val en = LocalStrings.current.isEn
+    val ctx = LocalContext.current
+    var hasCamera by remember {
+        mutableStateOf(ContextCompat.checkSelfPermission(ctx, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED)
+    }
+    val permLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        hasCamera = granted
+    }
+    LaunchedEffect(Unit) {
+        if (!hasCamera) permLauncher.launch(Manifest.permission.CAMERA)
+    }
+
+    Dialog(onDismissRequest = onDismiss) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(22.dp))
+                .background(Color(0xFF141824))
+                .border(0.8.dp, accent.copy(alpha = 0.45f), RoundedCornerShape(22.dp))
+                .padding(18.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Text(
+                if (en) "Scan Jam QR Code" else "Сканировать QR-код Jam",
+                color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Bold
+            )
+
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(270.dp)
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(Color.Black),
+                contentAlignment = Alignment.Center
+            ) {
+                if (hasCamera) {
+                    Camera2QrPreview(
+                        onDecoded = { raw ->
+                            val parsed = JamQrCodec.decode(raw)
+                            if (parsed != null) onScanned(parsed.first, parsed.second)
+                        }
+                    )
+                    Box(
+                        modifier = Modifier
+                            .size(185.dp)
+                            .border(2.dp, accent, RoundedCornerShape(16.dp))
+                    )
+                } else {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.padding(16.dp)
+                    ) {
+                        Text(
+                            if (en) "Camera permission is required to scan QR codes"
+                            else "Нужен доступ к камере для сканирования QR-кода",
+                            color = Color.White.copy(alpha = 0.78f),
+                            fontSize = 12.5.sp,
+                            textAlign = TextAlign.Center
+                        )
+                        Button(
+                            onClick = { permLauncher.launch(Manifest.permission.CAMERA) },
+                            colors = ButtonDefaults.buttonColors(containerColor = accent)
+                        ) {
+                            Text(if (en) "Allow Camera" else "Разрешить камеру", color = Color(0xFF0A0B0F), fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+            }
+
+            OutlinedButton(
+                onClick = onDismiss,
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.fillMaxWidth().height(42.dp)
+            ) {
+                Text(if (en) "Cancel" else "Отмена", color = Color.White, fontWeight = FontWeight.SemiBold)
+            }
+        }
+    }
+}
+
+@SuppressLint("MissingPermission")
+@Composable
+private fun Camera2QrPreview(onDecoded: (String) -> Unit) {
+    val ctx = LocalContext.current
+    val curOnDecoded by rememberUpdatedState(onDecoded)
+    val doneFlag = remember { AtomicBoolean(false) }
+
+    val holder = remember {
+        object {
+            var camera: CameraDevice? = null
+            var session: CameraCaptureSession? = null
+            var reader: ImageReader? = null
+            var thread: HandlerThread? = null
+            var handler: Handler? = null
+            var lastDecodeMs: Long = 0L
+
+            fun close() {
+                runCatching { session?.close() }; session = null
+                runCatching { camera?.close() }; camera = null
+                runCatching { reader?.close() }; reader = null
+                runCatching { thread?.quitSafely() }; thread = null; handler = null
+            }
+        }
+    }
+
+    val zxingReader = remember {
+        MultiFormatReader().apply {
+            setHints(mapOf(DecodeHintType.POSSIBLE_FORMATS to listOf(BarcodeFormat.QR_CODE)))
+        }
+    }
+
+    DisposableEffect(Unit) {
+        onDispose { holder.close() }
+    }
+
+    AndroidView(
+        factory = { c ->
+            TextureView(c).apply {
+                surfaceTextureListener = object : TextureView.SurfaceTextureListener {
+                    override fun onSurfaceTextureAvailable(st: SurfaceTexture, w: Int, h: Int) {
+                        val cm = ctx.getSystemService(Context.CAMERA_SERVICE) as? CameraManager ?: return
+                        val camId = runCatching {
+                            cm.cameraIdList.firstOrNull { id ->
+                                cm.getCameraCharacteristics(id).get(CameraCharacteristics.LENS_FACING) == CameraCharacteristics.LENS_FACING_BACK
+                            } ?: cm.cameraIdList.firstOrNull()
+                        }.getOrNull() ?: return
+
+                        val ht = HandlerThread("ResonaQrCam").apply { start() }
+                        val hd = Handler(ht.looper)
+                        holder.thread = ht
+                        holder.handler = hd
+
+                        val ir = ImageReader.newInstance(640, 480, ImageFormat.YUV_420_888, 2)
+                        holder.reader = ir
+                        ir.setOnImageAvailableListener({ r ->
+                            val img = r.acquireLatestImage() ?: return@setOnImageAvailableListener
+                            try {
+                                val now = System.currentTimeMillis()
+                                if (doneFlag.get() || now - holder.lastDecodeMs < 180L) return@setOnImageAvailableListener
+                                holder.lastDecodeMs = now
+                                val plane = img.planes[0]
+                                val buf = plane.buffer
+                                val bytes = ByteArray(buf.remaining())
+                                buf.get(bytes)
+                                val src = PlanarYUVLuminanceSource(
+                                    bytes, plane.rowStride, img.height, 0, 0, img.width, img.height, false
+                                )
+                                val bin = BinaryBitmap(HybridBinarizer(src))
+                                val text = runCatching { zxingReader.decodeWithState(bin).text }.getOrNull()
+                                zxingReader.reset()
+                                if (!text.isNullOrBlank() && JamQrCodec.decode(text) != null && doneFlag.compareAndSet(false, true)) {
+                                    android.os.Handler(android.os.Looper.getMainLooper()).post {
+                                        curOnDecoded(text)
+                                    }
+                                }
+                            } finally {
+                                img.close()
+                            }
+                        }, hd)
+
+                        st.setDefaultBufferSize(640, 480)
+                        val previewSurface = Surface(st)
+                        runCatching {
+                            cm.openCamera(camId, object : CameraDevice.StateCallback() {
+                                override fun onOpened(dev: CameraDevice) {
+                                    holder.camera = dev
+                                    val req = dev.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW).apply {
+                                        addTarget(previewSurface)
+                                        addTarget(ir.surface)
+                                        set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE)
+                                    }
+                                    @Suppress("DEPRECATION")
+                                    dev.createCaptureSession(
+                                        listOf(previewSurface, ir.surface),
+                                        object : CameraCaptureSession.StateCallback() {
+                                            override fun onConfigured(s: CameraCaptureSession) {
+                                                holder.session = s
+                                                runCatching { s.setRepeatingRequest(req.build(), null, hd) }
+                                            }
+                                            override fun onConfigureFailed(s: CameraCaptureSession) {}
+                                        },
+                                        hd
+                                    )
+                                }
+                                override fun onDisconnected(dev: CameraDevice) { dev.close() }
+                                override fun onError(dev: CameraDevice, error: Int) { dev.close() }
+                            }, hd)
+                        }
+                    }
+                    override fun onSurfaceTextureSizeChanged(st: SurfaceTexture, w: Int, h: Int) {}
+                    override fun onSurfaceTextureDestroyed(st: SurfaceTexture): Boolean {
+                        holder.close()
+                        return true
+                    }
+                    override fun onSurfaceTextureUpdated(st: SurfaceTexture) {}
+                }
+            }
+        },
+        modifier = Modifier.fillMaxSize()
+    )
+}

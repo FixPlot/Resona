@@ -1,8 +1,12 @@
 package com.aidj.app
 
+import android.content.ContentValues
 import android.content.Context
+import android.media.MediaScannerConnection
 import android.net.Uri
 import android.os.Build
+import android.os.Environment
+import android.provider.MediaStore
 import android.os.SystemClock
 import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
@@ -108,6 +112,98 @@ object JamManager {
         rebuildHostExtraTracks()
         revGen.incrementAndGet()
         broadcastEventToPeers("state")
+    }
+
+    fun setPeerRank(peerId: String, rank: JamMemberRank) {
+        if (!_state.value.isHost) return
+        val cur = peersMap[peerId] ?: return
+        val safeRank = if (rank == JamMemberRank.HOST) JamMemberRank.CO_DJ else rank
+        peersMap[peerId] = cur.copy(rank = safeRank)
+        syncPeersUi()
+        revGen.incrementAndGet()
+        broadcastEventToPeers("state")
+        val en = AppStrings.current().isEn
+        val roleLbl = if (safeRank == JamMemberRank.CO_DJ) (if (en) "DJ" else "Диджей") else (if (en) "Listener" else "Слушатель")
+        AppToast.show("${cur.name}: $roleLbl")
+    }
+
+    fun kickPeer(peerId: String) {
+        if (!_state.value.isHost) return
+        val removed = peersMap.remove(peerId) ?: return
+        peerCatalogs.remove(peerId)
+        syncPeersUi()
+        rebuildHostExtraTracks()
+        revGen.incrementAndGet()
+        scope.launch {
+            runCatching {
+                val payload = JSONObject().put("type", "closed").toString()
+                postToPeer(removed.host, removed.port, removed.pin, "/jam/event", payload)
+            }
+            broadcastEventToPeers("state")
+        }
+        val en = AppStrings.current().isEn
+        AppToast.show(if (en) "Removed ${removed.name}" else "Удалён: ${removed.name}")
+    }
+
+    fun handleDeepLink(uri: Uri?) {
+        if (uri == null) return
+        val parsed = JamQrCodec.decode(uri.toString()) ?: return
+        joinSession(parsed.first, parsed.second)
+    }
+
+    fun saveRemoteTrackToDevice(ctx: Context, track: Track) {
+        if (!track.isRemoteJam) return
+        val app = ctx.applicationContext
+        val en = AppStrings.current().isEn
+        AppToast.show(if (en) "Saving ${track.title}..." else "Сохраняю ${track.title}...")
+        scope.launch {
+            try {
+                val res = JamAudioCache.ensureDownloaded(app, track)
+                val srcFile = res.getOrNull() ?: error(res.exceptionOrNull()?.message ?: "Download failed")
+                val rawExt = track.fileName.substringAfterLast('.', "").lowercase().filter { it.isLetterOrDigit() }
+                    .takeIf { it.length in 2..5 } ?: srcFile.extension.ifBlank { "mp3" }
+                val baseName = "${track.artist} - ${track.title}"
+                    .replace(Regex("""[\\/:*?"<>|]"""), "_")
+                    .trim()
+                    .take(100)
+                    .ifBlank { "Resona_Jam_${System.currentTimeMillis()}" }
+                val finalName = "$baseName.$rawExt"
+                val mime = when (rawExt) {
+                    "flac" -> "audio/flac"
+                    "m4a", "mp4" -> "audio/mp4"
+                    "ogg", "opus" -> "audio/ogg"
+                    "wav" -> "audio/wav"
+                    else -> "audio/mpeg"
+                }
+
+                if (Build.VERSION.SDK_INT >= 29) {
+                    val cv = ContentValues().apply {
+                        put(MediaStore.MediaColumns.DISPLAY_NAME, finalName)
+                        put(MediaStore.MediaColumns.MIME_TYPE, mime)
+                        put(MediaStore.MediaColumns.RELATIVE_PATH, "${Environment.DIRECTORY_MUSIC}/Resona Jam")
+                        put(MediaStore.Audio.Media.IS_MUSIC, 1)
+                        put(MediaStore.MediaColumns.IS_PENDING, 1)
+                    }
+                    val uri = app.contentResolver.insert(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, cv)
+                        ?: error("MediaStore insert failed")
+                    app.contentResolver.openOutputStream(uri)?.use { out ->
+                        srcFile.inputStream().use { inp -> inp.copyTo(out) }
+                    } ?: error("Output stream unavailable")
+                    cv.clear()
+                    cv.put(MediaStore.MediaColumns.IS_PENDING, 0)
+                    app.contentResolver.update(uri, cv, null, null)
+                } else {
+                    @Suppress("DEPRECATION")
+                    val dir = java.io.File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MUSIC), "Resona Jam").apply { mkdirs() }
+                    val dst = java.io.File(dir, finalName)
+                    srcFile.copyTo(dst, overwrite = true)
+                    MediaScannerConnection.scanFile(app, arrayOf(dst.absolutePath), arrayOf(mime), null)
+                }
+                AppToast.show(if (en) "Saved to Music/Resona Jam" else "Сохранено в Music/Resona Jam")
+            } catch (e: Exception) {
+                AppToast.show(e.message?.take(100) ?: if (en) "Failed to save track" else "Не удалось сохранить трек", isError = true)
+            }
+        }
     }
 
     fun startHostSession() {
@@ -631,14 +727,14 @@ object JamManager {
                 val o = runCatching { JSONObject(bodyStr) }.getOrNull()
                     ?: return 400 to """{"ok":false,"error":"Invalid JSON"}"""
                 val cid = o.optString("id", "").trim()
+                val cmd = o.optString("cmd", "")
                 val peer = peersMap[cid]
                 if (peer != null) {
                     peersMap[cid] = peer.copy(lastSeenMs = System.currentTimeMillis())
-                    if (peer.rank == JamMemberRank.LISTENER) {
+                    if (peer.rank == JamMemberRank.LISTENER && cmd != "enqueueTrack") {
                         return 403 to """{"ok":false,"error":"Listener cannot control playback"}"""
                     }
                 }
-                val cmd = o.optString("cmd", "")
                 val trackObj = o.optJSONObject("track")
                 val fallbackHost = peer?.host ?: remoteIp
                 val fallbackPort = peer?.port ?: PhoneConnectManager.PHONE_HTTP_PORT
@@ -824,10 +920,12 @@ object JamManager {
                 )
             }
         }
+        val myRankNow = peers.firstOrNull { it.id == selfId }?.rank ?: JamMemberRank.CO_DJ
         _state.update {
             it.copy(
                 hostName = hostName,
                 peers = peers,
+                myRank = myRankNow,
                 allowAiDj = allowAiDj,
                 sharedPool = sharedPool,
                 globalQueueIndex = globalQIdx,

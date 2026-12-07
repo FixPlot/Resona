@@ -158,7 +158,16 @@ object PlaybackRouter {
     fun isPcRemote(conn: PhoneConnectUiState = PhoneConnectManager.state.value): Boolean =
         !JamManager.state.value.isActive && conn.controlPcMode && conn.pcConnected
 
+    private fun checkJamControlAllowed(): Boolean {
+        if (!JamManager.isGuestActive()) return true
+        if (JamManager.state.value.canControlPlayback) return true
+        val en = AppStrings.current().isEn
+        AppToast.show(if (en) "Listener mode — you can only enqueue tracks" else "Режим слушателя — можно только добавлять в очередь")
+        return false
+    }
+
     fun togglePlay(ctx: Context) {
+        if (!checkJamControlAllowed()) return
         when {
             JamManager.isGuestActive() -> JamManager.sendGuestCommand("toggle")
             isPcRemote() -> PhoneConnectManager.sendPcCommand("toggle")
@@ -167,6 +176,7 @@ object PlaybackRouter {
     }
 
     fun prev(ctx: Context) {
+        if (!checkJamControlAllowed()) return
         when {
             JamManager.isGuestActive() -> JamManager.sendGuestCommand("prev")
             isPcRemote() -> PhoneConnectManager.sendPcCommand("prev")
@@ -175,6 +185,7 @@ object PlaybackRouter {
     }
 
     fun next(ctx: Context) {
+        if (!checkJamControlAllowed()) return
         when {
             JamManager.isGuestActive() -> JamManager.sendGuestCommand("next")
             isPcRemote() -> PhoneConnectManager.sendPcCommand("next")
@@ -183,6 +194,7 @@ object PlaybackRouter {
     }
 
     fun seekTo(ms: Long) {
+        if (!checkJamControlAllowed()) return
         when {
             JamManager.isGuestActive() -> JamManager.sendGuestCommand("seek", ms)
             isPcRemote() -> PhoneConnectManager.sendPcCommand("seek", ms)
@@ -191,6 +203,7 @@ object PlaybackRouter {
     }
 
     fun vibe(ctx: Context) {
+        if (!checkJamControlAllowed()) return
         when {
             JamManager.isGuestActive() -> {
                 JamManager.sendGuestCommand("vibe")
@@ -207,6 +220,7 @@ object PlaybackRouter {
     }
 
     fun mixNow(ctx: Context) {
+        if (!checkJamControlAllowed()) return
         when {
             JamManager.isGuestActive() -> JamManager.sendGuestCommand("mixNow")
             isPcRemote() -> PhoneConnectManager.sendPcCommand("mix")
@@ -215,6 +229,7 @@ object PlaybackRouter {
     }
 
     fun toggleAutoMix(en: Boolean) {
+        if (!checkJamControlAllowed()) return
         when {
             JamManager.isGuestActive() -> {
                 JamManager.sendGuestCommand("mix")
@@ -237,6 +252,7 @@ object PlaybackRouter {
     }
 
     fun jumpQueue(index: Int) {
+        if (!checkJamControlAllowed()) return
         when {
             JamManager.isGuestActive() -> {
                 val tr = DjEngine.state.value.queue.getOrNull(index)
@@ -250,8 +266,13 @@ object PlaybackRouter {
 
     fun playTrackFromLibrary(track: Track) {
         if (JamManager.isGuestActive()) {
-            JamManager.sendGuestCommand("playTrack", track = track)
             val en = AppStrings.current().isEn
+            if (!JamManager.state.value.canControlPlayback) {
+                JamManager.sendGuestCommand("enqueueTrack", track = track)
+                AppToast.show(if (en) "Requested next: ${track.title}" else "В очередь Jam: ${track.title}")
+                return
+            }
+            JamManager.sendGuestCommand("playTrack", track = track)
             AppToast.show(if (en) "Playing in Jam: ${track.title}" else "В Jam: ${track.title}")
         } else {
             DjEngine.playTrackFromLibrary(track)
