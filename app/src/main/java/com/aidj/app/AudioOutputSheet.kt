@@ -551,6 +551,7 @@ fun JamHubSection(
     var ipInput by remember { mutableStateOf("") }
     var pinInput by remember { mutableStateOf("") }
     val djSt by DjEngine.state.collectAsState()
+    LaunchedEffect(jam.isHost) { if (jam.isHost) JamManager.refreshHostIp() }
 
     if (showQrDialog && jam.isHost) {
         JamQrShowDialog(

@@ -108,6 +108,7 @@ object PhoneConnectManager {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val serverRunning = AtomicBoolean(false)
+    private val serverEpoch = java.util.concurrent.atomic.AtomicLong(0L)
     private val jamServerNeeded = AtomicBoolean(false)
     private var appCtx: Context? = null
     private var serverSocket: ServerSocket? = null
@@ -132,7 +133,7 @@ object PhoneConnectManager {
             }
         }
     }
-    private val pool = Executors.newFixedThreadPool(8) { r ->
+    private val pool = Executors.newFixedThreadPool(16) { r ->
         Thread(r, "resona-lan").apply { isDaemon = true }
     }
 
@@ -191,6 +192,7 @@ object PhoneConnectManager {
     }
 
     internal fun detectLanIpPublic(): String = detectLanIp()
+    internal fun refreshLocalIpPublic(): String { val ip = detectLanIp(); _state.update { it.copy(localIp = ip) }; return ip }
     internal fun collectLanBroadcastsPublic(): Set<InetAddress> = collectLanBroadcasts()
     internal fun acquireTempMulticastPublic(ctx: Context): WifiManager.MulticastLock? = acquireTempMulticast(ctx)
 
@@ -517,6 +519,7 @@ object PhoneConnectManager {
     private fun startLibraryServer() {
         if (serverRunning.getAndSet(true)) return
         val ctx = appCtx ?: run { serverRunning.set(false); return }
+        val myEpoch = serverEpoch.incrementAndGet()
         acquireWifiLocks(ctx)
         _state.update { it.copy(serverRunning = true, localIp = detectLanIp()) }
         DjService.send(ctx, DjService.ACT_CONNECT_KEEPALIVE)
@@ -527,18 +530,23 @@ object PhoneConnectManager {
                     reuseAddress = true
                     bind(InetSocketAddress(PHONE_HTTP_PORT))
                 }
+                if (serverEpoch.get() != myEpoch) {
+                    runCatching { ss.close() }
+                    return@runCatching
+                }
                 serverSocket = ss
-                while (serverRunning.get() && !ss.isClosed) {
+                while (serverRunning.get() && serverEpoch.get() == myEpoch && !ss.isClosed) {
                     val sock = ss.accept()
                     pool.execute {
                         runCatching { handleHttpClient(ctx, sock) }.onFailure { runCatching { sock.close() } }
                     }
                 }
             }.onFailure {
-                serverRunning.set(false)
-                runCatching { udpSocket?.close() }; udpSocket = null
-                releaseWifiLocks()
-                _state.update { st -> st.copy(serverRunning = false) }
+                if (serverEpoch.get() == myEpoch && serverRunning.compareAndSet(true, false)) {
+                    runCatching { udpSocket?.close() }; udpSocket = null
+                    releaseWifiLocks()
+                    _state.update { st -> st.copy(serverRunning = false) }
+                }
             }
         }, "resona-lan-accept").apply { isDaemon = true; start() }
 
@@ -549,9 +557,13 @@ object PhoneConnectManager {
                     broadcast = true
                     bind(InetSocketAddress(DISCOVERY_PORT))
                 }
+                if (serverEpoch.get() != myEpoch) {
+                    runCatching { ds.close() }
+                    return@runCatching
+                }
                 udpSocket = ds
                 val buf = ByteArray(256)
-                while (serverRunning.get() && !ds.isClosed) {
+                while (serverRunning.get() && serverEpoch.get() == myEpoch && !ds.isClosed) {
                     val pkt = DatagramPacket(buf, buf.size)
                     ds.receive(pkt)
                     val msg = String(pkt.data, 0, pkt.length, Charsets.UTF_8).trim()
@@ -580,6 +592,7 @@ object PhoneConnectManager {
 
     fun stopLibraryServer(fromServiceStop: Boolean = false) {
         if (!serverRunning.getAndSet(false)) return
+        serverEpoch.incrementAndGet()
         runCatching { serverSocket?.close() }; serverSocket = null
         runCatching { udpSocket?.close() }; udpSocket = null
         releaseWifiLocks()

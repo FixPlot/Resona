@@ -97,12 +97,15 @@ object JamAudioCache {
         val existing = inFlight.putIfAbsent(track.id, mine)
         if (existing != null) return existing.await()
 
-        val result = withContext(Dispatchers.IO) {
-            dlGate.withPermit {
-                try {
+        scope.launch {
+            var tmpFile: File? = null
+            var result: Result<File> = Result.failure(IllegalStateException("Download aborted"))
+            try {
+                result = dlGate.withPermit {
                     getCachedFile(app, track.id, track.fileName)?.let { return@withPermit Result.success(it) }
                     val outFile = fileFor(app, track.id, track.fileName)
-                    val tmpFile = File(outFile.parentFile, "${outFile.name}.part")
+                    val tmp = File(outFile.parentFile, "${outFile.name}.part")
+                    tmpFile = tmp
                     val pin = runCatching { track.uri.getQueryParameter("pin") }.getOrNull().orEmpty()
                     val req = Request.Builder()
                         .url(urlStr)
@@ -118,7 +121,7 @@ object JamAudioCache {
                         var total = 0L
                         val buf = ByteArray(32768)
                         body.byteStream().use { ins ->
-                            FileOutputStream(tmpFile).use { fos ->
+                            FileOutputStream(tmp).use { fos ->
                                 while (true) {
                                     ensureActive()
                                     val n = ins.read(buf)
@@ -129,29 +132,33 @@ object JamAudioCache {
                             }
                         }
                         if (total < 256L) {
-                            runCatching { tmpFile.delete() }
+                            runCatching { tmp.delete() }
                             return@withPermit Result.failure(IllegalStateException("Incomplete Jam track ($total B)"))
                         }
                     }
 
                     if (outFile.exists()) outFile.delete()
-                    if (!tmpFile.renameTo(outFile)) {
-                        tmpFile.copyTo(outFile, overwrite = true)
-                        tmpFile.delete()
+                    if (!tmp.renameTo(outFile)) {
+                        tmp.copyTo(outFile, overwrite = true)
+                        tmp.delete()
                     }
+                    tmpFile = null
                     outFile.setLastModified(System.currentTimeMillis())
                     evictIfNeeded(app, keepFileName = outFile.name, maxBytes = MAX_CACHE_BYTES)
                     Result.success(outFile)
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    Result.failure(e)
                 }
+            } catch (e: CancellationException) {
+                runCatching { tmpFile?.delete() }
+                result = Result.failure(e)
+            } catch (e: Throwable) {
+                runCatching { tmpFile?.delete() }
+                result = Result.failure(e)
+            } finally {
+                inFlight.remove(track.id, mine)
+                mine.complete(result)
             }
         }
-        inFlight.remove(track.id, mine)
-        mine.complete(result)
-        return result
+        return mine.await()
     }
 
     fun trimCache(ctx: Context, maxBytes: Long = 100L * 1024L * 1024L) {

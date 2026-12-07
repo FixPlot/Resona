@@ -28,7 +28,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -101,8 +104,15 @@ fun JamQrShowDialog(
     onDismiss: () -> Unit
 ) {
     val en = LocalStrings.current.isEn
+    LaunchedEffect(Unit) { JamManager.refreshHostIp() }
     val payload = remember(hostAddress, pin) { JamQrCodec.encode(hostAddress, pin) }
-    val qrImg = remember(payload) { JamQrCodec.generateQrBitmap(payload, 640)?.asImageBitmap() }
+    val qrState by produceState<Pair<Boolean, ImageBitmap?>>(false to null, payload) {
+        value = false to null
+        val bmp = withContext(Dispatchers.Default) { JamQrCodec.generateQrBitmap(payload, 640)?.asImageBitmap() }
+        value = true to bmp
+    }
+    val qrDone = qrState.first
+    val qrImg = qrState.second
 
     Dialog(onDismissRequest = onDismiss) {
         Column(
@@ -131,10 +141,10 @@ fun JamQrShowDialog(
                     .padding(12.dp),
                 contentAlignment = Alignment.Center
             ) {
-                if (qrImg != null) {
-                    Image(qrImg, "Jam QR", modifier = Modifier.fillMaxSize())
-                } else {
-                    Text("QR Error", color = Color.Black, fontSize = 13.sp)
+                when {
+                    qrImg != null -> Image(qrImg, "Jam QR", modifier = Modifier.fillMaxSize())
+                    !qrDone -> CircularProgressIndicator(Modifier.size(28.dp), strokeWidth = 2.5.dp, color = accent)
+                    else -> Text("QR Error", color = Color.Black, fontSize = 13.sp)
                 }
             }
             Text(
@@ -256,16 +266,21 @@ private fun Camera2QrPreview(onDecoded: (String) -> Unit) {
 
     val holder = remember {
         object {
+            val lock = Any()
+            @Volatile var closed: Boolean = false
             var camera: CameraDevice? = null
             var session: CameraCaptureSession? = null
+            var previewSurface: Surface? = null
             var reader: ImageReader? = null
             var thread: HandlerThread? = null
             var handler: Handler? = null
             var lastDecodeMs: Long = 0L
 
-            fun close() {
+            fun close() = synchronized(lock) {
+                closed = true
                 runCatching { session?.close() }; session = null
                 runCatching { camera?.close() }; camera = null
+                runCatching { previewSurface?.release() }; previewSurface = null
                 runCatching { reader?.close() }; reader = null
                 runCatching { thread?.quitSafely() }; thread = null; handler = null
             }
@@ -287,6 +302,7 @@ private fun Camera2QrPreview(onDecoded: (String) -> Unit) {
             TextureView(c).apply {
                 surfaceTextureListener = object : TextureView.SurfaceTextureListener {
                     override fun onSurfaceTextureAvailable(st: SurfaceTexture, w: Int, h: Int) {
+                        if (holder.closed) return
                         val cm = ctx.getSystemService(Context.CAMERA_SERVICE) as? CameraManager ?: return
                         val camId = runCatching {
                             cm.cameraIdList.firstOrNull { id ->
@@ -296,16 +312,28 @@ private fun Camera2QrPreview(onDecoded: (String) -> Unit) {
 
                         val ht = HandlerThread("ResonaQrCam").apply { start() }
                         val hd = Handler(ht.looper)
-                        holder.thread = ht
-                        holder.handler = hd
-
                         val ir = ImageReader.newInstance(640, 480, ImageFormat.YUV_420_888, 2)
-                        holder.reader = ir
+                        st.setDefaultBufferSize(640, 480)
+                        val previewSurface = Surface(st)
+
+                        synchronized(holder.lock) {
+                            if (holder.closed) {
+                                runCatching { previewSurface.release() }
+                                runCatching { ir.close() }
+                                runCatching { ht.quitSafely() }
+                                return
+                            }
+                            holder.thread = ht
+                            holder.handler = hd
+                            holder.reader = ir
+                            holder.previewSurface = previewSurface
+                        }
+
                         ir.setOnImageAvailableListener({ r ->
-                            val img = r.acquireLatestImage() ?: return@setOnImageAvailableListener
+                            val img = runCatching { r.acquireLatestImage() }.getOrNull() ?: return@setOnImageAvailableListener
                             try {
                                 val now = System.currentTimeMillis()
-                                if (doneFlag.get() || now - holder.lastDecodeMs < 180L) return@setOnImageAvailableListener
+                                if (holder.closed || doneFlag.get() || now - holder.lastDecodeMs < 180L) return@setOnImageAvailableListener
                                 holder.lastDecodeMs = now
                                 val plane = img.planes[0]
                                 val buf = plane.buffer
@@ -327,32 +355,55 @@ private fun Camera2QrPreview(onDecoded: (String) -> Unit) {
                             }
                         }, hd)
 
-                        st.setDefaultBufferSize(640, 480)
-                        val previewSurface = Surface(st)
                         runCatching {
                             cm.openCamera(camId, object : CameraDevice.StateCallback() {
                                 override fun onOpened(dev: CameraDevice) {
-                                    holder.camera = dev
-                                    val req = dev.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW).apply {
-                                        addTarget(previewSurface)
-                                        addTarget(ir.surface)
-                                        set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE)
+                                    val (pSurf, rSurf, hdl) = synchronized(holder.lock) {
+                                        if (holder.closed) {
+                                            runCatching { dev.close() }
+                                            return
+                                        }
+                                        holder.camera = dev
+                                        Triple(holder.previewSurface, holder.reader?.surface, holder.handler)
                                     }
-                                    @Suppress("DEPRECATION")
-                                    dev.createCaptureSession(
-                                        listOf(previewSurface, ir.surface),
-                                        object : CameraCaptureSession.StateCallback() {
-                                            override fun onConfigured(s: CameraCaptureSession) {
-                                                holder.session = s
-                                                runCatching { s.setRepeatingRequest(req.build(), null, hd) }
-                                            }
-                                            override fun onConfigureFailed(s: CameraCaptureSession) {}
-                                        },
-                                        hd
-                                    )
+                                    if (pSurf == null || rSurf == null || hdl == null) {
+                                        runCatching { dev.close() }
+                                        return
+                                    }
+                                    runCatching {
+                                        val req = dev.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW).apply {
+                                            addTarget(pSurf)
+                                            addTarget(rSurf)
+                                            set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE)
+                                        }
+                                        @Suppress("DEPRECATION")
+                                        dev.createCaptureSession(
+                                            listOf(pSurf, rSurf),
+                                            object : CameraCaptureSession.StateCallback() {
+                                                override fun onConfigured(s: CameraCaptureSession) {
+                                                    synchronized(holder.lock) {
+                                                        if (holder.closed) {
+                                                            runCatching { s.close() }
+                                                            return
+                                                        }
+                                                        holder.session = s
+                                                        runCatching { s.setRepeatingRequest(req.build(), null, hdl) }
+                                                    }
+                                                }
+                                                override fun onConfigureFailed(s: CameraCaptureSession) {}
+                                            },
+                                            hdl
+                                        )
+                                    }
                                 }
-                                override fun onDisconnected(dev: CameraDevice) { dev.close() }
-                                override fun onError(dev: CameraDevice, error: Int) { dev.close() }
+                                override fun onDisconnected(dev: CameraDevice) {
+                                    synchronized(holder.lock) { if (holder.camera === dev) holder.camera = null }
+                                    runCatching { dev.close() }
+                                }
+                                override fun onError(dev: CameraDevice, error: Int) {
+                                    synchronized(holder.lock) { if (holder.camera === dev) holder.camera = null }
+                                    runCatching { dev.close() }
+                                }
                             }, hd)
                         }
                     }

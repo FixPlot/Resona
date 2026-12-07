@@ -1090,7 +1090,7 @@ object DjEngine {
             val idxCnt = merged.count { it.bpm > 0f && it.beatMs >= 0L && it.peak > 0f && it.wfVer >= TrackAnalyzer.WAVE_VER && it.structVer >= TrackAnalyzer.STRUCT_VER }
             if (queue.isNotEmpty()) {
                 val curTrack = queue.getOrNull(queueIndex)
-                if (curTrack != null && !curTrack.isRadio && curTrack.id !in newIds) {
+                if (curTrack != null && !curTrack.isRadio && !curTrack.isRemoteJam && curTrack.id !in newIds) {
                     val remapped = merged.firstOrNull {
                         it.fileName.equals(curTrack.fileName, ignoreCase = true) &&
                             it.folderPath.equals(curTrack.folderPath, ignoreCase = true)
@@ -1099,7 +1099,7 @@ object DjEngine {
                 }
                 var i = queue.lastIndex
                 while (i > queueIndex) {
-                    if (!queue[i].isRadio && queue[i].id !in newIds) queue.removeAt(i)
+                    if (!queue[i].isRadio && !queue[i].isRemoteJam && queue[i].id !in newIds) queue.removeAt(i)
                     i--
                 }
                 ensureQueueAhead()
@@ -1663,7 +1663,13 @@ object DjEngine {
             while (queue.size > keepUntil) queue.removeAt(queue.lastIndex)
         }
         ensureQueueAhead(); onAdvancedTrackForSleep(targetIdx - prevQueueIdx); preloadAround(ctx)
-        val target = queue[queueIndex]
+        var target = queue[queueIndex]
+        if (target.isRemoteJam && target.uri.scheme != "file") {
+            JamAudioCache.getCachedFile(ctx, target.id, target.fileName)?.let { f ->
+                target = target.copy(uri = android.net.Uri.fromFile(f))
+                queue[queueIndex] = target
+            }
+        }
 
         if (!wasPlaying && !autoPlayIfPaused) {
             deckA?.stop(); deckB?.stop(); procA.resetTransition(); procB.resetTransition()
@@ -1672,7 +1678,7 @@ object DjEngine {
         }
         val fadeMs = _state.value.quickFadeMs
         val outD = activeDeck()
-        if (fadeMs <= 20 || !wasPlaying || wasMixing || outD == null || outD.playbackState == Player.STATE_IDLE) { startDirect(target); return }
+        if (fadeMs <= 20 || !wasPlaying || wasMixing || outD == null || outD.playbackState == Player.STATE_IDLE || (target.isRemoteJam && target.uri.scheme != "file")) { startDirect(target); return }
         ensureDeckDecoderMode(!activeIsA, target.id)
         val inD = spareDeck() ?: run { startDirect(target); return }
         if (!requestAudioFocus()) return
@@ -1702,6 +1708,33 @@ object DjEngine {
 
     private fun startDirect(t: Track, fadeIn: Boolean = false) {
         ensureDecksReady()
+        if (t.isRemoteJam && t.uri.scheme != "file") {
+            val ctxNow = appCtx ?: return
+            val cached = JamAudioCache.getCachedFile(ctxNow, t.id, t.fileName)
+            if (cached != null) {
+                val localT = t.copy(uri = android.net.Uri.fromFile(cached))
+                if (queue.getOrNull(queueIndex)?.id == t.id) queue[queueIndex] = localT
+                startDirect(localT, fadeIn)
+                return
+            }
+            mixJob?.cancel()
+            mixJob = scope.launch {
+                val res = withContext(Dispatchers.IO) { JamAudioCache.ensureDownloaded(ctxNow, t) }
+                val f = res.getOrNull()
+                if (f == null) {
+                    val en = AppStrings.current().isEn
+                    AppToast.show(res.exceptionOrNull()?.message ?: if (en) "Failed to load peer track" else "Не удалось загрузить трек участника", isError = true)
+                    return@launch
+                }
+                val localT = t.copy(uri = android.net.Uri.fromFile(f))
+                if (queue.getOrNull(queueIndex)?.id == t.id) {
+                    queue[queueIndex] = localT
+                    mixJob = null
+                    startDirect(localT, fadeIn)
+                }
+            }
+            return
+        }
         if (!requestAudioFocus()) return
         if (PhoneConnectManager.state.value.controlPcMode) PhoneConnectManager.setControlPcMode(false)
         fadeActionJob?.cancel(); fadeActionJob = null
@@ -2053,6 +2086,21 @@ object DjEngine {
         _state.update { it.copy(isMixing = true, mixProgress = 0f, next = target, queue = queue.toList(), status = if (vibeShift) AppStrings.current().statusVibeShift else AppStrings.current().statusMixing) }
 
         mixJob = scope.launch {
+            if (target.isRemoteJam && target.uri.scheme != "file") {
+                val res = withContext(Dispatchers.IO) { JamAudioCache.ensureDownloaded(ctx, target) }
+                val f = res.getOrNull()
+                if (f == null) {
+                    _mixProgress.value = 0f
+                    _state.update { it.copy(isMixing = false, mixProgress = 0f, status = AppStrings.current().statusOnAir) }
+                    val en = AppStrings.current().isEn
+                    AppToast.show(res.exceptionOrNull()?.message ?: if (en) "Failed to load peer track" else "Не удалось загрузить трек участника", isError = true)
+                    return@launch
+                }
+                target = target.copy(uri = android.net.Uri.fromFile(f))
+                if (targetIdx in queue.indices && queue[targetIdx].id == target.id) {
+                    queue[targetIdx] = target
+                }
+            }
             val outP = activeProc(); val inP = spareProc()
             outP.resetTransition(); inP.resetTransition()
             setActiveLufsGain(lufsGain(cur)); setSpareLufsGain(lufsGain(target))

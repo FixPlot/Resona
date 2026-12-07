@@ -177,6 +177,20 @@ object JamManager {
                 }
 
                 if (Build.VERSION.SDK_INT >= 29) {
+                    val relPath = "${Environment.DIRECTORY_MUSIC}/Resona Jam/"
+                    val alreadyExists = runCatching {
+                        app.contentResolver.query(
+                            MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
+                            arrayOf(MediaStore.Audio.Media._ID),
+                            "${MediaStore.MediaColumns.DISPLAY_NAME} = ? AND (${MediaStore.MediaColumns.RELATIVE_PATH} = ? OR ${MediaStore.MediaColumns.RELATIVE_PATH} = ?)",
+                            arrayOf(finalName, relPath, relPath.trimEnd('/')),
+                            null
+                        )?.use { it.moveToFirst() } ?: false
+                    }.getOrDefault(false)
+                    if (alreadyExists) {
+                        AppToast.show(if (en) "Already saved in Music/Resona Jam" else "Уже сохранено в Music/Resona Jam")
+                        return@launch
+                    }
                     val cv = ContentValues().apply {
                         put(MediaStore.MediaColumns.DISPLAY_NAME, finalName)
                         put(MediaStore.MediaColumns.MIME_TYPE, mime)
@@ -186,16 +200,25 @@ object JamManager {
                     }
                     val uri = app.contentResolver.insert(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, cv)
                         ?: error("MediaStore insert failed")
-                    app.contentResolver.openOutputStream(uri)?.use { out ->
-                        srcFile.inputStream().use { inp -> inp.copyTo(out) }
-                    } ?: error("Output stream unavailable")
-                    cv.clear()
-                    cv.put(MediaStore.MediaColumns.IS_PENDING, 0)
-                    app.contentResolver.update(uri, cv, null, null)
+                    try {
+                        app.contentResolver.openOutputStream(uri)?.use { out ->
+                            srcFile.inputStream().use { inp -> inp.copyTo(out) }
+                        } ?: error("Output stream unavailable")
+                        cv.clear()
+                        cv.put(MediaStore.MediaColumns.IS_PENDING, 0)
+                        app.contentResolver.update(uri, cv, null, null)
+                    } catch (e: Exception) {
+                        runCatching { app.contentResolver.delete(uri, null, null) }
+                        throw e
+                    }
                 } else {
                     @Suppress("DEPRECATION")
                     val dir = java.io.File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MUSIC), "Resona Jam").apply { mkdirs() }
                     val dst = java.io.File(dir, finalName)
+                    if (dst.exists() && dst.length() > 256L) {
+                        AppToast.show(if (en) "Already saved in Music/Resona Jam" else "Уже сохранено в Music/Resona Jam")
+                        return@launch
+                    }
                     srcFile.copyTo(dst, overwrite = true)
                     MediaScannerConnection.scanFile(app, arrayOf(dst.absolutePath), arrayOf(mime), null)
                 }
@@ -204,6 +227,17 @@ object JamManager {
                 AppToast.show(e.message?.take(100) ?: if (en) "Failed to save track" else "Не удалось сохранить трек", isError = true)
             }
         }
+    }
+
+    fun refreshHostIp(): String {
+        val ip = PhoneConnectManager.refreshLocalIpPublic()
+        if (_state.value.isHost && ip.isNotBlank() && !ip.startsWith("127.")) {
+            val nextAddr = "$ip:${PhoneConnectManager.PHONE_HTTP_PORT}"
+            if (_state.value.hostAddress != nextAddr) {
+                _state.update { it.copy(hostAddress = nextAddr) }
+            }
+        }
+        return ip
     }
 
     fun startHostSession() {
@@ -268,7 +302,8 @@ object JamManager {
             }
         }
 
-        ntpSamples.clear()
+        synchronized(ntpSamples) { ntpSamples.clear() }
+        trackDtoRegistry.clear()
         trackUidById.clear()
         failedDownloads.clear()
         clockOffsetMs = 0L
@@ -378,7 +413,7 @@ object JamManager {
                     catArr.put(
                         JamTrackDto.fromLocalTrack(
                             t, selfId, selfName, myIp, PhoneConnectManager.PHONE_HTTP_PORT, myPin
-                        ).toJson(includeWaveform = true)
+                        ).toJson(includeWaveform = false)
                     )
                 }
 
@@ -399,7 +434,8 @@ object JamManager {
                     error(resp.optString("error", "Join failed"))
                 }
 
-                ntpSamples.clear()
+                synchronized(ntpSamples) { ntpSamples.clear() }
+                trackDtoRegistry.clear()
                 trackUidById.clear()
                 failedDownloads.clear()
                 lastExecutedTransitionId = -1L
@@ -482,18 +518,28 @@ object JamManager {
 
     private fun rebuildHostExtraTracks() {
         if (!_state.value.isHost) return
-        val localTracks = DjEngine.state.value.allTracks
+        val djSt = DjEngine.state.value
+        val localTracks = djSt.allTracks
+        val activeQueueIds = djSt.queue.mapTo(HashSet()) { it.id }
+        val activePeerIds = peersMap.keys.toSet()
+        val nextReg = HashMap<Long, JamTrackDto>()
+        for ((tid, dto) in trackDtoRegistry) {
+            if (tid in activeQueueIds && dto.ownerId in activePeerIds) {
+                nextReg[tid] = dto
+            }
+        }
         val remotes = ArrayList<Track>()
-        trackDtoRegistry.clear()
         for ((_, dtos) in peerCatalogs) {
             for (dto in dtos) {
                 val tr = dto.toRemoteTrack(localTracks, selfId)
                 if (tr.isRemoteJam) {
-                    trackDtoRegistry[tr.id] = dto
+                    nextReg[tr.id] = dto
                     remotes.add(tr)
                 }
             }
         }
+        trackDtoRegistry.clear()
+        trackDtoRegistry.putAll(nextReg)
         DjEngine.setJamExtraTracks(if (_state.value.sharedPool) remotes else emptyList())
     }
 
@@ -943,6 +989,7 @@ object JamManager {
                 val to = qArr.optJSONObject(i) ?: continue
                 val dto = JamTrackDto.fromJson(to, hostHost, hostPin, hostPort, hostOwnerId)
                 val tr = dto.toRemoteTrack(localTracks, selfId)
+                if (tr.isRemoteJam) trackDtoRegistry[tr.id] = dto
                 trackUidById[tr.id] = dto.uid
                 resolvedQueue.add(tr)
                 sigBuilder.append(tr.id).append(',')
@@ -952,8 +999,10 @@ object JamManager {
         val sig = sigBuilder.toString()
 
         val curDto = o.optJSONObject("current")?.let { JamTrackDto.fromJson(it, hostHost, hostPin, hostPort, hostOwnerId) }
-        val targetTrack = curDto?.toRemoteTrack(localTracks, selfId)?.also { trackUidById[it.id] = curDto.uid }
-            ?: resolvedQueue.getOrNull(qIdx)
+        val targetTrack = curDto?.toRemoteTrack(localTracks, selfId)?.also {
+            if (it.isRemoteJam) trackDtoRegistry[it.id] = curDto
+            trackUidById[it.id] = curDto.uid
+        } ?: resolvedQueue.getOrNull(qIdx)
         val trObj = o.optJSONObject("transition")
         val activeTr = trObj?.let { JamActiveTransition.fromJson(it, hostHost, hostPin, hostPort, hostOwnerId) }
 
@@ -1026,7 +1075,7 @@ object JamManager {
                     val myIp = conn.localIp.takeIf { it.isNotBlank() && !it.startsWith("127.") } ?: PhoneConnectManager.detectLanIpPublic()
                     val myPin = if (conn.requireLanPin) conn.lanPin else ""
                     val dto = if (track.isRemoteJam) {
-                        trackDtoRegistry[track.id] ?: JamTrackDto.fromLocalTrack(track, selfId, selfName, myIp, PhoneConnectManager.PHONE_HTTP_PORT, myPin)
+                        trackDtoRegistry[track.id] ?: return@launch
                     } else {
                         JamTrackDto.fromLocalTrack(track, selfId, selfName, myIp, PhoneConnectManager.PHONE_HTTP_PORT, myPin)
                     }

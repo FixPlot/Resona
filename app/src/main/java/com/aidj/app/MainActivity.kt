@@ -248,6 +248,12 @@ class MainActivity : ComponentActivity() {
         if (ok && !onboardingAtStart && DjEngine.state.value.allTracks.isEmpty()) DjEngine.loadLibrary(this)
     }
 
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        JamManager.handleDeepLink(intent.data)
+    }
+
     override fun onStart() {
         super.onStart()
         isAppForegroundState.value = true
