@@ -49,6 +49,7 @@ data class ThemeConfig(
     val lyricsWordBreakdown: Boolean = true,
     val lyricsTranslateLang: LyricsTranslateLang = LyricsTranslateLang.AUTO,
     val spicyLyricsKey: String = "",
+    val customVolumeHud: Boolean = true,
 )
 
 object ThemeStore {
@@ -86,6 +87,7 @@ object ThemeStore {
             lyricsWordBreakdown = p.getBoolean("lyricsWordBreakdown", true),
             lyricsTranslateLang = runCatching { LyricsTranslateLang.valueOf(p.getString("lyricsTranslateLang", "AUTO")!!) }.getOrDefault(LyricsTranslateLang.AUTO),
             spicyLyricsKey = p.getString("spicyLyricsKey", "") ?: "",
+            customVolumeHud = p.getBoolean("customVolumeHud", true),
         )
     }
 
@@ -118,6 +120,7 @@ object ThemeStore {
             ?.putBoolean("lyricsWordBreakdown", next.lyricsWordBreakdown)
             ?.putString("lyricsTranslateLang", next.lyricsTranslateLang.name)
             ?.putString("spicyLyricsKey", next.spicyLyricsKey.trim())
+            ?.putBoolean("customVolumeHud", next.customVolumeHud)
             ?.apply()
     }
 

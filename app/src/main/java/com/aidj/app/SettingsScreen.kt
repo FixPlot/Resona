@@ -559,6 +559,15 @@ private fun AppearanceSettingsContent(theme: ThemeConfig, accent: Color, onOpenC
             SegmentedChoice(listOf(WaveformStyle.TAPE to s.waveTape, WaveformStyle.STATIC to s.waveStatic), theme.waveformStyle, accent) { w -> ThemeStore.update { it.copy(waveformStyle = w) } }
             Spacer(Modifier.height(6.dp))
             ToggleRow(s.showRemTitle, s.showRemSub, theme.showRemaining, accent) { v -> ThemeStore.update { it.copy(showRemaining = v) } }
+            ToggleRow(
+                if (s.isEn) "Custom volume bar" else "Кастомная панель громкости",
+                if (s.isEn) "Replaces system volume popup inside Resona" else "Заменяет системную полоску внутри плеера на раскрывающуюся пилюлю",
+                theme.customVolumeHud,
+                accent
+            ) { v ->
+                ThemeStore.update { it.copy(customVolumeHud = v) }
+                if (!v) VolumeHudController.dismiss()
+            }
         }
 
         Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {

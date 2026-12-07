@@ -409,6 +409,15 @@ internal fun DjScreen(
     val conn by PhoneConnectManager.state.collectAsState()
     val jam by JamManager.state.collectAsState()
     val effPcRemote = pcRemoteActive && !jam.isActive
+    val volumeHud by VolumeHudController.state.collectAsState()
+    val hasOutputPill = outState.hasExternalDevices ||
+        outState.activeRoute != AudioOutputRoute.SPEAKER ||
+        conn.pcConnected ||
+        jam.isActive
+    val inlineVolumeInPlayer = !isLand && activeScreen == ActiveScreen.PLAYER &&
+        hasOutputPill && !showDeskMode && !isVisStageOpen && !showOnboarding && !showLyricsEditor
+    val floatingVolumeAtBottom = !isLand && activeScreen == ActiveScreen.PLAYER &&
+        !hasOutputPill && !showDeskMode && !isVisStageOpen
     LaunchedEffect(effPcRemote) {
         if (effPcRemote) {
             showInlineLyrics = false
@@ -959,22 +968,21 @@ internal fun DjScreen(
                                             }
                                         }
 
-                                        val showOutputPill = outState.hasExternalDevices ||
-                                            outState.activeRoute != AudioOutputRoute.SPEAKER ||
-                                            conn.pcConnected ||
-                                            jam.isActive
-                                        if (showOutputPill) {
-                                            Row(
-                                                modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp).padding(top = 2.dp),
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.Start
+                                        if (hasOutputPill) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .height(44.dp)
+                                                    .padding(horizontal = 18.dp),
+                                                contentAlignment = Alignment.CenterStart
                                             ) {
-                                                PlayerOutputPill(
+                                                MorphingOutputVolumePill(
+                                                    hud = volumeHud,
                                                     outState = outState,
                                                     conn = conn,
                                                     jam = jam,
                                                     accent = accent,
-                                                    onClick = { Haptics.tick(ctx, view); showOutputSheet = true }
+                                                    onOpenOutputSheet = { Haptics.tick(ctx, view); showOutputSheet = true }
                                                 )
                                             }
                                         }
@@ -1226,6 +1234,7 @@ internal fun DjScreen(
                 targetValue = when {
                     isLand -> 16.dp
                     activeScreen != ActiveScreen.PLAYER && (effPcRemote || st.current != null) -> 136.dp
+                    activeScreen == ActiveScreen.PLAYER && volumeHud.visible && !showDeskMode && !isVisStageOpen -> 116.dp
                     else -> 72.dp
                 },
                 animationSpec = tween(220, easing = FastOutSlowInEasing),
@@ -1318,6 +1327,29 @@ internal fun DjScreen(
                     .align(Alignment.BottomCenter)
                     .navigationBarsPadding()
                     .padding(bottom = toastBottomPad, start = 20.dp, end = 20.dp)
+            )
+
+            FloatingVolumeHudOverlay(
+                visible = volumeHud.visible && !inlineVolumeInPlayer && !showOnboarding && !showLyricsEditor,
+                placeAtBottom = floatingVolumeAtBottom,
+                hud = volumeHud,
+                outState = outState,
+                conn = conn,
+                jam = jam,
+                accent = accent,
+                onOpenOutputSheet = { Haptics.tick(ctx, view); showOutputSheet = true },
+                modifier = if (floatingVolumeAtBottom) {
+                    Modifier
+                        .align(Alignment.BottomCenter)
+                        .navigationBarsPadding()
+                        .padding(bottom = 62.dp, start = 18.dp, end = 18.dp)
+                } else {
+                    Modifier
+                        .align(Alignment.TopCenter)
+                        .statusBarsPadding()
+                        .padding(top = if (isLand) 10.dp else 8.dp, start = 18.dp, end = 18.dp)
+                        .widthIn(max = 420.dp)
+                }
             )
         }
 

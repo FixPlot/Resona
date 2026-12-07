@@ -290,6 +290,13 @@ class MainActivity : ComponentActivity() {
         if (ok && !onboardingAtStart && DjEngine.state.value.allTracks.isEmpty()) DjEngine.loadLibrary(this)
     }
 
+    override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
+        if (VolumeHudController.handleHardwareKey(this, event.keyCode, event.action, event.repeatCount)) {
+            return true
+        }
+        return super.dispatchKeyEvent(event)
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)

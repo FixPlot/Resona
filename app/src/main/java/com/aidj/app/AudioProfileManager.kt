@@ -99,6 +99,7 @@ object AudioProfileManager {
                 val stream = intent?.getIntExtra("android.media.EXTRA_VOLUME_STREAM_TYPE", -1) ?: -1
                 if (stream != -1 && stream != AudioManager.STREAM_MUSIC) return
                 refreshDvcHeadroom()
+                context?.let { VolumeHudController.syncExternalVolume(it) }
             }
         }
         val filter = IntentFilter("android.media.VOLUME_CHANGED_ACTION")

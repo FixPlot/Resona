@@ -509,30 +509,6 @@ internal fun OrderOptionsDropdownMenu(
                 onDismiss()
             }
         )
-        DropdownMenuItem(
-            text = {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    IconSparkle(accent, 18.dp)
-                    Column(Modifier.weight(1f)) {
-                        Text(if (s.isEn) "Mix now" else "Свести сейчас", color = Color.White, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold)
-                        Text(if (s.isEn) "Transition to next track" else "Плавный переход к следующему", color = Color.White.copy(alpha = 0.55f), fontSize = 11.sp)
-                    }
-                }
-            },
-            onClick = { Haptics.snap(ctx, view); onMix(); onDismiss() }
-        )
-        DropdownMenuItem(
-            text = {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    IconDeskMode(accent, 18.dp)
-                    Column(Modifier.weight(1f)) {
-                        Text(if (s.isEn) "Desk Mode" else "Настольный режим", color = accent, fontSize = 13.5.sp, fontWeight = FontWeight.Bold)
-                        Text(if (s.isEn) "Clock, spectrum & live lyrics stand" else "Часы, спектр и живой текст", color = Color.White.copy(alpha = 0.55f), fontSize = 11.sp)
-                    }
-                }
-            },
-            onClick = { Haptics.snap(ctx, view); onDismiss(); onOpenDeskMode() }
-        )
     }
 }
 

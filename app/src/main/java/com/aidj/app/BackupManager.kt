@@ -136,6 +136,7 @@ object BackupManager {
             .put("lyricsFontSize", th.lyricsFontSize.name)
             .put("lyricsWordBreakdown", th.lyricsWordBreakdown)
             .put("lyricsTranslateLang", th.lyricsTranslateLang.name)
+            .put("customVolumeHud", th.customVolumeHud)
 
         val foldersObj = JSONObject()
             .put("mode", TrackRepository.getFolderMode(app).name)
@@ -327,7 +328,8 @@ object BackupManager {
                         lyricsOffsetMs = t.optInt("lyricsOffsetMs", cur.lyricsOffsetMs).coerceIn(-400, 400),
                         lyricsFontSize = runCatching { LyricsFontSize.valueOf(t.optString("lyricsFontSize", cur.lyricsFontSize.name)) }.getOrDefault(cur.lyricsFontSize),
                         lyricsWordBreakdown = t.optBoolean("lyricsWordBreakdown", cur.lyricsWordBreakdown),
-                        lyricsTranslateLang = runCatching { LyricsTranslateLang.valueOf(t.optString("lyricsTranslateLang", cur.lyricsTranslateLang.name)) }.getOrDefault(cur.lyricsTranslateLang)
+                        lyricsTranslateLang = runCatching { LyricsTranslateLang.valueOf(t.optString("lyricsTranslateLang", cur.lyricsTranslateLang.name)) }.getOrDefault(cur.lyricsTranslateLang),
+                        customVolumeHud = t.optBoolean("customVolumeHud", cur.customVolumeHud)
                     )
                 }
                 applied++
