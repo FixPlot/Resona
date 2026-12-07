@@ -960,3 +960,108 @@ private fun VolumeSliderCanvas(
         drawCircle(Color.White, tr * 0.40f, Offset(tx, cy))
     }
 }
+
+@Composable
+fun MiniPlayerInlineVolumeBar(
+    hud: VolumeHudState,
+    outState: AudioOutputUiState,
+    conn: PhoneConnectUiState,
+    jam: JamUiState,
+    accent: Color,
+    modifier: Modifier = Modifier
+) {
+    val en = LocalStrings.current.isEn
+    val ctx = LocalContext.current
+
+    val isPc = hud.isPcMode && !jam.isActive && conn.controlPcMode && conn.pcConnected
+    val targetFrac = if (isPc) {
+        if (hud.pcMuted) 0f else hud.pcVolume.coerceIn(0f, 1f)
+    } else {
+        (hud.step.toFloat() / hud.maxStep.coerceAtLeast(1).toFloat()).coerceIn(0f, 1f)
+    }
+
+    var dragFrac by remember { mutableStateOf<Float?>(null) }
+    LaunchedEffect(hud.visible) { if (!hud.visible) dragFrac = null }
+    val animFrac by animateFloatAsState(
+        targetValue = targetFrac,
+        animationSpec = spring(dampingRatio = 0.84f, stiffness = 320f),
+        label = "miniVolFrac"
+    )
+    val shownFrac = dragFrac ?: animFrac
+    val isMutedNow = shownFrac <= 0.005f || hud.isMuted
+    val deviceTitle = resolvePillDeviceLabel(isPc, outState, conn, en)
+
+    val iconPop = remember { Animatable(1f) }
+    LaunchedEffect(hud.interactionNonce) {
+        if (hud.interactionNonce != 0L && hud.visible) {
+            iconPop.snapTo(1.14f)
+            iconPop.animateTo(1f, spring(dampingRatio = 0.58f, stiffness = 420f))
+        }
+    }
+
+    val mutedColor = Color(0xFFF87171)
+    val barColor by animateColorAsState(
+        if (isMutedNow) mutedColor else accent,
+        tween(180),
+        label = "miniVolCol"
+    )
+
+    Row(
+        modifier = modifier.padding(start = 12.dp, end = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .size(36.dp)
+                .graphicsLayer {
+                    val s = iconPop.value
+                    scaleX = s; scaleY = s
+                }
+                .clip(CircleShape)
+                .background(barColor.copy(alpha = if (isMutedNow) 0.22f else 0.16f))
+                .clickable { VolumeHudController.toggleMute(ctx) },
+            contentAlignment = Alignment.Center
+        ) {
+            when {
+                isMutedNow -> IconVolumeMuted(mutedColor, 17.dp)
+                isPc -> IconLaptop(accent, 17.dp)
+                else -> DeviceKindIcon(outState.activeKind, accent, 17.dp)
+            }
+        }
+
+        Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
+            Text(
+                text = deviceTitle,
+                color = Color.White.copy(alpha = 0.86f),
+                fontSize = 11.5.sp,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .padding(start = 7.dp, top = 11.dp, end = 4.dp)
+            )
+            VolumeSliderCanvas(
+                isPc = isPc,
+                shownFrac = shownFrac,
+                isDragging = dragFrac != null,
+                barColor = barColor,
+                interactive = true,
+                trackCenterYFraction = 0.67f,
+                onDragFracChange = { dragFrac = it },
+                modifier = Modifier.fillMaxSize()
+            )
+        }
+
+        Text(
+            text = "${(shownFrac * 100f).roundToInt()}%",
+            color = barColor,
+            fontSize = 12.5.sp,
+            fontWeight = FontWeight.ExtraBold,
+            textAlign = TextAlign.End,
+            maxLines = 1,
+            modifier = Modifier.width(36.dp)
+        )
+    }
+}

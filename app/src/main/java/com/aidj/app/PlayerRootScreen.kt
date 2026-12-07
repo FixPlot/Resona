@@ -415,8 +415,13 @@ internal fun DjScreen(
         outState.activeRoute != AudioOutputRoute.SPEAKER ||
         conn.pcConnected ||
         jam.isActive
+    val hudDensity = androidx.compose.ui.platform.LocalDensity.current
+    val hudImeOpen = WindowInsets.ime.getBottom(hudDensity) > 0
+    val miniPlayerVisible = !isLand && activeScreen != ActiveScreen.PLAYER && (effPcRemote || st.current != null)
     val inlineVolumeInPlayer = !isLand && activeScreen == ActiveScreen.PLAYER &&
         hasOutputPill && dialogHostCount == 0 && !showDeskMode && !isVisStageOpen && !showOnboarding && !showLyricsEditor
+    val inlineVolumeInMiniPlayer = miniPlayerVisible && !hudImeOpen &&
+        dialogHostCount == 0 && !showDeskMode && !isVisStageOpen && !showOnboarding && !showLyricsEditor
     val floatingVolumeAtBottom = !isLand
     LaunchedEffect(effPcRemote) {
         if (effPcRemote) {
@@ -1162,6 +1167,9 @@ internal fun DjScreen(
                             st = st,
                             conn = conn,
                             jam = jam,
+                            outState = outState,
+                            volumeHud = volumeHud,
+                            showInlineVolume = volumeHud.visible && inlineVolumeInMiniPlayer,
                             accent = accent,
                             onToggle = { PlaybackRouter.togglePlay(ctx) },
                             onExpand = { activeScreen = ActiveScreen.PLAYER }
@@ -1329,8 +1337,6 @@ internal fun DjScreen(
                     .padding(bottom = toastBottomPad, start = 20.dp, end = 20.dp)
             )
 
-            val hudDensity = androidx.compose.ui.platform.LocalDensity.current
-            val hudImeOpen = WindowInsets.ime.getBottom(hudDensity) > 0
             val hudBottomPad = when {
                 hudImeOpen -> 10.dp
                 showDeskMode || isVisStageOpen -> 18.dp
@@ -1338,7 +1344,7 @@ internal fun DjScreen(
                 else -> 62.dp
             }
             FloatingVolumeHudOverlay(
-                visible = volumeHud.visible && !inlineVolumeInPlayer && dialogHostCount == 0 && !showOnboarding && !showLyricsEditor,
+                visible = volumeHud.visible && !inlineVolumeInPlayer && !inlineVolumeInMiniPlayer && dialogHostCount == 0 && !showOnboarding && !showLyricsEditor,
                 placeAtBottom = floatingVolumeAtBottom,
                 hud = volumeHud,
                 outState = outState,
