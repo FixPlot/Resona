@@ -34,3 +34,5 @@
 -keep class com.aidj.app.ListenEvent { *; }
 -keep class com.aidj.app.LibraryAiConfig { *; }
 -keep class com.aidj.app.LyricsTranslateConfig { *; }
+-keep class com.aidj.app.VisualizerConfig { *; }
+-keep class com.aidj.app.VisualizerPreset { *; }

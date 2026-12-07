@@ -176,6 +176,8 @@ internal fun LandscapeNavigationRail(
     onTogglePlay: () -> Unit,
     onOpenPcSettings: () -> Unit,
     onOpenJamHub: () -> Unit = onOpenPcSettings,
+    visActive: Boolean = false,
+    onOpenVisualizer: () -> Unit = {},
     onOpenDeskMode: () -> Unit
 ) {
     val ctx = LocalContext.current
@@ -314,6 +316,21 @@ internal fun LandscapeNavigationRail(
                     modifier = Modifier
                         .size(38.dp)
                         .clip(RoundedCornerShape(12.dp))
+                        .background(if (visActive) accent.copy(alpha = 0.20f) else Color.White.copy(alpha = 0.07f))
+                        .border(
+                            0.7.dp,
+                            if (visActive) accent.copy(alpha = 0.52f) else Color.White.copy(alpha = 0.12f),
+                            RoundedCornerShape(12.dp)
+                        )
+                        .clickable { onOpenVisualizer() },
+                    contentAlignment = Alignment.Center
+                ) {
+                    IconVisualizer(if (visActive) accent else Color.White.copy(alpha = 0.84f), 19.dp)
+                }
+                Box(
+                    modifier = Modifier
+                        .size(38.dp)
+                        .clip(RoundedCornerShape(12.dp))
                         .background(accent.copy(alpha = 0.14f))
                         .border(0.7.dp, accent.copy(alpha = 0.42f), RoundedCornerShape(12.dp))
                         .clickable { onOpenDeskMode() },
@@ -370,6 +387,8 @@ internal fun OrderOptionsDropdownMenu(
     accent: Color,
     onDismiss: () -> Unit,
     onMix: () -> Unit,
+    visActive: Boolean = false,
+    onOpenVisualizer: () -> Unit = {},
     onOpenDeskMode: () -> Unit
 ) {
     val s = LocalStrings.current
@@ -521,6 +540,18 @@ internal fun OrderOptionsDropdownMenu(
         DropdownMenuItem(
             text = {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    IconVisualizer(if (visActive) accent else Color.White.copy(alpha = 0.82f), 18.dp)
+                    Column(Modifier.weight(1f)) {
+                        Text(if (s.isEn) "Visualizer Studio" else "Визуализатор (GPU)", color = if (visActive) accent else Color.White, fontSize = 13.5.sp, fontWeight = if (visActive) FontWeight.Bold else FontWeight.SemiBold)
+                        Text(if (s.isEn) "OpenGL scenes, shaders & tuning" else "OpenGL сцены, .glsl и тюнинг", color = Color.White.copy(alpha = 0.55f), fontSize = 11.sp)
+                    }
+                }
+            },
+            onClick = { Haptics.tick(ctx, view); onDismiss(); onOpenVisualizer() }
+        )
+        DropdownMenuItem(
+            text = {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     IconDeskMode(accent, 18.dp)
                     Column(Modifier.weight(1f)) {
                         Text(if (s.isEn) "Desk Mode" else "Настольный режим", color = accent, fontSize = 13.5.sp, fontWeight = FontWeight.Bold)
@@ -567,7 +598,11 @@ internal fun LandscapePlayerView(
     onOpenAddToPlaylist: (Track) -> Unit,
     onOpenQueue: () -> Unit,
     onOpenSleepTimer: () -> Unit,
-    onOpenDeskMode: () -> Unit
+    onOpenDeskMode: () -> Unit,
+    visCfg: VisualizerConfig = VisualizerConfig(),
+    visPreset: VisualizerPreset? = null,
+    visKeepAlive: Boolean = false,
+    onOpenVisualizer: () -> Unit = {}
 ) {
     val s = LocalStrings.current
     val ctx = LocalContext.current
@@ -696,6 +731,18 @@ internal fun LandscapePlayerView(
                             if (img != null) Image(img, "Cover", contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
                             else Box(Modifier.fillMaxSize().background(Brush.linearGradient(listOf(bgTop, Color(0xFF10131C)))), contentAlignment = Alignment.Center) {
                                 Text("RESONA", color = Color.White.copy(alpha = 0.25f), fontSize = 28.sp, fontWeight = FontWeight.Black, letterSpacing = 4.sp)
+                            }
+                            if (page == pagerState.currentPage && visCfg.placement == VisualizerPlacement.COVER && visPreset != null) {
+                                VisualizerSurfaceView(
+                                    preset = visPreset,
+                                    config = visCfg,
+                                    accent = accent,
+                                    secondary = bgTop,
+                                    isPlaying = unified.isPlaying,
+                                    isUiActive = isUiActive,
+                                    keepAliveWhenPaused = visKeepAlive,
+                                    modifier = Modifier.fillMaxSize().graphicsLayer { alpha = visCfg.opacity.coerceIn(0.35f, 1f) }
+                                )
                             }
 
                             if (page == st.queueIndex) {
@@ -943,6 +990,8 @@ internal fun LandscapePlayerView(
                                     accent = accent,
                                     onDismiss = { showOrderMenu = false },
                                     onMix = onMix,
+                                    visActive = visCfg.isActive,
+                                    onOpenVisualizer = onOpenVisualizer,
                                     onOpenDeskMode = onOpenDeskMode
                                 )
                             }

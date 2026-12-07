@@ -256,7 +256,9 @@ internal fun DjScreen(
     onRequestFileWrite: (Uri, (Boolean) -> Unit) -> Unit = { _, cb -> cb(false) },
     onRequestFileDelete: (Uri, (Boolean) -> Unit) -> Unit = { _, cb -> cb(false) },
     onPickCoverImage: ((Uri) -> Unit) -> Unit = {},
-    onExportLyricsFile: (String, String) -> Unit = { _, _ -> }
+    onExportLyricsFile: (String, String) -> Unit = { _, _ -> },
+    onImportVisualizerPreset: () -> Unit = {},
+    onExportVisualizerPreset: (String, String) -> Unit = { _, _ -> }
 ) {
     val st by DjEngine.state.collectAsState()
     val updState by AppUpdater.state.collectAsState()
@@ -293,11 +295,16 @@ internal fun DjScreen(
     var showUpdateSheet by remember { mutableStateOf(false) }
     var showDeskMode by remember { mutableStateOf(false) }
     var showInlineLyrics by remember { mutableStateOf(false) }
+    var showVisualizerSheet by remember { mutableStateOf(false) }
     var addToPlaylistTrack by remember { mutableStateOf<Track?>(null) }
+    val visCfg by VisualizerStore.config.collectAsState()
+    val visPresets by VisualizerStore.presets.collectAsState()
+    val activeVisPreset = remember(visCfg.activePresetId, visPresets) { VisualizerStore.activePreset(visCfg, visPresets) }
+    val isVisStageOpen = visCfg.placement == VisualizerPlacement.IMMERSIVE && activeScreen == ActiveScreen.PLAYER && !showDeskMode && !showLyricsEditor && !showOnboarding
     val isLand = isLandscapeLayout()
     val playerUiActive = isForeground && !showDeskMode && !showLyricsEditor && !showOnboarding
 
-    SyncSystemBarsForMode(isLand = isLand, isDeskMode = showDeskMode)
+    SyncSystemBarsForMode(isLand = isLand, isDeskMode = showDeskMode || isVisStageOpen)
     LaunchedEffect(isLand) {
         if (isLand && activeScreen == ActiveScreen.LYRICS) {
             activeScreen = ActiveScreen.PLAYER
@@ -313,9 +320,10 @@ internal fun DjScreen(
         activeScreen = ActiveScreen.SETTINGS
     }
 
-    BackHandler(enabled = showDeskMode || showLyricsEditor || showOnboarding || showSpotlightTour || showInlineLyrics || activeScreen != ActiveScreen.PLAYER) {
+    BackHandler(enabled = showDeskMode || isVisStageOpen || showLyricsEditor || showOnboarding || showSpotlightTour || showInlineLyrics || activeScreen != ActiveScreen.PLAYER) {
         when {
             showDeskMode -> showDeskMode = false
+            isVisStageOpen -> VisualizerStore.exitImmersive()
             showLyricsEditor -> showLyricsEditor = false
             showOnboarding -> {} // block accidental back navigation into underlying UI
             showSpotlightTour -> { showSpotlightTour = false; activeScreen = ActiveScreen.PLAYER }
@@ -337,6 +345,23 @@ internal fun DjScreen(
     var syncing by remember { mutableStateOf(false) }
     var userSwiped by remember { mutableStateOf(false) }
     LaunchedEffect(st.libraryRev) { if (st.allTracks.isNotEmpty()) { PlaylistStore.refresh(ctx, st.allTracks); GenreStore.ensureResolved(ctx, st.allTracks) } }
+    var lastVisTrackId by remember { mutableLongStateOf(Long.MIN_VALUE) }
+    LaunchedEffect(st.current?.id, visCfg.placement, visCfg.autoCycle) {
+        val cid = st.current?.id ?: return@LaunchedEffect
+        val prev = lastVisTrackId
+        lastVisTrackId = cid
+        if (prev != Long.MIN_VALUE && prev != cid && visCfg.isActive && visCfg.autoCycle == VisualizerAutoCycle.PER_TRACK) {
+            VisualizerStore.nextPreset()
+        }
+    }
+    LaunchedEffect(visCfg.placement, visCfg.autoCycle, st.isPlaying, isForeground) {
+        val sec = visCfg.autoCycle.sec
+        if (!visCfg.isActive || sec <= 0 || !st.isPlaying || !isForeground) return@LaunchedEffect
+        while (true) {
+            kotlinx.coroutines.delay(sec * 1000L)
+            VisualizerStore.nextPreset()
+        }
+    }
     val hasQueue = st.queue.isNotEmpty()
     val curScreenState by rememberUpdatedState(activeScreen)
 
@@ -447,6 +472,27 @@ internal fun DjScreen(
             if (!(activeScreen == ActiveScreen.LYRICS && theme.lyricsFluidBg)) {
                 PlayerBackground(visuals.trackId, visuals.bgBitmap, visuals.defaultBlurBg, theme, bgTop, bgMid, accent, activeScreen == ActiveScreen.PLAYER)
             }
+            if (visCfg.placement == VisualizerPlacement.BACKGROUND && activeScreen == ActiveScreen.PLAYER && !showDeskMode && !showLyricsEditor && !showOnboarding) {
+                VisualizerSurfaceView(
+                    preset = activeVisPreset,
+                    config = visCfg,
+                    accent = accent,
+                    secondary = bgTop,
+                    isPlaying = unified.isPlaying,
+                    isUiActive = playerUiActive,
+                    keepAliveWhenPaused = showVisualizerSheet,
+                    modifier = Modifier.fillMaxSize().graphicsLayer { alpha = visCfg.opacity.coerceIn(0.25f, 1f) }
+                )
+                Box(
+                    Modifier.fillMaxSize().background(
+                        Brush.verticalGradient(
+                            0f to Color.Black.copy(alpha = 0.22f),
+                            0.45f to Color.Black.copy(alpha = 0.12f),
+                            1f to Color.Black.copy(alpha = 0.54f)
+                        )
+                    )
+                )
+            }
 
             val mainScreenContent: @Composable () -> Unit = {
                     AnimatedContent(
@@ -498,7 +544,11 @@ internal fun DjScreen(
                                     onOpenAddToPlaylist = { tr -> addToPlaylistTrack = tr },
                                     onOpenQueue = { showQueueSheet = true },
                                     onOpenSleepTimer = { showSleepTimer = true },
-                                    onOpenDeskMode = { showDeskMode = true }
+                                    onOpenDeskMode = { showDeskMode = true },
+                                    visCfg = visCfg,
+                                    visPreset = activeVisPreset,
+                                    visKeepAlive = showVisualizerSheet,
+                                    onOpenVisualizer = { showVisualizerSheet = true }
                                 )
                             } else {
                                 BoxWithConstraints(
@@ -639,6 +689,18 @@ internal fun DjScreen(
                                                         if (img != null) Image(img, "Cover", contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
                                                         else Box(Modifier.fillMaxSize().background(Brush.linearGradient(listOf(bgTop, Color(0xFF10131C)))), contentAlignment = Alignment.Center) {
                                                             Text("RESONA", color = Color.White.copy(alpha = 0.25f), fontSize = 34.sp, fontWeight = FontWeight.Black, letterSpacing = 5.sp)
+                                                        }
+                                                        if (page == pagerState.currentPage && visCfg.placement == VisualizerPlacement.COVER) {
+                                                            VisualizerSurfaceView(
+                                                                preset = activeVisPreset,
+                                                                config = visCfg,
+                                                                accent = accent,
+                                                                secondary = bgTop,
+                                                                isPlaying = unified.isPlaying,
+                                                                isUiActive = playerUiActive,
+                                                                keepAliveWhenPaused = showVisualizerSheet,
+                                                                modifier = Modifier.fillMaxSize().graphicsLayer { alpha = visCfg.opacity.coerceIn(0.35f, 1f) }
+                                                            )
                                                         }
 
                                                         if (page == st.queueIndex) {
@@ -851,6 +913,8 @@ internal fun DjScreen(
                                                     accent = accent,
                                                     onDismiss = { showOrderMenu = false },
                                                     onMix = { PlaybackRouter.mixNow(ctx) },
+                                                    visActive = visCfg.isActive,
+                                                    onOpenVisualizer = { showVisualizerSheet = true },
                                                     onOpenDeskMode = { showDeskMode = true }
                                                 )
                                             }
@@ -901,14 +965,30 @@ internal fun DjScreen(
                                         Row(
                                             modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp).padding(top = 2.dp),
                                             verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.Start
+                                            horizontalArrangement = Arrangement.SpaceBetween
                                         ) {
-                                            PlayerOutputPill(
-                                                outState = outState,
-                                                conn = conn,
-                                                jam = jam,
+                                            Box(Modifier.weight(1f).padding(end = 8.dp), contentAlignment = Alignment.CenterStart) {
+                                                PlayerOutputPill(
+                                                    outState = outState,
+                                                    conn = conn,
+                                                    jam = jam,
+                                                    accent = accent,
+                                                    onClick = { Haptics.tick(ctx, view); showOutputSheet = true }
+                                                )
+                                            }
+                                            PlayerVisualizerPill(
+                                                cfg = visCfg,
+                                                preset = activeVisPreset,
                                                 accent = accent,
-                                                onClick = { Haptics.tick(ctx, view); showOutputSheet = true }
+                                                onClick = { Haptics.tick(ctx, view); showVisualizerSheet = true },
+                                                onLongClick = {
+                                                    Haptics.snap(ctx, view)
+                                                    val on = VisualizerStore.toggleQuick()
+                                                    AppToast.show(
+                                                        if (on) (if (s.isEn) "Visualizer: ${activeVisPreset.name}" else "Визуализатор: ${activeVisPreset.name}")
+                                                        else (if (s.isEn) "Visualizer off" else "Визуализатор выключен")
+                                                    )
+                                                }
                                             )
                                         }
                                     }
@@ -1016,6 +1096,7 @@ internal fun DjScreen(
                                     onImportBackup = onImportBackup,
                                     onOpenUpdateSheet = { showUpdateSheet = true },
                                     onPickIconImage = onPickCoverImage,
+                                    onOpenVisualizer = { showVisualizerSheet = true },
                                     onOpenPlayer = { activeScreen = ActiveScreen.PLAYER }
                                 )
                             }
@@ -1064,6 +1145,8 @@ internal fun DjScreen(
                             onTogglePlay = { PlaybackRouter.togglePlay(ctx) },
                             onOpenPcSettings = { openSettings(SettingsSection.PC_CONNECT) },
                             onOpenJamHub = { showOutputSheet = true },
+                            visActive = visCfg.isActive,
+                            onOpenVisualizer = { Haptics.tick(ctx, view); showVisualizerSheet = true },
                             onOpenDeskMode = { Haptics.snap(ctx, view); showDeskMode = true }
                         )
                     }
@@ -1218,6 +1301,27 @@ internal fun DjScreen(
                     onVibe = { PlaybackRouter.vibe(ctx) },
                     onSeek = { PlaybackRouter.seekTo(it) },
                     onClose = { showDeskMode = false }
+                )
+            }
+
+            AnimatedVisibility(
+                visible = isVisStageOpen,
+                enter = fadeIn(tween(240)),
+                exit = fadeOut(tween(180))
+            ) {
+                VisualizerStageOverlay(
+                    unified = unified,
+                    cfg = visCfg,
+                    preset = activeVisPreset,
+                    accent = accent,
+                    secondary = bgTop,
+                    isUiActive = playerUiActive,
+                    keepAliveWhenPaused = true,
+                    onTogglePlay = { PlaybackRouter.togglePlay(ctx) },
+                    onPrev = { PlaybackRouter.prev(ctx) },
+                    onNext = { PlaybackRouter.next(ctx) },
+                    onOpenStudio = { showVisualizerSheet = true },
+                    onClose = { VisualizerStore.exitImmersive() }
                 )
             }
 
@@ -1437,6 +1541,16 @@ internal fun DjScreen(
                     }
                 },
                 onDismiss = onClearPendingBackup
+            )
+        }
+        if (showVisualizerSheet) {
+            VisualizerStudioSheet(
+                accent = accent,
+                secondary = bgTop,
+                isPlaying = unified.isPlaying,
+                onImportFile = onImportVisualizerPreset,
+                onExportRvis = onExportVisualizerPreset,
+                onDismiss = { showVisualizerSheet = false }
             )
         }
         if (showUpdateSheet) {

@@ -9,6 +9,7 @@ object AudioSpectrumBus {
     const val FFT_SIZE = 2048
     const val HOP_SIZE = 1024
     const val BARS = 48
+    const val WAVE_POINTS = 64
     private const val RING_CAP = 96
 
     private val observers = AtomicInteger(0)
@@ -25,6 +26,7 @@ object AudioSpectrumBus {
 
     private val ringLock = Any()
     private val ring = Array(RING_CAP) { FloatArray(BARS) }
+    private val waveRing = Array(RING_CAP) { FloatArray(WAVE_POINTS) }
     private val ringTime = LongArray(RING_CAP)
     private var ringRead = 0
     private var ringWrite = 0
@@ -51,6 +53,7 @@ object AudioSpectrumBus {
     private val sinTab = DoubleArray(FFT_SIZE / 2) { i -> sin(-2.0 * PI * i / FFT_SIZE) }
     private val rawBars = FloatArray(BARS)
     private val smoothBars = FloatArray(BARS)
+    private val rawWave = FloatArray(WAVE_POINTS)
     private var cachedFs = -1.0
     private val barK0 = IntArray(BARS)
     private val barK1 = IntArray(BARS)
@@ -199,6 +202,42 @@ object AudioSpectrumBus {
         }
     }
 
+    fun sampleFrameAt(nowMs: Long, dstBars: FloatArray, dstWave: FloatArray): Boolean {
+        val nb = min(dstBars.size, BARS)
+        val nw = min(dstWave.size, WAVE_POINTS)
+        val targetMs = nowMs - userDelayOffsetMs.coerceIn(-400L, 600L)
+        synchronized(ringLock) {
+            if (ringCount <= 0) return false
+            while (ringCount >= 2) {
+                val nextIdx = (ringRead + 1) % RING_CAP
+                if (ringTime[nextIdx] <= targetMs) { ringRead = nextIdx; ringCount-- } else break
+            }
+            val t0 = ringTime[ringRead]
+            if (t0 > targetMs) {
+                if (t0 - targetMs > 2500L) { ringRead = 0; ringWrite = 0; ringCount = 0 }
+                return false
+            }
+            if (ringCount >= 2) {
+                val nextIdx = (ringRead + 1) % RING_CAP
+                val span = (ringTime[nextIdx] - t0).coerceAtLeast(1L)
+                val frac = ((targetMs - t0).toFloat() / span.toFloat()).coerceIn(0f, 1f)
+                val f0 = ring[ringRead]; val f1 = ring[nextIdx]
+                for (i in 0 until nb) dstBars[i] = f0[i] + (f1[i] - f0[i]) * frac
+                val w0 = waveRing[ringRead]; val w1 = waveRing[nextIdx]
+                for (i in 0 until nw) dstWave[i] = w0[i] + (w1[i] - w0[i]) * frac
+                return true
+            }
+            if (targetMs - t0 <= 180L) {
+                System.arraycopy(ring[ringRead], 0, dstBars, 0, nb)
+                System.arraycopy(waveRing[ringRead], 0, dstWave, 0, nw)
+                return true
+            }
+            ringRead = (ringRead + 1) % RING_CAP
+            ringCount--
+            return false
+        }
+    }
+
     private fun computeSpectrum(fs: Double, playAtMs: Long) {
         for (i in 0 until FFT_SIZE) {
             val j = bitRev[i]
@@ -250,8 +289,17 @@ object AudioSpectrumBus {
             val nx = rawBars[(b + 1).coerceAtMost(BARS - 1)]
             smoothBars[b] = p * 0.18f + c * 0.64f + nx * 0.18f
         }
+        val wStart = FFT_SIZE - 1024
+        val wStep = 1024 / WAVE_POINTS
+        for (w in 0 until WAVE_POINTS) {
+            var acc = 0f
+            val base = wStart + w * wStep
+            for (k in 0 until wStep) acc += sampleBuf[base + k]
+            rawWave[w] = (acc / wStep).coerceIn(-1.5f, 1.5f)
+        }
         synchronized(ringLock) {
             System.arraycopy(smoothBars, 0, ring[ringWrite], 0, BARS)
+            System.arraycopy(rawWave, 0, waveRing[ringWrite], 0, WAVE_POINTS)
             ringTime[ringWrite] = playAtMs
             ringWrite = (ringWrite + 1) % RING_CAP
             if (ringCount < RING_CAP) ringCount++ else ringRead = (ringRead + 1) % RING_CAP

@@ -558,3 +558,23 @@ fun IconMoonDim(tint: Color, size: Dp = 17.dp) {
         drawPath(p, tint, style = Stroke(sw, cap = StrokeCap.Round, join = StrokeJoin.Round))
     }
 }
+
+
+@Composable
+fun IconVisualizer(tint: Color, size: Dp = 19.dp) {
+    Canvas(Modifier.size(size)) {
+        val w = this.size.width; val h = this.size.height
+        val sw = w * 0.095f
+        drawCircle(tint.copy(alpha = 0.55f), w * 0.40f, Offset(w * 0.5f, h * 0.5f), style = Stroke(sw * 0.85f))
+        val wave = Path().apply {
+            moveTo(w * 0.14f, h * 0.52f)
+            lineTo(w * 0.28f, h * 0.52f)
+            lineTo(w * 0.39f, h * 0.25f)
+            lineTo(w * 0.52f, h * 0.75f)
+            lineTo(w * 0.64f, h * 0.36f)
+            lineTo(w * 0.74f, h * 0.52f)
+            lineTo(w * 0.86f, h * 0.52f)
+        }
+        drawPath(wave, tint, style = Stroke(sw, cap = StrokeCap.Round, join = StrokeJoin.Round))
+    }
+}

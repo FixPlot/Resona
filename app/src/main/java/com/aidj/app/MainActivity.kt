@@ -207,6 +207,48 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private val visualizerImportLauncher = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            lifecycleScope.launch {
+                val imported = withContext(Dispatchers.IO) {
+                    var dispName = uri.lastPathSegment?.substringAfterLast('/') ?: "Custom"
+                    runCatching {
+                        contentResolver.query(uri, arrayOf(MediaStore.MediaColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+                            if (c.moveToFirst()) c.getString(0)?.takeIf { it.isNotBlank() }?.let { dispName = it }
+                        }
+                    }
+                    VisualizerStore.importFromUri(this@MainActivity, uri, dispName)
+                }
+                val en = AppStrings.current().isEn
+                AppToast.show(
+                    if (imported != null) (if (en) "Loaded scene: ${imported.name}" else "Загружена сцена: ${imported.name}")
+                    else (if (en) "Unsupported .glsl / .rvis file" else "Не удалось прочитать .glsl / .rvis"),
+                    isError = imported == null
+                )
+            }
+        }
+    }
+
+    private var pendingVisualizerExportText: String = ""
+    private val visualizerExportLauncher = registerForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+        val txt = pendingVisualizerExportText
+        if (uri != null && txt.isNotEmpty()) {
+            lifecycleScope.launch {
+                val ok = withContext(Dispatchers.IO) {
+                    runCatching {
+                        contentResolver.openOutputStream(uri)?.use { it.write(txt.toByteArray(Charsets.UTF_8)) } != null
+                    }.getOrDefault(false)
+                }
+                val en = AppStrings.current().isEn
+                AppToast.show(
+                    if (ok) (if (en) "Preset .rvis exported" else "Пресет .rvis сохранён")
+                    else (if (en) "Export failed" else "Ошибка экспорта"),
+                    isError = !ok
+                )
+            }
+        }
+    }
+
     private var lrcTargetTrackId: Long = -1L
 
     private val lrcPicker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -289,6 +331,7 @@ class MainActivity : ComponentActivity() {
             navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
         )
         ThemeStore.init(this)
+        VisualizerStore.init(this)
         AppIconManager.init(this)
         FavoritesStore.init(this)
         TrackMetaStore.init(this)
@@ -358,7 +401,9 @@ class MainActivity : ComponentActivity() {
                     onRequestFileWrite = { u, cb -> requestMediaWrite(u, cb) },
                     onRequestFileDelete = { u, cb -> requestMediaDelete(u, cb) },
                     onPickCoverImage = { cb -> pendingCoverPickCallback = cb; coverImagePicker.launch(arrayOf("image/*")) },
-                    onExportLyricsFile = { name, body -> pendingLyricsExportText = body; lyricsExportLauncher.launch(name) }
+                    onExportLyricsFile = { name, body -> pendingLyricsExportText = body; lyricsExportLauncher.launch(name) },
+                    onImportVisualizerPreset = { visualizerImportLauncher.launch(arrayOf("*/*")) },
+                    onExportVisualizerPreset = { name, body -> pendingVisualizerExportText = body; visualizerExportLauncher.launch(name) }
                 )
             }
         }

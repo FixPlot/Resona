@@ -72,6 +72,7 @@ fun SettingsScreenContent(
     onImportBackup: () -> Unit = {},
     onOpenUpdateSheet: () -> Unit = {},
     onPickIconImage: ((Uri) -> Unit) -> Unit = {},
+    onOpenVisualizer: () -> Unit = {},
     onOpenPlayer: () -> Unit = {}
 ) {
     val s = LocalStrings.current
@@ -93,7 +94,7 @@ fun SettingsScreenContent(
                 SettingsSection.AUDIO_OUTPUT -> AudioOutputSettingsContent(st, accent)
                 SettingsSection.MIXER -> MixerSettingsContent(st, accent)
                 SettingsSection.LIBRARY -> LibrarySettingsContent(st, theme, accent, onOpenFolders, onImportIndex, onRescan)
-                SettingsSection.APPEARANCE -> AppearanceSettingsContent(theme, accent) { showGradColorPicker = true }
+                SettingsSection.APPEARANCE -> AppearanceSettingsContent(theme, accent, onOpenVisualizer) { showGradColorPicker = true }
                 SettingsSection.APP_ICON -> AppIconSettingsContent(accent = accent, onPickGalleryImage = onPickIconImage)
                 SettingsSection.LYRICS -> LyricsSettingsPanel(st, theme, accent)
                 SettingsSection.AI_DJ -> AiDjSettingsTab(st, accent)
@@ -478,10 +479,58 @@ private fun SettingsMenuRow(
 }
 
 @Composable
-private fun AppearanceSettingsContent(theme: ThemeConfig, accent: Color, onOpenColorPicker: () -> Unit) {
+private fun AppearanceSettingsContent(
+    theme: ThemeConfig,
+    accent: Color,
+    onOpenVisualizer: () -> Unit,
+    onOpenColorPicker: () -> Unit
+) {
     val s = LocalStrings.current
+    val visCfg by VisualizerStore.config.collectAsState()
+    val visPresets by VisualizerStore.presets.collectAsState()
+    val activeVis = remember(visCfg.activePresetId, visPresets) { VisualizerStore.activePreset(visCfg, visPresets) }
 
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(14.dp))
+                .background(if (visCfg.isActive) accent.copy(alpha = 0.12f) else Color.White.copy(alpha = 0.045f))
+                .border(
+                    0.7.dp,
+                    if (visCfg.isActive) accent.copy(alpha = 0.45f) else Color.White.copy(alpha = 0.09f),
+                    RoundedCornerShape(14.dp)
+                )
+                .clickable { onOpenVisualizer() }
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Box(
+                Modifier
+                    .size(36.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(accent.copy(alpha = if (visCfg.isActive) 0.22f else 0.12f)),
+                contentAlignment = Alignment.Center
+            ) { IconVisualizer(accent, 19.dp) }
+            Column(Modifier.weight(1f)) {
+                Text(
+                    if (s.isEn) "OpenGL Visualizer" else "OpenGL Визуализатор",
+                    color = Color.White,
+                    fontSize = 14.5.sp,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    if (visCfg.isActive) "${activeVis.name} · ${visCfg.placement.name}"
+                    else (if (s.isEn) "GPU shaders, trails & .glsl import" else "GPU-сцены, шлейфы и импорт .glsl"),
+                    color = if (visCfg.isActive) accent else Color.White.copy(alpha = 0.56f),
+                    fontSize = 11.5.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            IconChevronRight(accent, 16.dp)
+        }
         SettingsCard(if (s.isEn) "Theme & Background" else "Тема и фон") {
             SectionLabel(s.appLanguage)
             SegmentedChoice(listOf(AppLanguage.RU to "Русский", AppLanguage.EN to "English"), theme.appLanguage, accent) { lang -> ThemeStore.update { it.copy(appLanguage = lang) } }
