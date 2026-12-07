@@ -410,14 +410,14 @@ internal fun DjScreen(
     val jam by JamManager.state.collectAsState()
     val effPcRemote = pcRemoteActive && !jam.isActive
     val volumeHud by VolumeHudController.state.collectAsState()
+    val dialogHostCount by VolumeHudController.dialogHostCount.collectAsState()
     val hasOutputPill = outState.hasExternalDevices ||
         outState.activeRoute != AudioOutputRoute.SPEAKER ||
         conn.pcConnected ||
         jam.isActive
     val inlineVolumeInPlayer = !isLand && activeScreen == ActiveScreen.PLAYER &&
-        hasOutputPill && !showDeskMode && !isVisStageOpen && !showOnboarding && !showLyricsEditor
-    val floatingVolumeAtBottom = !isLand && activeScreen == ActiveScreen.PLAYER &&
-        !hasOutputPill && !showDeskMode && !isVisStageOpen
+        hasOutputPill && dialogHostCount == 0 && !showDeskMode && !isVisStageOpen && !showOnboarding && !showLyricsEditor
+    val floatingVolumeAtBottom = !isLand
     LaunchedEffect(effPcRemote) {
         if (effPcRemote) {
             showInlineLyrics = false
@@ -977,7 +977,7 @@ internal fun DjScreen(
                                                 contentAlignment = Alignment.CenterStart
                                             ) {
                                                 MorphingOutputVolumePill(
-                                                    hud = volumeHud,
+                                                    hud = if (dialogHostCount > 0) volumeHud.copy(visible = false) else volumeHud,
                                                     outState = outState,
                                                     conn = conn,
                                                     jam = jam,
@@ -1329,26 +1329,34 @@ internal fun DjScreen(
                     .padding(bottom = toastBottomPad, start = 20.dp, end = 20.dp)
             )
 
+            val hudDensity = androidx.compose.ui.platform.LocalDensity.current
+            val hudImeOpen = WindowInsets.ime.getBottom(hudDensity) > 0
+            val hudBottomPad = when {
+                hudImeOpen -> 10.dp
+                showDeskMode || isVisStageOpen -> 18.dp
+                activeScreen != ActiveScreen.PLAYER -> 63.dp
+                else -> 62.dp
+            }
             FloatingVolumeHudOverlay(
-                visible = volumeHud.visible && !inlineVolumeInPlayer && !showOnboarding && !showLyricsEditor,
+                visible = volumeHud.visible && !inlineVolumeInPlayer && dialogHostCount == 0 && !showOnboarding && !showLyricsEditor,
                 placeAtBottom = floatingVolumeAtBottom,
                 hud = volumeHud,
                 outState = outState,
                 conn = conn,
                 jam = jam,
                 accent = accent,
-                onOpenOutputSheet = { Haptics.tick(ctx, view); showOutputSheet = true },
                 modifier = if (floatingVolumeAtBottom) {
                     Modifier
                         .align(Alignment.BottomCenter)
-                        .navigationBarsPadding()
-                        .padding(bottom = 62.dp, start = 18.dp, end = 18.dp)
+                        .then(if (hudImeOpen) Modifier.imePadding() else Modifier.navigationBarsPadding())
+                        .padding(bottom = hudBottomPad, start = 18.dp, end = 18.dp)
+                        .widthIn(max = 420.dp)
                 } else {
                     Modifier
                         .align(Alignment.TopCenter)
                         .statusBarsPadding()
-                        .padding(top = if (isLand) 10.dp else 8.dp, start = 18.dp, end = 18.dp)
-                        .widthIn(max = 420.dp)
+                        .padding(top = 10.dp, start = 18.dp, end = 74.dp)
+                        .widthIn(max = 380.dp)
                 }
             )
         }

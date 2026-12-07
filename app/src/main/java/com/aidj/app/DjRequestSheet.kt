@@ -85,6 +85,7 @@ fun DjRequestModalSheet(
         containerColor = Color(0xFF11141D),
         contentColor = Color.White
     ) {
+        BindWindowVolumeKeys(accent = accent)
         Column(
             Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).imePadding().navigationBarsPadding()
                 .padding(horizontal = 20.dp).padding(bottom = 18.dp)

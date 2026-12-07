@@ -74,6 +74,7 @@ fun VisualizerStudioSheet(
         contentColor = Color.White,
         scrimColor = Color.Black.copy(alpha = 0.28f)
     ) {
+        BindWindowVolumeKeys(accent = accent)
         Column(
             modifier = Modifier
                 .fillMaxWidth()

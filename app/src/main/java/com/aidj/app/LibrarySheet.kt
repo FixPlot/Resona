@@ -717,6 +717,7 @@ fun AddToPlaylistSheet(
         containerColor = Color(0xFF141824),
         contentColor = Color.White
     ) {
+        BindWindowVolumeKeys(accent = accent)
         Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 20.dp).padding(bottom = 22.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(if (en) "Add to playlist" else "Добавить в плейлист", fontSize = 18.sp, fontWeight = FontWeight.Bold)
             Text("${track.artist} — ${track.title}", color = Color.White.copy(alpha = 0.58f), fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -817,6 +818,7 @@ private fun PickTracksForPlaylistSheet(
         containerColor = Color(0xFF11141D),
         contentColor = Color.White
     ) {
+        BindWindowVolumeKeys(accent = accent)
         Column(Modifier.fillMaxWidth().fillMaxHeight(0.84f).navigationBarsPadding().padding(horizontal = 18.dp).padding(bottom = 16.dp)) {
             Text(if (en) "Add tracks to «${playlist.name}»" else "Добавить в «${playlist.name}»", fontSize = 17.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Spacer(Modifier.height(10.dp))

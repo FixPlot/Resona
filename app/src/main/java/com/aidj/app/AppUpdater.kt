@@ -631,6 +631,7 @@ fun UpdateModalSheet(
         containerColor = Color(0xFF11141D),
         contentColor = Color.White
     ) {
+        BindWindowVolumeKeys(accent = accent)
         Column(
             modifier = Modifier
                 .fillMaxWidth()

@@ -3,6 +3,8 @@ package com.aidj.app
 import android.content.Context
 import android.media.AudioManager
 import android.view.KeyEvent
+import android.view.View
+import android.view.Window
 import androidx.compose.animation.*
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.Canvas
@@ -34,6 +36,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -42,6 +45,10 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.DialogWindowProvider
+import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupProperties
+import androidx.core.view.ViewCompat
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -62,11 +69,14 @@ data class VolumeHudState(
 )
 
 object VolumeHudController {
-    private const val AUTO_HIDE_MS = 2200L
+    private const val AUTO_HIDE_MS = 1900L
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
     private val _state = MutableStateFlow(VolumeHudState())
     val state = _state.asStateFlow()
+
+    private val _dialogHostCount = MutableStateFlow(0)
+    val dialogHostCount = _dialogHostCount.asStateFlow()
 
     private var hideJob: Job? = null
     @Volatile private var isUserDragging = false
@@ -74,6 +84,14 @@ object VolumeHudController {
     @Volatile private var lastNonZeroPcVol = 0.50f
     @Volatile private var lastPcSentMs = 0L
     @Volatile private var lastPcHapticBucket = -1
+
+    fun registerDialogHost() {
+        _dialogHostCount.update { it + 1 }
+    }
+
+    fun unregisterDialogHost() {
+        _dialogHostCount.update { (it - 1).coerceAtLeast(0) }
+    }
 
     fun handleHardwareKey(ctx: Context, keyCode: Int, action: Int, repeatCount: Int = 0): Boolean {
         if (!ThemeStore.config.value.customVolumeHud) return false
@@ -298,6 +316,116 @@ object VolumeHudController {
     }
 }
 
+private class VolumeKeyWindowCallback(
+    private val ctx: Context,
+    val delegate: Window.Callback
+) : Window.Callback by delegate {
+    override fun dispatchKeyEvent(event: KeyEvent?): Boolean {
+        if (event != null && VolumeHudController.handleHardwareKey(ctx, event.keyCode, event.action, event.repeatCount)) {
+            return true
+        }
+        return delegate.dispatchKeyEvent(event)
+    }
+}
+
+private fun findDialogWindow(view: View): Window? {
+    var cur = view.parent
+    while (cur != null) {
+        if (cur is DialogWindowProvider) return cur.window
+        cur = cur.parent
+    }
+    return null
+}
+
+/**
+ * Intercepts hardware Volume Up/Down/Mute inside ModalBottomSheet, AlertDialog, and DropdownMenu windows
+ * so HyperOS/Android never pops up the system volume bar while overlays are open.
+ */
+@Composable
+fun BindWindowVolumeKeys(
+    accent: Color,
+    showHudPopup: Boolean = true
+) {
+    val ctx = LocalContext.current
+    val view = LocalView.current
+
+    DisposableEffect(view) {
+        val win = findDialogWindow(view)
+        var wrapped: VolumeKeyWindowCallback? = null
+        var unhandledListener: ViewCompat.OnUnhandledKeyEventListenerCompat? = null
+
+        if (win != null) {
+            val orig = win.callback
+            if (orig != null && orig !is VolumeKeyWindowCallback) {
+                val cb = VolumeKeyWindowCallback(ctx, orig)
+                win.callback = cb
+                wrapped = cb
+            }
+        }
+        if (wrapped == null) {
+            val listener = ViewCompat.OnUnhandledKeyEventListenerCompat { _, event ->
+                VolumeHudController.handleHardwareKey(ctx, event.keyCode, event.action, event.repeatCount)
+            }
+            ViewCompat.addOnUnhandledKeyEventListener(view.rootView, listener)
+            unhandledListener = listener
+        }
+
+        onDispose {
+            if (win != null && wrapped != null && win.callback === wrapped) {
+                win.callback = wrapped.delegate
+            }
+            if (unhandledListener != null) {
+                ViewCompat.removeOnUnhandledKeyEventListener(view.rootView, unhandledListener)
+            }
+        }
+    }
+
+    if (showHudPopup) {
+        DisposableEffect(Unit) {
+            VolumeHudController.registerDialogHost()
+            onDispose { VolumeHudController.unregisterDialogHost() }
+        }
+
+        val hud by VolumeHudController.state.collectAsState()
+        val outState by AudioProfileManager.state.collectAsState()
+        val conn by PhoneConnectManager.state.collectAsState()
+        val jam by JamManager.state.collectAsState()
+        val density = LocalDensity.current
+        val navBottomDp = with(density) { WindowInsets.navigationBars.getBottom(this).toDp() }
+
+        var keepPopup by remember { mutableStateOf(hud.visible) }
+        LaunchedEffect(hud.visible) {
+            if (hud.visible) {
+                keepPopup = true
+            } else {
+                delay(220L)
+                keepPopup = false
+            }
+        }
+
+        if (keepPopup) {
+            Popup(
+                alignment = Alignment.BottomCenter,
+                properties = PopupProperties(focusable = false, clippingEnabled = false)
+            ) {
+                FloatingVolumeHudOverlay(
+                    visible = hud.visible,
+                    placeAtBottom = true,
+                    hud = hud,
+                    outState = outState,
+                    conn = conn,
+                    jam = jam,
+                    accent = accent,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .widthIn(max = 420.dp)
+                        .padding(bottom = navBottomDp + 14.dp, start = 18.dp, end = 18.dp)
+                )
+            }
+        }
+    }
+}
+
 @Composable
 private fun IconVolumeMuted(tint: Color, size: Dp = 16.dp) {
     Canvas(Modifier.size(size)) {
@@ -335,9 +463,9 @@ private fun resolvePillDeviceLabel(
 
 /**
  * Single continuous morphing pill on the Player screen:
- * - Left circular icon stays anchored in place (with a gentle pop on each key press).
- * - Single device title glides smoothly from vertical center up to the top row (zero double-text).
- * - Slider track smoothly unfurls along with the pill width; % fades in pinned to the right edge.
+ * - Left circular icon stays anchored in place (Mute/Unmute when expanded; Output sheet when collapsed).
+ * - Single device title glides smoothly from vertical center up to the top row (aligned with track).
+ * - Full 48.dp height of the center zone is draggable for effortless thumb volume control.
  */
 @Composable
 fun MorphingOutputVolumePill(
@@ -398,9 +526,8 @@ fun MorphingOutputVolumePill(
 
     val sliderAlpha = ((p - 0.14f) / 0.46f).coerceIn(0f, 1f)
     val pctAlpha = ((p - 0.38f) / 0.46f).coerceIn(0f, 1f)
-    val chevAlpha = ((p - 0.34f) / 0.44f).coerceIn(0f, 1f)
     val collapsedExtrasAlpha = (1f - p * 3.0f).coerceIn(0f, 1f)
-    val titleScale = 1f - 0.11f * p
+    val titleScale = 1f - 0.10f * p
 
     val mutedColor = Color(0xFFF87171)
     val baseFg = if (isHighlighted || expanded) accent else Color.White.copy(alpha = 0.88f)
@@ -409,11 +536,11 @@ fun MorphingOutputVolumePill(
         tween(180), label = "morphTint"
     )
     val titleColor by animateColorAsState(
-        if (expanded) Color.White.copy(alpha = 0.90f) else baseFg,
+        if (expanded) Color.White.copy(alpha = 0.88f) else baseFg,
         tween(220), label = "morphTitleCol"
     )
     val pillBg by animateColorAsState(
-        Color(0xFF0E121D).copy(alpha = if (expanded) 0.76f else 0.56f),
+        Color(0xFF0E121D).copy(alpha = if (expanded) 0.78f else 0.56f),
         tween(220), label = "morphBg"
     )
     val pillBorder by animateColorAsState(
@@ -476,24 +603,15 @@ fun MorphingOutputVolumePill(
                         }
                     }
 
-                    // Child 1: Single device title that smoothly glides from center to top row
+                    // Child 1: Single device title (glides smoothly from center to top, flush with track)
                     Row(
-                        modifier = Modifier
-                            .graphicsLayer {
-                                scaleX = titleScale
-                                scaleY = titleScale
-                                transformOrigin = TransformOrigin(0f, 0.5f)
-                            }
-                            .clip(RoundedCornerShape(6.dp))
-                            .then(
-                                if (expanded) Modifier.clickable {
-                                    Haptics.tick(ctx, view)
-                                    VolumeHudController.dismiss()
-                                    onOpenOutputSheet()
-                                } else Modifier
-                            ),
+                        modifier = Modifier.graphicsLayer {
+                            scaleX = titleScale
+                            scaleY = titleScale
+                            transformOrigin = TransformOrigin(0f, 0.5f)
+                        },
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         Text(
                             text = if (p < 0.25f && jamTag.isNotEmpty()) baseLabel + jamTag else baseLabel,
@@ -504,11 +622,7 @@ fun MorphingOutputVolumePill(
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f, fill = false)
                         )
-                        if (chevAlpha > 0.02f) {
-                            Box(Modifier.graphicsLayer { alpha = chevAlpha }) {
-                                IconChevronDown(Color.White.copy(alpha = 0.52f), 12.dp)
-                            }
-                        } else if (!isPcActive && !jam.isActive && conn.pcConnected && collapsedExtrasAlpha > 0.02f) {
+                        if (!isPcActive && !jam.isActive && conn.pcConnected && collapsedExtrasAlpha > 0.02f) {
                             Box(
                                 Modifier
                                     .size(6.dp)
@@ -535,7 +649,7 @@ fun MorphingOutputVolumePill(
                             }
                     )
 
-                    // Child 3: Unfurling smooth slider canvas
+                    // Child 3: Full-height slider touch zone & track
                     if (showExpandedSlot) {
                         VolumeSliderCanvas(
                             isPc = isPcVol,
@@ -543,6 +657,7 @@ fun MorphingOutputVolumePill(
                             isDragging = dragFrac != null,
                             barColor = activeTint,
                             interactive = expanded,
+                            trackCenterYFraction = 0.69f,
                             onDragFracChange = { dragFrac = it },
                             modifier = Modifier.graphicsLayer {
                                 alpha = sliderAlpha
@@ -560,6 +675,7 @@ fun MorphingOutputVolumePill(
                 val iconGap = 8.dp.roundToPx()
                 val collapsedEndPad = 14.dp.roundToPx()
                 val expandedEndPad = 13.dp.roundToPx()
+                val trackInsetPx = 7.dp.toPx()
 
                 val fullW = minOf(maxFullW.roundToPx(), constraints.maxWidth).coerceAtLeast(expandedH)
                 val iconSz = 30.dp.roundToPx()
@@ -579,26 +695,25 @@ fun MorphingOutputVolumePill(
                     Constraints(minWidth = 0, maxWidth = 44.dp.roundToPx(), minHeight = 0, maxHeight = curH)
                 )
 
-                val sliderY = 23.dp.roundToPx()
-                val sliderH = (curH - sliderY - 3.dp.roundToPx()).coerceAtLeast(0)
                 val sliderGapToPct = 6.dp.roundToPx()
                 val sliderW = (curW - contentX - pctP.width - sliderGapToPct - expandedEndPad).coerceAtLeast(0)
                 val sliderP = measurables.getOrNull(3)?.measure(
-                    Constraints.fixed(sliderW, sliderH)
+                    Constraints.fixed(sliderW, curH)
                 )
 
+                val titleX = (contentX + trackInsetPx * p).roundToInt()
                 val titleYCollapsed = (curH - titleP.height) / 2f
-                val titleYExpanded = 5.5.dp.toPx()
+                val titleYExpanded = 6.dp.toPx()
                 val titleY = (titleYCollapsed + (titleYExpanded - titleYCollapsed) * p).roundToInt()
 
                 layout(curW, curH) {
                     iconP.placeRelative(startPad, (curH - iconP.height) / 2)
-                    titleP.placeRelative(contentX, titleY)
+                    titleP.placeRelative(titleX, titleY)
                     if (pctAlpha > 0.01f) {
                         pctP.placeRelative(curW - expandedEndPad - pctP.width, (curH - pctP.height) / 2)
                     }
                     if (sliderP != null && sliderAlpha > 0.01f && sliderW > 20) {
-                        sliderP.placeRelative(contentX, sliderY)
+                        sliderP.placeRelative(contentX, 0)
                     }
                 }
             }
@@ -608,7 +723,7 @@ fun MorphingOutputVolumePill(
 
 /**
  * Crisp standalone HUD when there is no output pill on screen (phone speaker,
- * or non-player screens / landscape / lyrics / desk mode).
+ * non-player screens, bottom sheets, lyrics, landscape, desk mode).
  */
 @Composable
 fun FloatingVolumeHudOverlay(
@@ -619,17 +734,16 @@ fun FloatingVolumeHudOverlay(
     conn: PhoneConnectUiState,
     jam: JamUiState,
     accent: Color,
-    onOpenOutputSheet: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     AnimatedVisibility(
         visible = visible,
-        enter = fadeIn(tween(130, easing = FastOutSlowInEasing)) +
-            slideInVertically(tween(170, easing = FastOutSlowInEasing)) { if (placeAtBottom) it / 3 else -it / 3 } +
-            scaleIn(tween(150, easing = FastOutSlowInEasing), initialScale = 0.94f),
-        exit = fadeOut(tween(130)) +
-            slideOutVertically(tween(150, easing = FastOutSlowInEasing)) { if (placeAtBottom) it / 3 else -it / 3 } +
-            scaleOut(tween(130), targetScale = 0.95f),
+        enter = fadeIn(tween(150, easing = FastOutSlowInEasing)) +
+            slideInVertically(tween(200, easing = FastOutSlowInEasing)) { if (placeAtBottom) it / 2 else -it / 2 } +
+            scaleIn(spring(dampingRatio = 0.84f, stiffness = 420f), initialScale = 0.94f),
+        exit = fadeOut(tween(140)) +
+            slideOutVertically(tween(170, easing = FastOutSlowInEasing)) { if (placeAtBottom) it / 2 else -it / 2 } +
+            scaleOut(tween(140), targetScale = 0.95f),
         modifier = modifier
     ) {
         VolumeHudPill(
@@ -638,8 +752,6 @@ fun FloatingVolumeHudOverlay(
             conn = conn,
             jam = jam,
             accent = accent,
-            glassOnPlayer = placeAtBottom,
-            onOpenOutputSheet = onOpenOutputSheet,
             modifier = Modifier.fillMaxWidth()
         )
     }
@@ -652,13 +764,10 @@ fun VolumeHudPill(
     conn: PhoneConnectUiState,
     jam: JamUiState,
     accent: Color,
-    glassOnPlayer: Boolean = false,
-    onOpenOutputSheet: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val en = LocalStrings.current.isEn
     val ctx = LocalContext.current
-    val view = LocalView.current
 
     val isPc = hud.isPcMode && !jam.isActive && conn.controlPcMode && conn.pcConnected
     val targetFrac = if (isPc) {
@@ -688,15 +797,14 @@ fun VolumeHudPill(
 
     val mutedColor = Color(0xFFF87171)
     val barColor by animateColorAsState(if (isMutedNow) mutedColor else accent, tween(180), label = "volCol")
-    val pillBg = if (glassOnPlayer) Color(0xFF0E121D).copy(alpha = 0.76f) else Color(0xFF121622).copy(alpha = 0.92f)
 
     Row(
         modifier = modifier
             .height(48.dp)
-            .shadow(12.dp, RoundedCornerShape(50), ambientColor = Color.Black, spotColor = Color.Black)
+            .shadow(14.dp, RoundedCornerShape(50), ambientColor = Color.Black, spotColor = Color.Black)
             .clip(RoundedCornerShape(50))
-            .background(pillBg)
-            .border(0.8.dp, barColor.copy(alpha = 0.54f), RoundedCornerShape(50))
+            .background(Color(0xFF101420).copy(alpha = 0.92f))
+            .border(0.85.dp, barColor.copy(alpha = 0.54f), RoundedCornerShape(50))
             .padding(start = 6.dp, end = 13.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -720,43 +828,28 @@ fun VolumeHudPill(
             }
         }
 
-        Column(
-            modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.Center
-        ) {
-            Row(
+        // Full 48.dp height interactive slider with flush title overlay
+        Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
+            Text(
+                text = deviceTitle,
+                color = Color.White.copy(alpha = 0.88f),
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(6.dp))
-                    .clickable {
-                        Haptics.tick(ctx, view)
-                        VolumeHudController.dismiss()
-                        onOpenOutputSheet()
-                    }
-                    .padding(horizontal = 2.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                Text(
-                    text = deviceTitle,
-                    color = Color.White.copy(alpha = 0.90f),
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f, fill = false)
-                )
-                IconChevronDown(Color.White.copy(alpha = 0.50f), 11.dp)
-            }
-
+                    .align(Alignment.TopStart)
+                    .padding(start = 7.dp, top = 6.dp, end = 4.dp)
+            )
             VolumeSliderCanvas(
                 isPc = isPc,
                 shownFrac = shownFrac,
                 isDragging = dragFrac != null,
                 barColor = barColor,
                 interactive = true,
+                trackCenterYFraction = 0.69f,
                 onDragFracChange = { dragFrac = it },
-                modifier = Modifier.fillMaxWidth().height(21.dp)
+                modifier = Modifier.fillMaxSize()
             )
         }
 
@@ -779,6 +872,7 @@ private fun VolumeSliderCanvas(
     isDragging: Boolean,
     barColor: Color,
     interactive: Boolean,
+    trackCenterYFraction: Float = 0.5f,
     onDragFracChange: (Float?) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -830,7 +924,7 @@ private fun VolumeSliderCanvas(
     ) {
         val padX = 7.dp.toPx()
         val usableW = (size.width - padX * 2f).coerceAtLeast(1f)
-        val cy = size.height / 2f
+        val cy = size.height * trackCenterYFraction
         val th = trackH.toPx()
         val rad = CornerRadius(th / 2f, th / 2f)
 

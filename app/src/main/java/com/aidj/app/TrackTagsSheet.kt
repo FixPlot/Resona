@@ -82,6 +82,7 @@ fun TrackActionMenuSheet(
         containerColor = Color(0xFF11141D),
         contentColor = Color.White
     ) {
+        BindWindowVolumeKeys(accent = accent)
         Column(
             Modifier.fillMaxWidth().navigationBarsPadding()
                 .verticalScroll(rememberScrollState())
@@ -273,6 +274,7 @@ fun TrackInfoDetailsSheet(
         containerColor = Color(0xFF11141D),
         contentColor = Color.White
     ) {
+        BindWindowVolumeKeys(accent = accent)
         Column(
             Modifier.fillMaxWidth().fillMaxHeight(0.88f).navigationBarsPadding()
                 .padding(horizontal = 18.dp).padding(bottom = 16.dp)
@@ -578,6 +580,7 @@ fun TrackTagEditorSheet(
         containerColor = Color(0xFF11141D),
         contentColor = Color.White
     ) {
+        BindWindowVolumeKeys(accent = accent)
         Column(
             Modifier.fillMaxWidth().fillMaxHeight(0.90f).imePadding().navigationBarsPadding()
                 .padding(horizontal = 18.dp).padding(bottom = 14.dp)
@@ -803,6 +806,7 @@ fun CoverArtPickerSheet(
         containerColor = Color(0xFF11141D),
         contentColor = Color.White
     ) {
+        BindWindowVolumeKeys(accent = accent)
         Column(
             Modifier.fillMaxWidth().fillMaxHeight(0.90f).imePadding().navigationBarsPadding()
                 .padding(horizontal = 18.dp).padding(bottom = 14.dp),

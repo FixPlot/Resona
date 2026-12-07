@@ -385,6 +385,7 @@ internal fun OrderOptionsDropdownMenu(
         containerColor = Color(0xFF151924),
         shape = RoundedCornerShape(16.dp)
     ) {
+        BindWindowVolumeKeys(accent = accent, showHudPopup = false)
         val opts = listOf(
             Triple(DjOrderMode.SEQUENTIAL, if (s.isEn) "In order" else "По порядку", if (s.isEn) "Folder order" else "По очереди в папке"),
             Triple(DjOrderMode.SHUFFLE, if (s.isEn) "Standard Shuffle" else "Обычный шафл", if (s.isEn) "Random & classic fade" else "Рандом и обычный фейд"),

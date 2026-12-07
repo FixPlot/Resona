@@ -51,6 +51,7 @@ fun QueueModalSheet(
         containerColor = Color(0xFF11141D),
         contentColor = Color.White
     ) {
+        BindWindowVolumeKeys(accent = accent)
         if (isPc) {
             val pc = conn.pcState
             val curIdx = pc.queue.indexOfFirst { it.isCurrent }.coerceAtLeast(0)

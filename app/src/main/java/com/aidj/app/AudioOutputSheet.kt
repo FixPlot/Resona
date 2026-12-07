@@ -154,6 +154,7 @@ fun AudioOutputModalSheet(
         containerColor = Color(0xFF11141D),
         contentColor = Color.White
     ) {
+        BindWindowVolumeKeys(accent = accent)
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -917,6 +918,7 @@ fun AudioOutputPopupMenu(
         containerColor = Color(0xFF141824),
         shape = RoundedCornerShape(18.dp)
     ) {
+        BindWindowVolumeKeys(accent = accent, showHudPopup = false)
         Column(
             modifier = Modifier
                 .width(282.dp)

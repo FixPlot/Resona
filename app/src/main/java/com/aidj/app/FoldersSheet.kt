@@ -52,6 +52,7 @@ fun FoldersModalSheet(
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         containerColor = Color(0xFF11141D), contentColor = Color.White
     ) {
+        BindWindowVolumeKeys(accent = accent)
         Column(Modifier.fillMaxWidth().fillMaxHeight(0.80f).padding(horizontal = 20.dp).padding(bottom = 20.dp)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
                 Column {
