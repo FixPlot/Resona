@@ -70,9 +70,9 @@ object AiDjController {
     private var pendingDropCallback: ((Boolean) -> Unit)? = null
     private var currentSpeechCued = false
     private val voiceProc = VoiceRadioProcessor()
-    private val httpClient by lazy { AppHttp.withTimeouts(15, 30, 15) }
+    internal val httpClient by lazy { AppHttp.withTimeouts(15, 30, 15) }
 
-    private class ApiHttpException(val code: Int, message: String) : IllegalStateException(message)
+    internal class ApiHttpException(val code: Int, message: String) : IllegalStateException(message)
 
     private data class PreparedSpeech(
         val targetTrackId: Long,
@@ -98,9 +98,9 @@ object AiDjController {
     @Volatile private var failedDirPair: Pair<Long, Long>? = null
     private var dirJob: Job? = null
     private var liveJob: Job? = null
-    private val recentScripts = ArrayDeque<String>()
-    private val recentWaveLabels = ArrayDeque<String>()
-    private val recentWaveArtists = ArrayDeque<String>()
+    internal val recentScripts = ArrayDeque<String>()
+    internal val recentWaveLabels = ArrayDeque<String>()
+    internal val recentWaveArtists = ArrayDeque<String>()
     private val recentWaveTrackIds = ArrayDeque<Long>()
 
     private fun rememberWave(plan: DjMoodPlan, opener: Track) {
@@ -124,10 +124,10 @@ object AiDjController {
         }
     }
 
-    private val ttsInitMutex = Mutex()
-    @Volatile private var androidTts: TextToSpeech? = null
-    @Volatile private var ttsReadyDeferred: CompletableDeferred<Boolean>? = null
-    private val ttsWaiters = ConcurrentHashMap<String, CompletableDeferred<Boolean>>()
+    internal val ttsInitMutex = Mutex()
+    @Volatile internal var androidTts: TextToSpeech? = null
+    @Volatile internal var ttsReadyDeferred: CompletableDeferred<Boolean>? = null
+    internal val ttsWaiters = ConcurrentHashMap<String, CompletableDeferred<Boolean>>()
 
     private fun probeSpeechDurationMs(file: File, script: String): Long {
         val mmr = android.media.MediaMetadataRetriever()
@@ -178,7 +178,7 @@ object AiDjController {
         dirJob = scope.launch {
             try {
                 val res = withContext(Dispatchers.IO) {
-                    generateMixDirectiveOnly(cfg, current, next, mixLengthMode)
+                    AiDjController.generateMixDirectiveOnly(cfg, current, next, mixLengthMode)
                 }
                 if (res != null && preparingDirPair == pair) {
                     preparedDirective = res
@@ -500,7 +500,7 @@ object AiDjController {
         mixLengthMode: MixLengthMode = MixLengthMode.FULL,
         willMidCut: Boolean = false
     ): PreparedSpeech? {
-        val gen = generateDjScript(cfg, current, next, isVibeShift, isStandalone, mixLengthMode, willMidCut)
+        val gen = AiDjController.generateDjScript(cfg, current, next, isVibeShift, isStandalone, mixLengthMode, willMidCut)
         val script = gen.script.trim()
         if (script.isBlank()) return null
 
@@ -520,7 +520,7 @@ object AiDjController {
     private suspend fun synthesizeSpeechFile(ctx: Context, cfg: AiDjConfig, script: String, stamp: Long): Pair<File, String> {
         var outFile: File? = null; var usedEngine = ""; var ttsFail = ""; var ttsSrc = "Gemini TTS"
         if (!cfg.economyMode && cfg.effectiveTtsKey.isNotBlank()) {
-            val r = runCatching { synthesizeGeminiTts(ctx, cfg, script, stamp) }
+            val r = runCatching { AiDjController.synthesizeGeminiTts(ctx, cfg, script, stamp) }
             val ttsLbl = cfg.customTtsModel.trim().ifEmpty { cfg.ttsModel.label }
             r.getOrNull()?.takeIf { it.exists() && it.length() > 200 }?.let { outFile = it; usedEngine = "$ttsLbl · ${cfg.voice.apiName}" }
                 ?: run { ttsFail = r.exceptionOrNull()?.message?.take(130).orEmpty() }
@@ -533,7 +533,7 @@ object AiDjController {
             } ?: run { if (ttsFail.isEmpty()) { ttsSrc = "Edge TTS"; ttsFail = r.exceptionOrNull()?.message?.take(130).orEmpty() } }
         }
         if (outFile == null) {
-            val wav = synthesizeAndroidTts(ctx, cfg.language, script, stamp)
+            val wav = AiDjController.synthesizeAndroidTts(ctx, cfg.language, script, stamp)
             if (wav != null && wav.exists() && wav.length() > 200) {
                 outFile = wav
                 usedEngine = if (ttsFail.isNotEmpty()) "Android TTS ($ttsSrc: $ttsFail)" else if (cfg.economyMode) AppStrings.current().engineEconomy else AppStrings.current().engineFallback
@@ -573,7 +573,7 @@ object AiDjController {
                 val recentArts = DjEngine.recentArtistChain()
                 val res = withContext(Dispatchers.IO) {
                     val waveTracksSnap = synchronized(recentWaveLabels) { recentWaveTrackIds.toSet() }
-                    val plan = generateAutoVibePlan(cfg, cur, allTracks, prevMoodLabel, discMode, recentArts, mixLengthMode, willMidCut) ?: return@withContext null
+                    val plan = AiDjController.generateAutoVibePlan(cfg, cur, allTracks, prevMoodLabel, discMode, recentArts, mixLengthMode, willMidCut) ?: return@withContext null
                     val opener = DjRequestEngine.pickOpeningTrack(allTracks, plan, cur.id, waveTracksSnap, recentArts, discMode) ?: return@withContext null
                     rememberWave(plan, opener)
                     val script = plan.speech.trim(); if (script.isBlank()) return@withContext null
@@ -693,7 +693,7 @@ object AiDjController {
         val cfg = AiDjStore.config.value
         var plan: DjMoodPlan? = null
         if (cfg.effectiveDjKey.isNotBlank()) {
-            val r = runCatching { generateDjRequestPlan(cfg, prompt, allTracks, current) }
+            val r = runCatching { AiDjController.generateDjRequestPlan(cfg, prompt, allTracks, current) }
             plan = r.getOrNull()
             if (plan == null) r.exceptionOrNull()?.message?.take(160)?.takeIf { it.isNotBlank() }?.let { m -> _uiState.update { it.copy(lastError = m) } }
             else _uiState.update { it.copy(lastError = null) }
@@ -944,213 +944,4 @@ object AiDjController {
         return ScriptWithDirective(clean, null)
     }
 
-    private fun synthesizeGeminiTts(ctx: Context, cfg: AiDjConfig, script: String, stamp: Long): File {
-        val styleCue = when (cfg.persona) {
-            DjPersona.NIGHT_FM -> "warm, calm late-night FM radio host, smooth pacing"
-            DjPersona.SPOTIFY_DJ -> "relaxed, warm, charismatic Spotify DJ host, effortless conversational pacing with a brief natural pause between sentences"
-            DjPersona.BRO -> "casual, playful and witty friend hosting a music stream"
-            DjPersona.CUSTOM -> "natural and expressive personal music DJ"
-        }
-
-        fun buildPayload(useShortVoice: Boolean, withMeta: Boolean): JSONObject {
-            val part = JSONObject().put("text", script)
-            if (withMeta) part.put("speechMetadata", JSONObject().put("style", styleCue))
-            val voiceCfg = if (useShortVoice) {
-                JSONObject().put("voice", cfg.voice.apiName)
-            } else {
-                JSONObject().put("prebuiltVoiceConfig", JSONObject().put("voiceName", cfg.voice.apiName))
-            }
-            return JSONObject()
-                .put("contents", JSONArray().put(JSONObject().put("parts", JSONArray().put(part))))
-                .put(
-                    "generationConfig",
-                    JSONObject()
-                        .put("responseModalities", JSONArray().put("AUDIO"))
-                        .put("speechConfig", JSONObject().put("voiceConfig", voiceCfg))
-                )
-        }
-
-        val url = "${cfg.effectiveBaseUrl}/v1beta/models/${cfg.effectiveTtsModelId}:generateContent"
-        val resp = try {
-            postJson(url, buildPayload(useShortVoice = false, withMeta = true), timeoutMs = 22_000, stage = "TTS", apiKey = cfg.effectiveTtsKey)
-        } catch (e: ApiHttpException) {
-            if (e.code != 400) throw e
-            try {
-                postJson(url, buildPayload(useShortVoice = true, withMeta = true), timeoutMs = 22_000, stage = "TTS", apiKey = cfg.effectiveTtsKey)
-            } catch (e2: ApiHttpException) {
-                if (e2.code != 400) throw e2
-                postJson(url, buildPayload(useShortVoice = false, withMeta = false), timeoutMs = 22_000, stage = "TTS", apiKey = cfg.effectiveTtsKey)
-            }
-        }
-
-        val parts = resp.optJSONArray("candidates")
-            ?.optJSONObject(0)
-            ?.optJSONObject("content")
-            ?.optJSONArray("parts")
-            ?: throw IllegalStateException(AppStrings.current().errNoAudio)
-
-        var b64 = ""
-        var mime = "audio/wav"
-        for (i in 0 until parts.length()) {
-            val inline = parts.optJSONObject(i)?.optJSONObject("inlineData")
-            if (inline != null && inline.optString("data").isNotEmpty()) {
-                b64 = inline.optString("data")
-                mime = inline.optString("mimeType", mime)
-                break
-            }
-        }
-        if (b64.isEmpty()) throw IllegalStateException(AppStrings.current().errEmptyAudio)
-
-        val audioBytes = Base64.decode(b64, Base64.DEFAULT)
-        val outFile = File(ctx.cacheDir, "dj_speech_$stamp.wav")
-        val isWav = audioBytes.size >= 4 &&
-            audioBytes[0] == 'R'.code.toByte() && audioBytes[1] == 'I'.code.toByte() &&
-            audioBytes[2] == 'F'.code.toByte() && audioBytes[3] == 'F'.code.toByte()
-        val lowMime = mime.lowercase(Locale.US)
-        if (!isWav && (lowMime.contains("pcm") || lowMime.contains("l16"))) {
-            val rate = Regex("""rate=(\d+)""").find(lowMime)?.groupValues?.get(1)?.toIntOrNull() ?: 24000
-            writePcmAsWav(audioBytes, rate, outFile)
-        } else {
-            outFile.writeBytes(audioBytes)
-        }
-        return outFile
-    }
-
-    private fun writePcmAsWav(pcm: ByteArray, sampleRate: Int, outFile: File) {
-        val totalDataLen = pcm.size + 36
-        val byteRate = sampleRate * 2
-        val hdr = ByteArray(44)
-        hdr[0] = 'R'.code.toByte(); hdr[1] = 'I'.code.toByte(); hdr[2] = 'F'.code.toByte(); hdr[3] = 'F'.code.toByte()
-        putLeInt(hdr, 4, totalDataLen)
-        hdr[8] = 'W'.code.toByte(); hdr[9] = 'A'.code.toByte(); hdr[10] = 'V'.code.toByte(); hdr[11] = 'E'.code.toByte()
-        hdr[12] = 'f'.code.toByte(); hdr[13] = 'm'.code.toByte(); hdr[14] = 't'.code.toByte(); hdr[15] = ' '.code.toByte()
-        putLeInt(hdr, 16, 16)
-        hdr[20] = 1; hdr[21] = 0
-        hdr[22] = 1; hdr[23] = 0
-        putLeInt(hdr, 24, sampleRate)
-        putLeInt(hdr, 28, byteRate)
-        hdr[32] = 2; hdr[33] = 0
-        hdr[34] = 16; hdr[35] = 0
-        hdr[36] = 'd'.code.toByte(); hdr[37] = 'a'.code.toByte(); hdr[38] = 't'.code.toByte(); hdr[39] = 'a'.code.toByte()
-        putLeInt(hdr, 40, pcm.size)
-
-        FileOutputStream(outFile).use { fos ->
-            fos.write(hdr)
-            fos.write(pcm)
-        }
-    }
-
-    private fun putLeInt(b: ByteArray, off: Int, v: Int) {
-        b[off] = (v and 0xFF).toByte()
-        b[off + 1] = ((v ushr 8) and 0xFF).toByte()
-        b[off + 2] = ((v ushr 16) and 0xFF).toByte()
-        b[off + 3] = ((v ushr 24) and 0xFF).toByte()
-    }
-
-    private suspend fun synthesizeAndroidTts(ctx: Context, lang: DjLanguage, script: String, stamp: Long): File? {
-        val ready = ensureAndroidTts(ctx)
-        if (!ready) return null
-        val tts = androidTts ?: return null
-        val locale = if (lang == DjLanguage.RU) Locale("ru", "RU") else Locale.US
-        withContext(Dispatchers.Main) {
-            runCatching {
-                tts.language = locale
-                tts.setSpeechRate(1.04f)
-            }
-        }
-        val outFile = File(ctx.cacheDir, "dj_speech_local_$stamp.wav")
-        val uid = UUID.randomUUID().toString()
-        val done = CompletableDeferred<Boolean>()
-        ttsWaiters[uid] = done
-        val res = withContext(Dispatchers.Main) {
-            tts.synthesizeToFile(script, Bundle(), outFile, uid)
-        }
-        if (res != TextToSpeech.SUCCESS) {
-            ttsWaiters.remove(uid)
-            return null
-        }
-        val ok = try {
-            withTimeoutOrNull(12_000L) { done.await() } ?: false
-        } finally {
-            ttsWaiters.remove(uid)
-        }
-        return if (ok && outFile.exists() && outFile.length() > 100) outFile else null
-    }
-
-    private suspend fun ensureAndroidTts(ctx: Context): Boolean = ttsInitMutex.withLock {
-        val existing = ttsReadyDeferred
-        if (existing != null) {
-            val ok = withTimeoutOrNull(5_000L) { existing.await() } ?: false
-            if (ok && androidTts != null) return true
-            ttsReadyDeferred = null
-            runCatching { androidTts?.shutdown() }
-            androidTts = null
-        }
-        val def = CompletableDeferred<Boolean>()
-        ttsReadyDeferred = def
-        var created: TextToSpeech? = null
-        withContext(Dispatchers.Main) {
-            created = TextToSpeech(ctx.applicationContext) { status ->
-                def.complete(status == TextToSpeech.SUCCESS)
-            }
-            androidTts = created
-        }
-        val ok = withTimeoutOrNull(5_000L) { def.await() } ?: false
-        if (ok && created != null) {
-            withContext(Dispatchers.Main) {
-                created?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-                    override fun onStart(utteranceId: String?) {}
-                    override fun onDone(utteranceId: String?) {
-                        utteranceId?.let { ttsWaiters.remove(it)?.complete(true) }
-                    }
-                    @Deprecated("Deprecated in Java")
-                    override fun onError(utteranceId: String?) {
-                        utteranceId?.let { ttsWaiters.remove(it)?.complete(false) }
-                    }
-                    override fun onError(utteranceId: String?, errorCode: Int) {
-                        utteranceId?.let { ttsWaiters.remove(it)?.complete(false) }
-                    }
-                })
-            }
-            true
-        } else {
-            ttsReadyDeferred = null
-            runCatching { created?.shutdown() }
-            androidTts = null
-            false
-        }
-    }
-
-    private fun fmtTrackMeta(t: Track): String = buildList {
-        GenreStore.genreFor(t).takeIf { it.isNotEmpty() }?.let { add("жанр $it") }
-        if (t.album.isNotBlank()) add("альбом ${t.album.trim()}")
-        if (t.bpm > 0f) add("${t.bpm.toInt()} BPM")
-        if (t.key.isNotEmpty()) add("ключ ${t.key}")
-        add("энергия ${(t.energy * 100).toInt()}%")
-    }.joinToString(", ")
-
-    private fun postJson(urlStr: String, body: JSONObject, timeoutMs: Int, stage: String = "Gemini", apiKey: String = ""): JSONObject {
-        val req = Request.Builder()
-            .url(urlStr)
-            .apply { if (apiKey.isNotBlank()) header("x-goog-api-key", apiKey) }
-            .post(body.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
-            .build()
-        val cli = if (timeoutMs == 30_000) httpClient else httpClient.newBuilder().readTimeout(timeoutMs.toLong(), TimeUnit.MILLISECONDS).build()
-        return try {
-            cli.newCall(req).execute().use { resp ->
-                val code = resp.code
-                val txt = resp.body?.string().orEmpty()
-                val json = runCatching { JSONObject(txt) }.getOrNull()
-                if (code !in 200..299) {
-                    val errMsg = json?.optJSONObject("error")?.optString("message")?.take(140) ?: "HTTP $code"
-                    throw ApiHttpException(code, "$stage ($code): $errMsg")
-                }
-                json ?: throw IllegalStateException("$stage: ${AppStrings.current().errBadResponse}")
-            }
-        } catch (e: java.net.SocketTimeoutException) {
-            throw IllegalStateException(String.format(AppStrings.current().errTimeout, stage))
-        } catch (e: java.io.IOException) {
-            throw IllegalStateException(String.format(AppStrings.current().errNetwork, stage, e.message ?: "offline"))
-        }
-    }
 }
