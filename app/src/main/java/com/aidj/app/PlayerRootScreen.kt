@@ -374,7 +374,7 @@ internal fun DjScreen(
                     val cur = DjEngine.state.value
                     if (cur.queue.isNotEmpty() && page in cur.queue.indices && page != cur.queueIndex) {
                         Haptics.snap(ctx, view)
-                        DjEngine.skipToIndex(page)
+                        PlaybackRouter.jumpQueue(page)
                     }
                 }
             }
@@ -382,18 +382,20 @@ internal fun DjScreen(
     }
 
     val conn by PhoneConnectManager.state.collectAsState()
-    LaunchedEffect(pcRemoteActive) {
-        if (pcRemoteActive) {
+    val jam by JamManager.state.collectAsState()
+    val effPcRemote = pcRemoteActive && !jam.isActive
+    LaunchedEffect(effPcRemote) {
+        if (effPcRemote) {
             showInlineLyrics = false
             if (activeScreen == ActiveScreen.LYRICS) activeScreen = ActiveScreen.PLAYER
         }
     }
-    val shownTrack = if (activeScreen == ActiveScreen.PLAYER && !showDeskMode && !pcRemoteActive) {
+    val shownTrack = if (activeScreen == ActiveScreen.PLAYER && !showDeskMode && !effPcRemote) {
         st.queue.getOrNull(pagerState.currentPage) ?: st.current
     } else {
         st.current
     }
-    val unified = rememberUnifiedPlayerState(st, conn, shownTrack)
+    val unified = rememberUnifiedPlayerState(st, conn, jam, shownTrack)
     val lyricsRev by LyricsLoader.revision.collectAsState()
     val artRev by TrackMetaStore.artworkRevision.collectAsState()
     var localVisuals by remember(shownTrack?.id, artRev) { mutableStateOf(shownTrack?.let { ArtworkLoader.getCached(it.id) } ?: TrackVisuals()) }
@@ -642,9 +644,13 @@ internal fun DjScreen(
                                                         if (page == st.queueIndex) {
                                                             OnAirCoverOverlay(accent, st.isRequestBusy, Modifier.align(Alignment.TopStart))
                                                         }
-                                                        if (pageTrack?.isRadio == true) {
+                                                        if (pageTrack?.isRadio == true || pageTrack?.isRemoteJam == true) {
                                                             Row(Modifier.align(Alignment.TopEnd).padding(12.dp).clip(RoundedCornerShape(50)).background(Color.Black.copy(alpha = 0.68f)).border(0.7.dp, accent.copy(alpha = 0.65f), RoundedCornerShape(50)).padding(horizontal = 10.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                                                                IconRadio(accent, 12.dp); Text("RADIO", color = accent, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.8.sp)
+                                                                IconRadio(accent, 12.dp)
+                                                                Text(
+                                                                    if (pageTrack.isRemoteJam) "JAM · ${pageTrack.jamOwnerName.take(12)}" else "RADIO",
+                                                                    color = accent, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.6.sp, maxLines = 1
+                                                                )
                                                             }
                                                         }
                                                         if (st.isMixing && page == st.queueIndex) {
@@ -738,14 +744,16 @@ internal fun DjScreen(
                                                     onClick = {
                                                         val tr = likeTarget ?: return@combinedClickable
                                                         Haptics.snap(ctx, view)
-                                                        if (tr.isRadio) {
-                                                            RadioEngine.likeTrack(ctx, tr)
-                                                        } else {
-                                                            val added = FavoritesStore.toggle(tr.id)
-                                                            AppToast.show(
-                                                                if (added) (if (s.isEn) "Added to Favorites" else "Добавлено в избранное")
-                                                                else (if (s.isEn) "Removed from Favorites" else "Убрано из избранного")
-                                                            )
+                                                        when {
+                                                            tr.isRemoteJam -> AppToast.show(if (s.isEn) "Streamed from ${tr.jamOwnerName}" else "Трек с телефона ${tr.jamOwnerName}")
+                                                            tr.isRadio -> RadioEngine.likeTrack(ctx, tr)
+                                                            else -> {
+                                                                val added = FavoritesStore.toggle(tr.id)
+                                                                AppToast.show(
+                                                                    if (added) (if (s.isEn) "Added to Favorites" else "Добавлено в избранное")
+                                                                    else (if (s.isEn) "Removed from Favorites" else "Убрано из избранного")
+                                                                )
+                                                            }
                                                         }
                                                     },
                                                     onLongClick = {
@@ -883,23 +891,18 @@ internal fun DjScreen(
                                             }
                                         }
 
-                                        AnimatedVisibility(
-                                            visible = outState.hasExternalDevices || pcConnected,
-                                            enter = fadeIn(tween(200)) + expandVertically(tween(200)),
-                                            exit = fadeOut(tween(150)) + shrinkVertically(tween(150))
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp).padding(top = 2.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.Start
                                         ) {
-                                            Row(
-                                                modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp).padding(top = 2.dp),
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.Start
-                                            ) {
-                                                PlayerOutputPill(
-                                                    outState = outState,
-                                                    conn = conn,
-                                                    accent = accent,
-                                                    onClick = { Haptics.tick(ctx, view); showOutputSheet = true }
-                                                )
-                                            }
+                                            PlayerOutputPill(
+                                                outState = outState,
+                                                conn = conn,
+                                                jam = jam,
+                                                accent = accent,
+                                                onClick = { Haptics.tick(ctx, view); showOutputSheet = true }
+                                            )
                                         }
                                     }
                                 }
@@ -913,10 +916,10 @@ internal fun DjScreen(
                                     onTabChange = { libraryTab = it },
                                     onJumpQueue = { DjEngine.skipToIndex(it, autoPlayIfPaused = true) },
                                     onRemoveQueue = { DjEngine.removeFromQueue(it) },
-                                    onPlayTrack = { DjEngine.playTrackFromLibrary(it) },
-                                    onPlayFromList = { list, idx, label -> DjEngine.playTrackInContext(list, idx, label) },
+                                    onPlayTrack = { PlaybackRouter.playTrackFromLibrary(it) },
+                                    onPlayFromList = { list, idx, label -> PlaybackRouter.playTrackInContext(list, idx, label) },
                                     onEnqueueNext = { tr ->
-                                        DjEngine.enqueueNext(tr)
+                                        PlaybackRouter.enqueueNext(tr)
                                         AppToast.show("${s.upNextPrefix}${tr.title}")
                                     },
                                     onVibe = onVibe,
@@ -945,9 +948,9 @@ internal fun DjScreen(
                                     allTracks = st.allTracks,
                                     currentId = st.current?.id,
                                     accent = accent,
-                                    onPlayTrack = { DjEngine.playTrackFromLibrary(it) },
+                                    onPlayTrack = { PlaybackRouter.playTrackFromLibrary(it) },
                                     onEnqueueNext = { tr ->
-                                        DjEngine.enqueueNext(tr)
+                                        PlaybackRouter.enqueueNext(tr)
                                         AppToast.show("${s.upNextPrefix}${tr.title}")
                                     },
                                     onOpenPlayer = { activeScreen = ActiveScreen.PLAYER },
@@ -1222,6 +1225,7 @@ internal fun DjScreen(
                 st = st,
                 outState = outState,
                 conn = conn,
+                jam = jam,
                 accent = accent,
                 onOpenPcSettings = { showOutputSheet = false; openSettings(SettingsSection.PC_CONNECT) },
                 onDismiss = { showOutputSheet = false }

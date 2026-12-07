@@ -101,7 +101,7 @@ object TrackAnalyzer {
     fun isFailed(trackId: Long): Boolean = trackId in failedIds
 
     fun needsAnalysis(t: Track): Boolean =
-        !t.isRadio && (t.bpm <= 0f || t.waveform.length < 16 || t.beatMs < 0L || t.peak <= 0f || t.wfVer < WAVE_VER || t.structVer < STRUCT_VER) && t.id !in failedIds
+        !t.isRadio && !t.isRemoteJam && (t.bpm <= 0f || t.waveform.length < 16 || t.beatMs < 0L || t.peak <= 0f || t.wfVer < WAVE_VER || t.structVer < STRUCT_VER) && t.id !in failedIds
 
     fun analyzeUpcoming(ctx: Context, candidates: List<Track>) {
         val todo = candidates.filter { needsAnalysis(it) }.distinctBy { it.id }

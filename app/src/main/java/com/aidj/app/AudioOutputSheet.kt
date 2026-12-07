@@ -24,6 +24,8 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlin.math.abs
+import kotlin.math.roundToInt
 
 internal fun deviceDisplayTitle(item: OutputDeviceItem, en: Boolean): String = when (item.kind) {
     AudioDeviceKind.SPEAKER -> if (en) "This phone" else "Этот телефон"
@@ -55,15 +57,16 @@ internal fun DeviceKindIcon(kind: AudioDeviceKind, tint: Color, size: Dp = 18.dp
 fun PlayerOutputPill(
     outState: AudioOutputUiState,
     conn: PhoneConnectUiState,
+    jam: JamUiState = JamManager.state.value,
     accent: Color,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val en = LocalStrings.current.isEn
-    val isPcActive = conn.controlPcMode && conn.pcConnected
-    val isExternalActive = isPcActive || outState.activeRoute != AudioOutputRoute.SPEAKER
+    val isPcActive = !jam.isActive && conn.controlPcMode && conn.pcConnected
+    val isHighlighted = jam.isActive || isPcActive || outState.activeRoute != AudioOutputRoute.SPEAKER
 
-    val label = when {
+    val baseLabel = when {
         isPcActive -> conn.pcState.deviceName.ifBlank { "PC" }
         outState.activeKind == AudioDeviceKind.BLUETOOTH -> outState.activeDeviceName.ifBlank { "Bluetooth" }
         outState.activeKind == AudioDeviceKind.USB -> outState.activeDeviceName.ifBlank { "USB DAC" }
@@ -71,14 +74,15 @@ fun PlayerOutputPill(
         outState.activeKind == AudioDeviceKind.HDMI -> outState.activeDeviceName.ifBlank { "HDMI" }
         else -> if (en) "Speaker" else "Динамик"
     }
+    val label = if (jam.isActive) "$baseLabel · Jam (${jam.memberCount})" else baseLabel
 
-    val fg = if (isExternalActive) accent else Color.White.copy(alpha = 0.88f)
-    val bg = if (isExternalActive) Color.Black.copy(alpha = 0.34f) else Color.Black.copy(alpha = 0.26f)
-    val brd = if (isExternalActive) accent.copy(alpha = 0.42f) else Color.White.copy(alpha = 0.16f)
+    val fg = if (isHighlighted) accent else Color.White.copy(alpha = 0.88f)
+    val bg = if (isHighlighted) Color.Black.copy(alpha = 0.34f) else Color.Black.copy(alpha = 0.26f)
+    val brd = if (isHighlighted) accent.copy(alpha = 0.45f) else Color.White.copy(alpha = 0.16f)
 
     Row(
         modifier = modifier
-            .widthIn(max = 220.dp)
+            .widthIn(max = 250.dp)
             .clip(RoundedCornerShape(50))
             .background(bg)
             .border(0.7.dp, brd, RoundedCornerShape(50))
@@ -87,10 +91,10 @@ fun PlayerOutputPill(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(7.dp)
     ) {
-        if (isPcActive) {
-            IconLaptop(fg, 16.dp)
-        } else {
-            DeviceKindIcon(outState.activeKind, fg, 16.dp)
+        when {
+            jam.isActive -> IconRadio(fg, 16.dp)
+            isPcActive -> IconLaptop(fg, 16.dp)
+            else -> DeviceKindIcon(outState.activeKind, fg, 16.dp)
         }
         Text(
             text = label,
@@ -100,7 +104,7 @@ fun PlayerOutputPill(
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
-        if (!isPcActive && conn.pcConnected) {
+        if (!isPcActive && !jam.isActive && conn.pcConnected) {
             Box(Modifier.size(6.dp).clip(CircleShape).background(Color(0xFF34D399)))
         }
     }
@@ -112,6 +116,7 @@ fun AudioOutputModalSheet(
     st: DjUiState,
     outState: AudioOutputUiState,
     conn: PhoneConnectUiState,
+    jam: JamUiState = JamManager.state.value,
     accent: Color,
     onOpenPcSettings: () -> Unit,
     onDismiss: () -> Unit
@@ -124,6 +129,9 @@ fun AudioOutputModalSheet(
         AudioProfileManager.refreshNow()
         if (!conn.pcConnected && !conn.isScanningPc) {
             PhoneConnectManager.scanForPcs()
+        }
+        if (!jam.isActive && !jam.isScanning) {
+            JamManager.scanForJams()
         }
     }
 
@@ -494,6 +502,9 @@ fun AudioOutputModalSheet(
                 }
             }
 
+            // Section 3: Resona Jam (Listen Together)
+            JamHubSection(jam = jam, conn = conn, accent = accent, onDismiss = onDismiss)
+
             // Bottom quick utilities
             Row(Modifier.fillMaxWidth().padding(top = 2.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(
@@ -525,11 +536,234 @@ fun AudioOutputModalSheet(
 }
 
 @Composable
+fun JamHubSection(
+    jam: JamUiState,
+    conn: PhoneConnectUiState,
+    accent: Color,
+    onDismiss: () -> Unit = {}
+) {
+    val en = LocalStrings.current.isEn
+    val ctx = LocalContext.current
+    val view = LocalView.current
+    var showManualJoin by remember { mutableStateOf(false) }
+    var ipInput by remember { mutableStateOf("") }
+    var pinInput by remember { mutableStateOf("") }
+
+    val fieldColors = OutlinedTextFieldDefaults.colors(
+        focusedBorderColor = accent, unfocusedBorderColor = Color.White.copy(alpha = 0.20f),
+        focusedTextColor = Color.White, unfocusedTextColor = Color.White, cursorColor = accent,
+        focusedContainerColor = Color.White.copy(alpha = 0.05f), unfocusedContainerColor = Color.White.copy(alpha = 0.03f)
+    )
+
+    Row(
+        Modifier.fillMaxWidth().padding(start = 4.dp, top = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Text(
+            if (en) "LISTEN TOGETHER (RESONA JAM)" else "СОВМЕСТНОЕ ПРОСЛУШИВАНИЕ (JAM)",
+            color = Color.White.copy(alpha = 0.50f),
+            fontSize = 10.5.sp,
+            fontWeight = FontWeight.Bold,
+            letterSpacing = 0.9.sp
+        )
+        if (!jam.isActive) {
+            Text(
+                if (jam.isScanning) (if (en) "Scanning..." else "Поиск...") else (if (en) "Scan" else "Найти"),
+                color = accent,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable(enabled = !jam.isScanning) { Haptics.tick(ctx, view); JamManager.scanForJams() }
+                    .padding(horizontal = 6.dp, vertical = 2.dp)
+            )
+        }
+    }
+
+    if (jam.isActive) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(14.dp))
+                .background(accent.copy(alpha = 0.11f))
+                .border(0.8.dp, accent.copy(alpha = 0.45f), RoundedCornerShape(14.dp))
+                .padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Box(
+                    Modifier.size(36.dp).clip(CircleShape).background(accent.copy(alpha = 0.22f)),
+                    contentAlignment = Alignment.Center
+                ) { IconRadio(accent, 18.dp) }
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        if (jam.isHost) (if (en) "Hosting Jam · ${jam.memberCount} online" else "Хост Jam · участников: ${jam.memberCount}")
+                        else (if (en) "Connected to ${jam.hostName}" else "Подключено к ${jam.hostName}"),
+                        color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        if (jam.isHost) {
+                            val pinTxt = if (conn.requireLanPin && conn.lanPin.isNotBlank()) " · PIN: ${conn.lanPin}" else ""
+                            "${jam.hostAddress}$pinTxt"
+                        } else {
+                            "${jam.hostAddress} · RTT ${jam.rttMs} ms · Δ ${jam.lastDriftMs} ms"
+                        },
+                        color = accent, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+
+            if (jam.peers.isNotEmpty()) {
+                val names = jam.peers.joinToString(", ") { "${it.name} (${it.trackCount})" }
+                Text(
+                    (if (en) "Members: " else "Участники: ") + names,
+                    color = Color.White.copy(alpha = 0.72f), fontSize = 11.sp, maxLines = 2, overflow = TextOverflow.Ellipsis
+                )
+            }
+
+            if (jam.isHost) {
+                ToggleRow(
+                    if (en) "Shared library in Shuffle" else "Общая библиотека в шафле",
+                    if (en) "Smart Shuffle mixes tracks from all phones" else "Умный шафл мешает треки со всех телефонов",
+                    jam.sharedPool, accent
+                ) { JamManager.setSharedPool(it) }
+                ToggleRow(
+                    if (en) "Voice AI DJ in Jam" else "Голосовой AI DJ в Jam",
+                    if (en) "Off by default during group listening" else "Выключен по умолчанию в совместном режиме",
+                    jam.allowAiDj, accent
+                ) { JamManager.setAllowAiDj(it) }
+            } else {
+                Column(Modifier.fillMaxWidth()) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text(if (en) "Headphone sync offset" else "Подстройка задержки (BT)", color = Color.White.copy(alpha = 0.80f), fontSize = 11.5.sp)
+                        Text(
+                            if (jam.syncOffsetMs == 0) "0 ms" else "${if (jam.syncOffsetMs > 0) "+" else ""}${jam.syncOffsetMs} ms",
+                            color = accent, fontSize = 11.5.sp, fontWeight = FontWeight.Bold
+                        )
+                    }
+                    Slider(
+                        value = jam.syncOffsetMs.toFloat(),
+                        onValueChange = { v ->
+                            val snapped = if (abs(v) < 12f) 0 else (v / 10f).roundToInt() * 10
+                            JamManager.setSyncOffsetMs(snapped)
+                        },
+                        valueRange = -300f..300f,
+                        colors = SliderDefaults.colors(thumbColor = accent, activeTrackColor = accent, inactiveTrackColor = Color.White.copy(alpha = 0.16f)),
+                        modifier = Modifier.fillMaxWidth().height(26.dp)
+                    )
+                }
+            }
+
+            OutlinedButton(
+                onClick = { Haptics.snap(ctx, view); JamManager.stopSession(); onDismiss() },
+                shape = RoundedCornerShape(11.dp),
+                modifier = Modifier.fillMaxWidth().height(38.dp)
+            ) {
+                Text(
+                    if (jam.isHost) (if (en) "End Jam Session" else "Завершить Jam")
+                    else (if (en) "Leave Jam" else "Выйти из Jam"),
+                    color = Color(0xFFF87171), fontSize = 12.sp, fontWeight = FontWeight.Bold
+                )
+            }
+        }
+    } else {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(14.dp))
+                .background(Color.White.copy(alpha = 0.045f))
+                .border(0.6.dp, Color.White.copy(alpha = 0.09f), RoundedCornerShape(14.dp))
+                .padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(
+                    onClick = { Haptics.snap(ctx, view); JamManager.startHostSession() },
+                    colors = ButtonDefaults.buttonColors(containerColor = accent),
+                    shape = RoundedCornerShape(11.dp),
+                    modifier = Modifier.weight(1.1f).height(40.dp)
+                ) {
+                    Text(if (en) "Create Jam" else "Создать Jam", color = Color(0xFF0A0B0F), fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
+                }
+                OutlinedButton(
+                    onClick = { Haptics.tick(ctx, view); showManualJoin = !showManualJoin },
+                    shape = RoundedCornerShape(11.dp),
+                    modifier = Modifier.weight(0.9f).height(40.dp)
+                ) {
+                    Text(if (en) "Join IP" else "По IP", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                }
+            }
+
+            jam.discoveredJams.forEach { d ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(11.dp))
+                        .background(accent.copy(alpha = 0.14f))
+                        .border(0.6.dp, accent.copy(alpha = 0.40f), RoundedCornerShape(11.dp))
+                        .clickable {
+                            Haptics.snap(ctx, view)
+                            if (d.pinRequired) {
+                                ipInput = d.address
+                                showManualJoin = true
+                            } else {
+                                JamManager.joinSession(d.address, "")
+                            }
+                        }
+                        .padding(horizontal = 11.dp, vertical = 9.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    IconRadio(accent, 17.dp)
+                    Column(Modifier.weight(1f)) {
+                        Text(d.name, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text("${d.address} · ${d.memberCount} ${if (en) "in room" else "в комнате"}${if (d.pinRequired) " · PIN" else ""}", color = accent, fontSize = 10.5.sp)
+                    }
+                    Text(if (en) "Join →" else "Войти →", color = accent, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+                }
+            }
+
+            if (showManualJoin) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    OutlinedTextField(
+                        value = ipInput, onValueChange = { ipInput = it },
+                        label = { Text("IP (:17480)", fontSize = 11.sp) },
+                        placeholder = { Text("192.168.43.1", color = Color.White.copy(alpha = 0.35f), fontSize = 11.sp) },
+                        singleLine = true, shape = RoundedCornerShape(10.dp), colors = fieldColors,
+                        modifier = Modifier.weight(1.3f)
+                    )
+                    OutlinedTextField(
+                        value = pinInput, onValueChange = { pinInput = it },
+                        label = { Text("PIN", fontSize = 11.sp) },
+                        singleLine = true, shape = RoundedCornerShape(10.dp), colors = fieldColors,
+                        modifier = Modifier.weight(0.8f)
+                    )
+                }
+                Button(
+                    onClick = { Haptics.snap(ctx, view); JamManager.joinSession(ipInput, pinInput) },
+                    enabled = ipInput.isNotBlank() && !jam.isConnecting,
+                    colors = ButtonDefaults.buttonColors(containerColor = accent),
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.fillMaxWidth().height(40.dp)
+                ) {
+                    if (jam.isConnecting) CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp, color = Color(0xFF0A0B0F))
+                    else Text(if (en) "Connect to Jam" else "Подключиться к Jam", color = Color(0xFF0A0B0F), fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
+                }
+            }
+
+            jam.lastError?.let { err -> Text(err, color = Color(0xFFF87171), fontSize = 11.sp) }
+        }
+    }
+}
+
+@Composable
 fun AudioOutputPopupMenu(
     expanded: Boolean,
     st: DjUiState,
     outState: AudioOutputUiState,
     conn: PhoneConnectUiState,
+    jam: JamUiState = JamManager.state.value,
     accent: Color,
     onOpenPcSettings: () -> Unit,
     onDismiss: () -> Unit
@@ -760,6 +994,37 @@ fun AudioOutputPopupMenu(
                         }
                         Text("→", color = accent, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                     }
+                }
+            }
+
+            // Quick Jam entry in landscape popup
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(if (jam.isActive) accent.copy(alpha = 0.16f) else Color.White.copy(alpha = 0.045f))
+                    .border(0.6.dp, if (jam.isActive) accent.copy(alpha = 0.45f) else Color.White.copy(alpha = 0.08f), RoundedCornerShape(10.dp))
+                    .clickable {
+                        Haptics.snap(ctx, view)
+                        if (jam.isActive) JamManager.stopSession() else JamManager.startHostSession()
+                        onDismiss()
+                    }
+                    .padding(horizontal = 9.dp, vertical = 7.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(9.dp)
+            ) {
+                IconRadio(if (jam.isActive) accent else Color.White.copy(alpha = 0.80f), 16.dp)
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        if (jam.isActive) (if (jam.isHost) "Jam Хост (${jam.memberCount})" else "Jam · ${jam.hostName}")
+                        else "Resona Jam",
+                        color = if (jam.isActive) accent else Color.White, fontSize = 12.5.sp, fontWeight = FontWeight.Bold, maxLines = 1
+                    )
+                    Text(
+                        if (jam.isActive) (if (en) "Tap to leave" else "Нажми, чтобы выйти")
+                        else (if (en) "Tap to host · or open PC Connect" else "Создать сессию (или в Настройках)"),
+                        color = Color.White.copy(alpha = 0.52f), fontSize = 10.sp, maxLines = 1
+                    )
                 }
             }
 

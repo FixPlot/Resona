@@ -49,6 +49,9 @@ data class Track(
     val artworkUrl: String = "",
     val genre: String = "",
     val dateAddedSec: Long = 0L,
+    val isRemoteJam: Boolean = false,
+    val jamOwnerName: String = "",
+    val jamLyricsUrl: String = "",
 )
 
 object TrackRepository {

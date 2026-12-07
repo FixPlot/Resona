@@ -33,7 +33,8 @@ class DjService : Service() {
             if (action == ACT_STOP && !running) return
             if (action == ACT_SYNC && !running &&
                 !DjEngine.state.value.isPlaying &&
-                !PhoneConnectManager.state.value.serverRunning
+                !PhoneConnectManager.state.value.serverRunning &&
+                !JamManager.state.value.isActive
             ) return
             val i = Intent(ctx, DjService::class.java).setAction(action)
             val useNormalStart = running || Build.VERSION.SDK_INT < 26
@@ -114,6 +115,7 @@ class DjService : Service() {
             ACT_SYNC, ACT_CONNECT_KEEPALIVE -> {}
             ACT_STOP -> {
                 DjEngine.pause(smooth = false)
+                JamManager.stopSession(silent = true)
                 PhoneConnectManager.stopLibraryServer(fromServiceStop = true)
                 stopForeground(STOP_FOREGROUND_REMOVE)
                 stopSelf()
@@ -188,13 +190,16 @@ class DjService : Service() {
                 .build()
         )
         val conn = PhoneConnectManager.state.value
+        val jam = JamManager.state.value
         val title = t?.title ?: "Resona"
         val subtitle = when {
+            jam.isActive && st.isPlaying -> "Jam (${jam.memberCount}) · ${t?.artist ?: st.status}"
+            jam.isActive -> if (jam.isHost) "Jam Хост (${jam.memberCount})" else "Jam · ${jam.hostName}"
             st.isPlaying -> t?.artist ?: st.status
             conn.serverRunning -> "PC Wi-Fi · ${conn.localIp}:${PhoneConnectManager.PHONE_HTTP_PORT}"
             else -> t?.artist ?: st.status
         }
-        val ongoing = st.isPlaying || conn.serverRunning
+        val ongoing = st.isPlaying || conn.serverRunning || jam.isActive
         val notifChanged = lastNotifPlaying != st.isPlaying ||
             lastNotifTitle != title ||
             lastNotifSubtitle != subtitle ||
@@ -219,7 +224,10 @@ class DjService : Service() {
         val openPi = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
         val playIcon = if (st.isPlaying) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play
         val conn = PhoneConnectManager.state.value
+        val jam = JamManager.state.value
         val subtitle = when {
+            jam.isActive && st.isPlaying -> "Jam (${jam.memberCount}) · ${st.current?.artist ?: st.status}"
+            jam.isActive -> if (jam.isHost) "Jam Хост (${jam.memberCount})" else "Jam · ${jam.hostName}"
             st.isPlaying -> st.current?.artist ?: st.status
             conn.serverRunning -> "PC Wi-Fi · ${conn.localIp}:${PhoneConnectManager.PHONE_HTTP_PORT}"
             else -> st.current?.artist ?: st.status
@@ -229,7 +237,7 @@ class DjService : Service() {
             .setContentTitle(st.current?.title ?: "Resona")
             .setContentText(subtitle)
             .setContentIntent(openPi)
-            .setOngoing(st.isPlaying || conn.serverRunning)
+            .setOngoing(st.isPlaying || conn.serverRunning || jam.isActive)
             .addAction(Notification.Action.Builder(android.R.drawable.ic_media_previous, "Prev", pi(ACT_PREV, 4)).build())
             .addAction(Notification.Action.Builder(playIcon, "Play/Pause", pi(ACT_TOGGLE, 1)).build())
             .addAction(Notification.Action.Builder(android.R.drawable.ic_media_next, "Next", pi(ACT_NEXT, 2)).build())

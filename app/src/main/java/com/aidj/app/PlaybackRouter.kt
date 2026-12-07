@@ -45,6 +45,9 @@ data class UnifiedPlayerState(
     val pcQueueIndex: Int = 0
 ) {
     val isPcRemote: Boolean get() = target == PlaybackTarget.PC_REMOTE
+    val isJamGuest: Boolean get() = target == PlaybackTarget.JAM_GUEST
+    val isJamHost: Boolean get() = target == PlaybackTarget.JAM_HOST
+    val isJamActive: Boolean get() = isJamHost || isJamGuest
 
     fun toTrackVisuals(): TrackVisuals {
         val safeAbs = if (trackId == Long.MIN_VALUE) 0L else abs(trackId)
@@ -64,10 +67,11 @@ data class UnifiedPlayerState(
 fun rememberUnifiedPlayerState(
     st: DjUiState,
     conn: PhoneConnectUiState,
+    jam: JamUiState,
     shownLocalTrack: Track?
 ): UnifiedPlayerState {
     val s = LocalStrings.current
-    val isPc = conn.controlPcMode && conn.pcConnected
+    val isPc = !jam.isActive && conn.controlPcMode && conn.pcConnected
     if (isPc) {
         val pc = conn.pcState
         val matched = remember(pc.fileName, pc.matchKey, st.allTracks) {
@@ -112,10 +116,20 @@ fun rememberUnifiedPlayerState(
         )
     }
 
+    val target = when (jam.role) {
+        JamRole.HOST -> PlaybackTarget.JAM_HOST
+        JamRole.GUEST -> PlaybackTarget.JAM_GUEST
+        JamRole.NONE -> PlaybackTarget.LOCAL
+    }
+    val devLabel = when (jam.role) {
+        JamRole.HOST -> "Jam (${jam.memberCount})"
+        JamRole.GUEST -> "Jam · ${jam.hostName}"
+        JamRole.NONE -> ""
+    }
     val tr = shownLocalTrack ?: st.current
     return UnifiedPlayerState(
-        target = PlaybackTarget.LOCAL,
-        deviceLabel = "",
+        target = target,
+        deviceLabel = devLabel,
         trackId = st.current?.id ?: 0L,
         title = tr?.title ?: s.readyToPlay,
         artist = tr?.artist ?: st.status,
@@ -128,7 +142,7 @@ fun rememberUnifiedPlayerState(
         durMs = st.durationMs,
         syncedAtMs = 0L,
         waveform = st.current?.waveform.orEmpty(),
-        mixMarkerMs = st.activeMidOutMs,
+        mixMarkerMs = if (jam.isGuest) 0L else st.activeMidOutMs,
         autoMix = st.autoMix,
         activeMoodLabel = st.activeMoodLabel,
         isRadio = tr?.isRadio == true,
@@ -138,55 +152,118 @@ fun rememberUnifiedPlayerState(
 
 object PlaybackRouter {
     fun isPcRemote(conn: PhoneConnectUiState = PhoneConnectManager.state.value): Boolean =
-        conn.controlPcMode && conn.pcConnected
+        !JamManager.state.value.isActive && conn.controlPcMode && conn.pcConnected
 
     fun togglePlay(ctx: Context) {
-        if (isPcRemote()) PhoneConnectManager.sendPcCommand("toggle")
-        else DjService.send(ctx, DjService.ACT_TOGGLE)
+        when {
+            JamManager.isGuestActive() -> JamManager.sendGuestCommand("toggle")
+            isPcRemote() -> PhoneConnectManager.sendPcCommand("toggle")
+            else -> DjService.send(ctx, DjService.ACT_TOGGLE)
+        }
     }
 
     fun prev(ctx: Context) {
-        if (isPcRemote()) PhoneConnectManager.sendPcCommand("prev")
-        else DjService.send(ctx, DjService.ACT_PREV)
+        when {
+            JamManager.isGuestActive() -> JamManager.sendGuestCommand("prev")
+            isPcRemote() -> PhoneConnectManager.sendPcCommand("prev")
+            else -> DjService.send(ctx, DjService.ACT_PREV)
+        }
     }
 
     fun next(ctx: Context) {
-        if (isPcRemote()) PhoneConnectManager.sendPcCommand("next")
-        else DjService.send(ctx, DjService.ACT_NEXT)
+        when {
+            JamManager.isGuestActive() -> JamManager.sendGuestCommand("next")
+            isPcRemote() -> PhoneConnectManager.sendPcCommand("next")
+            else -> DjService.send(ctx, DjService.ACT_NEXT)
+        }
     }
 
     fun seekTo(ms: Long) {
-        if (isPcRemote()) PhoneConnectManager.sendPcCommand("seek", ms)
-        else DjEngine.seekTo(ms)
+        when {
+            JamManager.isGuestActive() -> JamManager.sendGuestCommand("seek", ms)
+            isPcRemote() -> PhoneConnectManager.sendPcCommand("seek", ms)
+            else -> DjEngine.seekTo(ms)
+        }
     }
 
     fun vibe(ctx: Context) {
-        if (isPcRemote()) {
-            PhoneConnectManager.sendPcCommand("vibe")
-            val en = AppStrings.current().isEn
-            AppToast.show(if (en) "Vibe shift on PC" else "Смена вайба на ПК")
-        } else {
-            DjService.send(ctx, DjService.ACT_VIBE)
+        when {
+            JamManager.isGuestActive() -> {
+                JamManager.sendGuestCommand("vibe")
+                val en = AppStrings.current().isEn
+                AppToast.show(if (en) "Vibe shift in Jam" else "Смена вайба в Jam")
+            }
+            isPcRemote() -> {
+                PhoneConnectManager.sendPcCommand("vibe")
+                val en = AppStrings.current().isEn
+                AppToast.show(if (en) "Vibe shift on PC" else "Смена вайба на ПК")
+            }
+            else -> DjService.send(ctx, DjService.ACT_VIBE)
+        }
+    }
+
+    fun mixNow(ctx: Context) {
+        when {
+            JamManager.isGuestActive() -> JamManager.sendGuestCommand("mixNow")
+            isPcRemote() -> PhoneConnectManager.sendPcCommand("mix")
+            else -> DjService.send(ctx, DjService.ACT_MIX)
         }
     }
 
     fun toggleAutoMix(en: Boolean) {
-        if (isPcRemote()) {
-            val next = !PhoneConnectManager.state.value.pcState.autoMix
-            PhoneConnectManager.sendPcCommand("mix")
-            AppToast.show(
-                if (next) (if (en) "PC Auto-Mix: On" else "Auto-Mix на ПК: Вкл")
-                else (if (en) "PC Auto-Mix: Off" else "Auto-Mix на ПК: Выкл")
-            )
-        } else {
-            val on = DjEngine.toggleAutoMix()
-            val s = AppStrings.current()
-            AppToast.show(if (on) s.autoMixOnToast else s.autoMixOffToast)
+        when {
+            JamManager.isGuestActive() -> {
+                JamManager.sendGuestCommand("mix")
+                AppToast.show(if (en) "Toggled Auto-Mix in Jam" else "Auto-Mix переключён в Jam")
+            }
+            isPcRemote() -> {
+                val next = !PhoneConnectManager.state.value.pcState.autoMix
+                PhoneConnectManager.sendPcCommand("mix")
+                AppToast.show(
+                    if (next) (if (en) "PC Auto-Mix: On" else "Auto-Mix на ПК: Вкл")
+                    else (if (en) "PC Auto-Mix: Off" else "Auto-Mix на ПК: Выкл")
+                )
+            }
+            else -> {
+                val on = DjEngine.toggleAutoMix()
+                val s = AppStrings.current()
+                AppToast.show(if (on) s.autoMixOnToast else s.autoMixOffToast)
+            }
         }
     }
 
     fun jumpQueue(index: Int) {
-        if (isPcRemote()) PhoneConnectManager.sendPcCommand("jump", index)
-        else DjEngine.skipToIndex(index, autoPlayIfPaused = true)
+        when {
+            JamManager.isGuestActive() -> JamManager.sendGuestCommand("jump", index)
+            isPcRemote() -> PhoneConnectManager.sendPcCommand("jump", index)
+            else -> DjEngine.skipToIndex(index, autoPlayIfPaused = true)
+        }
+    }
+
+    fun playTrackFromLibrary(track: Track) {
+        if (JamManager.isGuestActive()) {
+            JamManager.sendGuestCommand("playTrack", track = track)
+            val en = AppStrings.current().isEn
+            AppToast.show(if (en) "Playing in Jam: ${track.title}" else "В Jam: ${track.title}")
+        } else {
+            DjEngine.playTrackFromLibrary(track)
+        }
+    }
+
+    fun playTrackInContext(list: List<Track>, index: Int, label: String) {
+        val tr = list.getOrNull(index) ?: return
+        if (JamManager.isGuestActive()) {
+            playTrackFromLibrary(tr)
+        } else {
+            DjEngine.playTrackInContext(list, index, label)
+        }
+    }
+
+    fun enqueueNext(track: Track) {
+        if (JamManager.isGuestActive()) {
+            JamManager.sendGuestCommand("enqueueTrack", track = track)
+        } else {
+            DjEngine.enqueueNext(track)
+        }
     }
 }

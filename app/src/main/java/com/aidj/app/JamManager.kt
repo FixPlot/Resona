@@ -1,0 +1,839 @@
+package com.aidj.app
+
+import android.content.Context
+import android.os.Build
+import android.os.SystemClock
+import kotlinx.coroutines.*
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONArray
+import org.json.JSONObject
+import java.net.DatagramPacket
+import java.net.DatagramSocket
+import java.net.SocketTimeoutException
+import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicLong
+
+object JamManager {
+    private val _state = MutableStateFlow(JamUiState())
+    val state = _state.asStateFlow()
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val jsonMedia = "application/json; charset=utf-8".toMediaType()
+    private val revGen = AtomicLong(1L)
+    private val transIdGen = AtomicLong(1L)
+
+    private var appCtx: Context? = null
+    @Volatile private var selfId: String = ""
+    @Volatile private var selfName: String = Build.MODEL.ifBlank { "Resona" }
+
+    // Host state
+    private val peersMap = ConcurrentHashMap<String, JamPeer>()
+    private val peerCatalogs = ConcurrentHashMap<String, List<JamTrackDto>>()
+    private val trackDtoRegistry = ConcurrentHashMap<Long, JamTrackDto>()
+    @Volatile private var activeTransition: JamActiveTransition? = null
+    private var hostMaintenanceJob: Job? = null
+    private var pushDebounceJob: Job? = null
+
+    // Guest state
+    private var guestSyncJob: Job? = null
+    private val guestSyncWake = Channel<Unit>(Channel.CONFLATED)
+    private val ntpSamples = ArrayDeque<Pair<Long, Long>>() // (rttMs, clockOffsetMs)
+    @Volatile private var clockOffsetMs: Long = 0L
+    @Volatile private var lastExecutedTransitionId: Long = -1L
+    @Volatile private var lastHostQueueSig: String = ""
+    @Volatile private var lastAppliedRevision: Long = -1L
+
+    fun init(ctx: Context) {
+        val app = ctx.applicationContext
+        if (appCtx != null) return
+        appCtx = app
+        val p = app.getSharedPreferences("ai_dj_jam", Context.MODE_PRIVATE)
+        selfId = p.getString("self_id", null)?.takeIf { it.length >= 8 }
+            ?: UUID.randomUUID().toString().take(12).also { p.edit().putString("self_id", it).apply() }
+        selfName = Build.MODEL.ifBlank { "Resona" }
+        val savedOff = p.getInt("sync_offset_ms", 0).coerceIn(-300, 300)
+        _state.update { it.copy(syncOffsetMs = savedOff) }
+    }
+
+    fun isHostActive(): Boolean = _state.value.isHost
+    fun isGuestActive(): Boolean = _state.value.isGuest
+    fun isHostSharedPoolActive(): Boolean = _state.value.let { it.isHost && it.sharedPool }
+    fun isAiDjSuppressed(): Boolean {
+        val st = _state.value
+        return st.isGuest || (st.isHost && !st.allowAiDj)
+    }
+
+    fun estimatedHostNowMs(): Long = SystemClock.elapsedRealtime() + clockOffsetMs
+
+    fun reportGuestDrift(driftMs: Int) {
+        if (_state.value.isGuest && kotlin.math.abs(_state.value.lastDriftMs - driftMs) >= 3) {
+            _state.update { it.copy(lastDriftMs = driftMs) }
+        }
+    }
+
+    fun setSyncOffsetMs(ms: Int) {
+        val clamped = ms.coerceIn(-300, 300)
+        appCtx?.getSharedPreferences("ai_dj_jam", Context.MODE_PRIVATE)?.edit()?.putInt("sync_offset_ms", clamped)?.apply()
+        _state.update { it.copy(syncOffsetMs = clamped) }
+    }
+
+    fun setAllowAiDj(enabled: Boolean) {
+        if (!_state.value.isHost) return
+        _state.update { it.copy(allowAiDj = enabled) }
+        revGen.incrementAndGet()
+        broadcastEventToPeers("state")
+    }
+
+    fun setSharedPool(enabled: Boolean) {
+        if (!_state.value.isHost) return
+        _state.update { it.copy(sharedPool = enabled) }
+        rebuildHostExtraTracks()
+        revGen.incrementAndGet()
+        broadcastEventToPeers("state")
+    }
+
+    fun startHostSession() {
+        val ctx = appCtx ?: return
+        if (_state.value.isGuest) stopSession()
+        if (PhoneConnectManager.state.value.controlPcMode) PhoneConnectManager.setControlPcMode(false)
+        val ip = PhoneConnectManager.ensureServerForJam()
+        peersMap.clear()
+        peerCatalogs.clear()
+        trackDtoRegistry.clear()
+        activeTransition = null
+        revGen.incrementAndGet()
+        val conn = PhoneConnectManager.state.value
+        _state.update {
+            it.copy(
+                role = JamRole.HOST,
+                hostName = selfName,
+                hostAddress = "$ip:${PhoneConnectManager.PHONE_HTTP_PORT}",
+                hostPin = if (conn.requireLanPin) conn.lanPin else "",
+                peers = emptyList(),
+                allowAiDj = false,
+                sharedPool = true,
+                lastError = null
+            )
+        }
+        DjService.send(ctx, DjService.ACT_CONNECT_KEEPALIVE)
+        startHostMaintenance()
+        val en = AppStrings.current().isEn
+        AppToast.show(if (en) "Jam session started" else "Сессия Jam создана")
+    }
+
+    fun stopSession(silent: Boolean = false) {
+        val cur = _state.value
+        if (!cur.isActive) return
+        hostMaintenanceJob?.cancel(); hostMaintenanceJob = null
+        pushDebounceJob?.cancel(); pushDebounceJob = null
+        guestSyncJob?.cancel(); guestSyncJob = null
+
+        if (cur.isHost) {
+            val snapshotPeers = peersMap.values.toList()
+            scope.launch {
+                val payload = JSONObject().put("type", "closed").toString()
+                for (p in snapshotPeers) {
+                    runCatching { postToPeer(p.host, p.port, p.pin, "/jam/event", payload) }
+                }
+            }
+            peersMap.clear()
+            peerCatalogs.clear()
+            trackDtoRegistry.clear()
+            activeTransition = null
+        } else if (cur.isGuest) {
+            val hAddr = cur.hostAddress
+            val hPin = cur.hostPin
+            scope.launch {
+                runCatching {
+                    val body = JSONObject().put("id", selfId).toString()
+                    postToUrl("http://$hAddr/jam/leave", hPin, body)
+                }
+            }
+        }
+
+        ntpSamples.clear()
+        clockOffsetMs = 0L
+        lastExecutedTransitionId = -1L
+        lastHostQueueSig = ""
+        lastAppliedRevision = -1L
+
+        _state.update {
+            it.copy(
+                role = JamRole.NONE,
+                hostName = "",
+                hostAddress = "",
+                hostPin = "",
+                peers = emptyList(),
+                isConnecting = false,
+                rttMs = 0,
+                lastDriftMs = 0,
+                lastError = null
+            )
+        }
+        DjEngine.onJamEnded()
+        PhoneConnectManager.releaseServerForJam()
+        if (!silent) {
+            val en = AppStrings.current().isEn
+            AppToast.show(if (en) "Left Jam session" else "Выход из Jam")
+        }
+    }
+
+    fun scanForJams() {
+        if (_state.value.isScanning) return
+        _state.update { it.copy(isScanning = true, discoveredJams = emptyList(), lastError = null) }
+        scope.launch {
+            val ctx = appCtx
+            val tempLock = ctx?.let { PhoneConnectManager.acquireTempMulticastPublic(it) }
+            try {
+                val targets = PhoneConnectManager.collectLanBroadcastsPublic()
+                val myIp = PhoneConnectManager.detectLanIpPublic()
+                DatagramSocket().use { ds ->
+                    ds.broadcast = true
+                    ds.soTimeout = 700
+                    val msg = "RESONA_JAM_FIND".toByteArray(Charsets.UTF_8)
+                    val found = LinkedHashMap<String, DiscoveredJam>()
+                    val buf = ByteArray(512)
+                    repeat(3) {
+                        for (addr in targets) {
+                            runCatching { ds.send(DatagramPacket(msg, msg.size, addr, PhoneConnectManager.DISCOVERY_PORT)) }
+                        }
+                        val end = System.currentTimeMillis() + 750L
+                        while (System.currentTimeMillis() < end) {
+                            try {
+                                val pkt = DatagramPacket(buf, buf.size)
+                                ds.receive(pkt)
+                                val txt = String(pkt.data, 0, pkt.length, Charsets.UTF_8).trim()
+                                if (txt.startsWith("RESONA_JAM|")) {
+                                    val parts = txt.split('|')
+                                    val name = parts.getOrNull(1)?.ifBlank { "Resona Host" } ?: "Resona Host"
+                                    val port = parts.getOrNull(2)?.toIntOrNull() ?: PhoneConnectManager.PHONE_HTTP_PORT
+                                    val members = parts.getOrNull(3)?.toIntOrNull() ?: 1
+                                    val pinReq = (parts.getOrNull(4)?.toIntOrNull() ?: 1) != 0
+                                    val host = pkt.address.hostAddress ?: continue
+                                    if (host == myIp && _state.value.isHost) continue
+                                    val dj = DiscoveredJam(name, host, port, members, pinReq)
+                                    found[dj.address] = dj
+                                    _state.update { it.copy(discoveredJams = found.values.toList()) }
+                                }
+                            } catch (_: SocketTimeoutException) { break }
+                        }
+                    }
+                }
+            } finally {
+                runCatching { if (tempLock?.isHeld == true) tempLock.release() }
+                _state.update { it.copy(isScanning = false) }
+            }
+        }
+    }
+
+    fun normalizeJamAddr(raw: String): String {
+        val clean = raw.trim().removePrefix("http://").removePrefix("https://").substringBefore('/')
+        if (clean.isEmpty()) return ""
+        return if (clean.contains(':')) clean else "$clean:${PhoneConnectManager.PHONE_HTTP_PORT}"
+    }
+
+    fun joinSession(rawAddr: String, pinRaw: String) {
+        val ctx = appCtx ?: return
+        val addr = normalizeJamAddr(rawAddr)
+        if (addr.isBlank()) return
+        val pin = pinRaw.trim()
+        if (_state.value.isActive) stopSession(silent = true)
+        if (PhoneConnectManager.state.value.controlPcMode) PhoneConnectManager.setControlPcMode(false)
+
+        _state.update { it.copy(isConnecting = true, lastError = null) }
+        scope.launch {
+            try {
+                // Start our own HTTP server for bidirectional library streaming + instant Host push
+                val myIp = PhoneConnectManager.ensureServerForJam()
+                val myPin = PhoneConnectManager.state.value.let { if (it.requireLanPin) it.lanPin else "" }
+                val localTracks = DjEngine.state.value.allTracks.filter { !it.isRadio && !it.isRemoteJam }
+
+                val catArr = JSONArray()
+                localTracks.forEach { t ->
+                    catArr.put(
+                        JamTrackDto.fromLocalTrack(
+                            t, selfId, selfName, myIp, PhoneConnectManager.PHONE_HTTP_PORT, myPin
+                        ).toJson(includeWaveform = true)
+                    )
+                }
+
+                val joinBody = JSONObject()
+                    .put("id", selfId)
+                    .put("name", selfName)
+                    .put("host", myIp)
+                    .put("port", PhoneConnectManager.PHONE_HTTP_PORT)
+                    .put("pin", myPin)
+                    .put("tracks", catArr)
+                    .toString()
+
+                val t0 = SystemClock.elapsedRealtime()
+                val respStr = postToUrl("http://$addr/jam/join", pin, joinBody)
+                val t1 = SystemClock.elapsedRealtime()
+                val resp = JSONObject(respStr)
+                if (!resp.optBoolean("ok", false)) {
+                    error(resp.optString("error", "Join failed"))
+                }
+
+                ntpSamples.clear()
+                lastExecutedTransitionId = -1L
+                lastHostQueueSig = ""
+                lastAppliedRevision = -1L
+
+                val hostName = resp.optString("hostName", "Resona Host")
+                _state.update {
+                    it.copy(
+                        role = JamRole.GUEST,
+                        hostName = hostName,
+                        hostAddress = addr,
+                        hostPin = pin,
+                        isConnecting = false,
+                        lastError = null
+                    )
+                }
+                DjService.send(ctx, DjService.ACT_CONNECT_KEEPALIVE)
+
+                // Initial clock sample + 2 fast mini-NTP calibration pings
+                resp.optJSONObject("sync")?.let { syncObj ->
+                    updateClockFilter(t0, t1, syncObj.optLong("hostNowMs", 0L))
+                    applyHostSnapshot(syncObj, addr, pin)
+                }
+                repeat(2) {
+                    delay(80L)
+                    runCatching { pollHostOnce(addr, pin, clockOnly = true) }
+                }
+
+                startGuestSyncLoop(addr, pin)
+                val en = AppStrings.current().isEn
+                AppToast.show(if (en) "Joined $hostName" else "Подключено к $hostName")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                PhoneConnectManager.releaseServerForJam()
+                val en = AppStrings.current().isEn
+                val msg = e.message?.take(120) ?: if (en) "Failed to join Jam" else "Не удалось подключиться"
+                _state.update { it.copy(isConnecting = false, role = JamRole.NONE, lastError = msg) }
+                AppToast.show(msg, isError = true)
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // Host maintenance, extra tracks & push broadcasting
+    // ------------------------------------------------------------------
+    private fun startHostMaintenance() {
+        hostMaintenanceJob?.cancel()
+        hostMaintenanceJob = scope.launch {
+            while (isActive && _state.value.isHost) {
+                delay(5_000L)
+                val now = System.currentTimeMillis()
+                var removedAny = false
+                val it = peersMap.entries.iterator()
+                while (it.hasNext()) {
+                    val e = it.next()
+                    if (now - e.value.lastSeenMs > 28_000L) {
+                        it.remove()
+                        peerCatalogs.remove(e.key)
+                        removedAny = true
+                    }
+                }
+                if (removedAny) {
+                    syncPeersUi()
+                    rebuildHostExtraTracks()
+                    revGen.incrementAndGet()
+                    broadcastEventToPeers("state")
+                }
+            }
+        }
+    }
+
+    private fun syncPeersUi() {
+        _state.update { it.copy(peers = peersMap.values.sortedBy { p -> p.name }) }
+    }
+
+    private fun rebuildHostExtraTracks() {
+        if (!_state.value.isHost) return
+        val localTracks = DjEngine.state.value.allTracks
+        val remotes = ArrayList<Track>()
+        trackDtoRegistry.clear()
+        for ((_, dtos) in peerCatalogs) {
+            for (dto in dtos) {
+                val tr = dto.toRemoteTrack(localTracks, selfId)
+                if (tr.isRemoteJam) {
+                    trackDtoRegistry[tr.id] = dto
+                    remotes.add(tr)
+                }
+            }
+        }
+        DjEngine.setJamExtraTracks(if (_state.value.sharedPool) remotes else emptyList())
+    }
+
+    private fun trackToDto(t: Track): JamTrackDto {
+        if (t.isRemoteJam) {
+            trackDtoRegistry[t.id]?.let { return it }
+        }
+        val conn = PhoneConnectManager.state.value
+        val ip = PhoneConnectManager.detectLanIpPublic()
+        val pin = if (conn.requireLanPin) conn.lanPin else ""
+        return JamTrackDto.fromLocalTrack(t, selfId, selfName, ip, PhoneConnectManager.PHONE_HTTP_PORT, pin)
+    }
+
+    private fun buildHostSyncJson(): JSONObject {
+        val dj = DjEngine.state.value
+        val jSt = _state.value
+        val nowRt = SystemClock.elapsedRealtime()
+        val posMs = DjEngine.currentPositionMs()
+
+        val qStart = (dj.queueIndex - 2).coerceAtLeast(0)
+        val qEnd = (dj.queueIndex + 16).coerceAtMost(dj.queue.size)
+        val qArr = JSONArray()
+        for (i in qStart until qEnd) {
+            qArr.put(trackToDto(dj.queue[i]).toJson(includeWaveform = true))
+        }
+        val relIdx = (dj.queueIndex - qStart).coerceAtLeast(0)
+
+        val pArr = JSONArray()
+        peersMap.values.forEach { pArr.put(it.toPublicJson()) }
+
+        return JSONObject()
+            .put("ok", true)
+            .put("revision", revGen.get())
+            .put("hostNowMs", nowRt)
+            .put("hostName", selfName)
+            .put("isPlaying", dj.isPlaying)
+            .put("isMixing", dj.isMixing)
+            .put("posMs", posMs)
+            .put("autoMix", dj.autoMix)
+            .put("allowAiDj", jSt.allowAiDj)
+            .put("sharedPool", jSt.sharedPool)
+            .put("queueIndex", relIdx)
+            .put("queue", qArr)
+            .put("peers", pArr)
+            .apply {
+                dj.current?.let { put("current", trackToDto(it).toJson(includeWaveform = true)) }
+                activeTransition?.let { put("transition", it.toJson()) }
+            }
+    }
+
+    fun onHostPlaybackChanged() {
+        if (!_state.value.isHost || peersMap.isEmpty()) return
+        revGen.incrementAndGet()
+        pushDebounceJob?.cancel()
+        pushDebounceJob = scope.launch {
+            delay(45L)
+            broadcastEventToPeers("state")
+        }
+    }
+
+    fun onHostTransitionStarted(
+        from: Track,
+        to: Track,
+        plan: TransitionPlan?,
+        isAutoMix: Boolean,
+        fadeMs: Long,
+        useBassSwap: Boolean,
+        useVocalDuck: Boolean,
+        nextStartCueMs: Long,
+        matchSpeed: Float = 1f
+    ) {
+        if (!_state.value.isHost) return
+        val tr = JamActiveTransition(
+            id = transIdGen.incrementAndGet(),
+            fromTrack = trackToDto(from),
+            toTrack = trackToDto(to),
+            startedHostMs = SystemClock.elapsedRealtime(),
+            fadeMs = fadeMs,
+            isAutoMix = isAutoMix,
+            useBassSwap = useBassSwap,
+            useVocalDuck = useVocalDuck,
+            nextStartCueMs = nextStartCueMs,
+            matchSpeed = matchSpeed,
+            plan = plan
+        )
+        activeTransition = tr
+        revGen.incrementAndGet()
+        if (peersMap.isNotEmpty()) {
+            scope.launch { broadcastEventToPeers("mixStart") }
+        }
+    }
+
+    fun onHostTransitionEnded() {
+        if (!_state.value.isHost) return
+        activeTransition = null
+        revGen.incrementAndGet()
+        if (peersMap.isNotEmpty()) {
+            scope.launch { broadcastEventToPeers("state") }
+        }
+    }
+
+    private fun broadcastEventToPeers(eventType: String) {
+        if (!_state.value.isHost || peersMap.isEmpty()) return
+        val payload = JSONObject()
+            .put("type", eventType)
+            .put("sync", buildHostSyncJson())
+            .toString()
+        val targets = peersMap.values.toList()
+        for (p in targets) {
+            scope.launch {
+                runCatching { postToPeer(p.host, p.port, p.pin, "/jam/event", payload) }
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // HTTP endpoint handler (called from PhoneConnectManager on port 17480)
+    // ------------------------------------------------------------------
+    fun handleHttp(
+        ctx: Context,
+        method: String,
+        path: String,
+        queryStr: String,
+        remoteIp: String,
+        bodyBytes: ByteArray
+    ): Pair<Int, String> {
+        val jSt = _state.value
+        val bodyStr = if (bodyBytes.isNotEmpty()) String(bodyBytes, Charsets.UTF_8) else ""
+
+        // Guest receives instant push from Host
+        if (method == "POST" && path == "/jam/event") {
+            if (!jSt.isGuest) return 200 to """{"ok":false}"""
+            val o = runCatching { JSONObject(bodyStr) }.getOrNull() ?: return 400 to """{"ok":false}"""
+            val type = o.optString("type", "state")
+            if (type == "closed") {
+                scope.launch {
+                    stopSession(silent = true)
+                    val en = AppStrings.current().isEn
+                    AppToast.show(if (en) "Host ended the Jam session" else "Хост завершил сессию Jam")
+                }
+                return 200 to """{"ok":true}"""
+            }
+            val syncObj = o.optJSONObject("sync")
+            if (syncObj != null) {
+                scope.launch { applyHostSnapshot(syncObj, jSt.hostAddress, jSt.hostPin) }
+            }
+            return 200 to """{"ok":true}"""
+        }
+
+        if (!jSt.isHost) {
+            return 404 to """{"ok":false,"error":"No active Jam session on this device"}"""
+        }
+
+        return when {
+            method == "POST" && path == "/jam/join" -> {
+                val o = runCatching { JSONObject(bodyStr) }.getOrNull()
+                    ?: return 400 to """{"ok":false,"error":"Invalid JSON"}"""
+                val pid = o.optString("id", "").trim().ifEmpty { UUID.randomUUID().toString().take(12) }
+                val pName = o.optString("name", "Guest").trim().ifEmpty { "Guest" }
+                val pHost = remoteIp.takeIf { it.isNotBlank() && it != "unknown" && !it.startsWith("127.") }
+                    ?: o.optString("host", "").trim()
+                val pPort = o.optInt("port", PhoneConnectManager.PHONE_HTTP_PORT)
+                val pPin = o.optString("pin", "")
+                val tArr = o.optJSONArray("tracks")
+                val dtos = ArrayList<JamTrackDto>(tArr?.length() ?: 0)
+                if (tArr != null) {
+                    for (i in 0 until tArr.length()) {
+                        tArr.optJSONObject(i)?.let { to ->
+                            dtos.add(
+                                JamTrackDto.fromJson(to, fallbackHost = pHost, fallbackPin = pPin)
+                                    .copy(ownerId = pid, ownerName = pName, ownerHost = pHost, ownerPort = pPort, ownerPin = pPin)
+                            )
+                        }
+                    }
+                }
+                peersMap[pid] = JamPeer(
+                    id = pid, name = pName, host = pHost, port = pPort, pin = pPin,
+                    rank = JamMemberRank.CO_DJ, trackCount = dtos.size, lastSeenMs = System.currentTimeMillis()
+                )
+                peerCatalogs[pid] = dtos
+                syncPeersUi()
+                rebuildHostExtraTracks()
+                revGen.incrementAndGet()
+                scope.launch {
+                    val en = AppStrings.current().isEn
+                    AppToast.show(if (en) "$pName joined Jam" else "$pName подключился к Jam")
+                    broadcastEventToPeers("state")
+                }
+                val resp = JSONObject()
+                    .put("ok", true)
+                    .put("hostName", selfName)
+                    .put("sync", buildHostSyncJson())
+                200 to resp.toString()
+            }
+
+            method == "POST" && path == "/jam/leave" -> {
+                val o = runCatching { JSONObject(bodyStr) }.getOrNull()
+                val pid = o?.optString("id", "")?.trim().orEmpty()
+                if (pid.isNotEmpty()) {
+                    val removed = peersMap.remove(pid)
+                    peerCatalogs.remove(pid)
+                    syncPeersUi()
+                    rebuildHostExtraTracks()
+                    revGen.incrementAndGet()
+                    scope.launch {
+                        removed?.let {
+                            val en = AppStrings.current().isEn
+                            AppToast.show(if (en) "${it.name} left Jam" else "${it.name} вышел из Jam")
+                        }
+                        broadcastEventToPeers("state")
+                    }
+                }
+                200 to """{"ok":true}"""
+            }
+
+            method == "GET" && path == "/jam/sync" -> {
+                val cid = queryStr.split('&').firstOrNull { it.startsWith("id=") }?.substringAfter('=')?.trim().orEmpty()
+                if (cid.isNotEmpty()) {
+                    peersMap[cid]?.let { p ->
+                        peersMap[cid] = p.copy(lastSeenMs = System.currentTimeMillis())
+                    }
+                }
+                200 to buildHostSyncJson().toString()
+            }
+
+            method == "POST" && path == "/jam/cmd" -> {
+                val o = runCatching { JSONObject(bodyStr) }.getOrNull()
+                    ?: return 400 to """{"ok":false,"error":"Invalid JSON"}"""
+                val cid = o.optString("id", "").trim()
+                val peer = peersMap[cid]
+                if (peer != null) {
+                    peersMap[cid] = peer.copy(lastSeenMs = System.currentTimeMillis())
+                    if (peer.rank == JamMemberRank.LISTENER) {
+                        return 403 to """{"ok":false,"error":"Listener cannot control playback"}"""
+                    }
+                }
+                val cmd = o.optString("cmd", "")
+                val trackObj = o.optJSONObject("track")
+                val fallbackHost = peer?.host ?: remoteIp
+                val fallbackPin = peer?.pin ?: ""
+
+                scope.launch(Dispatchers.Main) {
+                    when (cmd) {
+                        "toggle" -> DjEngine.togglePlay(ctx)
+                        "play" -> DjEngine.play(ctx)
+                        "pause" -> DjEngine.pause()
+                        "next" -> DjEngine.nextQuick()
+                        "prev" -> DjEngine.previousQuick(false)
+                        "seek" -> DjEngine.seekTo(o.optLong("value", 0L))
+                        "vibe" -> DjEngine.mixNow(true)
+                        "mix" -> DjEngine.toggleAutoMix()
+                        "mixNow" -> DjEngine.mixNow(false)
+                        "jump" -> {
+                            val rel = o.optInt("value", 0)
+                            val dj = DjEngine.state.value
+                            val qStart = (dj.queueIndex - 2).coerceAtLeast(0)
+                            val absIdx = (qStart + rel).coerceIn(0, (dj.queue.size - 1).coerceAtLeast(0))
+                            DjEngine.skipToIndex(absIdx, autoPlayIfPaused = true)
+                        }
+                        "playTrack", "enqueueTrack" -> {
+                            if (trackObj != null) {
+                                val dto = JamTrackDto.fromJson(trackObj, fallbackHost, fallbackPin)
+                                val localTracks = DjEngine.state.value.allTracks
+                                val resolved = dto.toRemoteTrack(localTracks, selfId)
+                                if (resolved.isRemoteJam) trackDtoRegistry[resolved.id] = dto
+                                DjEngine.playJamInjectedTrack(resolved, playNow = cmd == "playTrack")
+                            }
+                        }
+                    }
+                }
+                200 to """{"ok":true}"""
+            }
+
+            else -> 404 to """{"ok":false,"error":"Unknown Jam endpoint"}"""
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // Guest sync loop, mini-NTP filter & remote command forwarding
+    // ------------------------------------------------------------------
+    private fun startGuestSyncLoop(addr: String, pin: String) {
+        guestSyncJob?.cancel()
+        guestSyncJob = scope.launch {
+            var failCount = 0
+            while (isActive && _state.value.isGuest) {
+                try {
+                    pollHostOnce(addr, pin, clockOnly = false)
+                    failCount = 0
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    failCount++
+                    if (failCount >= 6) {
+                        val en = AppStrings.current().isEn
+                        AppToast.show(if (en) "Lost connection to Jam host" else "Потеряна связь с хостом Jam", isError = true)
+                        stopSession(silent = true)
+                        return@launch
+                    }
+                }
+                val waitMs = if (DjEngine.state.value.isPlaying) 1100L else 1900L
+                withTimeoutOrNull(waitMs) { guestSyncWake.receive() }
+            }
+        }
+    }
+
+    private suspend fun pollHostOnce(addr: String, pin: String, clockOnly: Boolean) {
+        val t0 = SystemClock.elapsedRealtime()
+        val req = Request.Builder()
+            .url("http://$addr/jam/sync?id=$selfId")
+            .apply { if (pin.isNotBlank()) header("X-Resona-Pin", pin) }
+            .get()
+            .build()
+        val body = PhoneConnectManager.lanClient.newCall(req).execute().use { r ->
+            if (!r.isSuccessful) error("HTTP ${r.code}")
+            r.body?.string().orEmpty()
+        }
+        val t1 = SystemClock.elapsedRealtime()
+        val obj = JSONObject(body)
+        updateClockFilter(t0, t1, obj.optLong("hostNowMs", 0L))
+        if (!clockOnly) {
+            applyHostSnapshot(obj, addr, pin)
+        }
+    }
+
+    private fun updateClockFilter(t0: Long, t1: Long, hostNowMs: Long) {
+        if (hostNowMs <= 0L) return
+        val rtt = (t1 - t0).coerceIn(0L, 4000L)
+        val sampleOff = hostNowMs + (rtt / 2L) - t1
+        synchronized(ntpSamples) {
+            ntpSamples.addLast(rtt to sampleOff)
+            while (ntpSamples.size > 8) ntpSamples.removeFirst()
+            val best = ntpSamples.minByOrNull { it.first } ?: (rtt to sampleOff)
+            clockOffsetMs = best.second
+        }
+        _state.update { it.copy(rttMs = rtt.toInt()) }
+    }
+
+    private suspend fun applyHostSnapshot(o: JSONObject, hostAddr: String, hostPin: String) {
+        if (!_state.value.isGuest) return
+        val rev = o.optLong("revision", 0L)
+        if (rev > 0L && rev < lastAppliedRevision) return
+        if (rev > lastAppliedRevision) lastAppliedRevision = rev
+
+        val hostHost = hostAddr.substringBefore(':')
+        val hostNowMs = o.optLong("hostNowMs", 0L)
+        val hostPlaying = o.optBoolean("isPlaying", false)
+        val hostPosMs = o.optLong("posMs", 0L)
+        val allowAiDj = o.optBoolean("allowAiDj", false)
+        val sharedPool = o.optBoolean("sharedPool", true)
+        val hostName = o.optString("hostName", _state.value.hostName)
+
+        // Update peer list display
+        val pArr = o.optJSONArray("peers")
+        val peers = ArrayList<JamPeer>()
+        if (pArr != null) {
+            for (i in 0 until pArr.length()) {
+                val po = pArr.optJSONObject(i) ?: continue
+                peers.add(
+                    JamPeer(
+                        id = po.optString("id"),
+                        name = po.optString("name", "Guest"),
+                        host = "",
+                        port = 0,
+                        pin = "",
+                        rank = runCatching { JamMemberRank.valueOf(po.optString("rank", "CO_DJ")) }.getOrDefault(JamMemberRank.CO_DJ),
+                        trackCount = po.optInt("tracks", 0)
+                    )
+                )
+            }
+        }
+        _state.update { it.copy(hostName = hostName, peers = peers, allowAiDj = allowAiDj, sharedPool = sharedPool) }
+
+        val localTracks = DjEngine.state.value.allTracks
+        val qArr = o.optJSONArray("queue")
+        val qIdx = o.optInt("queueIndex", 0)
+        val resolvedQueue = ArrayList<Track>(qArr?.length() ?: 0)
+        val sigBuilder = StringBuilder()
+        if (qArr != null) {
+            for (i in 0 until qArr.length()) {
+                val to = qArr.optJSONObject(i) ?: continue
+                val dto = JamTrackDto.fromJson(to, fallbackHost = hostHost, fallbackPin = hostPin)
+                val tr = dto.toRemoteTrack(localTracks, selfId)
+                resolvedQueue.add(tr)
+                sigBuilder.append(tr.id).append(',')
+            }
+        }
+        sigBuilder.append('#').append(qIdx)
+        val sig = sigBuilder.toString()
+
+        val curDto = o.optJSONObject("current")?.let { JamTrackDto.fromJson(it, fallbackHost = hostHost, fallbackPin = hostPin) }
+        val targetTrack = curDto?.toRemoteTrack(localTracks, selfId) ?: resolvedQueue.getOrNull(qIdx)
+        val trObj = o.optJSONObject("transition")
+        val activeTr = trObj?.let { JamActiveTransition.fromJson(it, fallbackHost = hostHost, fallbackPin = hostPin) }
+
+        withContext(Dispatchers.Main) {
+            if (!_state.value.isGuest) return@withContext
+            if (resolvedQueue.isNotEmpty() && sig != lastHostQueueSig) {
+                lastHostQueueSig = sig
+                DjEngine.syncGuestQueue(resolvedQueue, qIdx)
+            }
+
+            val estHostNow = estimatedHostNowMs()
+            if (activeTr != null && activeTr.id != lastExecutedTransitionId && hostPlaying) {
+                lastExecutedTransitionId = activeTr.id
+                val toTrack = activeTr.toTrack.toRemoteTrack(localTracks, selfId)
+                DjEngine.executeGuestTransition(toTrack, activeTr, estHostNow)
+                return@withContext
+            }
+
+            if (targetTrack != null) {
+                val elapsed = if (hostPlaying && hostNowMs > 0L) (estHostNow - hostNowMs).coerceIn(0L, 4500L) else 0L
+                val targetPos = (hostPosMs + elapsed + _state.value.syncOffsetMs).coerceAtLeast(0L)
+                DjEngine.syncGuestPlayback(targetTrack, hostPlaying, targetPos)
+            }
+        }
+    }
+
+    fun sendGuestCommand(cmd: String, value: Any? = null, track: Track? = null) {
+        val st = _state.value
+        if (!st.isGuest || st.hostAddress.isBlank()) return
+        scope.launch {
+            runCatching {
+                val j = JSONObject()
+                    .put("id", selfId)
+                    .put("cmd", cmd)
+                if (value != null) j.put("value", value)
+                if (track != null) {
+                    val conn = PhoneConnectManager.state.value
+                    val myIp = PhoneConnectManager.detectLanIpPublic()
+                    val myPin = if (conn.requireLanPin) conn.lanPin else ""
+                    val dto = if (track.isRemoteJam) {
+                        trackDtoRegistry[track.id] ?: JamTrackDto.fromLocalTrack(track, selfId, selfName, myIp, PhoneConnectManager.PHONE_HTTP_PORT, myPin)
+                    } else {
+                        JamTrackDto.fromLocalTrack(track, selfId, selfName, myIp, PhoneConnectManager.PHONE_HTTP_PORT, myPin)
+                    }
+                    j.put("track", dto.toJson(includeWaveform = true))
+                }
+                postToUrl("http://${st.hostAddress}/jam/cmd", st.hostPin, j.toString())
+                delay(90L)
+                guestSyncWake.trySend(Unit)
+            }
+        }
+    }
+
+    private fun postToPeer(host: String, port: Int, pin: String, path: String, jsonBody: String) {
+        if (host.isBlank() || port <= 0) return
+        postToUrl("http://$host:$port$path", pin, jsonBody)
+    }
+
+    private fun postToUrl(url: String, pin: String, jsonBody: String): String {
+        val req = Request.Builder()
+            .url(url)
+            .apply { if (pin.isNotBlank()) header("X-Resona-Pin", pin) }
+            .post(jsonBody.toRequestBody(jsonMedia))
+            .build()
+        return PhoneConnectManager.lanClient.newCall(req).execute().use { r ->
+            val body = r.body?.string().orEmpty()
+            if (!r.isSuccessful) {
+                val err = runCatching { JSONObject(body).optString("error") }.getOrNull()?.takeIf { it.isNotBlank() }
+                    ?: "HTTP ${r.code}"
+                error(err)
+            }
+            body
+        }
+    }
+}

@@ -694,7 +694,7 @@ internal fun LandscapePlayerView(
                             if (page == st.queueIndex) {
                                 OnAirCoverOverlay(accent, st.isRequestBusy, Modifier.align(Alignment.TopStart))
                             }
-                            if (pageTrack?.isRadio == true) {
+                            if (pageTrack?.isRadio == true || pageTrack?.isRemoteJam == true) {
                                 Row(
                                     Modifier.align(Alignment.TopEnd).padding(10.dp).clip(RoundedCornerShape(50))
                                         .background(Color.Black.copy(alpha = 0.68f))
@@ -704,7 +704,10 @@ internal fun LandscapePlayerView(
                                     horizontalArrangement = Arrangement.spacedBy(5.dp)
                                 ) {
                                     IconRadio(accent, 11.dp)
-                                    Text("RADIO", color = accent, fontSize = 9.5.sp, fontWeight = FontWeight.Bold)
+                                    Text(
+                                        if (pageTrack.isRemoteJam) "JAM · ${pageTrack.jamOwnerName.take(12)}" else "RADIO",
+                                        color = accent, fontSize = 9.5.sp, fontWeight = FontWeight.Bold, maxLines = 1
+                                    )
                                 }
                             }
                             if (st.isMixing && page == st.queueIndex) {
@@ -846,10 +849,13 @@ internal fun LandscapePlayerView(
                                     onClick = {
                                         val tr = likeTarget ?: return@combinedClickable
                                         Haptics.snap(ctx, view)
-                                        if (tr.isRadio) RadioEngine.likeTrack(ctx, tr)
-                                        else {
-                                            val added = FavoritesStore.toggle(tr.id)
-                                            AppToast.show(if (added) (if (s.isEn) "Added to Favorites" else "Добавлено в избранное") else (if (s.isEn) "Removed from Favorites" else "Убрано из избранного"))
+                                        when {
+                                            tr.isRemoteJam -> AppToast.show(if (s.isEn) "Streamed from ${tr.jamOwnerName}" else "Трек с телефона ${tr.jamOwnerName}")
+                                            tr.isRadio -> RadioEngine.likeTrack(ctx, tr)
+                                            else -> {
+                                                val added = FavoritesStore.toggle(tr.id)
+                                                AppToast.show(if (added) (if (s.isEn) "Added to Favorites" else "Добавлено в избранное") else (if (s.isEn) "Removed from Favorites" else "Убрано из избранного"))
+                                            }
                                         }
                                     },
                                     onLongClick = { val tr = likeTarget ?: return@combinedClickable; if (!tr.isRadio) { Haptics.snap(ctx, view); onOpenAddToPlaylist(tr) } }

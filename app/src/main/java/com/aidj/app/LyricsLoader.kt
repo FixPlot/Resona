@@ -7,6 +7,7 @@ import android.util.LruCache
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import okhttp3.Request
 import java.io.File
 import java.io.InputStream
 import java.nio.charset.Charset
@@ -21,6 +22,18 @@ object LyricsLoader {
     private val prevBeforeRefresh = ConcurrentHashMap<Long, TrackLyrics>()
     private val tsRegex = Regex("""\[(\d{1,2}):(\d{2})(?:[.:](\d{1,3}))?]""")
     private val bgScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val jamLanClient by lazy { AppHttp.withTimeouts(4, 8, 8, noProxy = true) }
+
+    private fun fetchRemoteJamLyrics(url: String): String? {
+        if (!url.startsWith("http://", ignoreCase = true)) return null
+        return runCatching {
+            val req = Request.Builder().url(url).get().build()
+            jamLanClient.newCall(req).execute().use { r ->
+                if (!r.isSuccessful) return@runCatching null
+                r.body?.string()?.takeIf { it.length in 5..1_500_000 }
+            }
+        }.getOrNull()
+    }
 
     private const val MISS_TTL_MS = 24L * 60L * 60L * 1000L
     private const val RICH_CACHE_VER = 7
@@ -80,7 +93,8 @@ object LyricsLoader {
     }
 
     fun loadRawText(ctx: Context, track: Track): String? =
-        (if (track.isRadio) RadioEngine.readRadioLrc(ctx, track.id) else null)
+        (if (track.isRemoteJam) fetchRemoteJamLyrics(track.jamLyricsUrl) else null)
+            ?: (if (track.isRadio) RadioEngine.readRadioLrc(ctx, track.id) else null)
             ?: readCustomLyrics(ctx, track.id)?.first
             ?: readSidecarLyrics(track)?.first
             ?: readEmbeddedLyrics(ctx, track)
@@ -266,6 +280,13 @@ object LyricsLoader {
     }
 
     private fun loadLocalParsed(ctx: Context, track: Track): TrackLyrics {
+        if (track.isRemoteJam && track.jamLyricsUrl.startsWith("http://", ignoreCase = true)) {
+            fetchRemoteJamLyrics(track.jamLyricsUrl)?.let { raw ->
+                val p = LyricsParsers.parseAuto(raw, "Jam · ${track.jamOwnerName.ifBlank { "Peer" }}")
+                if (p.hasLyrics) return p
+            }
+            return TrackLyrics()
+        }
         if (track.isRadio) {
             RadioEngine.readRadioLrc(ctx, track.id)?.let { raw ->
                 val p = LyricsParsers.parseAuto(raw, "Radio LRC")
@@ -378,7 +399,7 @@ object LyricsLoader {
     private val spotifyIdOnlyRx = Regex("""^[A-Za-z0-9]{22}$""")
 
     private fun readEmbeddedSpotifyId(ctx: Context, track: Track): String? {
-        if (track.isRadio) return null
+        if (track.isRadio || track.isRemoteJam) return null
         return runCatching {
             ctx.contentResolver.openInputStream(track.uri)?.use { ins ->
                 val head = ByteArray(4)
@@ -424,6 +445,7 @@ object LyricsLoader {
     }
 
     private fun readEmbeddedLyrics(ctx: Context, track: Track): String? {
+        if (track.isRemoteJam) return null
         return runCatching {
             ctx.contentResolver.openInputStream(track.uri)?.use { ins ->
                 val head = ByteArray(4)

@@ -113,6 +113,10 @@ object DjEngine {
     private var lastRadioCountedId: Long = -1L
 
     private var tracks: List<Track> = emptyList()
+    private var jamExtraTracks: List<Track> = emptyList()
+    @Volatile private var jamSyncSpeed: Float = 1.0f
+    private var lastGuestHardSeekMs: Long = 0L
+    private var activeGuestTransitionId: Long = -1L
     internal val queue = ArrayList<Track>()
     internal var queueIndex = 0
     private val openSessions = HashSet<Int>()
@@ -739,8 +743,15 @@ object DjEngine {
         return recent
     }
 
+    private fun mergedJamPool(): List<Track> {
+        if (!JamManager.isHostSharedPoolActive() || jamExtraTracks.isEmpty()) return tracks
+        return tracks + jamExtraTracks
+    }
+
     private fun ensureQueueAhead() {
-        if (tracks.isEmpty()) return
+        if (JamManager.isGuestActive()) return
+        val basePool = mergedJamPool()
+        if (basePool.isEmpty()) return
         if (queueIndex > 25 && !_state.value.isMixing) {
             val drop = queueIndex - 20
             if (drop > 0 && drop < queue.size) { queue.subList(0, drop).clear(); queueIndex -= drop }
@@ -749,9 +760,9 @@ object DjEngine {
         val mood = activeMood
         val ctxPool = if (mood == null) contextSource?.takeIf { it.isNotEmpty() } else null
         val activePool = when {
-            mood != null -> DjRequestEngine.filterAndRankPool(tracks, mood).ifEmpty { tracks }
+            mood != null -> DjRequestEngine.filterAndRankPool(basePool, mood).ifEmpty { basePool }
             ctxPool != null -> ctxPool
-            else -> tracks
+            else -> basePool
         }
         val orderedPool = if (mode == DjOrderMode.SEQUENTIAL) {
             if (ctxPool != null) ctxPool
@@ -949,6 +960,7 @@ object DjEngine {
         PlaybackStatsStore.onTrackStateChanged(cur, isPlaying)
         savePlaybackCheckpoint(posMs)
         maybeScheduleRadioPrefetch()
+        if (JamManager.isHostActive()) JamManager.onHostPlaybackChanged()
         val cb = onStateChanged
         if (cb != null) cb.invoke()
         else if (isPlaying) appCtx?.let { DjService.send(it, DjService.ACT_SYNC) }
@@ -1094,7 +1106,7 @@ object DjEngine {
     }
     fun savePlaybackCheckpoint(overridePosMs: Long? = null) {
         val cur = queue.getOrNull(queueIndex) ?: return
-        if (cur.isRadio) return
+        if (cur.isRadio || cur.isRemoteJam) return
         val pos = (overridePosMs ?: _playbackPosMs.value).coerceIn(0L, cur.durationMs.coerceAtLeast(0L))
         appCtx?.getSharedPreferences("ai_dj_mixer", Context.MODE_PRIVATE)?.edit()
             ?.putLong("last_track_id", cur.id)
@@ -1574,6 +1586,7 @@ object DjEngine {
         }
         _playbackPosMs.value = clamped
         savePlaybackCheckpoint(clamped)
+        if (JamManager.isHostActive()) JamManager.onHostPlaybackChanged()
         onStateChanged?.invoke()
     }
 
@@ -1769,6 +1782,10 @@ object DjEngine {
     }
 
     private fun onTrackEndedNaturally() {
+        if (JamManager.isGuestActive()) {
+            pause(abandonFocus = false, smooth = false)
+            return
+        }
         if (isFinalSleepTrack()) {
             finishSleepTimer()
             return
@@ -1783,7 +1800,7 @@ object DjEngine {
         val alreadySpoke = cur != null && cur.id == preSpokenSourceTrackId
         if (alreadySpoke) preSpokenSourceTrackId = -1L
         var keepDj = alreadySpoke
-        if (!alreadySpoke && aiCfg.enabled && aiCfg.effectiveDjKey.isNotBlank()) {
+        if (!alreadySpoke && !JamManager.isAiDjSuppressed() && aiCfg.enabled && aiCfg.effectiveDjKey.isNotBlank()) {
             tracksSinceLastDj++
             if (tracksSinceLastDj >= nextDjTarget) {
                 if (!isManualMood && cur != null) {
@@ -1907,7 +1924,8 @@ object DjEngine {
                 queue.takeLast(35).forEach { add(it.id) }
                 addAll(PlaybackStatsStore.getRecentCooldownIds(tracks, 0.65f))
             }
-            val vibeT = TrackRepository.pickNext(queue.getOrNull(queueIndex), tracks, recentIds, true, _state.value.discoveryMode, recentArtistChain()) ?: return
+            val vibePool = mergedJamPool()
+            val vibeT = TrackRepository.pickNext(queue.getOrNull(queueIndex), vibePool, recentIds, true, _state.value.discoveryMode, recentArtistChain()) ?: return
             while (queue.size > queueIndex + 1) queue.removeAt(queue.lastIndex)
             queue.add(vibeT); ensureQueueAhead(); preloadAround(ctx)
         } else ensureQueueAhead()
@@ -1920,7 +1938,7 @@ object DjEngine {
         val aiCfg = AiDjStore.config.value
 
         // Spotify-style Vibe Shift: fade out & silence current music, let DJ speak & cue in the new track
-        if (vibeShift && aiCfg.enabled && aiCfg.speakOnVibe && aiCfg.effectiveDjKey.isNotBlank()) {
+        if (vibeShift && !JamManager.isAiDjSuppressed() && aiCfg.enabled && aiCfg.speakOnVibe && aiCfg.effectiveDjKey.isNotBlank()) {
             val outD = activeDeck()
             val inD = spareDeck()
             val outBase = rawDeckVol(outD)
@@ -1971,7 +1989,7 @@ object DjEngine {
         val alreadySpokeForCur = !vibeShift && cur.id == preSpokenSourceTrackId
         if (alreadySpokeForCur) preSpokenSourceTrackId = -1L
         // Periodic auto-DJ trigger every N tracks
-        if (!vibeShift && !alreadySpokeForCur && aiCfg.enabled && aiCfg.effectiveDjKey.isNotBlank()) {
+        if (!vibeShift && !alreadySpokeForCur && !JamManager.isAiDjSuppressed() && aiCfg.enabled && aiCfg.effectiveDjKey.isNotBlank()) {
             tracksSinceLastDj++
             if (tracksSinceLastDj >= nextDjTarget) {
                 var handledAuto = false
@@ -2044,6 +2062,9 @@ object DjEngine {
                 }
                 var inStarted = false
                 if (!plan.isShortBreak) { inD.play(); broadcastEq(ctx, inD.audioSessionId); inStarted = true }
+                if (JamManager.isHostActive()) {
+                    JamManager.onHostTransitionStarted(cur, target, plan, isAutoMix = true, fadeMs = fadeMs, useBassSwap = useBass, useVocalDuck = useVocalDuck, nextStartCueMs = baseCue, matchSpeed = plan.matchSpeed)
+                }
                 val steps = (fadeMs / 25L).coerceAtLeast(24L); val stepDt = (fadeMs / steps).coerceAtLeast(20L)
                 for (i in 1..steps) {
                     delay(stepDt); val p = i.toFloat() / steps
@@ -2057,6 +2078,7 @@ object DjEngine {
                 if (!inStarted) { inD.play(); broadcastEq(ctx, inD.audioSessionId) }
                 inP.resetTransition(); setDeckVol(inD, 1f)
                 activeIsA = !activeIsA; queueIndex = targetIdx; onAdvancedTrackForSleep(); ensureQueueAhead(); preloadAround(ctx)
+                if (JamManager.isHostActive()) JamManager.onHostTransitionEnded()
                 syncQueueState(isPlaying = true, isMixing = false, posMs = inD.currentPosition, status = AppStrings.current().statusOnAir)
 
                 if (plan.useEchoOut && plan.tailMs > 150L) {
@@ -2089,6 +2111,9 @@ object DjEngine {
                 val cfCue = target.cueInMs.takeIf { it > 1000L && it < target.durationMs - 15000L } ?: 0L
                 inD.setMediaItem(MediaItem.fromUri(target.uri), cfCue); inD.prepare()
                 inD.play(); broadcastEq(ctx, inD.audioSessionId)
+                if (JamManager.isHostActive()) {
+                    JamManager.onHostTransitionStarted(cur, target, null, isAutoMix = false, fadeMs = fadeMs, useBassSwap = useBass, useVocalDuck = false, nextStartCueMs = cfCue, matchSpeed = matchSp)
+                }
                 _state.update { it.copy(isMixing = true, mixProgress = 0f, next = target, queue = queue.toList(), status = if (vibeShift) AppStrings.current().statusVibeShift else AppStrings.current().statusMixing) }
 
                 val steps = (fadeMs / 50L).coerceAtLeast(20L)
@@ -2104,6 +2129,7 @@ object DjEngine {
                 }
                 outD.stop(); outP.resetTransition(); inP.resetTransition(); setDeckVol(inD, inBase)
                 activeIsA = !activeIsA; queueIndex = targetIdx; onAdvancedTrackForSleep(); ensureQueueAhead(); preloadAround(ctx)
+                if (JamManager.isHostActive()) JamManager.onHostTransitionEnded()
                 syncQueueState(isPlaying = true, isMixing = false, posMs = inD.currentPosition, status = AppStrings.current().statusOnAir)
 
                 if (abs(matchSp - 1f) > 0.005f) {
@@ -2219,8 +2245,9 @@ object DjEngine {
                     }
 
                     val aiCfg = AiDjStore.config.value
-                    val dueForDj = !blockForSleep && aiCfg.enabled && aiCfg.effectiveDjKey.isNotBlank() && !st.isMixing && st.repeatMode != DjRepeatMode.ONE && dur > 15000L && curTrack != null && tracksSinceLastDj + 1 >= nextDjTarget
-                    if (!dueForDj && !blockForSleep && smartAuto && aiCfg.enabled && aiCfg.effectiveDjKey.isNotBlank() && !st.isMixing && st.repeatMode != DjRepeatMode.ONE && dur > 20_000L && curTrack != null && nextTrack != null) {
+                    val jamNoAi = JamManager.isAiDjSuppressed()
+                    val dueForDj = !blockForSleep && !jamNoAi && aiCfg.enabled && aiCfg.effectiveDjKey.isNotBlank() && !st.isMixing && st.repeatMode != DjRepeatMode.ONE && dur > 15000L && curTrack != null && tracksSinceLastDj + 1 >= nextDjTarget
+                    if (!dueForDj && !blockForSleep && !jamNoAi && smartAuto && aiCfg.enabled && aiCfg.effectiveDjKey.isNotBlank() && !st.isMixing && st.repeatMode != DjRepeatMode.ONE && dur > 20_000L && curTrack != null && nextTrack != null) {
                         val earliestExit = if (st.mixLengthMode != MixLengthMode.FULL && bypassedMidOutTrackId != curTrack.id) {
                             AutoMixPlanner.resolveMidOutMs(curTrack, dur).takeIf { it > 0L } ?: exitPointMs
                         } else exitPointMs
@@ -2280,7 +2307,7 @@ object DjEngine {
                         }
                     }
 
-                    if (!blockForSleep && !st.isMixing && st.repeatMode != DjRepeatMode.ONE && dur > 15000L && pos >= trigger) mixNow(false)
+                    if (!blockForSleep && !JamManager.isGuestActive() && !st.isMixing && st.repeatMode != DjRepeatMode.ONE && dur > 15000L && pos >= trigger) mixNow(false)
                 }
             }
         }
@@ -2466,6 +2493,317 @@ object DjEngine {
                 )
             }
             onStateChanged?.invoke()
+        }
+    }
+
+    fun setJamExtraTracks(extra: List<Track>) {
+        scope.launch {
+            jamExtraTracks = extra
+            if (JamManager.isHostActive()) {
+                val keepUntil = (queueIndex + 2).coerceAtMost(queue.size)
+                while (queue.size > keepUntil) queue.removeAt(queue.lastIndex)
+                ensureQueueAhead()
+                appCtx?.let { preloadAround(it) }
+                syncQueueState(_state.value.isPlaying, _state.value.isMixing)
+            }
+        }
+    }
+
+    fun playJamInjectedTrack(track: Track, playNow: Boolean) {
+        val ctx = appCtx ?: return
+        scope.launch {
+            if (queue.isEmpty()) {
+                queue.add(track); queueIndex = 0; ensureQueueAhead(); preloadAround(ctx)
+                if (playNow) startDirect(track) else syncQueueState(_state.value.isPlaying, _state.value.isMixing)
+                return@launch
+            }
+            if (playNow) {
+                while (queue.size > queueIndex + 1) queue.removeAt(queue.lastIndex)
+                queue.add(track)
+                ensureQueueAhead(); preloadAround(ctx)
+                skipToIndex((queueIndex + 1).coerceIn(0, queue.lastIndex), autoPlayIfPaused = true)
+            } else {
+                queue.add((queueIndex + 1).coerceAtMost(queue.size), track)
+                preloadAround(ctx)
+                syncQueueState(_state.value.isPlaying, _state.value.isMixing)
+            }
+        }
+    }
+
+    fun setJamSyncSpeed(speed: Float) {
+        val s = speed.coerceIn(0.95f, 1.05f)
+        if (abs(jamSyncSpeed - s) < 0.0008f) return
+        jamSyncSpeed = s
+        if (!_state.value.isMixing) {
+            val eff = if (abs(editorPlaybackSpeed - 1f) >= 0.01f) editorPlaybackSpeed else s
+            activeDeck()?.setPlaybackParameters(
+                if (abs(eff - 1f) < 0.001f) PlaybackParameters.DEFAULT else PlaybackParameters(eff, 1f)
+            )
+        }
+    }
+
+    fun syncGuestQueue(resolvedQueue: List<Track>, targetIdx: Int) {
+        if (resolvedQueue.isEmpty()) return
+        val safeIdx = targetIdx.coerceIn(0, resolvedQueue.lastIndex)
+        queue.clear()
+        queue.addAll(resolvedQueue)
+        queueIndex = safeIdx
+        appCtx?.let { preloadAround(it) }
+        val cur = queue.getOrNull(queueIndex)
+        _state.update {
+            it.copy(
+                queue = queue.toList(),
+                queueIndex = queueIndex,
+                current = cur,
+                next = queue.getOrNull(queueIndex + 1),
+                durationMs = cur?.durationMs ?: it.durationMs
+            )
+        }
+    }
+
+    private fun startGuestDirect(t: Track, posMs: Long, shouldPlay: Boolean) {
+        ensureDecksReady()
+        fadeActionJob?.cancel(); fadeActionJob = null
+        mixJob?.cancel(); mixJob = null; tailJob?.cancel(); tailJob = null
+        cancelTail(); procA.resetTransition(); procB.resetTransition()
+        jamSyncSpeed = 1.0f
+        ensureDeckDecoderMode(activeIsA, t.id)
+        val d = activeDeck() ?: return
+        val safePos = posMs.coerceIn(0L, (t.durationMs - 800L).coerceAtLeast(0L))
+        setActiveLufsGain(lufsGain(t))
+        d.setPlaybackParameters(PlaybackParameters.DEFAULT)
+        setDeckVol(d, 1f)
+        d.setMediaItem(MediaItem.fromUri(t.uri), safePos)
+        d.prepare()
+        if (shouldPlay && requestAudioFocus()) {
+            d.play()
+            appCtx?.let { broadcastEq(it, d.audioSessionId) }
+            syncQueueState(isPlaying = true, isMixing = false, posMs = safePos, status = AppStrings.current().statusOnAir)
+        } else {
+            d.playWhenReady = false
+            syncQueueState(isPlaying = false, isMixing = false, posMs = safePos, status = AppStrings.current().statusPaused)
+        }
+    }
+
+    fun syncGuestPlayback(targetTrack: Track, hostPlaying: Boolean, targetPosMs: Long) {
+        if (_state.value.isMixing && activeGuestTransitionId != -1L) return
+        ensureDecksReady()
+        val d = activeDeck() ?: return
+        val cur = queue.getOrNull(queueIndex)
+        val sameTrackLoaded = cur?.id == targetTrack.id && d.currentMediaItem != null && d.playbackState != Player.STATE_IDLE
+
+        if (!sameTrackLoaded) {
+            val foundIdx = queue.indexOfFirst { it.id == targetTrack.id }
+            if (foundIdx >= 0) queueIndex = foundIdx
+            else { queue.add(0, targetTrack); queueIndex = 0 }
+            lastGuestHardSeekMs = SystemClock.elapsedRealtime()
+            startGuestDirect(targetTrack, targetPosMs, hostPlaying)
+            return
+        }
+
+        val dur = d.duration.takeIf { it > 0L } ?: targetTrack.durationMs.coerceAtLeast(1L)
+        val clampedTarget = targetPosMs.coerceIn(0L, (dur - 500L).coerceAtLeast(0L))
+
+        if (hostPlaying && !_state.value.isPlaying) {
+            if (!requestAudioFocus()) return
+            jamSyncSpeed = 1.0f
+            d.setPlaybackParameters(PlaybackParameters.DEFAULT)
+            if (abs(d.currentPosition - clampedTarget) > 150L) d.seekTo(clampedTarget)
+            setActiveLufsGain(lufsGain(targetTrack)); setDeckVol(d, 1f)
+            d.play()
+            lastGuestHardSeekMs = SystemClock.elapsedRealtime()
+            syncQueueState(isPlaying = true, isMixing = false, posMs = clampedTarget, status = AppStrings.current().statusOnAir)
+        } else if (!hostPlaying && _state.value.isPlaying) {
+            jamSyncSpeed = 1.0f
+            pause(abandonFocus = false, smooth = false)
+            if (abs(d.currentPosition - clampedTarget) > 250L) {
+                d.seekTo(clampedTarget)
+                _playbackPosMs.value = clampedTarget
+            }
+        } else if (hostPlaying && _state.value.isPlaying && d.playbackState == Player.STATE_READY) {
+            val localPos = d.currentPosition.coerceAtLeast(0L)
+            val drift = clampedTarget - localPos
+            JamManager.reportGuestDrift(drift.toInt())
+            val nowRt = SystemClock.elapsedRealtime()
+            when {
+                abs(drift) > 165L && nowRt - lastGuestHardSeekMs > 1400L -> {
+                    lastGuestHardSeekMs = nowRt
+                    setJamSyncSpeed(1.0f)
+                    d.seekTo(clampedTarget)
+                    _playbackPosMs.value = clampedTarget
+                }
+                abs(drift) > 22L -> {
+                    val nudge = (drift.toFloat() / 1600f).coerceIn(-0.020f, 0.020f)
+                    setJamSyncSpeed(1.0f + nudge)
+                }
+                else -> setJamSyncSpeed(1.0f)
+            }
+        }
+    }
+
+    fun executeGuestTransition(toTrack: Track, tr: JamActiveTransition, estHostNowMs: Long) {
+        val ctx = appCtx ?: return
+        ensureDecksReady()
+        val elapsedMs = (estHostNowMs - tr.startedHostMs).coerceAtLeast(0L)
+        val remainingMs = tr.fadeMs - elapsedMs
+        val outD = activeDeck()
+        val inD = spareDeck()
+        if (remainingMs < 500L || !_state.value.isPlaying || outD == null || inD == null) {
+            val pos = (tr.nextStartCueMs + elapsedMs).coerceAtLeast(0L)
+            syncGuestPlayback(toTrack, true, pos)
+            return
+        }
+
+        activeGuestTransitionId = tr.id
+        jamSyncSpeed = 1.0f
+        outD.setPlaybackParameters(PlaybackParameters.DEFAULT)
+        mixJob?.cancel(); mixJob = null; tailJob?.cancel(); tailJob = null
+        ensureDeckDecoderMode(!activeIsA, toTrack.id)
+        val readyInD = spareDeck() ?: return
+
+        val foundIdx = queue.indexOfFirst { it.id == toTrack.id }
+        val targetIdx = if (foundIdx >= 0) foundIdx else {
+            queue.add((queueIndex + 1).coerceAtMost(queue.size), toTrack)
+            (queueIndex + 1).coerceAtMost(queue.lastIndex)
+        }
+
+        _mixProgress.value = (elapsedMs.toFloat() / tr.fadeMs.coerceAtLeast(500L)).coerceIn(0f, 1f)
+        _state.update {
+            it.copy(
+                isMixing = true,
+                mixProgress = _mixProgress.value,
+                activeMixStyleLabel = tr.plan?.styleLabel ?: "JAM MIX",
+                next = toTrack,
+                queue = queue.toList(),
+                status = AppStrings.current().statusMixing
+            )
+        }
+
+        mixJob = scope.launch {
+            try {
+                val outP = activeProc(); val inP = spareProc()
+                outP.resetTransition(); inP.resetTransition()
+                queue.getOrNull(queueIndex)?.let { setActiveLufsGain(lufsGain(it)) }
+                setSpareLufsGain(lufsGain(toTrack))
+
+                val plan = tr.plan
+                val fadeMs = tr.fadeMs.coerceAtLeast(500L)
+                if (tr.isAutoMix && plan != null) {
+                    val pNow0 = ((JamManager.estimatedHostNowMs() - tr.startedHostMs).toFloat() / fadeMs).coerceIn(0f, 0.98f)
+                    val inOffsetMs = if (!plan.isShortBreak) (pNow0 * fadeMs).toLong()
+                    else if (pNow0 > plan.inStartP) ((pNow0 - plan.inStartP) * fadeMs).toLong() else 0L
+                    val cue = (tr.nextStartCueMs + inOffsetMs).coerceIn(0L, (toTrack.durationMs - 1000L).coerceAtLeast(0L))
+
+                    readyInD.stop()
+                    readyInD.setPlaybackParameters(PlaybackParameters(plan.matchSpeed))
+                    readyInD.setMediaItem(MediaItem.fromUri(toTrack.uri), cue)
+                    readyInD.playWhenReady = false
+                    setDeckVol(readyInD, 0f)
+                    readyInD.prepare()
+
+                    var waited = 0L
+                    while (waited < 650L && readyInD.playbackState != Player.STATE_READY) { delay(20L); waited += 20L }
+
+                    var brakeTriggered = false
+                    var inStarted = false
+                    if (!plan.isShortBreak || pNow0 >= plan.inStartP) {
+                        readyInD.play(); broadcastEq(ctx, readyInD.audioSessionId); inStarted = true
+                    }
+                    while (isActive) {
+                        val p = ((JamManager.estimatedHostNowMs() - tr.startedHostMs).toFloat() / fadeMs).coerceIn(0f, 1f)
+                        if (plan.useVinylBrake && !brakeTriggered && p >= plan.brakeStartP && plan.brakeDurationMs > 0) {
+                            outP.triggerBrake(plan.brakeDurationMs); brakeTriggered = true
+                        }
+                        if (!inStarted && p >= plan.inStartP) {
+                            readyInD.play(); broadcastEq(ctx, readyInD.audioSessionId); inStarted = true
+                        }
+                        val (ov, iv) = AutoMixPlanner.applyAt(p, plan, tr.useBassSwap, outP, inP, tr.useVocalDuck)
+                        setDeckVol(outD, ov); setDeckVol(readyInD, iv); _mixProgress.value = p
+                        if (p >= 1f) break
+                        delay(24L)
+                    }
+                    if (!inStarted) { readyInD.play(); broadcastEq(ctx, readyInD.audioSessionId) }
+                    inP.resetTransition(); setDeckVol(readyInD, 1f)
+                    activeIsA = !activeIsA; queueIndex = targetIdx; preloadAround(ctx)
+                    activeGuestTransitionId = -1L
+                    syncQueueState(isPlaying = true, isMixing = false, posMs = readyInD.currentPosition, status = AppStrings.current().statusOnAir)
+
+                    if (plan.useEchoOut && plan.tailMs > 150L) {
+                        outP.batch { dryGain = 0f; echoSend = 0f }
+                        setDeckVol(outD, 0.85f)
+                        val startWet = outP.echoWet
+                        val tailMs = plan.tailMs
+                        tailJob = scope.launch {
+                            val tSteps = (tailMs / 35L).coerceAtLeast(10L)
+                            for (k in 1..tSteps) {
+                                delay(35L)
+                                val frac = k.toFloat() / tSteps
+                                outP.echoWet = startWet * (1f - frac * frac)
+                            }
+                            outD.stop(); outP.resetTransition(); setDeckVol(outD, 0f)
+                        }
+                    } else {
+                        outD.stop(); outP.resetTransition(); setDeckVol(outD, 0f)
+                    }
+
+                    if (abs(plan.matchSpeed - 1f) > 0.004f) {
+                        for (k in 1..40) { delay(80L); readyInD.setPlaybackParameters(PlaybackParameters(plan.matchSpeed + (1f - plan.matchSpeed) * (k / 40f))) }
+                    }
+                } else {
+                    val pNow0 = ((JamManager.estimatedHostNowMs() - tr.startedHostMs).toFloat() / fadeMs).coerceIn(0f, 0.98f)
+                    val cue = (tr.nextStartCueMs + (pNow0 * fadeMs).toLong()).coerceIn(0L, (toTrack.durationMs - 1000L).coerceAtLeast(0L))
+                    readyInD.stop()
+                    inP.bassGain = if (tr.useBassSwap) 0f else 1f
+                    setDeckVol(readyInD, 0f)
+                    readyInD.setPlaybackParameters(PlaybackParameters(tr.matchSpeed))
+                    readyInD.setMediaItem(MediaItem.fromUri(toTrack.uri), cue)
+                    readyInD.prepare(); readyInD.play(); broadcastEq(ctx, readyInD.audioSessionId)
+                    while (isActive) {
+                        val p = ((JamManager.estimatedHostNowMs() - tr.startedHostMs).toFloat() / fadeMs).coerceIn(0f, 1f)
+                        setDeckVol(outD, cos(p * PI / 2.0).toFloat())
+                        setDeckVol(readyInD, sin(p * PI / 2.0).toFloat())
+                        if (tr.useBassSwap) {
+                            outP.bassGain = (1f - ((p - 0.30f) / 0.25f)).coerceIn(0f, 1f)
+                            inP.bassGain = ((p - 0.45f) / 0.25f).coerceIn(0f, 1f)
+                        }
+                        _mixProgress.value = p
+                        if (p >= 1f) break
+                        delay(40L)
+                    }
+                    outD.stop(); outP.resetTransition(); inP.resetTransition(); setDeckVol(readyInD, 1f)
+                    activeIsA = !activeIsA; queueIndex = targetIdx; preloadAround(ctx)
+                    activeGuestTransitionId = -1L
+                    syncQueueState(isPlaying = true, isMixing = false, posMs = readyInD.currentPosition, status = AppStrings.current().statusOnAir)
+                    if (abs(tr.matchSpeed - 1f) > 0.005f) {
+                        for (k in 1..20) { delay(200L); readyInD.setPlaybackParameters(PlaybackParameters(tr.matchSpeed + (1f - tr.matchSpeed) * (k / 20f))) }
+                    }
+                }
+            } finally {
+                if (activeGuestTransitionId == tr.id) activeGuestTransitionId = -1L
+            }
+        }
+    }
+
+    fun onJamEnded() {
+        scope.launch {
+            jamExtraTracks = emptyList()
+            activeGuestTransitionId = -1L
+            setJamSyncSpeed(1.0f)
+            val cur = queue.getOrNull(queueIndex)
+            if (cur?.isRemoteJam == true) {
+                pause(smooth = false)
+                queue.clear()
+                queueIndex = 0
+                ensureQueueAhead()
+            } else {
+                var i = queue.lastIndex
+                while (i > queueIndex) {
+                    if (queue[i].isRemoteJam) queue.removeAt(i)
+                    i--
+                }
+                ensureQueueAhead()
+            }
+            syncQueueState(_state.value.isPlaying, false)
         }
     }
 

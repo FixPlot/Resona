@@ -86,7 +86,7 @@ fun MiniPlayerBar(
                     val cur = DjEngine.state.value
                     if (cur.queue.isNotEmpty() && page in cur.queue.indices && page != cur.queueIndex) {
                         Haptics.snap(ctx, view)
-                        DjEngine.skipToIndex(page)
+                        PlaybackRouter.jumpQueue(page)
                     }
                 }
             }

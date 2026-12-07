@@ -20,6 +20,7 @@ import androidx.compose.ui.unit.sp
 fun ConnectSettingsTab(st: DjUiState, accent: Color, onOpenPlayer: () -> Unit = {}) {
     val en = LocalStrings.current.isEn
     val conn by PhoneConnectManager.state.collectAsState()
+    val jam by JamManager.state.collectAsState()
     var pcInput by remember(conn.pcAddress) { mutableStateOf(conn.pcAddress) }
 
     val fieldColors = OutlinedTextFieldDefaults.colors(
@@ -29,6 +30,8 @@ fun ConnectSettingsTab(st: DjUiState, accent: Color, onOpenPlayer: () -> Unit = 
     )
 
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        JamHubSection(jam = jam, conn = conn, accent = accent)
+
         Column(
             Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Color.White.copy(alpha = 0.045f))
                 .border(0.7.dp, if (conn.serverRunning) accent.copy(alpha = 0.38f) else Color.White.copy(alpha = 0.09f), RoundedCornerShape(14.dp))

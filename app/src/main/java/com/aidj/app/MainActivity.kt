@@ -300,6 +300,7 @@ class MainActivity : ComponentActivity() {
         RadioEngine.init(this)
         DjEngine.init(this)
         PhoneConnectManager.init(this)
+        JamManager.init(this)
         AppUpdater.init(this)
         AppUpdater.checkIfDue(this)
         val hasAudio = hasAudioPermissionNow()

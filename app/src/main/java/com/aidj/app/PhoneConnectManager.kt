@@ -108,6 +108,7 @@ object PhoneConnectManager {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val serverRunning = AtomicBoolean(false)
+    private val jamServerNeeded = AtomicBoolean(false)
     private var appCtx: Context? = null
     private var serverSocket: ServerSocket? = null
     private var udpSocket: DatagramSocket? = null
@@ -135,7 +136,7 @@ object PhoneConnectManager {
         Thread(r, "resona-lan").apply { isDaemon = true }
     }
 
-    private val lanClient: OkHttpClient by lazy { AppHttp.withTimeouts(4, 12, 8, noProxy = true) }
+    internal val lanClient: OkHttpClient by lazy { AppHttp.withTimeouts(4, 12, 8, noProxy = true) }
 
     fun init(ctx: Context) {
         val c = ctx.applicationContext
@@ -173,8 +174,25 @@ object PhoneConnectManager {
     fun setServerEnabled(enabled: Boolean) {
         appCtx?.getSharedPreferences("ai_dj_connect", Context.MODE_PRIVATE)?.edit()?.putBoolean("srv_on", enabled)?.apply()
         _state.update { it.copy(serverEnabled = enabled) }
-        if (enabled) startLibraryServer() else stopLibraryServer()
+        if (enabled) startLibraryServer() else if (!jamServerNeeded.get()) stopLibraryServer()
     }
+
+    fun ensureServerForJam(): String {
+        jamServerNeeded.set(true)
+        if (!serverRunning.get()) startLibraryServer()
+        val ip = detectLanIp()
+        _state.update { it.copy(localIp = ip) }
+        return ip
+    }
+
+    fun releaseServerForJam() {
+        jamServerNeeded.set(false)
+        if (!_state.value.serverEnabled) stopLibraryServer()
+    }
+
+    internal fun detectLanIpPublic(): String = detectLanIp()
+    internal fun collectLanBroadcastsPublic(): Set<InetAddress> = collectLanBroadcasts()
+    internal fun acquireTempMulticastPublic(ctx: Context): WifiManager.MulticastLock? = acquireTempMulticast(ctx)
 
     fun setControlPcMode(enabled: Boolean) {
         if (enabled && !_state.value.pcConnected) return
@@ -545,6 +563,15 @@ object PhoneConnectManager {
                         if (pkt.port != DISCOVERY_PORT) {
                             runCatching { ds.send(DatagramPacket(reply, reply.size, pkt.address, pkt.port)) }
                         }
+                    } else if (msg == "RESONA_JAM_FIND" && JamManager.state.value.isHost) {
+                        val name = Build.MODEL.ifBlank { "Resona Host" }
+                        val jSt = JamManager.state.value
+                        val pinReq = if (_state.value.requireLanPin) 1 else 0
+                        val reply = "RESONA_JAM|$name|$PHONE_HTTP_PORT|${jSt.memberCount}|$pinReq".toByteArray(Charsets.UTF_8)
+                        runCatching { ds.send(DatagramPacket(reply, reply.size, pkt.address, DISCOVERY_PORT)) }
+                        if (pkt.port != DISCOVERY_PORT) {
+                            runCatching { ds.send(DatagramPacket(reply, reply.size, pkt.address, pkt.port)) }
+                        }
                     }
                 }
             }
@@ -772,6 +799,11 @@ object PhoneConnectManager {
                     val hdr = "HTTP/1.1 200 OK\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: ${bytes.size}\r\nConnection: close\r\n\r\n"
                     out.write(hdr.toByteArray(Charsets.US_ASCII))
                     out.write(bytes); out.flush()
+                }
+                path.startsWith("/jam/") -> {
+                    val bodyBytes = if (method == "POST") readExactBytes(ins, contentLength.coerceIn(0, 8 * 1024 * 1024)) else ByteArray(0)
+                    val (code, respJson) = JamManager.handleHttp(ctx, method, path, queryStr, remoteIp, bodyBytes)
+                    writeJson(out, code, respJson)
                 }
                 method == "POST" && path == "/handoff" -> {
                     val bodyBytes = readExactBytes(ins, contentLength.coerceIn(0, 65536))

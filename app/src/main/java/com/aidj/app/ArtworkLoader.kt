@@ -15,6 +15,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import kotlinx.coroutines.*
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
+import okhttp3.Request
 import java.io.InputStream
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
@@ -58,6 +59,18 @@ object ArtworkLoader {
     private val thumbGate = Semaphore(4)
     private val inFlight = ConcurrentHashMap.newKeySet<Long>()
     private val preloadScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val jamLanClient by lazy { AppHttp.withTimeouts(4, 8, 8, noProxy = true) }
+
+    private fun fetchRemoteJamArtBytes(url: String): ByteArray? {
+        if (!url.startsWith("http://", ignoreCase = true)) return null
+        return runCatching {
+            val req = Request.Builder().url(url).get().build()
+            jamLanClient.newCall(req).execute().use { r ->
+                if (!r.isSuccessful) return@runCatching null
+                r.body?.bytes()?.takeIf { it.size in 64..10_000_000 }
+            }
+        }.getOrNull()
+    }
 
     fun trimMemory(aggressive: Boolean) {
         blurCache.trimToSize(if (aggressive) 0 else 2_048)
@@ -75,6 +88,7 @@ object ArtworkLoader {
 
     fun getCached(trackId: Long): TrackVisuals? = cache.get(trackId)
     fun extractRawArtworkBytes(ctx: Context, track: Track): ByteArray? {
+        if (track.isRemoteJam) return fetchRemoteJamArtBytes(track.artworkUrl)
         if (TrackMetaStore.isCoverRemoved(track.id)) return null
         val customF = TrackMetaStore.customCoverFile(ctx, track.id)
         if (customF.exists() && customF.length() > 64L) return runCatching { customF.readBytes() }.getOrNull()
@@ -212,18 +226,21 @@ object ArtworkLoader {
                 var bmp: Bitmap? = null
                 val cf = TrackMetaStore.customCoverFile(ctx, track.id)
                 if (cf.exists() && cf.length() > 64L) bmp = runCatching { decodeSampled(cf.readBytes(), 144) }.getOrNull()
+                if (bmp == null && track.isRemoteJam) {
+                    fetchRemoteJamArtBytes(track.artworkUrl)?.let { bmp = decodeSampled(it, 144) }
+                }
                 if (bmp == null && track.isRadio) { val f = RadioEngine.artFileFor(ctx, track.id); if (f.exists() && f.length() > 64L) bmp = runCatching { decodeSampled(f.readBytes(), 144) }.getOrNull() }
-                if (bmp == null && Build.VERSION.SDK_INT >= 29 && !track.isRadio) {
+                if (bmp == null && Build.VERSION.SDK_INT >= 29 && !track.isRadio && !track.isRemoteJam) {
                     bmp = runCatching { ctx.contentResolver.loadThumbnail(track.uri, Size(144, 144), null) }.getOrNull()
                 }
-                if (bmp == null) {
+                if (bmp == null && !track.isRemoteJam) {
                     val mmr = MediaMetadataRetriever()
                     try {
                         mmr.setDataSource(ctx, track.uri)
                         mmr.embeddedPicture?.let { bmp = decodeSampled(it, 144) }
                     } catch (_: Exception) {} finally { runCatching { mmr.release() } }
                 }
-                if (bmp == null) readFlacPictureBytes(ctx, track)?.let { bmp = decodeSampled(it, 144) }
+                if (bmp == null && !track.isRemoteJam) readFlacPictureBytes(ctx, track)?.let { bmp = decodeSampled(it, 144) }
                 val img = bmp?.asImageBitmap()
                 if (img != null) thumbCache.put(track.id, img) else noThumb.add(track.id)
                 img
@@ -260,27 +277,32 @@ object ArtworkLoader {
     private fun decodeVisuals(ctx: Context, track: Track): TrackVisuals {
         var bmp: Bitmap? = null; var sr: Int? = null; var br: Int? = null
         val removed = TrackMetaStore.isCoverRemoved(track.id)
-        if (!removed) {
-            val cf = TrackMetaStore.customCoverFile(ctx, track.id)
-            if (cf.exists() && cf.length() > 64L) bmp = runCatching { decodeSampled(cf.readBytes(), maxCoverDim) }.getOrNull()
-            if (bmp == null && track.isRadio) { val f = RadioEngine.artFileFor(ctx, track.id); if (f.exists() && f.length() > 64L) bmp = runCatching { decodeSampled(f.readBytes(), maxCoverDim) }.getOrNull() }
-        }
-        val mmr = MediaMetadataRetriever()
-        try {
-            mmr.setDataSource(ctx, track.uri)
-            if (!removed && bmp == null) mmr.embeddedPicture?.let { bmp = decodeSampled(it, maxCoverDim) }
-            br = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_BITRATE)?.toIntOrNull()
-            if (Build.VERSION.SDK_INT >= 31) {
-                sr = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_SAMPLERATE)?.toIntOrNull()
+        if (track.isRemoteJam) {
+            fetchRemoteJamArtBytes(track.artworkUrl)?.let { bmp = decodeSampled(it, maxCoverDim) }
+        } else {
+            if (!removed) {
+                val cf = TrackMetaStore.customCoverFile(ctx, track.id)
+                if (cf.exists() && cf.length() > 64L) bmp = runCatching { decodeSampled(cf.readBytes(), maxCoverDim) }.getOrNull()
+                if (bmp == null && track.isRadio) { val f = RadioEngine.artFileFor(ctx, track.id); if (f.exists() && f.length() > 64L) bmp = runCatching { decodeSampled(f.readBytes(), maxCoverDim) }.getOrNull() }
             }
-        } catch (_: Exception) {
-        } finally { runCatching { mmr.release() } }
+            val mmr = MediaMetadataRetriever()
+            try {
+                mmr.setDataSource(ctx, track.uri)
+                if (!removed && bmp == null) mmr.embeddedPicture?.let { bmp = decodeSampled(it, maxCoverDim) }
+                br = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_BITRATE)?.toIntOrNull()
+                if (Build.VERSION.SDK_INT >= 31) {
+                    sr = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_SAMPLERATE)?.toIntOrNull()
+                }
+            } catch (_: Exception) {
+            } finally { runCatching { mmr.release() } }
 
-        if (!removed && bmp == null) readFlacPictureBytes(ctx, track)?.let { bmp = decodeSampled(it, maxCoverDim) }
-        if (!removed && bmp == null && Build.VERSION.SDK_INT >= 29) {
-            bmp = runCatching { ctx.contentResolver.loadThumbnail(track.uri, Size(maxCoverDim, maxCoverDim), null) }.getOrNull()
+            if (!removed && bmp == null) readFlacPictureBytes(ctx, track)?.let { bmp = decodeSampled(it, maxCoverDim) }
+            if (!removed && bmp == null && Build.VERSION.SDK_INT >= 29) {
+                bmp = runCatching { ctx.contentResolver.loadThumbnail(track.uri, Size(maxCoverDim, maxCoverDim), null) }.getOrNull()
+            }
         }
         val parts = ArrayList<String>()
+        if (track.isRemoteJam) parts.add(if (track.jamOwnerName.isNotBlank()) "JAM · ${track.jamOwnerName}" else "JAM")
         if (track.isRadio) parts.add("RADIO")
         if (sr != null && sr > 0) parts.add(if (sr % 1000 == 0) "${sr / 1000} KHZ" else String.format(Locale.US, "%.1f KHZ", sr / 1000f))
         if (br != null && br > 0) parts.add("${br / 1000} KBPS")

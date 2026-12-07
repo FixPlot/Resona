@@ -123,12 +123,12 @@ object PlaybackStatsStore {
         val effDur = durMs.takeIf { it > 0L } ?: track.durationMs
         if (!markedRecent && sessionListenedMs >= 3000L) {
             markedRecent = true
-            updateStat(track.id, incPlay = false)
+            if (!track.isRemoteJam) updateStat(track.id, incPlay = false)
         }
         val playThresh = minOf(18_000L, (effDur * 0.40).toLong()).coerceAtLeast(5000L)
         if (!countedPlay && sessionListenedMs >= playThresh) {
             countedPlay = true
-            updateStat(track.id, incPlay = true)
+            if (!track.isRemoteJam) updateStat(track.id, incPlay = true)
             sessionEventTsMs = LocalStatsStore.recordPlay(track, sessionListenedMs)
             val listenedGenre = GenreStore.genreFor(track)
             if (listenedGenre.isNotEmpty()) {
@@ -175,7 +175,7 @@ object PlaybackStatsStore {
     }
 
     fun recordQuickSkip(track: Track) {
-        if (track.isRadio) return
+        if (track.isRadio || track.isRemoteJam) return
         val now = System.currentTimeMillis()
         val snap = synchronized(statsLock) {
             val cur = _stats.value.toMutableMap()

@@ -98,7 +98,7 @@ object TrackFileTagger {
     private val httpClient by lazy { AppHttp.withTimeouts(6, 10, 10) }
 
     fun supportsDirectFileWrite(track: Track): Boolean {
-        if (track.isRadio) return false
+        if (track.isRadio || track.isRemoteJam) return false
         val ext = track.fileName.substringAfterLast('.', "").lowercase(Locale.US)
         return ext == "flac" || ext == "mp3"
     }
