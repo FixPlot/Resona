@@ -29,6 +29,13 @@ android {
         }
     }
     buildTypes {
+        debug {
+            // Side-by-side installable next to a release-signed build.
+            // Provider authorities use ${applicationId}.fileprovider, so they
+            // stay unique automatically; activity-alias targets are relative
+            // (.MainActivity) and resolve against this suffixed package.
+            applicationIdSuffix = ".debug"
+        }
         release {
             isMinifyEnabled = true
             isShrinkResources = true
