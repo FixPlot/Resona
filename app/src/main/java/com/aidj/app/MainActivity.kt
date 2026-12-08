@@ -339,6 +339,7 @@ class MainActivity : ComponentActivity() {
             navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
         )
         ThemeStore.init(this)
+        LyricsForcedAligner.cleanupLegacyOnnxAsync(this)
         VisualizerStore.init(this)
         AppIconManager.init(this)
         FavoritesStore.init(this)

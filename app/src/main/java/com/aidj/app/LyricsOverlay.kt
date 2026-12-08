@@ -181,7 +181,12 @@ fun LyricsOverlay(
             isAligning = false
             res.onSuccess { data ->
                 alignedLyrics = data; alignedOn = true
-                val tag = if (data.source.contains("CTC", true)) "Neural CTC" else "DSP"
+                val fb = LyricsForcedAligner.lastFallbackNote
+                val tag = when {
+                    data.source.contains("Gemini", true) -> "Gemini Audio"
+                    fb.isNotBlank() -> "DSP ($fb)"
+                    else -> "DSP"
+                }
                 showQuickToast(if (en) "Aligned · $tag" else "Готово · $tag")
             }.onFailure { err ->
                 alignedOn = false
