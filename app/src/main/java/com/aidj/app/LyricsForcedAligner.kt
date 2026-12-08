@@ -37,6 +37,17 @@ object LyricsForcedAligner {
     private val alignMutex = Mutex()
     private val _alignProgress = MutableStateFlow(0f)
     val alignProgress = _alignProgress.asStateFlow()
+    private val memCache = LruCache<Long, Pair<String, TrackLyrics>>(12)
+    private val hannWin = DoubleArray(FFT_N) { i -> 0.5 * (1.0 - cos(2.0 * PI * i / (FFT_N - 1))) }
+    private val bitRev = IntArray(FFT_N).apply {
+        for (i in 0 until FFT_N) {
+            var x = i; var r = 0
+            for (b in 0 until 10) { r = (r shl 1) or (x and 1); x = x ushr 1 }
+            this[i] = r
+        }
+    }
+    private val cosTab = DoubleArray(FFT_N / 2) { i -> cos(-2.0 * PI * i / FFT_N) }
+    private val sinTab = DoubleArray(FFT_N / 2) { i -> sin(-2.0 * PI * i / FFT_N) }
     @Volatile var lastFallbackNote: String = ""
         private set
 
