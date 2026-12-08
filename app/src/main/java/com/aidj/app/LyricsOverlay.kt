@@ -122,19 +122,28 @@ fun LyricsOverlay(
     }
     var trJob by remember { mutableStateOf<Job?>(null) }
     var pendingRefreshToast by remember(track.id) { mutableStateOf(false) }
+    val canAlign = theme.lyricsForcedAlign &&
+        lyrics != null && lyrics.hasLyrics &&
+        lyrics.syncType == LyricSyncType.LINE && !track.isRemoteJam
+    var alignedOn by remember(track.id, lyricsHash, theme.lyricsForcedAlign) { mutableStateOf(true) }
+    var isAligning by remember(track.id) { mutableStateOf(false) }
+    var alignedLyrics by remember(track.id, lyricsHash, theme.lyricsForcedAlign) {
+        mutableStateOf(if (canAlign && lyricsHash != null) LyricsForcedAligner.getCached(ctx, track.id, lyricsHash) else null)
+    }
+    var alignJob by remember { mutableStateOf<Job?>(null) }
+    val displayLyrics = if (canAlign && alignedOn && alignedLyrics != null) alignedLyrics else lyrics
 
     fun showQuickToast(msg: String, isError: Boolean = false) {
         AppToast.show(msg, isError = isError, durationMs = if (isError) 3400L else 2200L)
     }
 
     DisposableEffect(Unit) {
-        onDispose { trJob?.cancel() }
+        onDispose { trJob?.cancel(); alignJob?.cancel() }
     }
 
     LaunchedEffect(track.id) {
-        trJob?.cancel()
-        trJob = null
-        isTranslating = false
+        trJob?.cancel(); trJob = null; isTranslating = false
+        alignJob?.cancel(); alignJob = null; isAligning = false
     }
 
     LaunchedEffect(lyrics, pendingRefreshToast) {
@@ -151,6 +160,31 @@ fun LyricsOverlay(
                 if (diag.isNotBlank()) "No lyrics ($diag)" else "No lyrics"
             }
             showQuickToast(msg, isError = !lyrics.hasLyrics)
+        }
+    }
+
+    fun triggerAlign(forceRefresh: Boolean) {
+        val lyr = lyrics ?: return
+        if (!canAlign) return
+        val en = AppStrings.current().isEn
+        if (!forceRefresh && alignedLyrics != null && !isAligning) {
+            alignedOn = !alignedOn
+            showQuickToast(if (alignedOn) (if (en) "Forced Alignment: On" else "Послоговый синк: Вкл") else (if (en) "Original line sync" else "Исходный построчный текст"))
+            return
+        }
+        alignJob?.cancel()
+        isAligning = true; alignedOn = true
+        showQuickToast(if (en) "Aligning lyrics to audio..." else "Синхронизирую текст с аудио...")
+        alignJob = scope.launch {
+            val res = LyricsForcedAligner.align(ctx, track, lyr, forceRefresh = forceRefresh)
+            isAligning = false
+            res.onSuccess { data ->
+                alignedLyrics = data; alignedOn = true
+                showQuickToast(if (en) "Aligned (${data.syncType.name})" else "Готово: послоговый синк")
+            }.onFailure { err ->
+                alignedOn = false
+                showQuickToast(err.message?.takeIf { it.isNotBlank() } ?: (if (en) "Alignment failed" else "Ошибка синхронизации"), isError = true)
+            }
         }
     }
 
@@ -211,6 +245,8 @@ fun LyricsOverlay(
             pendingRefreshToast = true
             translateOn = false
             LyricsTranslator.invalidate(ctx, track.id, targetLang)
+            LyricsForcedAligner.invalidate(ctx, track.id)
+            alignedLyrics = null
             translation = null
             hasCachedTr = false
             if (hard) onHardRefresh() else onRefresh()
@@ -234,7 +270,7 @@ fun LyricsOverlay(
                         onRefresh = { pendingRefreshToast = true; onRefresh() }, onSwipeClose = curClose
                     )
                     LyricsStageKind.READY -> {
-                        val readyLyr = lyrics
+                        val readyLyr = displayLyrics
                         if (readyLyr != null && readyLyr.hasLyrics) {
                             SpicyLyricsLinesView(
                                 trackId = sk.trackId, lyrics = readyLyr, theme = theme,
@@ -256,7 +292,10 @@ fun LyricsOverlay(
                     .windowInsetsPadding(WindowInsets.displayCutout.union(WindowInsets.navigationBars).only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom))
             ) {
                 SpicyLyricsLandscapeSidebar(
-                    track = track, visuals = visuals, lyrics = lyrics, accent = accent,
+                    track = track, visuals = visuals, lyrics = displayLyrics, accent = accent,
+                    canAlign = canAlign, alignActive = canAlign && alignedOn && alignedLyrics != null, isAligning = isAligning,
+                    onToggleAlign = { Haptics.tick(ctx, view); triggerAlign(false) },
+                    onForceRealign = { Haptics.snap(ctx, view); triggerAlign(true) },
                     translateOn = translateOn, isTranslating = isTranslating, hasCachedTranslation = hasCachedTr,
                     onToggleTranslate = { Haptics.tick(ctx, view); triggerTranslate(forceRefresh = false) },
                     onForceRetranslate = { Haptics.snap(ctx, view); triggerTranslate(forceRefresh = true) },
@@ -272,7 +311,10 @@ fun LyricsOverlay(
             Column(modifier = Modifier.fillMaxSize().statusBarsPadding()) {
                 SpicyLyricsHeader(
                     onOpenEditor = onOpenEditor,
-                    track = track, visuals = visuals, lyrics = lyrics, accent = accent,
+                    track = track, visuals = visuals, lyrics = displayLyrics, accent = accent,
+                    canAlign = canAlign, alignActive = canAlign && alignedOn && alignedLyrics != null, isAligning = isAligning,
+                    onToggleAlign = { Haptics.tick(ctx, view); triggerAlign(false) },
+                    onForceRealign = { Haptics.snap(ctx, view); triggerAlign(true) },
                     translateOn = translateOn, isTranslating = isTranslating, hasCachedTranslation = hasCachedTr,
                     onToggleTranslate = { Haptics.tick(ctx, view); triggerTranslate(forceRefresh = false) },
                     onForceRetranslate = { Haptics.snap(ctx, view); triggerTranslate(forceRefresh = true) },
@@ -393,6 +435,11 @@ private fun SpicyLyricsHeader(
     visuals: TrackVisuals,
     lyrics: TrackLyrics?,
     accent: Color,
+    canAlign: Boolean = false,
+    alignActive: Boolean = false,
+    isAligning: Boolean = false,
+    onToggleAlign: () -> Unit = {},
+    onForceRealign: () -> Unit = {},
     translateOn: Boolean,
     isTranslating: Boolean,
     hasCachedTranslation: Boolean,
@@ -482,6 +529,19 @@ private fun SpicyLyricsHeader(
                 }
             }
 
+            if (canAlign) {
+                val alBg by animateColorAsState(if (alignActive) accent else Color.White.copy(alpha = 0.10f), tween(200), label = "alBg")
+                val alTint by animateColorAsState(if (alignActive) Color(0xFF0A0B0F) else accent, tween(200), label = "alTint")
+                Box(
+                    modifier = Modifier.size(34.dp).clip(CircleShape).background(alBg)
+                        .combinedClickable(onClick = onToggleAlign, onLongClick = onForceRealign),
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (isAligning) CircularProgressIndicator(Modifier.size(15.dp), strokeWidth = 2.dp, color = alTint)
+                    else IconSparkle(alTint, 16.dp)
+                }
+            }
+
             if (lyrics != null && lyrics.hasLyrics) {
                 val trBg by animateColorAsState(
                     if (translateOn) accent else Color.White.copy(alpha = 0.10f),
@@ -549,6 +609,11 @@ private fun SpicyLyricsLandscapeSidebar(
     visuals: TrackVisuals,
     lyrics: TrackLyrics?,
     accent: Color,
+    canAlign: Boolean = false,
+    alignActive: Boolean = false,
+    isAligning: Boolean = false,
+    onToggleAlign: () -> Unit = {},
+    onForceRealign: () -> Unit = {},
     translateOn: Boolean,
     isTranslating: Boolean,
     hasCachedTranslation: Boolean,
@@ -610,6 +675,18 @@ private fun SpicyLyricsLandscapeSidebar(
         }
 
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (canAlign) {
+                val alBg by animateColorAsState(if (alignActive) accent else Color.White.copy(alpha = 0.12f), tween(200), label = "alBgL")
+                val alTint by animateColorAsState(if (alignActive) Color(0xFF0A0B0F) else accent, tween(200), label = "alTintL")
+                Box(
+                    modifier = Modifier.size(38.dp).clip(CircleShape).background(alBg)
+                        .combinedClickable(onClick = onToggleAlign, onLongClick = onForceRealign),
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (isAligning) CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp, color = alTint)
+                    else IconSparkle(alTint, 17.dp)
+                }
+            }
             if (lyrics != null && lyrics.hasLyrics) {
                 val trBg by animateColorAsState(if (translateOn) accent else Color.White.copy(alpha = 0.12f), tween(200), label = "trBgL")
                 val trTint by animateColorAsState(if (translateOn) Color(0xFF0A0B0F) else Color.White.copy(alpha = 0.90f), tween(200), label = "trTintL")

@@ -41,6 +41,7 @@ data class ThemeConfig(
     val bgSaturation: Float = 1.50f,
     // Spicy Lyrics settings
     val lyricsOnlineRich: Boolean = true,
+    val lyricsForcedAlign: Boolean = false,
     val lyricsBlurInactive: Boolean = true,
     val lyricsCascadeScroll: Boolean = true,
     val lyricsFluidBg: Boolean = true,
@@ -79,6 +80,7 @@ object ThemeStore {
             bgIntensity = p.getFloat("bgIntensity", 1.0f).coerceIn(0.25f, 1.25f),
             bgSaturation = p.getFloat("bgSaturation", 1.50f).coerceIn(0f, 2.0f),
             lyricsOnlineRich = p.getBoolean("lyricsOnlineRich", true),
+            lyricsForcedAlign = p.getBoolean("lyricsForcedAlign", false),
             lyricsBlurInactive = p.getBoolean("lyricsBlurInactive", true),
             lyricsCascadeScroll = p.getBoolean("lyricsCascadeScroll", true),
             lyricsFluidBg = p.getBoolean("lyricsFluidBg", true),
@@ -112,6 +114,7 @@ object ThemeStore {
             ?.putFloat("bgIntensity", next.bgIntensity)
             ?.putFloat("bgSaturation", next.bgSaturation)
             ?.putBoolean("lyricsOnlineRich", next.lyricsOnlineRich)
+            ?.putBoolean("lyricsForcedAlign", next.lyricsForcedAlign)
             ?.putBoolean("lyricsBlurInactive", next.lyricsBlurInactive)
             ?.putBoolean("lyricsCascadeScroll", next.lyricsCascadeScroll)
             ?.putBoolean("lyricsFluidBg", next.lyricsFluidBg)

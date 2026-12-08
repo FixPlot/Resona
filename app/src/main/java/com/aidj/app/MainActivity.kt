@@ -327,6 +327,7 @@ class MainActivity : ComponentActivity() {
             LbCoverCache.trimMemory(aggressive = aggressive)
             LyricsLoader.trimMemory(aggressive = aggressive)
             LyricsTranslator.trimMemory(aggressive = aggressive)
+            LyricsForcedAligner.trimMemory(aggressive = aggressive)
             if (aggressive) TrackRepository.clearIndexCache()
         }
     }

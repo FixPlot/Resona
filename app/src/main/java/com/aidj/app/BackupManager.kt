@@ -129,6 +129,7 @@ object BackupManager {
             .put("bgIntensity", th.bgIntensity.toDouble())
             .put("bgSaturation", th.bgSaturation.toDouble())
             .put("lyricsOnlineRich", th.lyricsOnlineRich)
+            .put("lyricsForcedAlign", th.lyricsForcedAlign)
             .put("lyricsBlurInactive", th.lyricsBlurInactive)
             .put("lyricsCascadeScroll", th.lyricsCascadeScroll)
             .put("lyricsFluidBg", th.lyricsFluidBg)
@@ -322,6 +323,7 @@ object BackupManager {
                         bgIntensity = t.optDouble("bgIntensity", cur.bgIntensity.toDouble()).toFloat().coerceIn(0.25f, 1.25f),
                         bgSaturation = t.optDouble("bgSaturation", cur.bgSaturation.toDouble()).toFloat().coerceIn(0f, 2f),
                         lyricsOnlineRich = t.optBoolean("lyricsOnlineRich", cur.lyricsOnlineRich),
+                        lyricsForcedAlign = t.optBoolean("lyricsForcedAlign", cur.lyricsForcedAlign),
                         lyricsBlurInactive = t.optBoolean("lyricsBlurInactive", cur.lyricsBlurInactive),
                         lyricsCascadeScroll = t.optBoolean("lyricsCascadeScroll", cur.lyricsCascadeScroll),
                         lyricsFluidBg = t.optBoolean("lyricsFluidBg", cur.lyricsFluidBg),

@@ -111,19 +111,28 @@ internal fun InlineLyricsPanel(
     }
     var trJob by remember { mutableStateOf<Job?>(null) }
     var pendingRefreshToast by remember(track.id) { mutableStateOf(false) }
+    val canAlign = theme.lyricsForcedAlign &&
+        lyrics != null && lyrics.hasLyrics &&
+        lyrics.syncType == LyricSyncType.LINE && !track.isRemoteJam
+    var alignedOn by remember(track.id, lyricsHash, theme.lyricsForcedAlign) { mutableStateOf(true) }
+    var isAligning by remember(track.id) { mutableStateOf(false) }
+    var alignedLyrics by remember(track.id, lyricsHash, theme.lyricsForcedAlign) {
+        mutableStateOf(if (canAlign && lyricsHash != null) LyricsForcedAligner.getCached(ctx, track.id, lyricsHash) else null)
+    }
+    var alignJob by remember { mutableStateOf<Job?>(null) }
+    val displayLyrics = if (canAlign && alignedOn && alignedLyrics != null) alignedLyrics else lyrics
 
     fun showQuickToast(msg: String, isError: Boolean = false) {
         AppToast.show(msg, isError = isError, durationMs = if (isError) 3400L else 2200L)
     }
 
     DisposableEffect(Unit) {
-        onDispose { trJob?.cancel() }
+        onDispose { trJob?.cancel(); alignJob?.cancel() }
     }
 
     LaunchedEffect(track.id) {
-        trJob?.cancel()
-        trJob = null
-        isTranslating = false
+        trJob?.cancel(); trJob = null; isTranslating = false
+        alignJob?.cancel(); alignJob = null; isAligning = false
     }
 
     LaunchedEffect(lyrics, pendingRefreshToast) {
@@ -138,6 +147,31 @@ internal fun InlineLyricsPanel(
                 if (diag.isNotBlank()) "No lyrics ($diag)" else "No lyrics"
             }
             showQuickToast(msg, isError = !lyrics.hasLyrics)
+        }
+    }
+
+    fun triggerAlign(forceRefresh: Boolean) {
+        val lyr = lyrics ?: return
+        if (!canAlign) return
+        val en = AppStrings.current().isEn
+        if (!forceRefresh && alignedLyrics != null && !isAligning) {
+            alignedOn = !alignedOn
+            showQuickToast(if (alignedOn) (if (en) "Forced Alignment: On" else "Послоговый синк: Вкл") else (if (en) "Original line sync" else "Исходный построчный текст"))
+            return
+        }
+        alignJob?.cancel()
+        isAligning = true; alignedOn = true
+        showQuickToast(if (en) "Aligning lyrics to audio..." else "Синхронизирую текст с аудио...")
+        alignJob = scope.launch {
+            val res = LyricsForcedAligner.align(ctx, track, lyr, forceRefresh = forceRefresh)
+            isAligning = false
+            res.onSuccess { data ->
+                alignedLyrics = data; alignedOn = true
+                showQuickToast(if (en) "Aligned (${data.syncType.name})" else "Готово: послоговый синк")
+            }.onFailure { err ->
+                alignedOn = false
+                showQuickToast(err.message?.takeIf { it.isNotBlank() } ?: (if (en) "Alignment failed" else "Ошибка синхронизации"), isError = true)
+            }
         }
     }
 
@@ -181,6 +215,8 @@ internal fun InlineLyricsPanel(
         pendingRefreshToast = true
         translateOn = false
         LyricsTranslator.invalidate(ctx, track.id, targetLang)
+        LyricsForcedAligner.invalidate(ctx, track.id)
+        alignedLyrics = null
         translation = null
         hasCachedTr = false
         if (hard) onHardRefresh() else onRefresh()
@@ -212,8 +248,8 @@ internal fun InlineLyricsPanel(
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f, fill = false)
                     )
-                    if (lyrics != null && lyrics.hasLyrics) {
-                        val badge = when (lyrics.syncType) {
+                    if (displayLyrics != null && displayLyrics.hasLyrics) {
+                        val badge = when (displayLyrics.syncType) {
                             LyricSyncType.SYLLABLE -> "SYLLABLE"
                             LyricSyncType.WORD -> "WORD"
                             LyricSyncType.LINE -> "SYNC"
@@ -222,18 +258,35 @@ internal fun InlineLyricsPanel(
                         Box(
                             Modifier
                                 .clip(RoundedCornerShape(50))
-                                .background(if (lyrics.isRichSynced) accent.copy(alpha = 0.24f) else Color.White.copy(alpha = 0.12f))
+                                .background(if (displayLyrics.isRichSynced) accent.copy(alpha = 0.24f) else Color.White.copy(alpha = 0.12f))
                                 .padding(horizontal = 6.dp, vertical = 1.dp)
                         ) {
                             Text(
                                 text = badge,
-                                color = if (lyrics.isRichSynced) accent else Color.White.copy(alpha = 0.74f),
+                                color = if (displayLyrics.isRichSynced) accent else Color.White.copy(alpha = 0.74f),
                                 fontSize = 8.5.sp,
                                 fontWeight = FontWeight.ExtraBold,
                                 letterSpacing = 0.6.sp
                             )
                         }
                     }
+                }
+            }
+
+            if (canAlign) {
+                val alActive = alignedOn && alignedLyrics != null
+                val alBg by animateColorAsState(if (alActive) accent else Color.White.copy(alpha = 0.10f), tween(200), label = "inAlBg")
+                val alTint by animateColorAsState(if (alActive) Color(0xFF0A0B0F) else accent, tween(200), label = "inAlTint")
+                Box(
+                    modifier = Modifier.size(32.dp).clip(CircleShape).background(alBg)
+                        .combinedClickable(
+                            onClick = { Haptics.tick(ctx, view); triggerAlign(false) },
+                            onLongClick = { Haptics.snap(ctx, view); triggerAlign(true) }
+                        ),
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (isAligning) CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp, color = alTint)
+                    else IconSparkle(alTint, 15.dp)
                 }
             }
 
@@ -327,7 +380,7 @@ internal fun InlineLyricsPanel(
                     onSwipeClose = onClose
                 )
                 LyricsStageKind.READY -> {
-                    val readyLyr = lyrics
+                    val readyLyr = displayLyrics
                     if (readyLyr != null && readyLyr.hasLyrics) {
                         SpicyLyricsLinesView(
                             trackId = sk.trackId,

@@ -1080,11 +1080,23 @@ private fun LyricsInterfaceTab(theme: ThemeConfig, trCfg: LyricsTranslateConfig,
     val s = LocalStrings.current
     val en = s.isEn
     val ctx = LocalContext.current
+    val view = LocalView.current
     var showSpicyKey by remember { mutableStateOf(false) }
+    var showAlignWarning by remember { mutableStateOf(false) }
 
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         LyrCard(if (en) "Lyrics Display & Sync" else "Отображение и синхронизация") {
             ToggleRow(if (en) "Online syllable sync" else "Авто-поиск послоговых текстов", if (en) "Auto-fetch syllable timings & cache offline" else "Подтягивает послоговый синк и кэширует офлайн", theme.lyricsOnlineRich, accent) { v -> ThemeStore.update { it.copy(lyricsOnlineRich = v) } }
+            ToggleRow(
+                if (en) "Forced Alignment (On-Device)" else "Forced Alignment (послоговый синк)",
+                if (en) "Adds ✨ button in lyrics to align line-synced text to audio (heavy CPU)" else "Кнопка ✨ в тексте привязывает построчный текст по слогам к аудио (высокая нагрузка)",
+                theme.lyricsForcedAlign,
+                accent
+            ) { v ->
+                Haptics.tick(ctx, view)
+                if (v) showAlignWarning = true
+                else ThemeStore.update { it.copy(lyricsForcedAlign = false) }
+            }
             ToggleRow(if (en) "Blur inactive lines" else "Размытие неактивных строк", if (en) "Depth-of-field blur (clears when scrolling)" else "Глубина резкости (снимается при скролле)", theme.lyricsBlurInactive, accent) { v -> ThemeStore.update { it.copy(lyricsBlurInactive = v) } }
             ToggleRow(if (en) "Cascade scroll wave" else "Каскадная прокрутка (лесенкой)", if (en) "Poweramp-style elastic wave on transitions" else "Плавная волна строк как в Poweramp", theme.lyricsCascadeScroll, accent) { v -> ThemeStore.update { it.copy(lyricsCascadeScroll = v) } }
             ToggleRow(if (en) "Dynamic fluid background" else "Динамический фон текста", if (en) "Slowly rotating blurred artwork behind lyrics" else "Живой переливающийся фон из обложки", theme.lyricsFluidBg, accent) { v -> ThemeStore.update { it.copy(lyricsFluidBg = v) } }
@@ -1186,6 +1198,50 @@ private fun LyricsInterfaceTab(theme: ThemeConfig, trCfg: LyricsTranslateConfig,
             )
         }
     }
+    if (showAlignWarning) {
+        AlertDialog(
+            onDismissRequest = { showAlignWarning = false },
+            containerColor = Color(0xFF141824),
+            titleContentColor = Color.White,
+            textContentColor = Color.White.copy(alpha = 0.86f),
+            title = {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    IconSparkle(Color(0xFFF59E0B), 20.dp)
+                    Text(
+                        if (en) "Heavy device load" else "Высокая нагрузка на телефон",
+                        fontSize = 16.5.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            },
+            text = {
+                Text(
+                    if (en) "Forced Alignment decodes the entire audio track on-device and aligns every syllable to vocals.\n\nThis heavily loads the CPU, can warm up your phone and drain battery faster during analysis. Results are cached offline so each track is processed only once."
+                    else "Forced Alignment полностью декодирует аудиофайл прямо на телефоне и привязывает каждый слог к вокалу.\n\nВо время обработки это сильно бьёт по процессору, может нагревать телефон и быстрее сажать батарею. Результат кэшируется, так что каждый трек считается один раз.",
+                    fontSize = 12.5.sp,
+                    lineHeight = 18.sp
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        Haptics.snap(ctx, view)
+                        showAlignWarning = false
+                        ThemeStore.update { it.copy(lyricsForcedAlign = true) }
+                        AppToast.show(if (en) "Forced Alignment enabled (tap ✨ in lyrics)" else "Forced Alignment включён (кнопка ✨ в тексте)")
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFF59E0B))
+                ) {
+                    Text(if (en) "Enable" else "Включить", color = Color(0xFF0A0B0F), fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { Haptics.tick(ctx, view); showAlignWarning = false }) {
+                    Text(if (en) "Cancel" else "Отмена", color = Color.White.copy(alpha = 0.72f))
+                }
+            }
+        )
+    }
 }
 
 @Composable
@@ -1198,6 +1254,7 @@ private fun LyricsCacheTab(st: DjUiState, accent: Color) {
     var trEntries by remember { mutableStateOf<List<CachedTranslationInfo>>(emptyList()) }
     var trStats by remember { mutableStateOf(0 to 0L) }
     var lyrStats by remember { mutableStateOf(0 to 0L) }
+    var alignStats by remember { mutableStateOf(0 to 0L) }
     val trackById = remember(st.allTracks) { st.allTracks.associateBy { it.id } }
 
     LaunchedEffect(refreshNonce) {
@@ -1211,6 +1268,7 @@ private fun LyricsCacheTab(st: DjUiState, accent: Color) {
         trEntries = loaded.first
         trStats = loaded.second
         lyrStats = loaded.third
+        alignStats = withContext(Dispatchers.IO) { LyricsForcedAligner.cacheStats(ctx) }
     }
 
     fun fmtBytes(b: Long): String = when {
@@ -1343,6 +1401,31 @@ private fun LyricsCacheTab(st: DjUiState, accent: Color) {
                     modifier = Modifier.weight(1f)
                 ) {
                     Text(if (en) "Clear online" else "Очистить кэш", color = Color(0xFFF87171), fontSize = 11.5.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                }
+            }
+        }
+
+        LyrCard(if (en) "Forced Alignment Cache" else "Кэш Forced Alignment") {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        if (en) (alignStats.first.toString() + " aligned tracks") else ("Выровнено треков: " + alignStats.first),
+                        color = Color.White, fontSize = 13.5.sp, fontWeight = FontWeight.Bold
+                    )
+                    Text(fmtBytes(alignStats.second), color = accent, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
+                }
+                OutlinedButton(
+                    onClick = {
+                        Haptics.snap(ctx, view)
+                        val n = LyricsForcedAligner.clearAllCache(ctx)
+                        refreshNonce++
+                        AppToast.show(if (en) ("Cleared " + n + " files") else ("Очищено файлов: " + n))
+                    },
+                    enabled = alignStats.first > 0,
+                    shape = RoundedCornerShape(10.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                ) {
+                    Text(if (en) "Clear" else "Очистить", color = Color(0xFFF87171), fontSize = 12.sp, fontWeight = FontWeight.Bold)
                 }
             }
         }
