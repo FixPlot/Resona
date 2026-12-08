@@ -143,12 +143,7 @@ fun TrackActionMenuSheet(
                     rowDiv()
                     MenuActionRow(if (en) "Edit Tags & DJ Metadata" else "Редактировать теги и BPM", accent, { IconEdit(accent, 17.dp) }) { Haptics.tick(ctx, view); onOpenEditTags() }
                     rowDiv()
-                    MenuActionRow(
-                        if (isFav) (if (en) "Remove from Favorites" else "Убрать из избранного") else (if (en) "Add to Favorites" else "В избранное"),
-                        if (isFav) Color(0xFFF43F5E) else Color.White,
-                        { IconHeart(if (isFav) Color(0xFFF43F5E) else Color.White.copy(alpha = 0.8f), filled = isFav, size = 17.dp) }
-                    ) { Haptics.snap(ctx, view); FavoritesStore.toggle(track.id); onDismiss() }
-                }
+}
                 if (primaryArtist.isNotBlank() && !primaryArtist.equals("Unknown", true)) {
                     rowDiv()
                     MenuActionRow((if (en) "Artist: " else "Исполнитель: ") + primaryArtist, Color.White, { IconMic(Color.White.copy(alpha = 0.8f), 17.dp) }) { Haptics.tick(ctx, view); onGoArtist(primaryArtist) }
