@@ -80,7 +80,7 @@ object LyricsForcedAligner {
         File(ctx.applicationContext.filesDir, "lyrics_aligned").apply { mkdirs() }
 
     private fun activeEngineTag(): String =
-        if (GeminiAudioAligner.isConfigured()) "gem4" else "v$CACHE_VER"
+        if (GeminiAudioAligner.isConfigured()) "gem5" else "v$CACHE_VER"
 
     private fun alignFile(ctx: Context, trackId: Long, tag: String = activeEngineTag()): File =
         File(alignDir(ctx), "${trackId}_${tag}.json")
@@ -104,6 +104,7 @@ object LyricsForcedAligner {
         memCache.remove(trackId)
         runCatching {
             val dir = alignDir(ctx)
+            File(dir, "${trackId}_gem5.json").delete()
             File(dir, "${trackId}_gem4.json").delete()
             File(dir, "${trackId}_ctc3.json").delete()
             File(dir, "${trackId}_v$CACHE_VER.json").delete()
@@ -129,6 +130,7 @@ object LyricsForcedAligner {
             val dir = alignDir(ctx)
             File(dir, "${trackId}_v1.json").delete()
             File(dir, "${trackId}_ctc3.json").delete()
+            File(dir, "${trackId}_gem4.json").delete()
             val f = alignFile(ctx, trackId, tag)
             val tmp = File(f.parentFile, f.name + ".tmp")
             val payload = lyrics.toJson().put("ver", CACHE_VER).put("eng", tag).put("hash", hash).toString()
@@ -175,7 +177,7 @@ object LyricsForcedAligner {
                     }
                     aligned = gRes.getOrNull()
                     if (aligned != null) {
-                        usedTag = "gem4"
+                        usedTag = "gem5"
                     } else {
                         val ex = gRes.exceptionOrNull()
                         if (ex is CancellationException) throw ex
