@@ -10,7 +10,9 @@ import android.media.MediaMuxer
 import android.util.Base64
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
+import java.io.IOException
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
@@ -346,7 +348,7 @@ object GeminiAudioAligner {
         return out.toByteArray()
     }
 
-    private fun callGeminiAudio(
+    private suspend fun callGeminiAudio(
         slot: ResolvedProviderSlot,
         audioB64: String,
         mimeType: String,
@@ -355,8 +357,13 @@ object GeminiAudioAligner {
     ): String {
         var base = slot.baseUrl.trim().trimEnd('/').ifEmpty { "https://generativelanguage.googleapis.com" }
         if (!base.startsWith("http://", true) && !base.startsWith("https://", true)) base = "https://$base"
-        val modelId = slot.model.trim().removePrefix("models/").ifEmpty { "gemini-2.5-flash" }
-        val url = "$base/v1beta/models/$modelId:generateContent"
+        val primaryModel = slot.model.trim().removePrefix("models/").ifEmpty { "gemini-2.5-flash" }
+        val modelsToTry = buildList {
+            add(primaryModel)
+            for (fb in listOf("gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-2.0-flash")) {
+                if (none { it.equals(fb, ignoreCase = true) }) add(fb)
+            }
+        }
 
         fun makePayload(withJsonMime: Boolean): JSONObject {
             val gen = JSONObject()
@@ -372,39 +379,74 @@ object GeminiAudioAligner {
                 .put("generationConfig", gen)
         }
 
-        fun exec(withJsonMime: Boolean): Pair<Int, String> {
+        val payloadJson = makePayload(true).toString()
+        val payloadPlain by lazy { makePayload(false).toString() }
+
+        fun exec(modelId: String, withJsonMime: Boolean): Pair<Int, String> {
+            val url = "$base/v1beta/models/$modelId:generateContent"
             val req = Request.Builder()
                 .url(url)
                 .header("x-goog-api-key", slot.apiKey.trim())
-                .post(makePayload(withJsonMime).toString().toRequestBody(JSON_MEDIA))
+                .post((if (withJsonMime) payloadJson else payloadPlain).toRequestBody(JSON_MEDIA))
                 .build()
-            httpClient.newCall(req).execute().use { r ->
-                val txt = r.body?.string().orEmpty()
-                val json = runCatching { JSONObject(txt) }.getOrNull()
-                if (!r.isSuccessful) {
-                    val msg = json?.optJSONObject("error")?.optString("message")?.take(140) ?: "HTTP ${r.code}"
-                    return r.code to msg
-                }
-                val out = json?.optJSONArray("candidates")?.optJSONObject(0)
-                    ?.optJSONObject("content")?.optJSONArray("parts")
-                    ?.let { pts ->
-                        buildString {
-                            for (i in 0 until pts.length()) {
-                                val po = pts.optJSONObject(i) ?: continue
-                                if (po.optBoolean("thought", false)) continue
-                                po.optString("text").takeIf { it.isNotEmpty() }?.let { append(it) }
+            return try {
+                httpClient.newCall(req).execute().use { r ->
+                    val txt = r.body?.string().orEmpty()
+                    val json = runCatching { JSONObject(txt) }.getOrNull()
+                    if (!r.isSuccessful) {
+                        val msg = json?.optJSONObject("error")?.optString("message")?.take(140) ?: "HTTP ${r.code}"
+                        return r.code to msg
+                    }
+                    val out = json?.optJSONArray("candidates")?.optJSONObject(0)
+                        ?.optJSONObject("content")?.optJSONArray("parts")
+                        ?.let { pts ->
+                            buildString {
+                                for (i in 0 until pts.length()) {
+                                    val po = pts.optJSONObject(i) ?: continue
+                                    if (po.optBoolean("thought", false)) continue
+                                    po.optString("text").takeIf { it.isNotEmpty() }?.let { append(it) }
+                                }
                             }
-                        }
-                    }.orEmpty()
-                return r.code to THINK_RX.replace(out, "").trim()
+                        }.orEmpty()
+                    r.code to THINK_RX.replace(out, "").trim()
+                }
+            } catch (e: IOException) {
+                -1 to (e.message?.take(120) ?: "Network error")
             }
         }
 
-        var res = exec(true)
-        if (res.first == 400 || res.first == 422) res = exec(false)
-        if (res.first !in 200..299) throw IllegalStateException("Gemini (${res.first}): ${res.second}")
-        if (res.second.isBlank()) throw IllegalStateException("Gemini returned empty alignment")
-        return res.second
+        var lastCode = -1
+        var lastMsg = "Unknown error"
+        for ((mIdx, modelId) in modelsToTry.withIndex()) {
+            val maxAttempts = if (mIdx == 0) 2 else 1
+            for (attempt in 0 until maxAttempts) {
+                currentCoroutineContext().ensureActive()
+                var res = exec(modelId, true)
+                if (res.first == 400 || res.first == 422) {
+                    res = exec(modelId, false)
+                }
+                if (res.first in 200..299 && res.second.isNotBlank()) {
+                    return res.second
+                }
+                lastCode = res.first
+                lastMsg = if (res.first in 200..299) "Empty alignment" else res.second
+                if (lastCode == 401 || lastCode == 403) {
+                    throw IllegalStateException("Gemini ($lastCode): $lastMsg")
+                }
+                val isTransient = lastCode == 429 || lastCode == 500 || lastCode == 502 || lastCode == 503 || lastCode == 504 || lastCode == -1
+                if (isTransient && attempt + 1 < maxAttempts) {
+                    delay(1800L)
+                } else {
+                    break
+                }
+            }
+            if (mIdx < modelsToTry.lastIndex) {
+                delay(400L)
+            }
+        }
+        throw IllegalStateException(
+            if (lastCode > 0) "Gemini ($lastCode): $lastMsg" else "Gemini: $lastMsg"
+        )
     }
 
     private fun parseAlignedWordsJson(raw: String): Map<Int, List<Pair<Double, Double>>> {

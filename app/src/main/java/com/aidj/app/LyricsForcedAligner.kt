@@ -51,6 +51,19 @@ object LyricsForcedAligner {
     @Volatile var lastFallbackNote: String = ""
         private set
 
+    private fun formatFallbackNote(ex: Throwable?): String {
+        val raw = ex?.message?.trim().orEmpty()
+        val en = AppStrings.current().isEn
+        return when {
+            "(503)" in raw -> if (en) "Gemini 503: busy" else "Gemini 503: перегружен"
+            "(429)" in raw -> if (en) "Gemini 429: rate limit" else "Gemini 429: лимит"
+            "(401)" in raw || "(403)" in raw -> if (en) "Gemini: bad key" else "Gemini: ошибка ключа"
+            "(404)" in raw -> if (en) "Gemini 404: model" else "Gemini 404: нет модели"
+            "(500)" in raw || "(502)" in raw || "(504)" in raw -> if (en) "Gemini server error" else "Ошибка сервера Gemini"
+            else -> raw.take(64)
+        }
+    }
+
     fun cleanupLegacyOnnxAsync(ctx: Context) {
         val dir = File(ctx.applicationContext.filesDir, "onnx_models")
         if (!dir.exists()) return
@@ -166,7 +179,7 @@ object LyricsForcedAligner {
                     } else {
                         val ex = gRes.exceptionOrNull()
                         if (ex is CancellationException) throw ex
-                        lastFallbackNote = ex?.message?.take(48).orEmpty()
+                        lastFallbackNote = formatFallbackNote(ex)
                         android.util.Log.w("ResonaAlign", "Gemini audio align fallback to DSP", ex)
                     }
                 }
