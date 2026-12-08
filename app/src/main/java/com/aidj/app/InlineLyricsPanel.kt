@@ -116,6 +116,7 @@ internal fun InlineLyricsPanel(
         lyrics.syncType == LyricSyncType.LINE && !track.isRemoteJam
     var alignedOn by remember(track.id, lyricsHash, theme.lyricsForcedAlign) { mutableStateOf(true) }
     var isAligning by remember(track.id) { mutableStateOf(false) }
+    val alignProg by LyricsForcedAligner.alignProgress.collectAsState()
     var alignedLyrics by remember(track.id, lyricsHash, theme.lyricsForcedAlign) {
         mutableStateOf(if (canAlign && lyricsHash != null) LyricsForcedAligner.getCached(ctx, track.id, lyricsHash) else null)
     }
@@ -167,7 +168,8 @@ internal fun InlineLyricsPanel(
             isAligning = false
             res.onSuccess { data ->
                 alignedLyrics = data; alignedOn = true
-                showQuickToast(if (en) "Aligned (${data.syncType.name})" else "Готово: послоговый синк")
+                val tag = if (data.source.contains("CTC", true)) "Neural CTC" else "DSP"
+                showQuickToast(if (en) "Aligned · $tag" else "Готово · $tag")
             }.onFailure { err ->
                 alignedOn = false
                 showQuickToast(err.message?.takeIf { it.isNotBlank() } ?: (if (en) "Alignment failed" else "Ошибка синхронизации"), isError = true)
@@ -285,7 +287,10 @@ internal fun InlineLyricsPanel(
                         ),
                     contentAlignment = Alignment.Center
                 ) {
-                    if (isAligning) CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp, color = alTint)
+                    if (isAligning) {
+                        if (alignProg > 0.03f) CircularProgressIndicator(progress = { alignProg }, modifier = Modifier.size(14.dp), strokeWidth = 2.dp, color = alTint)
+                        else CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp, color = alTint)
+                    }
                     else IconSparkle(alTint, 15.dp)
                 }
             }

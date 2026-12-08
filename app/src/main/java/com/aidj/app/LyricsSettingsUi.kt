@@ -1097,6 +1097,9 @@ private fun LyricsInterfaceTab(theme: ThemeConfig, trCfg: LyricsTranslateConfig,
                 if (v) showAlignWarning = true
                 else ThemeStore.update { it.copy(lyricsForcedAlign = false) }
             }
+            AnimatedVisibility(visible = theme.lyricsForcedAlign) {
+                OnnxCtcModelCard(accent = accent)
+            }
             ToggleRow(if (en) "Blur inactive lines" else "Размытие неактивных строк", if (en) "Depth-of-field blur (clears when scrolling)" else "Глубина резкости (снимается при скролле)", theme.lyricsBlurInactive, accent) { v -> ThemeStore.update { it.copy(lyricsBlurInactive = v) } }
             ToggleRow(if (en) "Cascade scroll wave" else "Каскадная прокрутка (лесенкой)", if (en) "Poweramp-style elastic wave on transitions" else "Плавная волна строк как в Poweramp", theme.lyricsCascadeScroll, accent) { v -> ThemeStore.update { it.copy(lyricsCascadeScroll = v) } }
             ToggleRow(if (en) "Dynamic fluid background" else "Динамический фон текста", if (en) "Slowly rotating blurred artwork behind lyrics" else "Живой переливающийся фон из обложки", theme.lyricsFluidBg, accent) { v -> ThemeStore.update { it.copy(lyricsFluidBg = v) } }
@@ -1217,7 +1220,7 @@ private fun LyricsInterfaceTab(theme: ThemeConfig, trCfg: LyricsTranslateConfig,
             text = {
                 Text(
                     if (en) "Forced Alignment decodes the entire audio track on-device and aligns every syllable to vocals.\n\nThis heavily loads the CPU, can warm up your phone and drain battery faster during analysis. Results are cached offline so each track is processed only once."
-                    else "Forced Alignment полностью декодирует аудиофайл прямо на телефоне и привязывает каждый слог к вокалу.\n\nВо время обработки это сильно бьёт по процессору, может нагревать телефон и быстрее сажать батарею. Результат кэшируется, так что каждый трек считается один раз.",
+                    else "Forced Alignment декодирует аудио прямо на телефоне и привязывает каждый слог к вокалу (с нейросетью ONNX CTC — точность уровня Apple Music).\n\nВо время обработки это сильно нагружает процессор, может нагревать телефон и быстрее сажать батарею. Результат кэшируется офлайн, так что каждый трек считается один раз.",
                     fontSize = 12.5.sp,
                     lineHeight = 18.sp
                 )
@@ -1429,5 +1432,163 @@ private fun LyricsCacheTab(st: DjUiState, accent: Color) {
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun OnnxCtcModelCard(accent: Color) {
+    val en = LocalStrings.current.isEn
+    val ctx = LocalContext.current
+    val view = LocalView.current
+    val mst by OnnxCtcAligner.modelState.collectAsState()
+    var showCustomUrl by remember { mutableStateOf(mst.customUrl.isNotBlank()) }
+    var confirmDel by remember { mutableStateOf(false) }
+
+    LaunchedEffect(Unit) { OnnxCtcAligner.init(ctx) }
+
+    fun fmtMb(b: Long): String = String.format(Locale.US, "%.1f MB", b / (1024.0 * 1024.0))
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 4.dp, bottom = 4.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .background(if (mst.isInstalled) accent.copy(alpha = 0.09f) else Color.White.copy(alpha = 0.04f))
+            .border(
+                0.7.dp,
+                if (mst.isInstalled) accent.copy(alpha = 0.42f) else Color.White.copy(alpha = 0.12f),
+                RoundedCornerShape(12.dp)
+            )
+            .padding(11.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Row(
+            Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.weight(1f)
+            ) {
+                Box(
+                    Modifier.size(8.dp).clip(CircleShape)
+                        .background(if (mst.isInstalled) Color(0xFF34D399) else Color(0xFFF59E0B))
+                )
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        if (en) "Neural CTC Model (ONNX)" else "Нейросеть CTC (ONNX)",
+                        color = Color.White, fontSize = 12.5.sp, fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        when {
+                            mst.isDownloading -> if (en) "Downloading wav2vec2 INT8..." else "Скачиваю wav2vec2 INT8..."
+                            mst.isInstalled -> "wav2vec2-base INT8 · " + fmtMb(mst.modelSizeBytes) + (if (en) " · Active" else " · Активна")
+                            else -> if (en) "Not downloaded (~95 MB) · using DSP fallback" else "Не скачана (~95 МБ) · работает DSP-режим"
+                        },
+                        color = if (mst.isInstalled) accent else Color.White.copy(alpha = 0.58f),
+                        fontSize = 11.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+            if (mst.isInstalled && !mst.isDownloading) {
+                Box(
+                    Modifier.size(28.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.08f))
+                        .clickable { Haptics.tick(ctx, view); confirmDel = true },
+                    contentAlignment = Alignment.Center
+                ) { IconClose(Color(0xFFF87171), 12.dp) }
+            }
+        }
+
+        if (mst.isDownloading) {
+            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                LinearProgressIndicator(
+                    progress = { mst.downloadProgress.coerceIn(0f, 1f) },
+                    color = accent,
+                    trackColor = Color.White.copy(alpha = 0.14f),
+                    modifier = Modifier.fillMaxWidth().height(5.dp).clip(RoundedCornerShape(50))
+                )
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text(
+                        if (mst.totalBytes > 0L) (fmtMb(mst.downloadedBytes) + " / " + fmtMb(mst.totalBytes))
+                        else fmtMb(mst.downloadedBytes),
+                        color = Color.White.copy(alpha = 0.72f), fontSize = 10.5.sp
+                    )
+                    Text("${(mst.downloadProgress * 100f).roundToInt()}%", color = accent, fontSize = 10.5.sp, fontWeight = FontWeight.Bold)
+                }
+            }
+            OutlinedButton(
+                onClick = { Haptics.tick(ctx, view); OnnxCtcAligner.cancelDownload() },
+                shape = RoundedCornerShape(10.dp),
+                modifier = Modifier.fillMaxWidth().height(36.dp)
+            ) { Text(if (en) "Cancel" else "Отменить", color = Color(0xFFF87171), fontSize = 12.sp, fontWeight = FontWeight.Bold) }
+        } else if (!mst.isInstalled) {
+            Text(
+                if (en) "Recognizes real phonemes & stretched vowels offline (~30–50 ms accuracy)."
+                else "Распознаёт реальные звуки и длинные распевы офлайн (точность ~30–50 мс).",
+                color = Color.White.copy(alpha = 0.56f), fontSize = 11.sp, lineHeight = 15.sp
+            )
+            Button(
+                onClick = { Haptics.snap(ctx, view); OnnxCtcAligner.downloadModel(ctx) },
+                colors = ButtonDefaults.buttonColors(containerColor = accent),
+                shape = RoundedCornerShape(10.dp),
+                modifier = Modifier.fillMaxWidth().height(38.dp)
+            ) {
+                Text(
+                    if (en) "Download Model (~95 MB)" else "Скачать нейросеть (~95 МБ)",
+                    color = Color(0xFF0A0B0F), fontSize = 12.5.sp, fontWeight = FontWeight.Bold
+                )
+            }
+            Text(
+                if (showCustomUrl) (if (en) "▾ Hide custom .onnx URL" else "▾ Скрыть свой URL .onnx")
+                else (if (en) "▸ Custom .onnx model URL (optional)" else "▸ Своя ссылка на .onnx (необяз.)"),
+                color = Color.White.copy(alpha = 0.52f),
+                fontSize = 10.5.sp,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.clickable { showCustomUrl = !showCustomUrl }
+            )
+            AnimatedVisibility(visible = showCustomUrl) {
+                OutlinedTextField(
+                    value = mst.customUrl,
+                    onValueChange = { OnnxCtcAligner.setCustomUrl(ctx, it) },
+                    placeholder = { Text("https://.../model_quantized.onnx", color = Color.White.copy(alpha = 0.35f), fontSize = 11.sp) },
+                    singleLine = true,
+                    shape = RoundedCornerShape(10.dp),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = accent, unfocusedBorderColor = Color.White.copy(alpha = 0.18f),
+                        focusedTextColor = Color.White, unfocusedTextColor = Color.White, cursorColor = accent
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        }
+
+        mst.lastError?.let { err ->
+            Text(err, color = Color(0xFFF87171), fontSize = 11.sp, lineHeight = 14.sp)
+        }
+    }
+
+    if (confirmDel) {
+        AlertDialog(
+            onDismissRequest = { confirmDel = false },
+            containerColor = Color(0xFF141824),
+            titleContentColor = Color.White,
+            textContentColor = Color.White.copy(alpha = 0.82f),
+            title = { Text(if (en) "Delete Neural Model?" else "Удалить нейросеть?", fontSize = 16.sp, fontWeight = FontWeight.Bold) },
+            text = { Text(if (en) "Frees ${fmtMb(mst.modelSizeBytes)}. Forced Alignment will fall back to DSP mode." else "Освободит ${fmtMb(mst.modelSizeBytes)}. Forced Alignment переключится на DSP-режим.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    Haptics.snap(ctx, view); confirmDel = false
+                    OnnxCtcAligner.deleteModel(ctx)
+                    AppToast.show(if (en) "Model deleted" else "Модель удалена")
+                }) { Text(if (en) "Delete" else "Удалить", color = Color(0xFFF87171), fontWeight = FontWeight.Bold) }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmDel = false }) { Text(if (en) "Cancel" else "Отмена", color = Color.White.copy(alpha = 0.7f)) }
+            }
+        )
     }
 }

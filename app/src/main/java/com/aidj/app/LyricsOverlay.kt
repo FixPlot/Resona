@@ -127,6 +127,7 @@ fun LyricsOverlay(
         lyrics.syncType == LyricSyncType.LINE && !track.isRemoteJam
     var alignedOn by remember(track.id, lyricsHash, theme.lyricsForcedAlign) { mutableStateOf(true) }
     var isAligning by remember(track.id) { mutableStateOf(false) }
+    val alignProg by LyricsForcedAligner.alignProgress.collectAsState()
     var alignedLyrics by remember(track.id, lyricsHash, theme.lyricsForcedAlign) {
         mutableStateOf(if (canAlign && lyricsHash != null) LyricsForcedAligner.getCached(ctx, track.id, lyricsHash) else null)
     }
@@ -180,7 +181,8 @@ fun LyricsOverlay(
             isAligning = false
             res.onSuccess { data ->
                 alignedLyrics = data; alignedOn = true
-                showQuickToast(if (en) "Aligned (${data.syncType.name})" else "Готово: послоговый синк")
+                val tag = if (data.source.contains("CTC", true)) "Neural CTC" else "DSP"
+                showQuickToast(if (en) "Aligned · $tag" else "Готово · $tag")
             }.onFailure { err ->
                 alignedOn = false
                 showQuickToast(err.message?.takeIf { it.isNotBlank() } ?: (if (en) "Alignment failed" else "Ошибка синхронизации"), isError = true)
@@ -293,7 +295,7 @@ fun LyricsOverlay(
             ) {
                 SpicyLyricsLandscapeSidebar(
                     track = track, visuals = visuals, lyrics = displayLyrics, accent = accent,
-                    canAlign = canAlign, alignActive = canAlign && alignedOn && alignedLyrics != null, isAligning = isAligning,
+                    canAlign = canAlign, alignActive = canAlign && alignedOn && alignedLyrics != null, isAligning = isAligning, alignProgress = alignProg,
                     onToggleAlign = { Haptics.tick(ctx, view); triggerAlign(false) },
                     onForceRealign = { Haptics.snap(ctx, view); triggerAlign(true) },
                     translateOn = translateOn, isTranslating = isTranslating, hasCachedTranslation = hasCachedTr,
@@ -312,7 +314,7 @@ fun LyricsOverlay(
                 SpicyLyricsHeader(
                     onOpenEditor = onOpenEditor,
                     track = track, visuals = visuals, lyrics = displayLyrics, accent = accent,
-                    canAlign = canAlign, alignActive = canAlign && alignedOn && alignedLyrics != null, isAligning = isAligning,
+                    canAlign = canAlign, alignActive = canAlign && alignedOn && alignedLyrics != null, isAligning = isAligning, alignProgress = alignProg,
                     onToggleAlign = { Haptics.tick(ctx, view); triggerAlign(false) },
                     onForceRealign = { Haptics.snap(ctx, view); triggerAlign(true) },
                     translateOn = translateOn, isTranslating = isTranslating, hasCachedTranslation = hasCachedTr,
@@ -438,6 +440,7 @@ private fun SpicyLyricsHeader(
     canAlign: Boolean = false,
     alignActive: Boolean = false,
     isAligning: Boolean = false,
+    alignProgress: Float = 0f,
     onToggleAlign: () -> Unit = {},
     onForceRealign: () -> Unit = {},
     translateOn: Boolean,
@@ -537,7 +540,10 @@ private fun SpicyLyricsHeader(
                         .combinedClickable(onClick = onToggleAlign, onLongClick = onForceRealign),
                     contentAlignment = Alignment.Center
                 ) {
-                    if (isAligning) CircularProgressIndicator(Modifier.size(15.dp), strokeWidth = 2.dp, color = alTint)
+                    if (isAligning) {
+                        if (alignProgress > 0.03f) CircularProgressIndicator(progress = { alignProgress }, modifier = Modifier.size(15.dp), strokeWidth = 2.dp, color = alTint)
+                        else CircularProgressIndicator(Modifier.size(15.dp), strokeWidth = 2.dp, color = alTint)
+                    }
                     else IconSparkle(alTint, 16.dp)
                 }
             }
@@ -612,6 +618,7 @@ private fun SpicyLyricsLandscapeSidebar(
     canAlign: Boolean = false,
     alignActive: Boolean = false,
     isAligning: Boolean = false,
+    alignProgress: Float = 0f,
     onToggleAlign: () -> Unit = {},
     onForceRealign: () -> Unit = {},
     translateOn: Boolean,
@@ -683,7 +690,10 @@ private fun SpicyLyricsLandscapeSidebar(
                         .combinedClickable(onClick = onToggleAlign, onLongClick = onForceRealign),
                     contentAlignment = Alignment.Center
                 ) {
-                    if (isAligning) CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp, color = alTint)
+                    if (isAligning) {
+                        if (alignProgress > 0.03f) CircularProgressIndicator(progress = { alignProgress }, modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = alTint)
+                        else CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp, color = alTint)
+                    }
                     else IconSparkle(alTint, 17.dp)
                 }
             }

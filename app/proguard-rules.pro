@@ -36,3 +36,5 @@
 -keep class com.aidj.app.LyricsTranslateConfig { *; }
 -keep class com.aidj.app.VisualizerConfig { *; }
 -keep class com.aidj.app.VisualizerPreset { *; }
+-keep class ai.onnxruntime.** { *; }
+-dontwarn ai.onnxruntime.**
