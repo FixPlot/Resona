@@ -29,7 +29,7 @@ import kotlin.math.sin
 import kotlin.math.sqrt
 
 object LyricsForcedAligner {
-    private const val CACHE_VER = 3
+    private const val CACHE_VER = 4
     private const val PCM_24_PACKED = 21
     private const val PCM_32_INT = 22
     private const val MAX_DECODE_US = 10L * 60L * 1_000_000L
@@ -91,6 +91,7 @@ object LyricsForcedAligner {
             File(dir, "${trackId}_gem4.json").delete()
             File(dir, "${trackId}_ctc3.json").delete()
             File(dir, "${trackId}_$ENGINE_TAG.json").delete()
+            File(dir, "${trackId}_v3.json").delete()
             File(dir, "${trackId}_v2.json").delete()
             File(dir, "${trackId}_v1.json").delete()
         }
@@ -116,6 +117,7 @@ object LyricsForcedAligner {
             File(dir, "${trackId}_ctc3.json").delete()
             File(dir, "${trackId}_gem4.json").delete()
             File(dir, "${trackId}_gem5.json").delete()
+            File(dir, "${trackId}_v3.json").delete()
             File(dir, "${trackId}_v2.json").delete()
             val f = alignFile(ctx, trackId)
             val tmp = File(f.parentFile, f.name + ".tmp")
@@ -598,7 +600,8 @@ object LyricsForcedAligner {
         val hasPauseAfter: Boolean,
         val hasSibilant: Boolean,
         val isPlosiveStart: Boolean,
-        val isStretchable: Boolean
+        val isStretchable: Boolean,
+        val isShortFunc: Boolean = false
     )
 
     private val SIB_CHARS = setOf(
@@ -610,8 +613,12 @@ object LyricsForcedAligner {
         'п', 'т', 'к', 'б', 'д', 'г'
     )
     private val VOCALIZATIONS = setOf(
-        "oh", "ooh", "ah", "aah", "eh", "uh", "mm", "hmm", "yeah", "yea", "whoa", "woah", "hey", "la", "na", "da",
-        "о", "оо", "а", "аа", "э", "у", "мм", "хм", "ла", "на", "да", "эй"
+        "oh", "ooh", "ah", "aah", "eh", "uh", "mm", "mmm", "hmm", "yeah", "yea", "whoa", "woah", "hey", "la", "na", "da",
+        "о", "оо", "ооо", "а", "аа", "ааа", "э", "у", "мм", "ммм", "хм", "ла", "на", "да", "эй"
+    )
+    private val SHORT_FUNC_WORDS = setOf(
+        "в", "с", "к", "и", "а", "у", "о", "не", "но", "же", "бы", "то", "на", "по", "за", "из", "от", "до", "ни", "ли", "во", "со", "ко",
+        "a", "an", "to", "of", "in", "on", "at", "by", "or", "if", "as", "is", "it", "be", "the", "and", "for", "but"
     )
 
     private fun tokenizeLine(text: String): List<TokenSpec> {
@@ -620,39 +627,33 @@ object LyricsForcedAligner {
         val out = ArrayList<TokenSpec>(words.size * 2)
         val pauseChars = setOf(',', ';', ':', '.', '!', '?', '—', '–')
         words.forEachIndexed { wIdx, rawWord ->
+            val isLastWord = wIdx == words.lastIndex
+            val rawLetters = rawWord.filter { it.isLetter() }.lowercase()
+            val isWordVoc = rawLetters in VOCALIZATIONS ||
+                ('-' in rawWord && rawLetters.length >= 2 && rawLetters.toSet().size <= 2) ||
+                (rawLetters.length >= 2 && (rawLetters.all { LyricsEditorCodec.isVowel(it) } || rawLetters.all { it == 'м' || it == 'm' }))
             val parts = LyricsEditorCodec.splitWordAuto(rawWord).ifEmpty { listOf(rawWord) }
+            val hasWordPause = !isLastWord && rawWord.lastOrNull() in pauseChars
+            val isFunc = !isLastWord && !hasWordPause && !isWordVoc && parts.size == 1 && rawLetters in SHORT_FUNC_WORDS
             parts.forEachIndexed { pIdx, part ->
                 val isLastPart = pIdx == parts.lastIndex
-                val isLastWord = wIdx == words.lastIndex
-                var vowels = 0; var cons = 0; var sibs = 0
-                var firstLetter = '\u0000'
-                for (ch in part) {
-                    if (ch.isLetter()) {
-                        val lc = ch.lowercaseChar()
-                        if (firstLetter == '\u0000') firstLetter = lc
-                        if (LyricsEditorCodec.isVowel(ch)) vowels++ else cons++
-                        if (lc in SIB_CHARS) sibs++
-                    }
+                var vowels = 0; var cons = 0; var sibs = 0; var firstLetter = '\u0000'
+                for (ch in part) if (ch.isLetter()) {
+                    val lc = ch.lowercaseChar()
+                    if (firstLetter == '\u0000') firstLetter = lc
+                    if (LyricsEditorCodec.isVowel(ch)) vowels++ else cons++
+                    if (lc in SIB_CHARS) sibs++
                 }
-                val lettersOnly = part.filter { it.isLetter() }.lowercase()
-                val isVoc = lettersOnly in VOCALIZATIONS || (lettersOnly.length >= 2 && lettersOnly.all { LyricsEditorCodec.isVowel(it) })
-                val hasPause = isLastPart && !isLastWord && part.lastOrNull() in pauseChars
-                val stretch = (isLastWord && isLastPart) || hasPause || isVoc
-                val w = 0.55f + 0.55f * vowels.coerceAtLeast(1) + 0.12f * cons +
-                    (if (isLastWord && isLastPart) 0.40f else 0f) +
-                    (if (isVoc) 0.35f else 0f)
-                out.add(
-                    TokenSpec(
-                        text = part,
-                        spaceAfter = isLastPart && !isLastWord,
-                        isWordStart = pIdx == 0,
-                        weight = w,
-                        hasPauseAfter = hasPause,
-                        hasSibilant = sibs > 0,
-                        isPlosiveStart = firstLetter in PLOSIVE_CHARS,
-                        isStretchable = stretch
-                    )
-                )
+                val hasPause = isLastPart && hasWordPause
+                val stretch = (isLastWord && isLastPart) || hasPause || isWordVoc
+                val w = if (isFunc) {
+                    0.32f + 0.28f * vowels.coerceAtLeast(1) + 0.06f * cons
+                } else {
+                    0.52f + 0.55f * vowels.coerceAtLeast(1) + 0.11f * cons +
+                        (if (isLastWord && isLastPart) 0.42f else 0f) +
+                        (if (isWordVoc && isLastPart) 0.45f else 0f)
+                }
+                out.add(TokenSpec(part, isLastPart && !isLastWord, pIdx == 0, w, hasPause, sibs > 0, firstLetter in PLOSIVE_CHARS, stretch, isFunc))
             }
         }
         return out
@@ -684,7 +685,8 @@ object LyricsForcedAligner {
         val hasPauseAfter: Boolean,
         val startsWithSibilant: Boolean,
         val startsWithPlosive: Boolean,
-        val isStretchable: Boolean
+        val isStretchable: Boolean,
+        val isShortFunc: Boolean
     )
 
     private fun groupWords(toks: List<TokenSpec>): List<WordSpec> {
@@ -694,7 +696,8 @@ object LyricsForcedAligner {
             if (cur.isEmpty()) return
             val f = cur.first(); val l = cur.last()
             val w = cur.sumOf { it.weight.toDouble() }.toFloat() + (if (l.hasPauseAfter) 0.25f else 0f)
-            out.add(WordSpec(cur.toList(), w, l.hasPauseAfter, f.hasSibilant, f.isPlosiveStart, cur.any { it.isStretchable }))
+            val isFunc = cur.size == 1 && f.isShortFunc
+            out.add(WordSpec(cur.toList(), w, l.hasPauseAfter, f.hasSibilant, f.isPlosiveStart, cur.any { it.isStretchable }, isFunc))
             cur = ArrayList(4)
         }
         for (t in toks) { cur.add(t); if (t.spaceAfter) flush() }
@@ -861,13 +864,19 @@ object LyricsForcedAligner {
         val pV = st.prefVoc; val pS = st.prefSil; val pB = st.prefSib; val pT = st.prefTon
 
         val totalW = words.sumOf { it.weight.toDouble() }.toFloat().coerceAtLeast(1f)
-        val natF = (totalW * (songMsPerW / 10f)).coerceIn(m * 7f, len.toFloat())
-        val actF = st.activeFrames.toFloat().coerceIn(m * 7f, len.toFloat())
-        val estSung = (0.60f * natF + 0.40f * actF).coerceIn(m * 7f, len.toFloat())
-        val held = actF > natF * 1.25f
+        val natF = (totalW * (songMsPerW / 10f)).coerceIn(m * 6f, len.toFloat())
+        val actCap = natF * (if (words.any { it.isStretchable }) 1.38f else 1.18f)
+        val actF = st.activeFrames.toFloat().coerceIn(m * 6f, minOf(len.toFloat(), actCap))
+        val estSung = (0.72f * natF + 0.28f * actF).coerceIn(m * 6f, len.toFloat())
 
-        val expD = FloatArray(m) { k -> (estSung * (words[k].weight / totalW)).coerceIn(8f, 110f) }
-        val minD = IntArray(m) { k -> (expD[k] * 0.44f).toInt().coerceIn(6, 20) }
+        val expD = FloatArray(m) { k ->
+            val raw = estSung * (words[k].weight / totalW)
+            if (words[k].isShortFunc) raw.coerceIn(5f, 32f) else raw.coerceIn(7f, 105f)
+        }
+        val minD = IntArray(m) { k ->
+            if (words[k].isShortFunc) (expD[k] * 0.40f).toInt().coerceIn(3, 10)
+            else (expD[k] * 0.44f).toInt().coerceIn(5, 18)
+        }
         var sumMin = minD.sum()
         if (sumMin > len) {
             val sc = len.toFloat() / sumMin.toFloat()
@@ -876,8 +885,12 @@ object LyricsForcedAligner {
             if (sumMin > len) return proportionalSyllables(nominalStartMs, endMs, toks)
         }
         val maxD = IntArray(m) { k ->
-            val stretch = words[k].isStretchable || held
-            (expD[k] * if (stretch) 4.2f else 2.6f).toInt().coerceIn(minD[k] + 8, minOf(len, if (stretch) 260 else 130))
+            val w = words[k]
+            when {
+                w.isShortFunc -> (expD[k] * 1.9f).toInt().coerceIn(minD[k] + 5, minOf(len, 38))
+                w.isStretchable -> (expD[k] * 4.2f).toInt().coerceIn(minD[k] + 8, minOf(len, 280))
+                else -> (expD[k] * 2.2f).toInt().coerceIn(minD[k] + 6, minOf(len, 95))
+            }
         }
         val minRem = IntArray(m + 1)
         for (k in m - 1 downTo 0) minRem[k] = minRem[k + 1] + minD[k]
@@ -913,7 +926,7 @@ object LyricsForcedAligner {
             nextEnd.fill(-1e9f)
             val sOff = k * stride; val w = words[k]
             val loD = minD[k]; val hiD = maxD[k]; val eD = expD[k]
-            val overC = if (w.isStretchable || held) 2.8f else 7.6f
+            val overC = when { w.isStretchable -> 2.6f; w.isShortFunc -> 12.5f; else -> 9.2f }
             val onsW = (if (k == 0) 2.4f else 2.7f) * (if (w.startsWithPlosive) 1.22f else 1.0f)
             val remA = minRem[k + 1]
             for (ts in tLo..tHi) {
@@ -935,10 +948,13 @@ object LyricsForcedAligner {
             val sw = dpEnd; dpEnd = nextEnd; nextEnd = sw
         }
 
+        val trailCap = minOf(len, (nomF + estSung * 1.30f + 45f).toInt().coerceAtLeast(sumMin))
         var bestT = -1; var bestF = -1e9f
         for (t in sumMin..len) {
             val b = dpEnd[t]; if (b < -1e8f) continue
-            val sc = b + (pS[len] - pS[t]) * 0.50f - (pV[len] - pV[t]) * 0.62f
+            val tEnd = maxOf(t, trailCap)
+            val overPen = if (t > trailCap) (t - trailCap) * 0.14f else 0f
+            val sc = b + (pS[tEnd] - pS[t]) * 0.45f - (pV[tEnd] - pV[t]) * 0.42f - overPen
             if (sc > bestF) { bestF = sc; bestT = t }
         }
         val fbEnd = minOf(endMs, nominalStartMs + (estSung * 10f).toLong())
