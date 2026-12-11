@@ -48,21 +48,7 @@ object LyricsForcedAligner {
     }
     private val cosTab = DoubleArray(FFT_N / 2) { i -> cos(-2.0 * PI * i / FFT_N) }
     private val sinTab = DoubleArray(FFT_N / 2) { i -> sin(-2.0 * PI * i / FFT_N) }
-    @Volatile var lastFallbackNote: String = ""
-        private set
-
-    private fun formatFallbackNote(ex: Throwable?): String {
-        val raw = ex?.message?.trim().orEmpty()
-        val en = AppStrings.current().isEn
-        return when {
-            "(503)" in raw -> if (en) "Gemini 503: busy" else "Gemini 503: перегружен"
-            "(429)" in raw -> if (en) "Gemini 429: rate limit" else "Gemini 429: лимит"
-            "(401)" in raw || "(403)" in raw -> if (en) "Gemini: bad key" else "Gemini: ошибка ключа"
-            "(404)" in raw -> if (en) "Gemini 404: model" else "Gemini 404: нет модели"
-            "(500)" in raw || "(502)" in raw || "(504)" in raw -> if (en) "Gemini server error" else "Ошибка сервера Gemini"
-            else -> raw.take(64)
-        }
-    }
+    private val ENGINE_TAG = "v$CACHE_VER"
 
     fun cleanupLegacyOnnxAsync(ctx: Context) {
         val dir = File(ctx.applicationContext.filesDir, "onnx_models")
@@ -79,22 +65,18 @@ object LyricsForcedAligner {
     private fun alignDir(ctx: Context): File =
         File(ctx.applicationContext.filesDir, "lyrics_aligned").apply { mkdirs() }
 
-    private fun activeEngineTag(): String =
-        if (GeminiAudioAligner.isConfigured()) "gem5" else "v$CACHE_VER"
-
-    private fun alignFile(ctx: Context, trackId: Long, tag: String = activeEngineTag()): File =
-        File(alignDir(ctx), "${trackId}_${tag}.json")
+    private fun alignFile(ctx: Context, trackId: Long): File =
+        File(alignDir(ctx), "${trackId}_${ENGINE_TAG}.json")
 
     fun getCached(ctx: Context, trackId: Long, expectedHash: String): TrackLyrics? {
-        val tag = activeEngineTag()
-        val memKey = "$tag:$expectedHash"
+        val memKey = "$ENGINE_TAG:$expectedHash"
         memCache.get(trackId)?.let { (h, lyr) -> if (h == memKey) return lyr }
-        val f = alignFile(ctx, trackId, tag)
+        val f = alignFile(ctx, trackId)
         if (!f.exists() || f.length() < 16L) return null
         return runCatching {
             val raw = f.readText(Charsets.UTF_8)
             val o = JSONObject(raw)
-            if (o.optString("eng", "") != tag) return null
+            if (o.optString("eng", "") != ENGINE_TAG) return null
             if (o.optString("hash", "") != expectedHash) return null
             TrackLyrics.fromJson(raw)?.takeIf { it.hasLyrics && it.isRichSynced }
         }.getOrNull()?.also { memCache.put(trackId, memKey to it) }
@@ -107,7 +89,7 @@ object LyricsForcedAligner {
             File(dir, "${trackId}_gem5.json").delete()
             File(dir, "${trackId}_gem4.json").delete()
             File(dir, "${trackId}_ctc3.json").delete()
-            File(dir, "${trackId}_v$CACHE_VER.json").delete()
+            File(dir, "${trackId}_$ENGINE_TAG.json").delete()
             File(dir, "${trackId}_v1.json").delete()
         }
     }
@@ -125,15 +107,16 @@ object LyricsForcedAligner {
         return removed
     }
 
-    private fun saveCache(ctx: Context, trackId: Long, tag: String, hash: String, lyrics: TrackLyrics) {
+    private fun saveCache(ctx: Context, trackId: Long, hash: String, lyrics: TrackLyrics) {
         runCatching {
             val dir = alignDir(ctx)
             File(dir, "${trackId}_v1.json").delete()
             File(dir, "${trackId}_ctc3.json").delete()
             File(dir, "${trackId}_gem4.json").delete()
-            val f = alignFile(ctx, trackId, tag)
+            File(dir, "${trackId}_gem5.json").delete()
+            val f = alignFile(ctx, trackId)
             val tmp = File(f.parentFile, f.name + ".tmp")
-            val payload = lyrics.toJson().put("ver", CACHE_VER).put("eng", tag).put("hash", hash).toString()
+            val payload = lyrics.toJson().put("ver", CACHE_VER).put("eng", ENGINE_TAG).put("hash", hash).toString()
             tmp.writeText(payload, Charsets.UTF_8)
             if (!tmp.renameTo(f)) { tmp.copyTo(f, overwrite = true); tmp.delete() }
         }
@@ -149,7 +132,6 @@ object LyricsForcedAligner {
         val hash = LyricsTranslator.contentHash(baseLyrics)
         if (!forceRefresh) {
             getCached(app, track.id, hash)?.let {
-                lastFallbackNote = ""
                 return@withContext Result.success(it)
             }
         } else {
@@ -158,43 +140,19 @@ object LyricsForcedAligner {
         alignMutex.withLock {
             if (!forceRefresh) {
                 getCached(app, track.id, hash)?.let {
-                    lastFallbackNote = ""
                     return@withLock Result.success(it)
                 }
             }
             val prevPrio = runCatching { Process.getThreadPriority(Process.myTid()) }.getOrNull()
             runCatching { Process.setThreadPriority(Process.THREAD_PRIORITY_BACKGROUND) }
-            _alignProgress.value = 0.03f
-            lastFallbackNote = ""
+            _alignProgress.value = 0.10f
             try {
-                var aligned: TrackLyrics? = null
-                var usedTag = "v$CACHE_VER"
-                if (GeminiAudioAligner.isConfigured()) {
-                    val gRes = runCatching {
-                        GeminiAudioAligner.alignWithGemini(app, track, baseLyrics) { p ->
-                            _alignProgress.value = p.coerceIn(0f, 0.99f)
-                        }
-                    }
-                    aligned = gRes.getOrNull()
-                    if (aligned != null) {
-                        usedTag = "gem5"
-                    } else {
-                        val ex = gRes.exceptionOrNull()
-                        if (ex is CancellationException) throw ex
-                        lastFallbackNote = formatFallbackNote(ex)
-                        android.util.Log.w("ResonaAlign", "Gemini audio align fallback to DSP", ex)
-                    }
-                }
-                if (aligned == null) {
-                    _alignProgress.value = 0.30f
-                    val feats = extractVocalFeatures(app, track)
-                        ?: return@withLock Result.failure(IllegalStateException("Could not decode audio"))
-                    _alignProgress.value = 0.80f
-                    aligned = runHsmmAlignment(baseLyrics, feats)
-                    usedTag = "v$CACHE_VER"
-                }
-                saveCache(app, track.id, usedTag, hash, aligned)
-                memCache.put(track.id, "$usedTag:$hash" to aligned)
+                val feats = extractVocalFeatures(app, track)
+                    ?: return@withLock Result.failure(IllegalStateException("Could not decode audio"))
+                _alignProgress.value = 0.78f
+                val aligned = runHsmmAlignment(baseLyrics, feats)
+                saveCache(app, track.id, hash, aligned)
+                memCache.put(track.id, "$ENGINE_TAG:$hash" to aligned)
                 _alignProgress.value = 1f
                 Result.success(aligned)
             } catch (e: CancellationException) {

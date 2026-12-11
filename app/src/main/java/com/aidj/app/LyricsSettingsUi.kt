@@ -1097,9 +1097,6 @@ private fun LyricsInterfaceTab(theme: ThemeConfig, trCfg: LyricsTranslateConfig,
                 if (v) showAlignWarning = true
                 else ThemeStore.update { it.copy(lyricsForcedAlign = false) }
             }
-            AnimatedVisibility(visible = theme.lyricsForcedAlign) {
-                GeminiAlignStatusCard(accent = accent)
-            }
             ToggleRow(if (en) "Blur inactive lines" else "Размытие неактивных строк", if (en) "Depth-of-field blur (clears when scrolling)" else "Глубина резкости (снимается при скролле)", theme.lyricsBlurInactive, accent) { v -> ThemeStore.update { it.copy(lyricsBlurInactive = v) } }
             ToggleRow(if (en) "Cascade scroll wave" else "Каскадная прокрутка (лесенкой)", if (en) "Poweramp-style elastic wave on transitions" else "Плавная волна строк как в Poweramp", theme.lyricsCascadeScroll, accent) { v -> ThemeStore.update { it.copy(lyricsCascadeScroll = v) } }
             ToggleRow(if (en) "Dynamic fluid background" else "Динамический фон текста", if (en) "Slowly rotating blurred artwork behind lyrics" else "Живой переливающийся фон из обложки", theme.lyricsFluidBg, accent) { v -> ThemeStore.update { it.copy(lyricsFluidBg = v) } }
@@ -1219,8 +1216,8 @@ private fun LyricsInterfaceTab(theme: ThemeConfig, trCfg: LyricsTranslateConfig,
             },
             text = {
                 Text(
-                    if (en) "Forced Alignment encodes a lightweight audio clip (~0.6 MB) and aligns every word via your Gemini API key (with offline DSP fallback).\n\nUses your Gemini API quota and brief CPU load during encoding. Results are cached offline so each track runs only once."
-                    else "Forced Alignment сжимает аудио в лёгкий поток (~0.6 МБ) и отправляет в Gemini API (или обрабатывает локально через DSP, если ключа нет).\n\nИспользует твой Gemini API-ключ (квота) и слегка нагружает процессор при кодировании. Результат кэшируется офлайн, так что трек обрабатывается один раз.",
+                    if (en) "Forced Alignment decodes the track locally on your device using DSP analysis to sync lyrics word-by-word.\n\nRuns fully offline without API keys, with brief CPU load during analysis. Results are cached offline so each track runs only once."
+                    else "Forced Alignment декодирует трек локально на устройстве через DSP-анализ и привязывает текст по слогам к вокалу.\n\nРаботает полностью офлайн без API-ключей, кратковременно нагружая процессор. Результат кэшируется, так что трек обрабатывается один раз.",
                     fontSize = 12.5.sp,
                     lineHeight = 18.sp
                 )
@@ -1432,55 +1429,5 @@ private fun LyricsCacheTab(st: DjUiState, accent: Color) {
                 }
             }
         }
-    }
-}
-
-@Composable
-private fun GeminiAlignStatusCard(accent: Color) {
-    val en = LocalStrings.current.isEn
-    val ctx = LocalContext.current
-    val trCfg by LyricsTranslateStore.config.collectAsState()
-    val slot = remember(trCfg) { GeminiAudioAligner.resolveGeminiSlot() }
-
-    LaunchedEffect(Unit) { LyricsForcedAligner.cleanupLegacyOnnxAsync(ctx) }
-
-    val ready = slot != null
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(top = 4.dp, bottom = 4.dp)
-            .clip(RoundedCornerShape(12.dp))
-            .background(if (ready) accent.copy(alpha = 0.09f) else Color.White.copy(alpha = 0.04f))
-            .border(
-                0.7.dp,
-                if (ready) accent.copy(alpha = 0.42f) else Color.White.copy(alpha = 0.12f),
-                RoundedCornerShape(12.dp)
-            )
-            .padding(11.dp),
-        verticalArrangement = Arrangement.spacedBy(5.dp)
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Box(
-                Modifier.size(8.dp).clip(CircleShape)
-                    .background(if (ready) Color(0xFF34D399) else Color(0xFFF59E0B))
-            )
-            Text(
-                if (ready) (if (en) "Gemini Audio + STFT Active" else "Gemini Audio + STFT активен")
-                else (if (en) "Offline DSP Mode (no Gemini key)" else "Локальный DSP (нет ключа Gemini)"),
-                color = Color.White, fontSize = 12.5.sp, fontWeight = FontWeight.Bold
-            )
-        }
-        Text(
-            if (slot != null) {
-                val src = slot.fallbackSource.ifEmpty { if (en) "Lyrics Providers" else "Провайдеры" }
-                "${slot.model} · $src · ~0.6 MB audio"
-            } else {
-                if (en) "Add a Gemini API key in Providers or AI DJ for studio-level word & melisma alignment."
-                else "Добавь Gemini API-ключ во вкладке «Провайдеры» (или в AI DJ) для точной привязки слов и распевов."
-            },
-            color = if (ready) accent else Color.White.copy(alpha = 0.58f),
-            fontSize = 11.sp,
-            lineHeight = 15.sp
-        )
     }
 }
