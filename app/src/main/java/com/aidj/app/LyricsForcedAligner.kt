@@ -29,7 +29,7 @@ import kotlin.math.sin
 import kotlin.math.sqrt
 
 object LyricsForcedAligner {
-    private const val CACHE_VER = 5
+    private const val CACHE_VER = 6
     private const val PCM_24_PACKED = 21
     private const val PCM_32_INT = 22
     private const val MAX_DECODE_US = 10L * 60L * 1_000_000L
@@ -91,6 +91,7 @@ object LyricsForcedAligner {
             File(dir, "${trackId}_gem4.json").delete()
             File(dir, "${trackId}_ctc3.json").delete()
             File(dir, "${trackId}_$ENGINE_TAG.json").delete()
+            File(dir, "${trackId}_v5.json").delete()
             File(dir, "${trackId}_v4.json").delete()
             File(dir, "${trackId}_v3.json").delete()
             File(dir, "${trackId}_v2.json").delete()
@@ -118,6 +119,7 @@ object LyricsForcedAligner {
             File(dir, "${trackId}_ctc3.json").delete()
             File(dir, "${trackId}_gem4.json").delete()
             File(dir, "${trackId}_gem5.json").delete()
+            File(dir, "${trackId}_v5.json").delete()
             File(dir, "${trackId}_v4.json").delete()
             File(dir, "${trackId}_v3.json").delete()
             File(dir, "${trackId}_v2.json").delete()
@@ -314,6 +316,17 @@ object LyricsForcedAligner {
                     val d = lg - prevBassLog[k]; if (d > 0.0) bassFlux += d; prevBassLog[k] = lg
                 }
 
+                for (k in 2 until bVocStart) {
+                    val k2 = FFT_N - k
+                    val lr = 0.5 * (fftRe[k] + fftRe[k2]); val li = 0.5 * (fftIm[k] - fftIm[k2])
+                    val rr = 0.5 * (fftIm[k] + fftIm[k2]); val ri = 0.5 * (fftRe[k2] - fftRe[k])
+                    val mr = 0.5 * (lr + rr); val mi = 0.5 * (li + ri)
+                    val srC = 0.5 * (lr - rr); val siC = 0.5 * (li - ri)
+                    val mPow = (mr * mr + mi * mi) * invNorm * invNorm
+                    val sPow = (srC * srC + siC * siC) * invNorm * invNorm
+                    val vM = sqrt(mPow) * (mPow / (mPow + 1.85 * sPow + 1e-12))
+                    vocBinPow[k] = vM * vM
+                }
                 var vocPowSum = 0.0; var sideVocSum = 0.0; var vocFlux = 0.0
                 var geoSum = 0.0; var arithSum = 0.0; var nTone = 0
                 for (k in bVocStart..bVocEnd) {
@@ -338,8 +351,8 @@ object LyricsForcedAligner {
                     melRawList.add(ln(1.0 + 320.0 * sqrt(bSum / (kHi - kLo + 1).coerceAtLeast(1))).toFloat())
                 }
 
-                val k0Min = maxOf(2, ((90.0 * FFT_N) / sr).toInt())
-                val k0Max = minOf((bVocEnd - 1) / 4, ((420.0 * FFT_N) / sr).toInt())
+                val k0Min = maxOf(2, ((105.0 * FFT_N) / sr).toInt())
+                val k0Max = minOf((bVocEnd - 1) / 3, ((480.0 * FFT_N) / sr).toInt())
                 var harmRatio = 0.5; var bestK0 = 0
                 if (k0Max >= k0Min && vocPowSum > 1e-11) {
                     var bestH = 0.0
@@ -347,8 +360,9 @@ object LyricsForcedAligner {
                         var hSum = 0.0
                         for (h in 1..4) {
                             val hk = h * k0
-                            if (hk in (bVocStart + 1) until bVocEnd) {
-                                hSum += maxOf(vocBinPow[hk - 1], vocBinPow[hk], vocBinPow[hk + 1])
+                            if (hk in 2 until bVocEnd) {
+                                val hw = if (h == 1) 0.72 else 1.0
+                                hSum += hw * maxOf(vocBinPow[hk - 1], vocBinPow[hk], vocBinPow[hk + 1])
                             }
                         }
                         if (hSum > bestH) { bestH = hSum; bestK0 = k0 }
@@ -645,12 +659,19 @@ object LyricsForcedAligner {
             val isFunc = !isLastWord && !hasWordPause && !isWordVoc && parts.size == 1 && rawLetters in SHORT_FUNC_WORDS
             parts.forEachIndexed { pIdx, part ->
                 val isLastPart = pIdx == parts.lastIndex
-                var vowels = 0; var cons = 0; var sibs = 0; var firstLetter = '\u0000'
-                for (ch in part) if (ch.isLetter()) {
-                    val lc = ch.lowercaseChar()
-                    if (firstLetter == '\u0000') firstLetter = lc
-                    if (LyricsEditorCodec.isVowel(ch)) vowels++ else cons++
-                    if (lc in SIB_CHARS) sibs++
+                var vowels = 0; var cons = 0; var sibs = 0; var digits = 0; var firstLetter = '\u0000'
+                for (ch in part) {
+                    if (ch.isDigit()) digits++
+                    else if (ch.isLetter()) {
+                        val lc = ch.lowercaseChar()
+                        if (firstLetter == '\u0000') firstLetter = lc
+                        if (LyricsEditorCodec.isVowel(ch)) vowels++ else cons++
+                        if (lc in SIB_CHARS) sibs++
+                    }
+                }
+                if (digits > 0 && vowels == 0) {
+                    vowels = (digits + if (digits >= 2) 1 else 0).coerceAtMost(6)
+                    cons += digits
                 }
                 val hasPause = isLastPart && hasWordPause
                 val stretch = (isLastWord && isLastPart) || hasPause || (isWordVoc && (!isHyphenChain || isLastPart))
@@ -796,15 +817,14 @@ object LyricsForcedAligner {
             if (!lines[i].isInterlude && lines[i].startMs >= 0L) upcoming = lines[i].startMs
         }
         val songMsPerW = estimateSongMsPerWeight(lines, nextRealStart)
-        val globalShiftMs = calibrateGlobalOffsetMs(lines, feats)
 
-        var hasSubWord = false; var prevLineEndMs = 0L
+        var hasSubWord = false; var prevLeadEndMs = 0L
         val outLines = ArrayList<LyricLine>(lines.size)
         for (i in lines.indices) {
             val ln = lines[i]
             if (ln.isInterlude || ln.text.isBlank() || ln.startMs < 0L) {
                 outLines.add(ln)
-                if (ln.endMs > prevLineEndMs) prevLineEndMs = ln.endMs
+                if (ln.endMs > prevLeadEndMs) prevLeadEndMs = ln.endMs
                 continue
             }
             val standaloneBg = extractStandaloneBg(ln.text)
@@ -820,21 +840,20 @@ object LyricsForcedAligner {
             } else leadToks
             if (combinedToks.dropLast(1).any { !it.spaceAfter }) hasSubWord = true
 
-            val shiftedStart = (ln.startMs + globalShiftMs).coerceAtLeast(prevLineEndMs)
-            val lookBehind = minOf(300L, (shiftedStart - prevLineEndMs).coerceAtLeast(0L))
-            val winStart = (shiftedStart - lookBehind).coerceAtLeast(0L)
+            val nominalStart = ln.startMs
+            val lookBehind = minOf(60L, (nominalStart - prevLeadEndMs).coerceAtLeast(0L))
+            val winStart = (nominalStart - lookBehind).coerceAtLeast(0L)
             val rawNext = nextRealStart[i]
-            val shiftedNext = if (rawNext > 0L) (rawNext + globalShiftMs).coerceAtLeast(shiftedStart + 220L) else -1L
-            val capEnd = shiftedNext.takeIf { it > shiftedStart + 200L } ?: (shiftedStart + 8_500L)
-            val winEnd = minOf(capEnd, shiftedStart + 14_000L).coerceAtLeast(shiftedStart + 240L)
+            val capEnd = rawNext.takeIf { it > nominalStart + 200L } ?: (nominalStart + 8_500L)
+            val winEnd = minOf(capEnd, nominalStart + 14_000L).coerceAtLeast(nominalStart + 240L)
 
-            val allSyls = alignLineTwoStage(winStart, shiftedStart, winEnd, combinedToks, feats, songMsPerW)
-            val newStart = allSyls.firstOrNull()?.startMs ?: shiftedStart
+            val allSyls = alignLineTwoStage(winStart, nominalStart, winEnd, combinedToks, feats, songMsPerW)
+            val newStart = allSyls.firstOrNull()?.startMs ?: nominalStart
             val fullEnd = allSyls.lastOrNull()?.endMs?.coerceAtLeast(newStart + 150L) ?: winEnd
-            prevLineEndMs = fullEnd
+            val lineStart = minOf(nominalStart, newStart)
 
             if (standaloneBg != null && outLines.isNotEmpty() && !outLines.last().isInterlude &&
-                outLines.last().bgVocals.size < 2 && (newStart - outLines.last().endMs) <= 2600L
+                outLines.last().bgVocals.size < 2 && (nominalStart - outLines.last().endMs) <= 2600L
             ) {
                 val prev = outLines.last()
                 val bgLine = LyricLine(newStart, fullEnd, standaloneBg, allSyls, emptyList(), prev.alignment, false)
@@ -844,10 +863,12 @@ object LyricsForcedAligner {
                 lSyls[lSyls.lastIndex] = lSyls.last().copy(spaceAfter = false)
                 val bSyls = allSyls.drop(leadToks.size)
                 val lEnd = lSyls.last().endMs.coerceAtLeast(newStart + 120L)
+                prevLeadEndMs = lEnd
                 val bgLine = LyricLine(bSyls.first().startMs, bSyls.last().endMs, trailBg, bSyls, emptyList(), ln.alignment, false)
-                outLines.add(ln.copy(startMs = newStart, endMs = maxOf(lEnd, newStart + 150L), text = leadTxt, syllables = lSyls, bgVocals = ln.bgVocals + bgLine))
+                outLines.add(ln.copy(startMs = lineStart, endMs = maxOf(lEnd, lineStart + 150L), text = leadTxt, syllables = lSyls, bgVocals = ln.bgVocals + bgLine))
             } else {
-                outLines.add(ln.copy(startMs = newStart, endMs = maxOf(ln.endMs, fullEnd), syllables = allSyls))
+                prevLeadEndMs = fullEnd
+                outLines.add(ln.copy(startMs = lineStart, endMs = maxOf(ln.endMs, fullEnd), syllables = allSyls))
             }
         }
         assignVoiceAlignments(track, outLines, feats)
@@ -861,65 +882,91 @@ object LyricsForcedAligner {
         val realIdx = lines.indices.filter { !lines[it].isInterlude && lines[it].text.isNotBlank() && lines[it].startMs >= 0L }
         if (realIdx.size < 5) return
 
-        val vecs = Array(realIdx.size) { FloatArray(14) }
+        val instMel = FloatArray(12); var instCnt = 0
+        var fScan = 0
+        while (fScan < feats.count) {
+            if (feats.vocGlobalProb[fScan] < 0.22f) {
+                val b0 = fScan * 12
+                for (b in 0 until 12) instMel[b] += feats.melNorm[b0 + b]
+                instCnt++
+            }
+            fScan += 2
+        }
+        if (instCnt >= 20) for (b in 0 until 12) instMel[b] /= instCnt else instMel.fill(0f)
+
+        val vecs = Array(realIdx.size) { FloatArray(15) }
         val f0Buf = FloatArray(128)
         for ((k, li) in realIdx.withIndex()) {
             val ln = lines[li]
-            val f0 = (ln.startMs / 10L).toInt().coerceIn(0, feats.count - 1)
-            val f1 = (ln.endMs / 10L).toInt().coerceIn(f0 + 1, feats.count)
+            val ranges = ArrayList<Pair<Int, Int>>(8)
+            var inPar = false
+            for (sy in ln.syllables) {
+                val t = sy.text
+                if ('(' in t) inPar = true
+                val skip = inPar || t.startsWith("(") || t.endsWith(")")
+                if (')' in t) inPar = false
+                if (!skip) {
+                    val sF = (sy.startMs / 10L).toInt().coerceIn(0, feats.count - 1)
+                    val eF = (sy.endMs / 10L).toInt().coerceIn(sF + 1, feats.count)
+                    ranges.add(sF to eF)
+                }
+            }
+            if (ranges.isEmpty()) {
+                val sF = (ln.startMs / 10L).toInt().coerceIn(0, feats.count - 1)
+                val eF = (ln.endMs / 10L).toInt().coerceIn(sF + 1, feats.count)
+                ranges.add(sF to eF)
+            }
             val m = FloatArray(12); var mCnt = 0; var fCnt = 0
-            for (f in f0 until f1) {
-                if (feats.vocGlobalProb[f] >= 0.28f || f1 - f0 <= 12) {
-                    val base = f * 12
-                    for (b in 0 until 12) m[b] += feats.melNorm[base + b]
+            for ((sF, eF) in ranges) for (f in sF until eF) {
+                if (feats.vocGlobalProb[f] >= 0.24f || eF - sF <= 10) {
+                    val b0 = f * 12
+                    for (b in 0 until 12) m[b] += feats.melNorm[b0 + b]
                     mCnt++
                     val hz = feats.pitchHz[f]
-                    if (hz > 75f && fCnt < f0Buf.size) f0Buf[fCnt++] = hz
+                    if (hz > 95f && fCnt < f0Buf.size) f0Buf[fCnt++] = hz
                 }
             }
             if (mCnt == 0) {
-                val base = f0 * 12
-                for (b in 0 until 12) m[b] = feats.melNorm[base + b]
+                val b0 = ranges.first().first * 12
+                for (b in 0 until 12) m[b] = feats.melNorm[b0 + b]
                 mCnt = 1
             }
-            var sq = 0f; var wSum = 0f; var cNum = 0f
+            var sq = 0f; var wSum = 0f; var cNum = 0f; var loSum = 0f; var hiSum = 0f
             for (b in 0 until 12) {
-                val v = m[b] / mCnt; m[b] = v; sq += v * v; wSum += v; cNum += v * b
+                val v = (m[b] / mCnt - instMel[b] * 0.65f).coerceAtLeast(0f)
+                m[b] = v; sq += v * v; wSum += v; cNum += v * b
+                if (b <= 3) loSum += v else if (b <= 9) hiSum += v
             }
             val inv = 1f / (sqrt(sq) + 1e-4f)
             for (b in 0 until 12) vecs[k][b] = m[b] * inv
-            vecs[k][12] = if (wSum > 1e-4f) ((cNum / wSum) / 11f) * 0.55f else 0.25f
+            vecs[k][12] = if (wSum > 1e-4f) ((cNum / wSum) / 11f) * 1.05f else 0.50f
+            vecs[k][13] = if (wSum > 1e-4f) ((hiSum - loSum) / wSum) * 0.85f else 0f
             if (fCnt >= 3) {
                 f0Buf.sort(0, fCnt)
-                val medHz = f0Buf[fCnt / 2].coerceIn(85f, 450f)
-                vecs[k][13] = ((ln(medHz.toDouble()) - ln(85.0)) / (ln(450.0) - ln(85.0))).toFloat() * 0.55f
-            } else vecs[k][13] = -1f
+                val medHz = f0Buf[fCnt / 2].coerceIn(100f, 480f)
+                vecs[k][14] = ((ln(medHz.toDouble()) - ln(100.0)) / (ln(480.0) - ln(100.0))).toFloat() * 1.25f
+            } else vecs[k][14] = -1f
         }
-        val validF0 = vecs.map { it[13] }.filter { it >= 0f }.sorted()
-        val medF0 = if (validF0.isNotEmpty()) validF0[validF0.size / 2] else 0.25f
-        for (v in vecs) if (v[13] < 0f) v[13] = medF0
+        val validF0 = vecs.map { it[14] }.filter { it >= 0f }.sorted()
+        val medF0 = if (validF0.isNotEmpty()) validF0[validF0.size / 2] else 0.55f
+        for (v in vecs) if (v[14] < 0f) v[14] = medF0
 
         fun dist(a: FloatArray, b: FloatArray): Float {
-            var d = 0f; for (j in 0 until 14) { val x = a[j] - b[j]; d += x * x }; return sqrt(d)
+            var d = 0f; for (j in 0 until 15) { val x = a[j] - b[j]; d += x * x }; return sqrt(d)
         }
-        val medVec = FloatArray(14) { j ->
-            val col = FloatArray(vecs.size) { k -> vecs[k][j] }.apply { sort() }
-            col[col.size / 2]
+        val medVec = FloatArray(15) { j ->
+            val col = FloatArray(vecs.size) { k -> vecs[k][j] }.apply { sort() }; col[col.size / 2]
         }
         val artistTokens = splitTrackArtists(track.artist)
-            .flatMap { it.lowercase().split(Regex("[^\\p{L}\\p{N}]+")) }
-            .filter { it.length >= 3 }.toSet()
+            .flatMap { it.lowercase().split(Regex("[^\\p{L}\\p{N}]+")) }.filter { it.length >= 3 }.toSet()
         val tagWords = artistTokens + setOf("mp3", "prod", "мяу", "meow", "tag")
         val isTag = BooleanArray(realIdx.size)
         for (k in realIdx.indices) {
             val edge = k < 2 || k >= realIdx.size - 2
             val ln = lines[realIdx[k]]
-            val wc = ln.text.trim().split(Regex("\\s+")).size
-            if (edge && wc <= 4) {
+            if (edge && ln.text.trim().split(Regex("\\s+")).size <= 4) {
                 val low = ln.text.lowercase()
-                val hasTagWord = tagWords.any { low.contains(it) }
-                val outlier = dist(vecs[k], medVec) >= 0.60f
-                if (hasTagWord || outlier) isTag[k] = true
+                if (tagWords.any { low.contains(it) } || dist(vecs[k], medVec) >= 0.72f) isTag[k] = true
             }
         }
 
@@ -927,22 +974,21 @@ object LyricsForcedAligner {
         val isRight = BooleanArray(realIdx.size) { isTag[it] }
         if (bodyK.size >= 6) {
             var pA = bodyK.first(); var pB = bodyK.last(); var maxD = -1f
-            for (aIdx in bodyK.indices) for (bIdx in aIdx + 1 until bodyK.size) {
-                val d = dist(vecs[bodyK[aIdx]], vecs[bodyK[bIdx]])
-                if (d > maxD) { maxD = d; pA = bodyK[aIdx]; pB = bodyK[bIdx] }
+            for (a in bodyK.indices) for (b in a + 1 until bodyK.size) {
+                val d = dist(vecs[bodyK[a]], vecs[bodyK[b]])
+                if (d > maxD) { maxD = d; pA = bodyK[a]; pB = bodyK[b] }
             }
             val c0 = vecs[pA].copyOf(); val c1 = vecs[pB].copyOf()
             val asgn = IntArray(bodyK.size)
-            repeat(8) {
-                val s0 = FloatArray(14); val s1 = FloatArray(14); var n0 = 0; var n1 = 0
+            repeat(10) {
+                val s0 = FloatArray(15); val s1 = FloatArray(15); var n0 = 0; var n1 = 0
                 for ((bi, k) in bodyK.withIndex()) {
-                    val d0 = dist(vecs[k], c0); val d1 = dist(vecs[k], c1)
-                    asgn[bi] = if (d0 <= d1) 0 else 1
-                    if (asgn[bi] == 0) { for (j in 0 until 14) s0[j] += vecs[k][j]; n0++ }
-                    else { for (j in 0 until 14) s1[j] += vecs[k][j]; n1++ }
+                    asgn[bi] = if (dist(vecs[k], c0) <= dist(vecs[k], c1)) 0 else 1
+                    if (asgn[bi] == 0) { for (j in 0 until 15) s0[j] += vecs[k][j]; n0++ }
+                    else { for (j in 0 until 15) s1[j] += vecs[k][j]; n1++ }
                 }
-                if (n0 > 0) for (j in 0 until 14) c0[j] = s0[j] / n0
-                if (n1 > 0) for (j in 0 until 14) c1[j] = s1[j] / n1
+                if (n0 > 0) for (j in 0 until 15) c0[j] = s0[j] / n0
+                if (n1 > 0) for (j in 0 until 15) c1[j] = s1[j] / n1
             }
             val sep = dist(c0, c1)
             var intraSum = 0f; var n1 = 0
@@ -952,31 +998,24 @@ object LyricsForcedAligner {
             }
             val intra = intraSum / bodyK.size
             val minFrac = minOf(n1, bodyK.size - n1).toFloat() / bodyK.size
-            val multiArt = splitTrackArtists(track.artist).size >= 2
-            val okDuet = if (multiArt) (sep >= 0.36f && sep / (intra + 0.12f) >= 1.28f && minFrac >= 0.12f)
-            else (sep >= 0.56f && sep / (intra + 0.12f) >= 1.72f && minFrac >= 0.18f)
+            val multiArt = splitTrackArtists(track.artist).size >= 2 ||
+                Regex("(?i)\\b(?:feat\\.?|ft\\.?|featuring|with)\\b|\\s[&×x]\\s").containsMatchIn("${track.artist} ${track.title}")
+            val okDuet = if (multiArt) (sep >= 0.28f && sep / (intra + 0.08f) >= 1.14f && minFrac >= 0.14f)
+            else (sep >= 0.64f && sep / (intra + 0.08f) >= 1.85f && minFrac >= 0.18f)
             if (okDuet) {
-                val leadCluster = asgn.first()
-                for (bi in 1 until bodyK.lastIndex) {
-                    if (asgn[bi - 1] == asgn[bi + 1] && asgn[bi] != asgn[bi - 1]) {
-                        val v = vecs[bodyK[bi]]
-                        val dMine = dist(v, if (asgn[bi] == 0) c0 else c1)
-                        val dNbr = dist(v, if (asgn[bi - 1] == 0) c0 else c1)
-                        if (dNbr < dMine * 1.35f) asgn[bi] = asgn[bi - 1]
+                repeat(2) {
+                    val cp = asgn.copyOf()
+                    for (bi in 1 until bodyK.lastIndex) {
+                        if (cp[bi - 1] == cp[bi + 1] && cp[bi] != cp[bi - 1]) asgn[bi] = cp[bi - 1]
                     }
                 }
+                val leadCluster = asgn.first()
                 for ((bi, k) in bodyK.withIndex()) isRight[k] = (asgn[bi] != leadCluster)
             }
         }
-
-        for ((k, li) in realIdx.withIndex()) {
-            if (isRight[k]) {
-                val ln = lines[li]
-                lines[li] = ln.copy(
-                    alignment = LyricAlign.RIGHT,
-                    bgVocals = ln.bgVocals.map { it.copy(alignment = LyricAlign.RIGHT) }
-                )
-            }
+        for ((k, li) in realIdx.withIndex()) if (isRight[k]) {
+            val ln = lines[li]
+            lines[li] = ln.copy(alignment = LyricAlign.RIGHT, bgVocals = ln.bgVocals.map { it.copy(alignment = LyricAlign.RIGHT) })
         }
     }
 
@@ -1027,7 +1066,7 @@ object LyricsForcedAligner {
         val f0 = (winStartMs / 10L).toInt().coerceIn(0, feats.count - 1)
         val f1 = (endMs / 10L).toInt().coerceIn(f0 + 1, feats.count)
         val len = f1 - f0
-        if (m > 48 || len < m * 5 || len > 1500) {
+        if (m > 48 || len < m * 3 || len > 1500) {
             val cap = minOf(endMs, nominalStartMs + (toks.sumOf { it.weight.toDouble() } * songMsPerW * 1.4).toLong().coerceAtLeast(500L))
             return proportionalSyllables(nominalStartMs, cap, toks)
         }
@@ -1037,20 +1076,28 @@ object LyricsForcedAligner {
         val pV = st.prefVoc; val pS = st.prefSil; val pB = st.prefSib; val pT = st.prefTon
 
         val totalW = words.sumOf { it.weight.toDouble() }.toFloat().coerceAtLeast(1f)
-        val natF = (totalW * (songMsPerW / 10f)).coerceIn(m * 6f, len.toFloat())
+        val denseLine = totalW * (songMsPerW / 10f) > len * 0.88f
+        val minPerW = if (denseLine) 3.5f else 6f
+        val natF = (totalW * (songMsPerW / 10f)).coerceIn(m * minPerW, len.toFloat())
         val hasChainOrSole = words.any { it.toks.any { t -> t.isHyphenChain } } || m <= 2
-        val capMult = when { hasChainOrSole && words.any { it.isStretchable } -> 2.10f; words.any { it.isStretchable } -> 1.42f; else -> 1.18f }
-        val actF = st.activeFrames.toFloat().coerceIn(m * 6f, minOf(len.toFloat(), natF * capMult))
-        val estSung = (if (hasChainOrSole) (0.55f * natF + 0.45f * actF) else (0.72f * natF + 0.28f * actF)).coerceIn(m * 6f, len.toFloat())
+        val capMult = when { hasChainOrSole && words.any { it.isStretchable } -> 2.10f; words.any { it.isStretchable } -> 1.40f; else -> 1.18f }
+        val actF = st.activeFrames.toFloat().coerceIn(m * minPerW, minOf(len.toFloat(), natF * capMult))
+        val estSung = (when {
+            denseLine -> 0.85f * natF + 0.15f * actF
+            hasChainOrSole -> 0.55f * natF + 0.45f * actF
+            else -> 0.72f * natF + 0.28f * actF
+        }).coerceIn(m * minPerW, len.toFloat())
 
         val expD = FloatArray(m) { k ->
             val raw = estSung * (words[k].weight / totalW)
             val maxW = if (m == 1) 260f else (words[k].toks.size * 68f).coerceIn(105f, 220f)
-            if (words[k].isShortFunc) raw.coerceIn(5f, 32f) else raw.coerceIn(7f, maxW)
+            val lo = if (denseLine) 3.5f else if (words[k].isShortFunc) 5f else 7f
+            if (words[k].isShortFunc) raw.coerceIn(lo, 32f) else raw.coerceIn(lo, maxW)
         }
         val minD = IntArray(m) { k ->
-            if (words[k].isShortFunc) (expD[k] * 0.40f).toInt().coerceIn(3, 10)
-            else (expD[k] * 0.44f).toInt().coerceIn(5, 18)
+            val loM = if (denseLine || words[k].isShortFunc) 3 else 5
+            val hiM = if (words[k].isShortFunc) 10 else if (denseLine) 12 else 18
+            (expD[k] * 0.42f).toInt().coerceIn(loM, hiM)
         }
         var sumMin = minD.sum()
         if (sumMin > len) {
@@ -1075,10 +1122,10 @@ object LyricsForcedAligner {
         val dpStart = FloatArray(stride) { -1e9f }
         val wBack = ShortArray(m * stride) { -1 }; val gBack = ShortArray(m * stride) { -1 }
 
-        val maxLead = minOf(nomF + 85, (len - sumMin).coerceAtLeast(0))
+        val maxLead = minOf(nomF + (if (denseLine) 28 else 65), (len - sumMin).coerceAtLeast(0))
         for (t0 in 0..maxLead) {
-            val pen = if (t0 < nomF) (nomF - t0) * 0.016f else (t0 - nomF) * 0.012f
-            dpStart[t0] = pS[t0] * 0.50f - pV[t0] * 0.64f - pen; gBack[t0] = 0
+            val pen = if (t0 < nomF) (nomF - t0) * 0.048f else (t0 - nomF) * (if (denseLine) 0.032f else 0.020f)
+            dpStart[t0] = pS[t0] * 0.48f - pV[t0] * 0.64f - pen; gBack[t0] = 0
         }
 
         for (k in 0 until m) {
