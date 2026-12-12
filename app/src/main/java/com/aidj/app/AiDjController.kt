@@ -246,7 +246,9 @@ object AiDjController {
                         val dropDelay = (dur - 1450L).coerceIn(650L, (dur - 450L).coerceAtLeast(650L))
                         cueDropJob = scope.launch {
                             delay(dropDelay)
-                            pendingDropCallback?.invoke(true)
+                            val cb = pendingDropCallback
+                            pendingDropCallback = null
+                            cb?.invoke(true)
                         }
                     }
                 }
@@ -439,18 +441,25 @@ object AiDjController {
     }
 
     fun release() {
-        prepJob?.cancel()
-        autoPrepJob?.cancel()
-        dirJob?.cancel()
-        liveJob?.cancel()
-        safetyJob?.cancel()
-        cueDropJob?.cancel()
+        prepJob?.cancel(); prepJob = null
+        autoPrepJob?.cancel(); autoPrepJob = null
+        dirJob?.cancel(); dirJob = null
+        liveJob?.cancel(); liveJob = null
+        safetyJob?.cancel(); safetyJob = null
+        cueDropJob?.cancel(); cueDropJob = null
         pendingDropCallback = null
+        currentSpeechCued = false
+        prepared = null; preparingTrackId = -1L; failedPrepTrackId = -1L
+        preparedAutoVibe = null; preparingAutoSourceId = -1L; failedAutoSourceId = -1L
+        preparedDirective = null; preparingDirPair = null; failedDirPair = null
         deckC?.release()
         deckC = null
+        ttsWaiters.values.forEach { it.complete(false) }
+        ttsWaiters.clear()
         runCatching { androidTts?.stop(); androidTts?.shutdown() }
         androidTts = null
         ttsReadyDeferred = null
+        _uiState.update { it.copy(isSpeaking = false, isPreparing = false, isLiveLoading = false, currentScript = "") }
     }
 
     private fun startPlaybackOnDeckC(file: File, script: String, engine: String) {

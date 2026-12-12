@@ -222,7 +222,7 @@ fun LibraryScreenContent(
     var pickTracksForPlaylist by remember { mutableStateOf<UserPlaylist?>(null) }
 
     fun openTrack(list: List<Track>, idx: Int, tr: Track, ctxLabel: String) {
-        if (st.current?.id == tr.id) { DjEngine.syncPlayContext(list, ctxLabel); onOpenPlayer() }
+        if (st.current?.id == tr.id) { PlaybackRouter.syncPlayContext(list, ctxLabel); onOpenPlayer() }
         else onPlayFromList(list, idx, ctxLabel)
     }
 
@@ -296,13 +296,13 @@ fun LibraryScreenContent(
                 }
                 if (isLandDrill && list.isNotEmpty()) {
                     Button(
-                        onClick = { DjEngine.playCollection(list, shuffle = false, label = drillCtxLabel); onOpenPlayer() },
+                        onClick = { PlaybackRouter.playCollection(list, shuffle = false, label = drillCtxLabel); onOpenPlayer() },
                         colors = ButtonDefaults.buttonColors(containerColor = accent),
                         contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
                         modifier = Modifier.height(34.dp)
                     ) { Text(if (en) "Play" else "Играть", color = Color(0xFF0A0B0F), fontSize = 12.sp, fontWeight = FontWeight.Bold) }
                     OutlinedButton(
-                        onClick = { DjEngine.playCollection(list, shuffle = true, label = drillCtxLabel); onOpenPlayer() },
+                        onClick = { PlaybackRouter.playCollection(list, shuffle = true, label = drillCtxLabel); onOpenPlayer() },
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
                         modifier = Modifier.height(34.dp)
                     ) { IconShuffle(Color.White, 14.dp); Spacer(Modifier.width(5.dp)); Text(if (en) "Shuffle" else "Микс", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold) }
@@ -352,8 +352,8 @@ fun LibraryScreenContent(
             }
             if (!isLandDrill) {
                 Row(Modifier.fillMaxWidth().padding(bottom = 10.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Button(onClick = { DjEngine.playCollection(list, shuffle = false, label = drillCtxLabel); onOpenPlayer() }, enabled = list.isNotEmpty(), modifier = Modifier.weight(1f), colors = ButtonDefaults.buttonColors(containerColor = accent)) { Text(if (en) "Play" else "Играть", color = Color(0xFF0A0B0F), fontWeight = FontWeight.Bold) }
-                    OutlinedButton(onClick = { DjEngine.playCollection(list, shuffle = true, label = drillCtxLabel); onOpenPlayer() }, enabled = list.isNotEmpty(), modifier = Modifier.weight(1f)) { IconShuffle(Color.White, 15.dp); Spacer(Modifier.width(6.dp)); Text(if (en) "Shuffle" else "Микс", color = Color.White, fontWeight = FontWeight.SemiBold) }
+                    Button(onClick = { PlaybackRouter.playCollection(list, shuffle = false, label = drillCtxLabel); onOpenPlayer() }, enabled = list.isNotEmpty(), modifier = Modifier.weight(1f), colors = ButtonDefaults.buttonColors(containerColor = accent)) { Text(if (en) "Play" else "Играть", color = Color(0xFF0A0B0F), fontWeight = FontWeight.Bold) }
+                    OutlinedButton(onClick = { PlaybackRouter.playCollection(list, shuffle = true, label = drillCtxLabel); onOpenPlayer() }, enabled = list.isNotEmpty(), modifier = Modifier.weight(1f)) { IconShuffle(Color.White, 15.dp); Spacer(Modifier.width(6.dp)); Text(if (en) "Shuffle" else "Микс", color = Color.White, fontWeight = FontWeight.SemiBold) }
                 }
             }
             if (list.isEmpty()) {
@@ -417,8 +417,8 @@ fun LibraryScreenContent(
                                     IconMoreVert(Color.White.copy(alpha = if (count > 0) 0.72f else 0.24f), 18.dp)
                                 }
                                 DropdownMenu(expanded = rowMenu, onDismissRequest = { rowMenu = false }, containerColor = Color(0xFF151924), shape = RoundedCornerShape(14.dp)) {
-                                    DropdownMenuItem(text = { Text(if (en) "Play in order" else "Играть по порядку", color = Color.White, fontSize = 13.sp) }, onClick = { rowMenu = false; val list = smartTracksList(kind, st.allTracks, hubStats, TrackSort.TITLE, true); DjEngine.playCollection(list, shuffle = false, label = rowCtx); onOpenPlayer() })
-                                    DropdownMenuItem(text = { Text(if (en) "Shuffle" else "Перемешать", color = accent, fontSize = 13.sp, fontWeight = FontWeight.SemiBold) }, onClick = { rowMenu = false; val list = smartTracksList(kind, st.allTracks, hubStats, TrackSort.TITLE, true); DjEngine.playCollection(list, shuffle = true, label = rowCtx); onOpenPlayer() })
+                                    DropdownMenuItem(text = { Text(if (en) "Play in order" else "Играть по порядку", color = Color.White, fontSize = 13.sp) }, onClick = { rowMenu = false; val list = smartTracksList(kind, st.allTracks, hubStats, TrackSort.TITLE, true); PlaybackRouter.playCollection(list, shuffle = false, label = rowCtx); onOpenPlayer() })
+                                    DropdownMenuItem(text = { Text(if (en) "Shuffle" else "Перемешать", color = accent, fontSize = 13.sp, fontWeight = FontWeight.SemiBold) }, onClick = { rowMenu = false; val list = smartTracksList(kind, st.allTracks, hubStats, TrackSort.TITLE, true); PlaybackRouter.playCollection(list, shuffle = true, label = rowCtx); onOpenPlayer() })
                                 }
                             }
                         }

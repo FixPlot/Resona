@@ -275,7 +275,7 @@ private fun LbScrobblesPage(lfm: LastFmUiState, prof: LastFmProfile, accent: Col
                             .clickable {
                                 if (localMatch != null) {
                                     Haptics.tick(ctx, view)
-                                    DjEngine.playTrackFromLibrary(localMatch)
+                                    PlaybackRouter.playTrackFromLibrary(localMatch)
                                     AppToast.show("▶ ${localMatch.title}")
                                 }
                             }

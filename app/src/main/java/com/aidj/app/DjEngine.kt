@@ -1463,6 +1463,7 @@ object DjEngine {
     fun playTrackInContext(list: List<Track>, index: Int, label: String = "") {
         val ctx = appCtx ?: return
         if (index !in list.indices) return
+        if (PhoneConnectManager.state.value.controlPcMode) PhoneConnectManager.setControlPcMode(false)
         val track = list[index]
         contextSource = list
         contextLabel = label
@@ -2452,7 +2453,7 @@ object DjEngine {
         resumeOnFocusGain = false; consecutiveErrors = 0
         fadeActionJob?.cancel(); fadeActionJob = null; focusResumeJob?.cancel(); focusResumeJob = null; preSpokenSourceTrackId = -1L
         activeIsA = true; rawVolA = 1f; rawVolB = 1f; duckMultiplier = 1f; focusDuckMultiplier = 1f; pauseFadeMultiplier = 1f; sleepFadeMultiplier = 1f; sleepEndRealtimeMs = 0L; sleepTargetClockMs = 0L; sleepTracksAfterCurrent = 0; _sleepTimer.value = SleepTimerState()
-        ResonaAudioEngine.releaseOutput(); sinkA = null; sinkB = null
+        ResonaAudioEngine.releaseOutput(); sinkA = null; sinkB = null; nativeSessionA = 0; nativeSessionB = 0
         TrackAnalyzer.stopBatch(userInitiated = false)
         AiDjController.release()
         mediaRescanJob?.cancel(); mediaRescanJob = null

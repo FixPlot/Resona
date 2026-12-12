@@ -312,6 +312,21 @@ object PlaybackRouter {
         }
     }
 
+    fun playCollection(list: List<Track>, shuffle: Boolean = false, label: String = "") {
+        if (list.isEmpty()) return
+        if (JamManager.isGuestActive()) {
+            val pick = if (shuffle) list.random() else list.first()
+            playTrackFromLibrary(pick)
+        } else {
+            DjEngine.playCollection(list, shuffle = shuffle, label = label)
+        }
+    }
+
+    fun syncPlayContext(list: List<Track>, label: String = "") {
+        if (list.isEmpty() || JamManager.isGuestActive() || isPcRemote()) return
+        DjEngine.syncPlayContext(list, label)
+    }
+
     fun enqueueNext(track: Track): Boolean {
         val st = DjEngine.state.value
         if (st.current?.id == track.id) return false

@@ -104,7 +104,8 @@ data class JamTrackDto(
         val cleanTitle = title.trim()
         val matchKey = "${cleanArtist.lowercase(Locale.ROOT)}::${cleanTitle.lowercase(Locale.ROOT)}"
         localTracks.firstOrNull {
-            fileName.isNotBlank() && it.fileName.equals(fileName, ignoreCase = true)
+            fileName.isNotBlank() && it.fileName.equals(fileName, ignoreCase = true) &&
+                (durationMs <= 1000L || it.durationMs <= 1000L || abs(it.durationMs - durationMs) <= 5000L)
         }?.let { return it }
         if (cleanTitle.isNotEmpty() && cleanArtist.isNotEmpty() && !cleanArtist.equals("Unknown", true)) {
             localTracks.firstOrNull {

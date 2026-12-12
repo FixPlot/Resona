@@ -575,7 +575,8 @@ struct MasterAudioEngine {
                 if (g < 0.995) inHeadroomDb = -20.0 * std::log10(std::max(0.1, g));
             }
 
-            masterDsp.processBlock(mixL, mixR, n, activeCount, inHeadroomDb, activeDvcHeadroomDb, doSpec ? specTmp : nullptr, telemetry);
+            const bool inputBoosted = (c0 && lufs0 > 1.005) || (c1 && lufs1 > 1.005);
+            masterDsp.processBlock(mixL, mixR, n, activeCount, inHeadroomDb, activeDvcHeadroomDb, doSpec ? specTmp : nullptr, telemetry, inputBoosted);
 
             if (doSpec) {
                 uint32_t sw = specWrite.load(std::memory_order_relaxed);
@@ -615,6 +616,7 @@ struct MasterAudioEngine {
             stream = nullptr;
         }
         activeDeviceId.store(0, std::memory_order_release);
+        sessionId.store(0, std::memory_order_release);
         isExclusive.store(false, std::memory_order_release);
         disconnected.store(false, std::memory_order_release);
     }
@@ -1162,7 +1164,8 @@ JNIEXPORT void JNICALL Java_com_aidj_app_NativeAudioEngine_resetLaneFx(JNIEnv*, 
     auto& ln = engine().lanes[(lane == 1) ? 1 : 0];
     ln.brakeDurationMs.store(0, std::memory_order_relaxed);
     ln.brakeTriggerEpoch.fetch_add(1, std::memory_order_release);
-    ln.fxTargets.resetNeutral();
+    const bool hard = !ln.playing.load(std::memory_order_acquire);
+    ln.fxTargets.resetNeutral(hard);
 }
 
 JNIEXPORT void JNICALL Java_com_aidj_app_NativeAudioEngine_triggerLaneBrake(JNIEnv*, jclass, jint lane, jint durationMs) {

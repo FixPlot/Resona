@@ -43,7 +43,7 @@ public:
         compRmsAlpha_ = 1.0 - std::exp(-1.0 / (0.010 * fs_));
         swAlpha_ = 1.0 - std::exp(-2.0 * kPi * 150.0 / fs_);
         eqXfadeTotal_ = std::max(64, static_cast<int32_t>(std::lround(0.010 * fs_)));
-        limWetStep_ = 1.0 / std::max(64.0, 0.012 * fs_);
+        limWetStep_ = 1.0 / std::max(48.0, 0.005 * fs_);
         compWetStep_ = 1.0 / std::max(64.0, 0.010 * fs_);
 
         limM_ = std::clamp(static_cast<int32_t>(std::lround(0.00125 * fs_)), 16, kMaxLimM);
@@ -140,7 +140,8 @@ public:
     }
     void processBlock(
         double* bufL, double* bufR, int32_t nFrames, int32_t activeDecks,
-        double inputHeadroomDb, double dvcHeadroomDb, float* specMonoOut, DspTelemetry& tel
+        double inputHeadroomDb, double dvcHeadroomDb, float* specMonoOut, DspTelemetry& tel,
+        bool inputBoosted = false
     ) {
         const double safeDvcDb = std::clamp(dvcHeadroomDb, 0.0, 18.0);
         if (std::abs(safeDvcDb - lastDvcDb_) > 1e-4) {
@@ -173,8 +174,8 @@ public:
             pendingEqValid_ = false;
         }
 
-        const bool wantLim = cfg_.limiterEnabled && (anyDspActive_ || activeDecks > 1);
-        const bool needProcess = anyDspActive_ || activeDecks > 1 || eqXfadeRem_ > 0 ||
+        const bool wantLim = cfg_.limiterEnabled && (anyDspActive_ || activeDecks > 1 || inputBoosted);
+        const bool needProcess = anyDspActive_ || activeDecks > 1 || inputBoosted || limPriming_ || eqXfadeRem_ > 0 ||
             limWet_ > 1e-4 || compWet_ > 1e-4 ||
             std::abs(curPreampGain_ - 1.0) > 1e-3 || std::abs(curOutBoost_ - 1.0) > 1e-3;
 
@@ -268,18 +269,31 @@ public:
             r *= (curBalR_ * curOutBoost_);
 
             if (wantLim) {
-                if (limWet_ == 0.0) resetLimiter();
-                if (limWet_ < 1.0) limWet_ = std::min(1.0, limWet_ + limWetStep_);
-            } else if (limWet_ > 0.0) {
-                limWet_ = std::max(0.0, limWet_ - limWetStep_);
+                if (limWet_ == 0.0 && !limPriming_) {
+                    resetLimiter();
+                    limPriming_ = true;
+                }
+            } else {
+                limPriming_ = false;
+                if (limWet_ > 0.0) limWet_ = std::max(0.0, limWet_ - limWetStep_);
             }
 
-            if (limWet_ > 0.0) {
+            if (limPriming_ || limWet_ > 0.0) {
                 double limL, limR;
                 const double gLim = processLimiterSample(l, r, ceil * curDvcScale_, limL, limR);
-                if (gLim < minLimGain) minLimGain = gLim;
-                if (limWet_ >= 0.9999) { l = limL; r = limR; }
-                else { l = l + (limL - l) * limWet_; r = r + (limR - r) * limWet_; }
+                if (limPriming_) {
+                    if (limCounter_ >= static_cast<uint64_t>(limDelayLen_ + 2)) {
+                        limPriming_ = false;
+                        limWet_ = std::min(1.0, limWet_ + limWetStep_);
+                    }
+                } else if (wantLim && limWet_ < 1.0) {
+                    limWet_ = std::min(1.0, limWet_ + limWetStep_);
+                }
+                if (limWet_ > 0.0) {
+                    if (gLim < minLimGain) minLimGain = gLim;
+                    if (limWet_ >= 0.9999) { l = limL; r = limR; }
+                    else { l = l + (limL - l) * limWet_; r = r + (limR - r) * limWet_; }
+                }
                 if (clipHoldLeft_ > 0) --clipHoldLeft_;
                 else clipPeakDb_ *= 0.999;
             } else {
@@ -427,6 +441,7 @@ private:
         mqHead_ = mqTail_ = 0;
         limEnv_ = 1.0; limSustainGr_ = 0.0;
         tpL1_ = tpL2_ = tpL3_ = 0.0; tpR1_ = tpR2_ = tpR3_ = 0.0;
+        limPriming_ = false;
     }
 
     void decayClip(int32_t nFrames) {
@@ -509,7 +524,8 @@ private:
     inline void updatePublishedLimLatency() {
         publishedLimLatencyMs_.store((limWet_ > 0.5) ? static_cast<float>((static_cast<double>(limDelayLen_ + 2) * 1000.0) / fs_) : 0.0f, std::memory_order_relaxed);
     }
-    double limWet_ = 1.0, limWetStep_ = 0.0017;
+    double limWet_ = 1.0, limWetStep_ = 0.004;
+    bool limPriming_ = false;
     std::atomic<float> publishedLimLatencyMs_{0.0f};
 
     double clipPeakDb_ = 0.0;

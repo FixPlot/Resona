@@ -173,7 +173,7 @@ fun QueueModalSheet(
                 }
             }
 
-            if (st.activeMoodLabel.isNotEmpty()) {
+            if (!isJamGuest && st.activeMoodLabel.isNotEmpty()) {
                 Spacer(Modifier.height(6.dp))
                 Row(
                     Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
@@ -188,7 +188,7 @@ fun QueueModalSheet(
                         IconClose(Color.White.copy(alpha = 0.8f), 12.dp)
                     }
                 }
-            } else if (st.activeContextLabel.isNotEmpty()) {
+            } else if (!isJamGuest && st.activeContextLabel.isNotEmpty()) {
                 Spacer(Modifier.height(6.dp))
                 Row(
                     Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))

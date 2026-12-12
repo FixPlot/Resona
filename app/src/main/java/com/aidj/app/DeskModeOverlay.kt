@@ -66,6 +66,7 @@ internal enum class DeskPanelMode(val ru: String, val en: String) {
 @Composable
 internal fun DeskModeOverlay(
     st: DjUiState,
+    unified: UnifiedPlayerState? = null,
     track: Track?,
     visuals: TrackVisuals,
     lyrics: TrackLyrics?,
@@ -129,14 +130,33 @@ internal fun DeskModeOverlay(
     val secStr = remember(nowMs) { secFmt.format(Date(nowMs)) }
     val dateStr = remember(nowMs, dateFmt) { dateFmt.format(Date(nowMs)).replaceFirstChar { it.uppercase(loc) } }
 
+    val isPcRemote = unified?.isPcRemote == true
+    val effTrack = if (isPcRemote) unified?.matchedLocalTrack else track
+    val effTrackId = unified?.trackId ?: track?.id ?: 0L
+    val effTitle = unified?.title ?: track?.title ?: "Resona"
+    val effArtist = unified?.artist ?: track?.artist ?: st.status
+    val effBpm = unified?.bpm ?: track?.bpm ?: 0f
+    val effKey = unified?.key ?: track?.key.orEmpty()
+    val effPlaying = unified?.isPlaying ?: st.isPlaying
+    val effMixing = unified?.isMixing ?: st.isMixing
+    val effMixStyle = unified?.mixStyleLabel ?: st.activeMixStyleLabel
+    val effDurMs = (unified?.durMs ?: st.durationMs).coerceAtLeast(0L)
+    val curUnified by rememberUpdatedState(unified)
+
     // Smooth playback position for progress bar & live lyrics
-    val playPosMs = remember { mutableLongStateOf(DjEngine.currentPositionMs()) }
-    LaunchedEffect(track?.id, st.isPlaying, isForeground) {
+    val playPosMs = remember { mutableLongStateOf(if (isPcRemote) (unified?.posMs ?: 0L) else DjEngine.currentPositionMs()) }
+    LaunchedEffect(effTrackId, effPlaying, isPcRemote, isForeground) {
         if (!isForeground) return@LaunchedEffect
-        playPosMs.longValue = DjEngine.currentPositionMs()
         while (isActive) {
-            playPosMs.longValue = DjEngine.currentPositionMs()
-            delay(if (st.isPlaying) 60L else 300L)
+            val u = curUnified
+            if (u != null && u.isPcRemote) {
+                val el = if (u.isPlaying && u.syncedAtMs > 0L) (System.currentTimeMillis() - u.syncedAtMs).coerceIn(0L, 6000L) else 0L
+                val raw = u.posMs + el
+                playPosMs.longValue = if (u.durMs > 0L) raw.coerceIn(0L, u.durMs) else raw.coerceAtLeast(0L)
+            } else {
+                playPosMs.longValue = DjEngine.currentPositionMs()
+            }
+            delay(if (effPlaying) 60L else 300L)
         }
     }
 
@@ -145,9 +165,9 @@ internal fun DeskModeOverlay(
     val peakBars = remember { FloatArray(AudioSpectrumBus.BARS) }
     val targetBars = remember { FloatArray(AudioSpectrumBus.BARS) }
     val specFrame = remember { mutableIntStateOf(0) }
-    val playingState by rememberUpdatedState(st.isPlaying)
+    val playingState by rememberUpdatedState(effPlaying)
 
-    LaunchedEffect(st.isPlaying, needSpectrum) {
+    LaunchedEffect(effPlaying, needSpectrum) {
         if (!needSpectrum) return@LaunchedEffect
         var lastNs = 0L
         while (isActive) {
@@ -185,25 +205,27 @@ internal fun DeskModeOverlay(
         }
     }
 
-    val tid = track?.id ?: 0L
-    val matchedVisuals = remember(tid, visuals) {
+    val tid = effTrackId
+    val matchedVisuals = remember(tid, isPcRemote, visuals) {
         when {
+            isPcRemote -> visuals
             tid != 0L && visuals.trackId == tid -> visuals
             tid != 0L -> ArtworkLoader.getCached(tid) ?: TrackVisuals(trackId = tid)
             else -> TrackVisuals()
         }
     }
+    val visKeyId = matchedVisuals.trackId
     val srcBg = matchedVisuals.bgBitmap
     val blurBg by produceState(
-        initialValue = if (tid != 0L) (ArtworkLoader.getCachedFluidBg(tid) ?: matchedVisuals.defaultBlurBg) else null,
-        keys = arrayOf(tid, srcBg)
+        initialValue = if (visKeyId != 0L) (ArtworkLoader.getCachedFluidBg(visKeyId) ?: matchedVisuals.defaultBlurBg) else null,
+        keys = arrayOf(visKeyId, srcBg)
     ) {
-        if (tid == 0L || srcBg == null) {
+        if (visKeyId == 0L || srcBg == null) {
             value = null
             return@produceState
         }
-        value = ArtworkLoader.getCachedFluidBg(tid) ?: withContext(Dispatchers.Default) {
-            ArtworkLoader.getFluidLyricsBg(tid, srcBg)
+        value = ArtworkLoader.getCachedFluidBg(visKeyId) ?: withContext(Dispatchers.Default) {
+            ArtworkLoader.getFluidLyricsBg(visKeyId, srcBg)
         }
     }
 
@@ -285,7 +307,7 @@ internal fun DeskModeOverlay(
                         .size(coverSide)
                         .shadow(18.dp, shape, ambientColor = Color.Black, spotColor = Color.Black)
                         .clip(shape)
-                        .border(1.dp, if (st.isMixing) accent else Color.White.copy(alpha = 0.16f), shape)
+                        .border(1.dp, if (effMixing) accent else Color.White.copy(alpha = 0.16f), shape)
                         .background(Color(0xFF141824))
                         .pointerInput(Unit) {
                             detectHorizontalDragGestures(
@@ -309,8 +331,8 @@ internal fun DeskModeOverlay(
                             Text("RESONA", color = Color.White.copy(alpha = 0.25f), fontSize = 26.sp, fontWeight = FontWeight.Black, letterSpacing = 4.sp)
                         }
                     }
-                    if (st.isMixing) {
-                        MixBadge(accent, st.activeMixStyleLabel, Modifier.align(Alignment.BottomStart).padding(10.dp))
+                    if (effMixing) {
+                        MixBadge(accent, effMixStyle, Modifier.align(Alignment.BottomStart).padding(10.dp), showPercent = !isPcRemote)
                     }
                 }
             }
@@ -427,18 +449,18 @@ internal fun DeskModeOverlay(
                                             modifier = Modifier.fillMaxWidth().height(if (isLand) 68.dp else 76.dp)
                                         )
                                         Column {
-                                            Text(track?.title ?: "Resona", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                            Text(track?.artist ?: st.status, color = Color.White.copy(alpha = 0.68f), fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            Text(effTitle, color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            Text(effArtist, color = Color.White.copy(alpha = 0.68f), fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                         }
                                     }
                                 }
 
                                 DeskPanelMode.LYRICS -> {
                                     DeskLiveLyricsPane(
-                                        lyrics = lyrics,
-                                        track = track,
+                                        lyrics = if (isPcRemote) null else lyrics,
+                                        track = effTrack,
                                         theme = theme,
-                                        isPlaying = st.isPlaying && isForeground,
+                                        isPlaying = effPlaying && isForeground,
                                         timeStr = timeStr,
                                         bars = displayBars,
                                         peaks = peakBars,
@@ -452,8 +474,8 @@ internal fun DeskModeOverlay(
                                     Column(Modifier.fillMaxWidth().fillMaxHeight(), verticalArrangement = Arrangement.SpaceBetween) {
                                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
                                             Column(Modifier.weight(1f)) {
-                                                Text(track?.title ?: "Resona", color = Color.White, fontSize = 19.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                                Text(track?.artist ?: st.status, color = Color.White.copy(alpha = 0.70f), fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                Text(effTitle, color = Color.White, fontSize = 19.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                Text(effArtist, color = Color.White.copy(alpha = 0.70f), fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                             }
                                             Text(timeStr, color = Color.White.copy(alpha = 0.72f), fontSize = 16.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace)
                                         }
@@ -467,9 +489,10 @@ internal fun DeskModeOverlay(
                                         )
                                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                                             val metaBadges = buildList {
-                                                if (track != null && track.bpm > 0f) add("${track.bpm.toInt()} BPM")
-                                                if (track != null && track.key.isNotEmpty()) add(track.key)
-                                                if (st.activeOutputSpec.isNotBlank()) add(st.activeOutputSpec)
+                                                if (effBpm > 0f) add("${effBpm.toInt()} BPM")
+                                                if (effKey.isNotEmpty()) add(effKey)
+                                                val specLbl = if (isPcRemote) unified?.deviceLabel.orEmpty() else st.activeOutputSpec
+                                                if (specLbl.isNotBlank()) add(specLbl)
                                             }
                                             metaBadges.forEach { b ->
                                                 Box(
@@ -489,8 +512,8 @@ internal fun DeskModeOverlay(
                         DeskSeekBar(
                             trackId = tid,
                             posState = playPosMs,
-                            durationMs = st.durationMs,
-                            isMixing = st.isMixing,
+                            durationMs = effDurMs,
+                            isMixing = effMixing,
                             hudVisible = hudVisible,
                             showRemaining = theme.showRemaining,
                             accent = accent,
@@ -505,7 +528,7 @@ internal fun DeskModeOverlay(
                             enter = fadeIn(tween(180)) + expandVertically(tween(180)),
                             exit = fadeOut(tween(180)) + shrinkVertically(tween(180))
                         ) {
-                            val isFav = track != null && !track.isRemoteJam && !track.isRadio && track.id in favIds
+                            val isFav = effTrack != null && !effTrack.isRemoteJam && !effTrack.isRadio && effTrack.id in favIds
                             Row(
                                 Modifier.fillMaxWidth(),
                                 verticalAlignment = Alignment.CenterVertically,
@@ -514,11 +537,11 @@ internal fun DeskModeOverlay(
                                 Box(Modifier.size(40.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.08f)).clickable { Haptics.snap(ctx, view); onVibe() }, contentAlignment = Alignment.Center) { IconSparkle(accent, 19.dp) }
                                 Box(Modifier.size(40.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.08f)).clickable { Haptics.tick(ctx, view); onPrev() }, contentAlignment = Alignment.Center) { IconPrev(Color.White, 19.dp) }
                                 Box(Modifier.size(48.dp).clip(CircleShape).background(accent).clickable { Haptics.snap(ctx, view); onToggle() }, contentAlignment = Alignment.Center) {
-                                    if (st.isPlaying) IconPause(Color(0xFF0A0B0F), 22.dp) else IconPlay(Color(0xFF0A0B0F), 22.dp)
+                                    if (effPlaying) IconPause(Color(0xFF0A0B0F), 22.dp) else IconPlay(Color(0xFF0A0B0F), 22.dp)
                                 }
                                 Box(Modifier.size(40.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.08f)).clickable { Haptics.tick(ctx, view); onNextQuick() }, contentAlignment = Alignment.Center) { IconNext(Color.White, 19.dp) }
-                                Box(Modifier.size(40.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.08f)).clickable(enabled = track != null) {
-                                    track?.let { tr ->
+                                Box(Modifier.size(40.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.08f)).clickable(enabled = effTrack != null) {
+                                    effTrack?.let { tr ->
                                         Haptics.snap(ctx, view)
                                         when {
                                             tr.isRemoteJam -> JamManager.saveRemoteTrackToDevice(ctx, tr)

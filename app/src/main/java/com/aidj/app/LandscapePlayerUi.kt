@@ -473,8 +473,7 @@ internal fun OrderOptionsDropdownMenu(
             },
             onClick = {
                 Haptics.tick(ctx, view)
-                val on = DjEngine.toggleAutoMix()
-                AppToast.show(if (on) s.autoMixOnToast else s.autoMixOffToast)
+                PlaybackRouter.toggleAutoMix(s.isEn)
                 onDismiss()
             }
         )

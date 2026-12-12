@@ -138,7 +138,7 @@ object LyricsForcedAligner {
         track: Track,
         baseLyrics: TrackLyrics,
         forceRefresh: Boolean = false
-    ): Result<TrackLyrics> = withContext(Dispatchers.Default) {
+    ): Result<TrackLyrics> = withContext(Dispatchers.IO) {
         val app = ctx.applicationContext
         val hash = LyricsTranslator.contentHash(baseLyrics)
         if (!forceRefresh) {
@@ -154,8 +154,6 @@ object LyricsForcedAligner {
                     return@withLock Result.success(it)
                 }
             }
-            val prevPrio = runCatching { Process.getThreadPriority(Process.myTid()) }.getOrNull()
-            runCatching { Process.setThreadPriority(Process.THREAD_PRIORITY_BACKGROUND) }
             _alignProgress.value = 0.10f
             try {
                 val feats = extractVocalFeatures(app, track)
@@ -172,7 +170,6 @@ object LyricsForcedAligner {
                 Result.failure(e)
             } finally {
                 _alignProgress.value = 0f
-                if (prevPrio != null) runCatching { Process.setThreadPriority(prevPrio) }
             }
         }
     }

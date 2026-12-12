@@ -25,7 +25,7 @@ struct DeckFxTargets {
     std::atomic<float> vocalDuck{0.0f};
     std::atomic<uint32_t> resetEpoch{0};
 
-    void resetNeutral() {
+    void resetNeutral(bool hardReset = true) {
         bassGain.store(1.0f, std::memory_order_relaxed);
         midGain.store(1.0f, std::memory_order_relaxed);
         highGain.store(1.0f, std::memory_order_relaxed);
@@ -37,7 +37,7 @@ struct DeckFxTargets {
         echoFeedback.store(0.40f, std::memory_order_relaxed);
         filterQ.store(0.7071f, std::memory_order_relaxed);
         vocalDuck.store(0.0f, std::memory_order_relaxed);
-        resetEpoch.fetch_add(1, std::memory_order_release);
+        if (hardReset) resetEpoch.fetch_add(1, std::memory_order_release);
     }
 };
 
@@ -120,7 +120,7 @@ public:
 
         if (!wasActive_) {
             clearStates();
-            snapToTargets(tgt);
+            snapToNeutral();
             wasActive_ = true;
         }
 
@@ -328,7 +328,7 @@ public:
 private:
     void snapToNeutral() {
         curLow_ = 1.0; curMid_ = 1.0; curHigh_ = 1.0;
-        curHpfLog_ = std::log(20.0); curLpfLog_ = std::log(20000.0);
+        curHpfLog_ = std::log(20.0); curLpfLog_ = std::log(std::min(20000.0, fs_ * 0.455));
         curDry_ = 1.0; curSend_ = 0.0; curWet_ = 0.0;
         curFilterQ_ = 0.70710678;
         curVocalDuck_ = 0.0;

@@ -147,21 +147,27 @@ object EqMath {
         return 10.0 * log10(((nRe * nRe + nIm * nIm) / (dRe * dRe + dIm * dIm).coerceAtLeast(1e-18)).coerceAtLeast(1e-12))
     }
 
-    private fun collectFilters(cfg: EqConfig, fs: Double): List<Coeffs> {
+    private fun collectFilters(cfg: EqConfig, fs: Double): Pair<List<Coeffs>, List<Coeffs>> {
         val fm = cfg.eqFilterMode
-        val list = ArrayList<Coeffs>(16)
+        val bankL = ArrayList<Coeffs>(16)
+        val bankR = ArrayList<Coeffs>(16)
         if (cfg.eqEnabled) {
             if (cfg.mode == EqMode.GRAPHIC) {
-                for (i in 0 until 10) calcBiquad(EqFilterType.PEAKING, EqStore.BAND_FREQS[i], cfg.bands.getOrElse(i) { 0f }.toDouble(), GRAPHIC_PEAK_Q, fs, fm)?.let { list.add(it) }
+                for (i in 0 until 10) calcBiquad(EqFilterType.PEAKING, EqStore.BAND_FREQS[i], cfg.bands.getOrElse(i) { 0f }.toDouble(), GRAPHIC_PEAK_Q, fs, fm)?.let {
+                    bankL.add(it); bankR.add(it)
+                }
             } else {
-                for (b in cfg.parametricBands.take(EqStore.MAX_PARAMETRIC_BANDS)) calcBiquad(b.type, b.freqHz.toDouble(), b.gainDb.toDouble(), b.q.toDouble(), fs, fm)?.let { list.add(it) }
+                for (b in cfg.parametricBands.take(EqStore.MAX_PARAMETRIC_BANDS)) calcBiquad(b.type, b.freqHz.toDouble(), b.gainDb.toDouble(), b.q.toDouble(), fs, fm)?.let { c ->
+                    if (b.channel == EqChannel.STEREO || b.channel == EqChannel.LEFT) bankL.add(c)
+                    if (b.channel == EqChannel.STEREO || b.channel == EqChannel.RIGHT) bankR.add(c)
+                }
             }
         }
         if (cfg.toneEnabled) {
-            buildToneShelf(true, cfg.bassDb.toDouble(), cfg.bassFreqHz.toDouble(), cfg.bassQ.toDouble(), fs, fm)?.let { list.add(it) }
-            buildToneShelf(false, cfg.trebleDb.toDouble(), cfg.trebleFreqHz.toDouble(), cfg.trebleQ.toDouble(), fs, fm)?.let { list.add(it) }
+            buildToneShelf(true, cfg.bassDb.toDouble(), cfg.bassFreqHz.toDouble(), cfg.bassQ.toDouble(), fs, fm)?.let { bankL.add(it); bankR.add(it) }
+            buildToneShelf(false, cfg.trebleDb.toDouble(), cfg.trebleFreqHz.toDouble(), cfg.trebleQ.toDouble(), fs, fm)?.let { bankL.add(it); bankR.add(it) }
         }
-        return list
+        return bankL to bankR
     }
 
     private class TrigGrid(
@@ -205,14 +211,16 @@ object EqMath {
 
     fun computeResponseCurve(cfg: EqConfig, points: Int = 72, sampleRate: Int = 48000): FloatArray {
         val fs = sampleRate.coerceAtLeast(8000).toDouble()
-        val list = collectFilters(cfg, fs)
+        val (bankL, bankR) = collectFilters(cfg, fs)
         val preamp = if (cfg.eqEnabled || cfg.toneEnabled) cfg.preampDb.toDouble() else 0.0
         val g = getGrid(points, fs, 20.0, 20000.0, isPeak = false)
         return FloatArray(points) { p ->
-            var db = preamp
+            var dbL = 0.0; var dbR = 0.0
             val c1 = g.c1[p]; val s1 = g.s1[p]; val c2 = g.c2[p]; val s2 = g.s2[p]
-            for (c in list) db += magDb(c, c1, s1, c2, s2)
-            db.toFloat()
+            for (c in bankL) dbL += magDb(c, c1, s1, c2, s2)
+            for (c in bankR) dbR += magDb(c, c1, s1, c2, s2)
+            val eqDb = if (abs(dbL) >= abs(dbR)) dbL else dbR
+            (preamp + eqDb).toFloat()
         }
     }
 
@@ -221,14 +229,16 @@ object EqMath {
         val mult = when (cfg.autoPreampMode) { AutoPreampMode.OFF -> 0.0; AutoPreampMode.HALF -> 0.5; AutoPreampMode.FULL -> 1.0 }
         if (mult <= 0.0) return 0f
         val fs = sampleRate.coerceAtLeast(8000).toDouble()
-        val list = collectFilters(cfg, fs)
+        val (bankL, bankR) = collectFilters(cfg, fs)
         var peak = 0.0
-        if (list.isNotEmpty()) {
+        if (bankL.isNotEmpty() || bankR.isNotEmpty()) {
             val g = getGrid(96, fs, 24.0, min(19500.0, fs * 0.46), isPeak = true)
             for (p in 0 until 96) {
-                var db = 0.0
+                var dbL = 0.0; var dbR = 0.0
                 val c1 = g.c1[p]; val s1 = g.s1[p]; val c2 = g.c2[p]; val s2 = g.s2[p]
-                for (c in list) db += magDb(c, c1, s1, c2, s2)
+                for (c in bankL) dbL += magDb(c, c1, s1, c2, s2)
+                for (c in bankR) dbR += magDb(c, c1, s1, c2, s2)
+                val db = max(dbL, dbR)
                 if (db > peak) peak = db
             }
         }

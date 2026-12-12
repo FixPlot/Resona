@@ -103,7 +103,7 @@ fun SettingsScreenContent(
                     st = st,
                     accent = accent,
                     scrollable = false,
-                    onPlayTrack = { tr -> DjEngine.playTrackFromLibrary(tr); AppToast.show("▶ ${tr.title}") }
+                    onPlayTrack = { tr -> PlaybackRouter.playTrackFromLibrary(tr); if (!JamManager.isGuestActive()) AppToast.show("▶ ${tr.title}") }
                 )
                 SettingsSection.LASTFM -> ListenBrainzSettingsTab(accent)
                 SettingsSection.PC_CONNECT -> ConnectSettingsTab(st, accent, onOpenPlayer = onOpenPlayer)
@@ -426,6 +426,20 @@ private fun SettingsRootMenu(
                 selected = selectedSection == SettingsSection.APP_ICON,
                 icon = { IconPhoneDevice(accent, 19.dp) }
             ) { onOpen(SettingsSection.APP_ICON) }
+            SettingsDivider()
+            SettingsMenuRow(
+                title = if (en) "Interactive Guide" else "Интерактивный гид",
+                subtitle = if (en) "Quick walkthrough of gestures & mixer" else "Краткий тур по жестам и функциям плеера",
+                accent = accent,
+                icon = { IconSparkle(accent, 18.dp) }
+            ) { onOpenGuide() }
+            SettingsDivider()
+            SettingsMenuRow(
+                title = if (en) "Setup Wizard" else "Мастер настройки",
+                subtitle = if (en) "Permissions, folders & starter presets" else "Доступ к музыке, папки и базовые настройки",
+                accent = accent,
+                icon = { IconSliders(accent, 18.dp) }
+            ) { onOpenOnboarding() }
         }
 
         Spacer(Modifier.height(6.dp))

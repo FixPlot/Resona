@@ -1291,6 +1291,7 @@ internal fun DjScreen(
             ) {
                 DeskModeOverlay(
                     st = st,
+                    unified = unified,
                     track = st.current,
                     visuals = visuals,
                     lyrics = lyrics,
