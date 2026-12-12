@@ -98,18 +98,28 @@ class ResonaAudioSink(
             val targetDev = AudioProfileManager.activeDeviceInfo()
             val targetRoute = AudioProfileManager.state.value.activeRoute
             val tryExcl = cfg.aaudioExclusive && targetRoute != AudioOutputRoute.BLUETOOTH
+            if (driverMode == 0 && AudioTrackRunner.isReady() && NativeAudioEngine.hasActivePlayingLane()) {
+                driverMode = 1
+            }
             if (driverMode == 1) {
                 AudioTrackRunner.setPreferredDevice(targetDev)
                 AudioTrackRunner.ensurePrepared(cfg.outputSampleRate.hz, cfg.dvcEnabled)
+                if (!AudioTrackRunner.isReady() && cfg.dvcEnabled) {
+                    AudioTrackRunner.ensurePrepared(cfg.outputSampleRate.hz, false)
+                }
             } else {
                 AudioTrackRunner.stopAndRelease()
                 NativeAudioEngine.setPreferredDevice(targetDev?.id ?: 0, tryExcl, false)
             }
-            var h = NativeAudioEngine.openLane(
-                deckLane, driverMode, inSampleRate, cfg.outputSampleRate.hz, inChannels,
-                cfg.dvcEnabled, tryExcl, cfg.resamplerQuality == ResamplerQuality.SOX_HIGH,
-                cfg.aaudioBuffer.ms, cfg.aaudioBuffer.burstMult
-            )
+            var h = if (driverMode == 1 && !AudioTrackRunner.isReady()) {
+                0L
+            } else {
+                NativeAudioEngine.openLane(
+                    deckLane, driverMode, inSampleRate, cfg.outputSampleRate.hz, inChannels,
+                    cfg.dvcEnabled, tryExcl, cfg.resamplerQuality == ResamplerQuality.SOX_HIGH,
+                    cfg.aaudioBuffer.ms, cfg.aaudioBuffer.burstMult
+                )
+            }
             if (h == 0L && driverMode == 0) {
                 driverMode = 1
                 AudioTrackRunner.setPreferredDevice(targetDev)

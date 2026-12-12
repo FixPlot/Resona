@@ -609,25 +609,36 @@ object RadioEngine {
 
     private suspend fun downloadStreamToFile(url: String, ua: String, outFile: File): Boolean {
         val tmp = File(outFile.parentFile, outFile.name + ".tmp")
+        var cancelHook: DisposableHandle? = null
         return try {
             val req = Request.Builder().url(url).header("User-Agent", ua).header("Accept", "*/*").build()
-            httpClient.newCall(req).execute().use { resp ->
+            val call = httpClient.newCall(req)
+            cancelHook = currentCoroutineContext()[Job]?.invokeOnCompletion {
+                if (it is CancellationException) call.cancel()
+            }
+            call.execute().use { resp ->
                 if (!resp.isSuccessful) { lastFailReason = "dl=HTTP ${resp.code}"; return false }
                 val body = resp.body ?: return false
+                val expectedLen = body.contentLength()
+                if (expectedLen > 26_000_000L) { lastFailReason = "dl=too_large"; return false }
                 var total = 0L; var tooLarge = false; val buf = ByteArray(32768)
                 body.byteStream().use { ins ->
                     FileOutputStream(tmp).use { fos ->
                         while (true) {
                             currentCoroutineContext().ensureActive()
                             val n = ins.read(buf); if (n <= 0) break
-                            fos.write(buf, 0, n); total += n
+                            total += n
                             if (total > 26_000_000L) { tooLarge = true; break }
+                            fos.write(buf, 0, n)
                         }
                     }
                 }
-                if (tooLarge || total < 120_000L) { runCatching { tmp.delete() }; return false }
+                if (tooLarge || total < 120_000L || (expectedLen > 0L && total < expectedLen)) {
+                    lastFailReason = if (expectedLen > 0L && total < expectedLen) "dl=truncated" else "dl=incomplete"
+                    runCatching { tmp.delete() }
+                    return false
+                }
             }
-            if (outFile.exists()) outFile.delete()
             if (!tmp.renameTo(outFile)) { tmp.copyTo(outFile, overwrite = true); tmp.delete() }
             outFile.setLastModified(System.currentTimeMillis())
             true
@@ -635,6 +646,7 @@ object RadioEngine {
             runCatching { tmp.delete() }
             throw e
         } catch (_: Exception) { runCatching { tmp.delete() }; false }
+        finally { cancelHook?.dispose() }
     }
 
     private fun downloadBytesToFile(url: String, outFile: File, maxBytes: Long): Boolean = runCatching {

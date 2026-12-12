@@ -366,11 +366,10 @@ object GenreStore {
         if (scanJob?.isActive == true && !force) return
         scanJob?.cancel()
         val snap = allTracks.toList()
-        lateinit var jobRef: Job
-        jobRef = scope.launch {
+        val jobRef = scope.launch(start = kotlinx.coroutines.CoroutineStart.LAZY) {
+            val selfJob = coroutineContext[kotlinx.coroutines.Job]
             val curCache = HashMap(_artistGenres.value)
             if (curCache.isEmpty()) curCache.putAll(loadCache(app))
-            if (force) curCache.clear()
 
             val artistTracksMap = LinkedHashMap<String, MutableList<Track>>()
             val canonicalNames = LinkedHashMap<String, String>()
@@ -393,7 +392,7 @@ object GenreStore {
                     continue
                 }
                 val existing = curCache[k].orEmpty()
-                val needLookup = existing.isEmpty() || (force && existing in COARSE_GENRES)
+                val needLookup = existing.isEmpty() || force
                 if (needLookup && (force || k !in missedArtists)) {
                     todo[k] = name
                 }
@@ -403,7 +402,7 @@ object GenreStore {
                 val copy = synchronized(curCache) { HashMap(curCache) }
                 _artistGenres.value = copy
                 saveCache(app, copy)
-                if (scanJob === jobRef) _scanState.value = GenreScanState()
+                if (scanJob === selfJob) _scanState.value = GenreScanState()
                 return@launch
             }
 
@@ -503,8 +502,7 @@ object GenreStore {
                                     }
                                     val d = done.incrementAndGet()
                                     _scanState.value = GenreScanState(true, d.coerceAtMost(total), total, "Web", lastErrMsg)
-                                    if (dirty.get() >= 6) {
-                                        dirty.set(0)
+                                    if (dirty.get() >= 6 && dirty.getAndSet(0) >= 6) {
                                         val copy = synchronized(curCache) { HashMap(curCache) }
                                         _artistGenres.value = copy
                                         saveCache(app, copy)
@@ -518,12 +516,13 @@ object GenreStore {
                 val finalCopy = synchronized(curCache) { HashMap(curCache) }
                 _artistGenres.value = finalCopy
                 saveCache(app, finalCopy)
-                if (scanJob === jobRef) {
+                if (scanJob === selfJob) {
                     _scanState.value = GenreScanState(false, done.get().coerceAtMost(total), total, "", lastErrMsg)
                 }
             }
         }
         scanJob = jobRef
+        jobRef.start()
     }
 
     private suspend fun classifyBatchWithAi(
@@ -1026,14 +1025,18 @@ object GenreStore {
         }
     }
 
+    private val cacheFileLock = Any()
+
     private fun saveCache(ctx: Context, map: Map<String, String>) {
-        runCatching {
-            val o = JSONObject()
-            map.forEach { (k, v) -> o.put(k, v) }
-            val f = File(ctx.filesDir, CACHE_FILE)
-            val tmp = File(ctx.filesDir, CACHE_FILE + ".tmp")
-            tmp.writeText(o.toString())
-            if (!tmp.renameTo(f)) { tmp.copyTo(f, overwrite = true); tmp.delete() }
+        synchronized(cacheFileLock) {
+            runCatching {
+                val o = JSONObject()
+                map.forEach { (k, v) -> o.put(k, v) }
+                val f = File(ctx.filesDir, CACHE_FILE)
+                val tmp = File(ctx.filesDir, CACHE_FILE + ".tmp")
+                tmp.writeText(o.toString())
+                if (!tmp.renameTo(f)) { tmp.copyTo(f, overwrite = true); tmp.delete() }
+            }
         }
     }
 }

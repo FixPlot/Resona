@@ -29,6 +29,7 @@ data class TrackMetaOverride(
 
 object TrackMetaStore {
     private val map = ConcurrentHashMap<Long, TrackMetaOverride>()
+    private val removedBeforeLoad = ConcurrentHashMap.newKeySet<Long>()
     private val _artworkRevision = MutableStateFlow(0)
     val artworkRevision = _artworkRevision.asStateFlow()
     private val ioLock = Any()
@@ -83,6 +84,7 @@ object TrackMetaStore {
     fun saveOverride(ctx: Context, trackId: Long, ov: TrackMetaOverride) {
         val app = ctx.applicationContext
         appCtx = app
+        removedBeforeLoad.remove(trackId)
         map[trackId] = ov
         saveToDiskAsync(app)
     }
@@ -90,11 +92,13 @@ object TrackMetaStore {
     fun saveCustomCover(ctx: Context, trackId: Long, jpegBytes: ByteArray) {
         val app = ctx.applicationContext
         appCtx = app
-        runCatching {
-            val f = customCoverFile(app, trackId)
-            val tmp = File(f.parentFile, "${f.name}.tmp")
-            tmp.writeBytes(jpegBytes)
-            if (!tmp.renameTo(f)) { tmp.copyTo(f, overwrite = true); tmp.delete() }
+        synchronized(ioLock) {
+            runCatching {
+                val f = customCoverFile(app, trackId)
+                val tmp = File(f.parentFile, "${f.name}.tmp")
+                tmp.writeBytes(jpegBytes)
+                if (!tmp.renameTo(f)) { tmp.copyTo(f, overwrite = true); tmp.delete() }
+            }
         }
         val prev = map[trackId]
         if (prev != null && prev.coverRemoved) {
@@ -131,9 +135,13 @@ object TrackMetaStore {
 
     fun removeTrack(ctx: Context, trackId: Long) {
         val app = ctx.applicationContext
+        removedBeforeLoad.add(trackId)
         map.remove(trackId)
-        runCatching { customCoverFile(app, trackId).delete() }
-        saveToDiskAsync(app)
+        ioScope.launch {
+            ensureLoaded(app)
+            synchronized(ioLock) { runCatching { customCoverFile(app, trackId).delete() } }
+            saveToDisk(app)
+        }
         ArtworkLoader.invalidate(trackId)
     }
 
@@ -153,7 +161,7 @@ object TrackMetaStore {
                 val k = keys.next()
                 val id = k.toLongOrNull() ?: continue
                 val o = root.optJSONObject(k) ?: continue
-                map.putIfAbsent(id, fromJsonObj(o))
+                if (id !in removedBeforeLoad) map.putIfAbsent(id, fromJsonObj(o))
             }
         }
     }

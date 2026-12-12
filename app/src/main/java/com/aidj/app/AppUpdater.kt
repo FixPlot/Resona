@@ -186,11 +186,6 @@ object AppUpdater {
             openReleasePage(ctx, info.htmlUrl)
             return
         }
-        existingApk(app, info)?.let { readyFile ->
-            _state.update { it.copy(downloadedApkPath = readyFile.absolutePath, isDownloading = false, downloadProgress = 1f) }
-            triggerInstall(ctx, readyFile)
-            return
-        }
         if (_state.value.isDownloading) return
 
         downloadJob?.cancel()
@@ -204,16 +199,34 @@ object AppUpdater {
             )
         }
         downloadJob = scope.launch {
+            existingApk(app, info)?.let { readyFile ->
+                _state.update {
+                    it.copy(
+                        downloadedApkPath = readyFile.absolutePath,
+                        isDownloading = false,
+                        downloadProgress = 1f,
+                        downloadedBytes = readyFile.length(),
+                        totalBytes = readyFile.length()
+                    )
+                }
+                withContext(Dispatchers.Main) { triggerInstall(app, readyFile) }
+                return@launch
+            }
             val dir = File(app.cacheDir, "updates").apply { mkdirs() }
             val safeName = info.apkName.ifBlank { "Resona-${info.tagName.filter { it.isLetterOrDigit() || it == '.' || it == '-' }}.apk" }
             val outFile = File(dir, safeName)
             val tmpFile = File(dir, "$safeName.part")
+            var cancelHook: DisposableHandle? = null
             try {
                 val req = Request.Builder()
                     .url(info.apkUrl)
                     .header("User-Agent", "Resona-Android/${_state.value.currentVersion}")
                     .build()
-                client.newCall(req).execute().use { resp ->
+                val call = client.newCall(req)
+                cancelHook = coroutineContext[Job]?.invokeOnCompletion {
+                    if (it is CancellationException) call.cancel()
+                }
+                call.execute().use { resp ->
                     if (!resp.isSuccessful) error("Download HTTP ${resp.code}")
                     val body = resp.body ?: error("Empty APK body")
                     val total = body.contentLength().takeIf { it > 0L } ?: info.apkSizeBytes
@@ -246,7 +259,6 @@ object AppUpdater {
                         if (!got.equals(info.apkSha256, ignoreCase = true)) error("APK SHA-256 mismatch")
                     }
                 }
-                if (outFile.exists()) outFile.delete()
                 if (!tmpFile.renameTo(outFile)) {
                     tmpFile.copyTo(outFile, overwrite = true)
                     tmpFile.delete()
@@ -271,6 +283,8 @@ object AppUpdater {
                 _state.update {
                     it.copy(isDownloading = false, downloadProgress = 0f, lastError = e.message?.take(120) ?: "Download failed")
                 }
+            } finally {
+                cancelHook?.dispose()
             }
         }
     }

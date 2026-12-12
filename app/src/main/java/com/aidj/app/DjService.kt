@@ -114,6 +114,9 @@ class DjService : Service() {
             ACT_VIBE -> PlaybackRouter.vibe(this, directLocal = true)
             ACT_SYNC, ACT_CONNECT_KEEPALIVE -> {}
             ACT_STOP -> {
+                running = false
+                DjEngine.onStateChanged = null
+                artJob?.cancel()
                 DjEngine.pause(smooth = false)
                 JamManager.stopSession(silent = true)
                 PhoneConnectManager.stopLibraryServer(fromServiceStop = true)
@@ -186,7 +189,7 @@ class DjService : Service() {
                     PlaybackState.ACTION_PLAY_PAUSE or PlaybackState.ACTION_PLAY or PlaybackState.ACTION_PAUSE or
                         PlaybackState.ACTION_SKIP_TO_NEXT or PlaybackState.ACTION_SKIP_TO_PREVIOUS or PlaybackState.ACTION_SEEK_TO
                 )
-                .setState(pbState, DjEngine.playbackPosMs.value, speed)
+                .setState(pbState, DjEngine.currentPositionMs(), speed)
                 .build()
         )
         val conn = PhoneConnectManager.state.value

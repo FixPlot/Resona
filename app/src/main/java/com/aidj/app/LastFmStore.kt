@@ -80,9 +80,10 @@ object LastFmStore {
     private var syncJob: Job? = null; private var statsJob: Job? = null; private var nowPlayingJob: Job? = null
     private val scrobbleMutex = Mutex(); private val pendingQueue = ArrayList<PendingScrobble>()
     private val fileLock = Any()
+    @Volatile private var authEpoch = 0L
     @Volatile private var activeTrackId = -1L; private var activeStartedSec = 0L; private var listenedMs = 0L
     private var lastTickRealtimeMs = 0L; private var lastTrackPosMs = 0L; private var scrobbledThisPlay = false
-    private var lastNowPlayingTrackId = -1L; private var lastNowPlayingAtMs = 0L
+    @Volatile private var lastNowPlayingTrackId = -1L; @Volatile private var lastNowPlayingAtMs = 0L
 
     fun init(ctx: Context) {
         if (prefs != null) return
@@ -193,13 +194,14 @@ object LastFmStore {
     private suspend fun flushPendingScrobblesInternal() {
         val ctx = appCtx ?: return
         scrobbleMutex.withLock {
+            val myEpoch = authEpoch
             val st = _state.value
             if (!st.scrobbleEnabled || !st.isScrobbleAuthorized || pendingQueue.isEmpty()) return
             var pendingDirty = false
             var removedSinceSave = 0
             var latestProfile: LastFmProfile? = null
             try {
-                while (pendingQueue.isNotEmpty()) {
+                while (pendingQueue.isNotEmpty() && authEpoch == myEpoch) {
                     val cur = _state.value; if (!cur.scrobbleEnabled || !cur.isScrobbleAuthorized) break
                     val item = pendingQueue.first()
                     try {
@@ -211,11 +213,19 @@ object LastFmStore {
                             pendingDirty = false
                             removedSinceSave = 0
                         }
-                        val upd = _state.value.profile?.let { p ->
-                            p.copy(totalScrobbles = p.totalScrobbles + 1L, recentTracks = (listOf(LastFmTrack(item.artist, item.title, 0, item.timestampSec, item.album)) + p.recentTracks).take(1000))
+                        var updatedProf: LastFmProfile? = null
+                        _state.update { curSt ->
+                            if (authEpoch != myEpoch) return@update curSt
+                            val upd = curSt.profile?.let { p ->
+                                p.copy(
+                                    totalScrobbles = p.totalScrobbles + 1L,
+                                    recentTracks = (listOf(LastFmTrack(item.artist, item.title, 0, item.timestampSec, item.album)) + p.recentTracks).take(1000)
+                                )
+                            }
+                            updatedProf = upd
+                            curSt.copy(pendingScrobblesCount = pendingQueue.size, lastScrobbled = "${item.artist} — ${item.title}", authError = null, profile = upd)
                         }
-                        if (upd != null) latestProfile = upd
-                        _state.update { it.copy(pendingScrobblesCount = pendingQueue.size, lastScrobbled = "${item.artist} — ${item.title}", authError = null, profile = upd ?: it.profile) }
+                        if (updatedProf != null) latestProfile = updatedProf
                         if (pendingQueue.isNotEmpty()) delay(300L)
                     } catch (e: LbApiException) {
                         if (e.code == 401) { handleInvalidSession(); break }
@@ -228,8 +238,10 @@ object LastFmStore {
                     } catch (_: Exception) { break }
                 }
             } finally {
-                if (pendingDirty) savePendingScrobbles(ctx, pendingQueue)
-                latestProfile?.let { saveCache(ctx, it) }
+                if (authEpoch == myEpoch) {
+                    if (pendingDirty) savePendingScrobbles(ctx, pendingQueue)
+                    latestProfile?.let { saveCache(ctx, it) }
+                }
             }
         }
     }
@@ -246,6 +258,7 @@ object LastFmStore {
             return
         }
         _state.update { it.copy(isSyncing = true, error = null) }
+        val myEpoch = authEpoch
         syncJob?.cancel()
         syncJob = scope.launch {
             try {
@@ -283,6 +296,7 @@ object LastFmStore {
                     topArtistsMonth = parseArtists(artMonJ), topTracksOverall = parseRecordings(trkAllJ),
                     topTracksMonth = parseRecordings(trkMonJ), lovedTracks = loved
                 )
+                if (authEpoch != myEpoch) return@launch
                 saveCache(ctx, prof)
                 val curRange = _state.value.selectedRange
                 _state.update { it.copy(username = user, sessionKey = tok, isSyncing = false, error = null, profile = prof, statsCache = emptyMap(), canLoadMoreRecent = prof.totalScrobbles > recent.size) }
@@ -495,9 +509,20 @@ object LastFmStore {
         if (user.isNotBlank() || sessionKey.isNotBlank()) sync(user, sessionKey, silent = true)
     }
     fun disconnect() {
+        authEpoch++
         syncJob?.cancel(); statsJob?.cancel(); nowPlayingJob?.cancel(); prefs?.edit()?.clear()?.apply()
-        appCtx?.let { runCatching { File(it.filesDir, "lb_profile.json").delete() }; runCatching { File(it.filesDir, "lb_pending.json").delete() } }
-        scope.launch { scrobbleMutex.withLock { pendingQueue.clear() } }
+        val ctx = appCtx
+        scope.launch {
+            scrobbleMutex.withLock {
+                pendingQueue.clear()
+                synchronized(fileLock) {
+                    ctx?.let {
+                        runCatching { File(it.filesDir, "lb_profile.json").delete() }
+                        runCatching { File(it.filesDir, "lb_pending.json").delete() }
+                    }
+                }
+            }
+        }
         _state.value = LastFmUiState()
     }
     fun buildAiContextPrompt(current: Track?, next: Track?): String {

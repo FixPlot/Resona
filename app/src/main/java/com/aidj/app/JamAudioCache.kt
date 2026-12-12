@@ -113,31 +113,49 @@ object JamAudioCache {
                         .get()
                         .build()
 
-                    dlClient.newCall(req).execute().use { resp ->
-                        if (!resp.isSuccessful) {
-                            return@withPermit Result.failure(IllegalStateException("HTTP ${resp.code} (${track.title})"))
-                        }
-                        val body = resp.body ?: return@withPermit Result.failure(IllegalStateException("Empty audio stream"))
-                        var total = 0L
-                        val buf = ByteArray(32768)
-                        body.byteStream().use { ins ->
-                            FileOutputStream(tmp).use { fos ->
-                                while (true) {
-                                    ensureActive()
-                                    val n = ins.read(buf)
-                                    if (n <= 0) break
-                                    fos.write(buf, 0, n)
-                                    total += n
+                    val call = dlClient.newCall(req)
+                    val cancelHook = coroutineContext[Job]?.invokeOnCompletion {
+                        if (it is CancellationException) call.cancel()
+                    }
+                    try {
+                        call.execute().use { resp ->
+                            if (!resp.isSuccessful) {
+                                return@withPermit Result.failure(IllegalStateException("HTTP ${resp.code} (${track.title})"))
+                            }
+                            val body = resp.body ?: return@withPermit Result.failure(IllegalStateException("Empty audio stream"))
+                            val expectedLen = body.contentLength()
+                            if (expectedLen > MAX_CACHE_BYTES) {
+                                return@withPermit Result.failure(IllegalStateException("Jam track too large ($expectedLen B)"))
+                            }
+                            var total = 0L
+                            var tooLarge = false
+                            val buf = ByteArray(32768)
+                            body.byteStream().use { ins ->
+                                FileOutputStream(tmp).use { fos ->
+                                    while (true) {
+                                        ensureActive()
+                                        val n = ins.read(buf)
+                                        if (n <= 0) break
+                                        total += n
+                                        if (total > MAX_CACHE_BYTES) { tooLarge = true; break }
+                                        fos.write(buf, 0, n)
+                                    }
                                 }
                             }
+                            if (tooLarge || total < 256L || (expectedLen > 0L && total < expectedLen)) {
+                                runCatching { tmp.delete() }
+                                val msg = when {
+                                    tooLarge -> "Jam track exceeds cache limit"
+                                    expectedLen > 0L && total < expectedLen -> "Truncated Jam track ($total/$expectedLen B)"
+                                    else -> "Incomplete Jam track ($total B)"
+                                }
+                                return@withPermit Result.failure(IllegalStateException(msg))
+                            }
                         }
-                        if (total < 256L) {
-                            runCatching { tmp.delete() }
-                            return@withPermit Result.failure(IllegalStateException("Incomplete Jam track ($total B)"))
-                        }
+                    } finally {
+                        cancelHook?.dispose()
                     }
 
-                    if (outFile.exists()) outFile.delete()
                     if (!tmp.renameTo(outFile)) {
                         tmp.copyTo(outFile, overwrite = true)
                         tmp.delete()

@@ -34,9 +34,15 @@ object JamManager {
     private val errHandler = CoroutineExceptionHandler { _, e -> android.util.Log.e("ResonaJam", "Jam bg error", e) }
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO + errHandler)
     private val jsonMedia = "application/json; charset=utf-8".toMediaType()
+    private class JamHttpException(val code: Int, message: String) : IllegalStateException(message)
+
     private val revGen = AtomicLong(1L)
     private val transIdGen = AtomicLong(1L)
+    private val sessionGen = AtomicLong(0L)
     private val snapshotMutex = Mutex()
+    @Volatile private var hostSessionId: String = ""
+    @Volatile private var joinedHostSessionId: String = ""
+    private var joinJob: Job? = null
 
     private var appCtx: Context? = null
     @Volatile private var selfId: String = ""
@@ -242,7 +248,11 @@ object JamManager {
 
     fun startHostSession() {
         val ctx = appCtx ?: return
+        joinJob?.cancel(); joinJob = null
         if (_state.value.isGuest) stopSession(silent = true)
+        sessionGen.incrementAndGet()
+        hostSessionId = UUID.randomUUID().toString().take(12)
+        joinedHostSessionId = ""
         if (PhoneConnectManager.state.value.controlPcMode) PhoneConnectManager.setControlPcMode(false)
         val ip = PhoneConnectManager.ensureServerForJam()
         peersMap.clear()
@@ -274,7 +284,11 @@ object JamManager {
 
     fun stopSession(silent: Boolean = false, fromRelease: Boolean = false) {
         val cur = _state.value
-        if (!cur.isActive) return
+        joinJob?.cancel(); joinJob = null
+        if (!cur.isActive && !cur.isConnecting) return
+        sessionGen.incrementAndGet()
+        hostSessionId = ""
+        joinedHostSessionId = ""
         hostMaintenanceJob?.cancel(); hostMaintenanceJob = null
         pushDebounceJob?.cancel(); pushDebounceJob = null
         guestSyncJob?.cancel(); guestSyncJob = null
@@ -401,10 +415,14 @@ object JamManager {
         if (_state.value.isActive) stopSession(silent = true)
         if (PhoneConnectManager.state.value.controlPcMode) PhoneConnectManager.setControlPcMode(false)
 
+        joinJob?.cancel()
+        val myGen = sessionGen.incrementAndGet()
         _state.update { it.copy(isConnecting = true, lastError = null) }
-        scope.launch {
+        joinJob = scope.launch {
+            var serverAcquired = false
             try {
                 val myIp = PhoneConnectManager.ensureServerForJam()
+                serverAcquired = true
                 val myPin = PhoneConnectManager.state.value.let { if (it.requireLanPin) it.lanPin else "" }
                 val localTracks = DjEngine.state.value.allTracks.filter { !it.isRadio && !it.isRemoteJam }
 
@@ -432,6 +450,10 @@ object JamManager {
                 val resp = JSONObject(respStr)
                 if (!resp.optBoolean("ok", false)) {
                     error(resp.optString("error", "Join failed"))
+                }
+                if (sessionGen.get() != myGen) {
+                    PhoneConnectManager.releaseServerForJam()
+                    return@launch
                 }
 
                 synchronized(ntpSamples) { ntpSamples.clear() }
@@ -468,17 +490,23 @@ object JamManager {
                     runCatching { pollHostOnce(addr, pin, clockOnly = true) }
                 }
 
-                startGuestSyncLoop(addr, pin)
+                if (sessionGen.get() != myGen || !_state.value.isGuest) return@launch
+                startGuestSyncLoop(addr, pin, myGen)
                 val en = AppStrings.current().isEn
                 AppToast.show(if (en) "Joined $hostName" else "Подключено к $hostName")
             } catch (e: CancellationException) {
+                if (serverAcquired && sessionGen.get() != myGen && !_state.value.isActive) {
+                    PhoneConnectManager.releaseServerForJam()
+                }
                 throw e
             } catch (e: Exception) {
-                PhoneConnectManager.releaseServerForJam()
-                val en = AppStrings.current().isEn
-                val msg = e.message?.take(120) ?: if (en) "Failed to join Jam" else "Не удалось подключиться"
-                _state.update { it.copy(isConnecting = false, role = JamRole.NONE, lastError = msg) }
-                AppToast.show(msg, isError = true)
+                if (serverAcquired) PhoneConnectManager.releaseServerForJam()
+                if (sessionGen.get() == myGen) {
+                    val en = AppStrings.current().isEn
+                    val msg = e.message?.take(120) ?: if (en) "Failed to join Jam" else "Не удалось подключиться"
+                    _state.update { it.copy(isConnecting = false, role = JamRole.NONE, lastError = msg) }
+                    AppToast.show(msg, isError = true)
+                }
             }
         }
     }
@@ -538,8 +566,8 @@ object JamManager {
                 }
             }
         }
-        trackDtoRegistry.clear()
         trackDtoRegistry.putAll(nextReg)
+        trackDtoRegistry.keys.retainAll(nextReg.keys)
         DjEngine.setJamExtraTracks(if (_state.value.sharedPool) remotes else emptyList())
     }
 
@@ -572,6 +600,7 @@ object JamManager {
 
         return JSONObject()
             .put("ok", true)
+            .put("sessionId", hostSessionId)
             .put("revision", revGen.get())
             .put("hostId", selfId)
             .put("hostNowMs", nowRt)
@@ -648,14 +677,17 @@ object JamManager {
 
     private fun broadcastEventToPeers(eventType: String) {
         if (!_state.value.isHost || peersMap.isEmpty()) return
-        val payload = JSONObject()
-            .put("type", eventType)
-            .put("sync", buildHostSyncJson())
-            .toString()
-        val targets = peersMap.values.toList()
-        for (p in targets) {
-            scope.launch {
-                runCatching { postToPeer(p.host, p.port, p.pin, "/jam/event", payload) }
+        scope.launch {
+            if (!_state.value.isHost || peersMap.isEmpty()) return@launch
+            val payload = JSONObject()
+                .put("type", eventType)
+                .put("sync", buildHostSyncJson())
+                .toString()
+            val targets = peersMap.values.toList()
+            for (p in targets) {
+                launch {
+                    runCatching { postToPeer(p.host, p.port, p.pin, "/jam/event", payload) }
+                }
             }
         }
     }
@@ -676,6 +708,10 @@ object JamManager {
 
         if (method == "POST" && path == "/jam/event") {
             if (!jSt.isGuest) return 200 to """{"ok":false}"""
+            val expectedHost = jSt.hostAddress.substringBefore(':').trim()
+            if (expectedHost.isNotBlank() && remoteIp.isNotBlank() && remoteIp != "unknown" && remoteIp != expectedHost) {
+                return 403 to """{"ok":false,"error":"Unexpected event source"}"""
+            }
             val o = runCatching { JSONObject(bodyStr) }.getOrNull() ?: return 400 to """{"ok":false}"""
             val type = o.optString("type", "state")
             if (type == "closed") {
@@ -705,7 +741,7 @@ object JamManager {
                 val pName = o.optString("name", "Guest").trim().ifEmpty { "Guest" }
                 val pHost = remoteIp.takeIf { it.isNotBlank() && it != "unknown" && !it.startsWith("127.") }
                     ?: o.optString("host", "").trim()
-                val pPort = o.optInt("port", PhoneConnectManager.PHONE_HTTP_PORT)
+                val pPort = o.optInt("port", PhoneConnectManager.PHONE_HTTP_PORT).takeIf { it in 1..65535 } ?: PhoneConnectManager.PHONE_HTTP_PORT
                 val pPin = o.optString("pin", "")
                 val tArr = o.optJSONArray("tracks")
                 val dtos = ArrayList<JamTrackDto>(tArr?.length() ?: 0)
@@ -719,9 +755,10 @@ object JamManager {
                         }
                     }
                 }
+                val prevRank = peersMap[pid]?.rank ?: JamMemberRank.CO_DJ
                 peersMap[pid] = JamPeer(
                     id = pid, name = pName, host = pHost, port = pPort, pin = pPin,
-                    rank = JamMemberRank.CO_DJ, trackCount = dtos.size, lastSeenMs = System.currentTimeMillis()
+                    rank = prevRank, trackCount = dtos.size, lastSeenMs = System.currentTimeMillis()
                 )
                 peerCatalogs[pid] = dtos
                 syncPeersUi()
@@ -775,16 +812,15 @@ object JamManager {
                 val cid = o.optString("id", "").trim()
                 val cmd = o.optString("cmd", "")
                 val peer = peersMap[cid]
-                if (peer != null) {
-                    peersMap[cid] = peer.copy(lastSeenMs = System.currentTimeMillis())
-                    if (peer.rank == JamMemberRank.LISTENER && cmd != "enqueueTrack") {
-                        return 403 to """{"ok":false,"error":"Listener cannot control playback"}"""
-                    }
+                    ?: return 403 to """{"ok":false,"error":"Not a Jam member"}"""
+                peersMap[cid] = peer.copy(lastSeenMs = System.currentTimeMillis())
+                if (peer.rank == JamMemberRank.LISTENER && cmd != "enqueueTrack") {
+                    return 403 to """{"ok":false,"error":"Listener cannot control playback"}"""
                 }
                 val trackObj = o.optJSONObject("track")
-                val fallbackHost = peer?.host ?: remoteIp
-                val fallbackPort = peer?.port ?: PhoneConnectManager.PHONE_HTTP_PORT
-                val fallbackPin = peer?.pin ?: ""
+                val fallbackHost = peer.host.ifBlank { remoteIp }
+                val fallbackPort = peer.port.takeIf { it in 1..65535 } ?: PhoneConnectManager.PHONE_HTTP_PORT
+                val fallbackPin = peer.pin
 
                 scope.launch(Dispatchers.Main) {
                     when (cmd) {
@@ -813,7 +849,10 @@ object JamManager {
                         }
                         "playTrack", "enqueueTrack" -> {
                             if (trackObj != null) {
-                                val dto = JamTrackDto.fromJson(trackObj, fallbackHost, fallbackPin, fallbackPort)
+                                val rawDto = JamTrackDto.fromJson(trackObj, fallbackHost, fallbackPin, fallbackPort)
+                                val dto = if (rawDto.ownerId == cid || rawDto.ownerId.isBlank()) {
+                                    rawDto.copy(ownerId = cid, ownerName = peer.name, ownerHost = fallbackHost, ownerPort = fallbackPort, ownerPin = fallbackPin)
+                                } else rawDto
                                 val localTracks = DjEngine.state.value.allTracks
                                 val resolved = dto.toRemoteTrack(localTracks, selfId)
                                 if (resolved.isRemoteJam) trackDtoRegistry[resolved.id] = dto
@@ -832,22 +871,47 @@ object JamManager {
     // ------------------------------------------------------------------
     // Guest sync loop, mini-NTP filter, OkHttp local cache & remote commands
     // ------------------------------------------------------------------
-    private fun startGuestSyncLoop(addr: String, pin: String) {
+    private fun startGuestSyncLoop(addr: String, pin: String, myGen: Long) {
         guestSyncJob?.cancel()
         guestSyncJob = scope.launch {
             var failCount = 0
-            while (isActive && _state.value.isGuest) {
+            while (isActive && sessionGen.get() == myGen && _state.value.isGuest) {
                 try {
                     pollHostOnce(addr, pin, clockOnly = false)
                     failCount = 0
                 } catch (e: CancellationException) {
                     throw e
+                } catch (e: JamHttpException) {
+                    if (e.code == 401 || e.code == 403 || e.code == 404) {
+                        if (sessionGen.get() == myGen) {
+                            val en = AppStrings.current().isEn
+                            val msg = if (e.code == 404) {
+                                if (en) "Host ended the Jam session" else "Хост завершил сессию Jam"
+                            } else {
+                                if (en) "Disconnected from Jam (HTTP ${e.code})" else "Отключено от Jam (HTTP ${e.code})"
+                            }
+                            AppToast.show(msg, isError = e.code != 404)
+                            stopSession(silent = true)
+                        }
+                        return@launch
+                    }
+                    failCount++
+                    if (failCount >= 6) {
+                        if (sessionGen.get() == myGen) {
+                            val en = AppStrings.current().isEn
+                            AppToast.show(if (en) "Lost connection to Jam host" else "Потеряна связь с хостом Jam", isError = true)
+                            stopSession(silent = true)
+                        }
+                        return@launch
+                    }
                 } catch (e: Exception) {
                     failCount++
                     if (failCount >= 6) {
-                        val en = AppStrings.current().isEn
-                        AppToast.show(if (en) "Lost connection to Jam host" else "Потеряна связь с хостом Jam", isError = true)
-                        stopSession(silent = true)
+                        if (sessionGen.get() == myGen) {
+                            val en = AppStrings.current().isEn
+                            AppToast.show(if (en) "Lost connection to Jam host" else "Потеряна связь с хостом Jam", isError = true)
+                            stopSession(silent = true)
+                        }
                         return@launch
                     }
                 }
@@ -865,7 +929,7 @@ object JamManager {
             .get()
             .build()
         val body = PhoneConnectManager.lanClient.newCall(req).execute().use { r ->
-            if (!r.isSuccessful) error("HTTP ${r.code}")
+            if (!r.isSuccessful) throw JamHttpException(r.code, "HTTP ${r.code}")
             r.body?.string().orEmpty()
         }
         val t1 = SystemClock.elapsedRealtime()
@@ -895,11 +959,13 @@ object JamManager {
         val failAt = failedDownloads[track.id] ?: 0L
         if (failAt > 0L && SystemClock.elapsedRealtime() - failAt < 6_000L) return
 
+        val myGen = sessionGen.get()
         activeDownloadTrackId = track.id
         _state.update { it.copy(isBufferingTrack = true, lastError = null) }
         scope.launch {
             val res = JamAudioCache.ensureDownloaded(ctx, track)
             if (activeDownloadTrackId == track.id) activeDownloadTrackId = 0L
+            if (sessionGen.get() != myGen || !_state.value.isGuest) return@launch
             res.onSuccess {
                 failedDownloads.remove(track.id)
                 if (desiredDownloadTrackId == track.id) {
@@ -929,6 +995,13 @@ object JamManager {
     ) = snapshotMutex.withLock {
         val ctx = appCtx ?: return@withLock
         if (!_state.value.isGuest) return@withLock
+        val sid = o.optString("sessionId", "").trim()
+        if (sid.isNotEmpty() && joinedHostSessionId.isNotEmpty() && sid != joinedHostSessionId) {
+            lastAppliedRevision = -1L
+            lastExecutedTransitionId = -1L
+            lastHostQueueSig = ""
+        }
+        if (sid.isNotEmpty()) joinedHostSessionId = sid
         val rev = o.optLong("revision", 0L)
         if (!forceReapply && rev > 0L && rev < lastAppliedRevision) return@withLock
         if (rev >= lastAppliedRevision) {

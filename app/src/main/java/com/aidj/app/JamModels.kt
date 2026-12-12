@@ -100,16 +100,22 @@ data class JamTrackDto(
         if (ownerId == selfId) {
             localTracks.firstOrNull { it.id == ownerTrackId }?.let { return it }
         }
-        val matchKey = "${artist.trim().lowercase(Locale.ROOT)}::${title.trim().lowercase(Locale.ROOT)}"
+        val cleanArtist = artist.trim()
+        val cleanTitle = title.trim()
+        val matchKey = "${cleanArtist.lowercase(Locale.ROOT)}::${cleanTitle.lowercase(Locale.ROOT)}"
         localTracks.firstOrNull {
             fileName.isNotBlank() && it.fileName.equals(fileName, ignoreCase = true)
         }?.let { return it }
-        localTracks.firstOrNull {
-            "${it.artist.trim().lowercase(Locale.ROOT)}::${it.title.trim().lowercase(Locale.ROOT)}" == matchKey
-        }?.let { return it }
+        if (cleanTitle.isNotEmpty() && cleanArtist.isNotEmpty() && !cleanArtist.equals("Unknown", true)) {
+            localTracks.firstOrNull {
+                "${it.artist.trim().lowercase(Locale.ROOT)}::${it.title.trim().lowercase(Locale.ROOT)}" == matchKey
+            }?.let { return it }
+        }
 
         val pinSuffix = if (ownerPin.isNotBlank()) "?pin=${URLEncoder.encode(ownerPin, "UTF-8")}" else ""
-        val base = "http://$ownerHost:$ownerPort"
+        val safeHost = if (ownerHost.contains(':') && !ownerHost.startsWith("[")) "[$ownerHost]" else ownerHost
+        val safePort = if (ownerPort in 1..65535) ownerPort else PhoneConnectManager.PHONE_HTTP_PORT
+        val base = "http://$safeHost:$safePort"
         val streamUri = Uri.parse("$base/track/$ownerTrackId$pinSuffix")
         val artUrl = "$base/art/$ownerTrackId$pinSuffix"
         val lyrUrl = "$base/lyrics/$ownerTrackId$pinSuffix"
@@ -205,7 +211,8 @@ data class JamTrackDto(
                 rawHost.isBlank() || rawHost.startsWith("127.") -> fallbackHost
                 else -> rawHost
             }
-            val port = if (forceHost && fallbackPort > 0) fallbackPort else o.optInt("op", fallbackPort)
+            val rawPort = o.optInt("op", fallbackPort)
+            val port = if (forceHost && fallbackPort in 1..65535) fallbackPort else if (rawPort in 1..65535) rawPort else fallbackPort
             val rawPin = o.optString("opin", "").trim()
             val p = if (forceHost && rawPin.isEmpty()) fallbackPin else rawPin.ifEmpty { fallbackPin }
             return JamTrackDto(

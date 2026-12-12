@@ -88,6 +88,7 @@ internal class VisualizerGlController : TextureView.SurfaceTextureListener {
     @Volatile private var running = false
     @Volatile private var renderThread: Thread? = null
     @Volatile private var surfaceTexture: SurfaceTexture? = null
+    @Volatile private var releaseSurfaceOnExit = false
     @Volatile private var viewW = 1
     @Volatile private var viewH = 1
     @Volatile private var sizeDirty = true
@@ -135,6 +136,7 @@ internal class VisualizerGlController : TextureView.SurfaceTextureListener {
         synchronized(lifecycleLock) {
             stopThreadLocked()
             surfaceTexture = surface
+            releaseSurfaceOnExit = false
             viewW = width.coerceAtLeast(1)
             viewH = height.coerceAtLeast(1)
             sizeDirty = true
@@ -155,8 +157,12 @@ internal class VisualizerGlController : TextureView.SurfaceTextureListener {
 
     override fun onSurfaceTextureDestroyed(surface: SurfaceTexture): Boolean {
         synchronized(lifecycleLock) {
-            stopThreadLocked()
+            val stopped = stopThreadLocked()
             surfaceTexture = null
+            if (!stopped) {
+                releaseSurfaceOnExit = true
+                return false
+            }
         }
         return true
     }
@@ -170,14 +176,16 @@ internal class VisualizerGlController : TextureView.SurfaceTextureListener {
         }
     }
 
-    private fun stopThreadLocked() {
+    private fun stopThreadLocked(): Boolean {
         running = false
         notifyWake()
         val t = renderThread
         renderThread = null
         if (t != null && t !== Thread.currentThread()) {
-            try { t.join(500L) } catch (_: InterruptedException) {}
+            try { t.join(1500L) } catch (_: InterruptedException) {}
+            return !t.isAlive
         }
+        return true
     }
 
     private fun runGlLoop(st: SurfaceTexture) {
@@ -285,24 +293,30 @@ internal class VisualizerGlController : TextureView.SurfaceTextureListener {
             }
 
             fun ensureFbos(w: Int, h: Int, q: VisualizerQuality) {
+                if (w <= 0 || h <= 0) return
                 val maxSide = max(w, h).coerceAtLeast(1)
                 val targetScale = minOf(q.scale, q.maxDim.toFloat() / maxSide.toFloat())
                 val tw = (w * targetScale).roundToInt().coerceIn(96, q.maxDim)
                 val th = (h * targetScale).roundToInt().coerceIn(96, q.maxDim)
                 if (tw == fboW && th == fboH && lastQuality == q) return
-                fboW = tw
-                fboH = th
-                lastQuality = q
+                var ok = true
                 for (i in 0..1) {
                     GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, fboTex[i])
                     GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MIN_FILTER, GLES30.GL_LINEAR)
                     GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MAG_FILTER, GLES30.GL_LINEAR)
                     GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_S, GLES30.GL_CLAMP_TO_EDGE)
                     GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_T, GLES30.GL_CLAMP_TO_EDGE)
-                    GLES30.glTexImage2D(GLES30.GL_TEXTURE_2D, 0, GLES30.GL_RGBA, fboW, fboH, 0, GLES30.GL_RGBA, GLES30.GL_UNSIGNED_BYTE, null)
+                    GLES30.glTexImage2D(GLES30.GL_TEXTURE_2D, 0, GLES30.GL_RGBA, tw, th, 0, GLES30.GL_RGBA, GLES30.GL_UNSIGNED_BYTE, null)
                     GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, fbo[i])
                     GLES30.glFramebufferTexture2D(GLES30.GL_FRAMEBUFFER, GLES30.GL_COLOR_ATTACHMENT0, GLES30.GL_TEXTURE_2D, fboTex[i], 0)
+                    if (GLES30.glCheckFramebufferStatus(GLES30.GL_FRAMEBUFFER) != GLES30.GL_FRAMEBUFFER_COMPLETE) ok = false
                 }
+                if (!ok) {
+                    fboW = 0; fboH = 0
+                    GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0)
+                    return
+                }
+                fboW = tw; fboH = th; lastQuality = q
                 clearFbos()
             }
 
@@ -358,7 +372,7 @@ internal class VisualizerGlController : TextureView.SurfaceTextureListener {
                 }
 
                 if (mainProgram == 0 || fboW <= 0 || fboH <= 0) {
-                    Thread.sleep(30L)
+                    synchronized(wakeLock) { if (running) try { wakeLock.wait(30L) } catch (_: InterruptedException) {} }
                     continue
                 }
 
@@ -420,8 +434,10 @@ internal class VisualizerGlController : TextureView.SurfaceTextureListener {
                     val byteV = (v * 255f).roundToInt().coerceIn(0, 255).toByte()
                     audioBytes.put(byteV); audioBytes.put(byteV); audioBytes.put(byteV); audioBytes.put(255.toByte())
                 }
+                val wLast = (smoothWave.size - 1).coerceAtLeast(0)
                 for (x in 0 until 64) {
-                    val v = (0.5f + smoothWave[x] * 0.48f).coerceIn(0f, 1f)
+                    val wi = if (wLast == 63) x else ((x / 63f) * wLast).roundToInt().coerceIn(0, wLast)
+                    val v = (0.5f + smoothWave[wi] * 0.48f).coerceIn(0f, 1f)
                     val byteV = (v * 255f).roundToInt().coerceIn(0, 255).toByte()
                     audioBytes.put(byteV); audioBytes.put(byteV); audioBytes.put(byteV); audioBytes.put(255.toByte())
                 }
@@ -479,7 +495,10 @@ internal class VisualizerGlController : TextureView.SurfaceTextureListener {
                 if (uTexLoc >= 0) GLES30.glUniform1i(uTexLoc, 0)
                 GLES30.glDrawArrays(GLES30.GL_TRIANGLE_STRIP, 0, 4)
 
-                EGL14.eglSwapBuffers(display, surface)
+                if (!EGL14.eglSwapBuffers(display, surface)) {
+                    val err = EGL14.eglGetError()
+                    if (err == EGL14.EGL_CONTEXT_LOST || err == EGL14.EGL_BAD_SURFACE || err == EGL14.EGL_BAD_NATIVE_WINDOW) break
+                }
 
                 readIdx = writeIdx
                 simTime += dt
@@ -506,7 +525,10 @@ internal class VisualizerGlController : TextureView.SurfaceTextureListener {
                 runCatching { EGL14.eglMakeCurrent(display, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_CONTEXT) }
                 if (surface != EGL14.EGL_NO_SURFACE) runCatching { EGL14.eglDestroySurface(display, surface) }
                 if (context != EGL14.EGL_NO_CONTEXT) runCatching { EGL14.eglDestroyContext(display, context) }
-                runCatching { EGL14.eglTerminate(display) }
+                runCatching { EGL14.eglReleaseThread() }
+            }
+            if (releaseSurfaceOnExit) {
+                runCatching { st.release() }
             }
         }
     }
@@ -520,6 +542,10 @@ internal class VisualizerGlController : TextureView.SurfaceTextureListener {
             return 0 to ("FS: " + (fs.second ?: "error"))
         }
         val prog = GLES30.glCreateProgram()
+        if (prog == 0) {
+            GLES30.glDeleteShader(vs.first); GLES30.glDeleteShader(fs.first)
+            return 0 to "glCreateProgram failed"
+        }
         GLES30.glAttachShader(prog, vs.first)
         GLES30.glAttachShader(prog, fs.first)
         GLES30.glLinkProgram(prog)

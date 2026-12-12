@@ -89,7 +89,7 @@ object AppIconManager {
     val state = _state.asStateFlow()
 
     private fun aliasClass(ctx: Context, icon: AppIconStyle, name: AppLauncherName): ComponentName =
-        ComponentName(ctx.packageName, "${ctx.packageName}.Launcher${icon.aliasKey}${name.aliasKey}")
+        ComponentName(ctx.packageName, "com.aidj.app.Launcher${icon.aliasKey}${name.aliasKey}")
 
     private val bgScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 

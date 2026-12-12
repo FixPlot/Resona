@@ -147,6 +147,7 @@ class DeckFxBridge(val lane: Int) {
 
 object AudioTrackRunner {
     private val lifecycleLock = Any()
+    private val trackLock = Any()
     private val lock = ReentrantLock()
     private val wakeCond = lock.newCondition()
     @Volatile private var running = false
@@ -163,7 +164,7 @@ object AudioTrackRunner {
 
     fun setPreferredDevice(device: android.media.AudioDeviceInfo?) {
         preferredDevice = device
-        synchronized(lifecycleLock) {
+        synchronized(trackLock) {
             runCatching { track?.setPreferredDevice(device) }
         }
     }
@@ -202,12 +203,16 @@ object AudioTrackRunner {
     private fun stopLocked() {
         running = false
         lock.withLock { wakeCond.signalAll() }
+        synchronized(trackLock) { runCatching { track?.pause(); track?.flush() } }
         val t = worker; worker = null
-        runCatching { track?.pause(); track?.flush() }
-        try { t?.join(500L) } catch (_: InterruptedException) {}
-        val at = track; track = null
+        try { t?.join(700L) } catch (_: InterruptedException) {}
+        val at = synchronized(trackLock) {
+            val old = track
+            track = null
+            sessionId = 0
+            old
+        }
         runCatching { at?.stop(); at?.release() }
-        sessionId = 0
     }
 
     private fun openTrack(sr: Int, tryFloat: Boolean, fxBypass: Boolean): Triple<AudioTrack, Boolean, Int>? = runCatching {
@@ -285,19 +290,28 @@ object AudioTrackRunner {
                     runCatching { Thread.sleep(60L) }
                     if (!running) break
                     if (res == AudioTrack.ERROR_DEAD_OBJECT || res == AudioTrack.ERROR_INVALID_OPERATION) {
-                        runCatching { at.stop(); at.release() }
                         val reopened = openTrack(sr, isFloat, fxBypassMode) ?: openTrack(48000, false, fxBypassMode)
-                        if (reopened != null && running) {
-                            track = reopened.first
-                            isFloat = reopened.second
-                            sampleRate = reopened.third
-                            sessionId = reopened.first.audioSessionId
-                            NativeAudioEngine.configureExternalOutput(sampleRate, isFloat)
-                        } else {
-                            reopened?.first?.release()
-                            track = null
-                            break
+                        var oldToRelease: AudioTrack? = null
+                        var keepGoing = false
+                        synchronized(trackLock) {
+                            if (running && track === at) {
+                                oldToRelease = at
+                                if (reopened != null) {
+                                    track = reopened.first
+                                    isFloat = reopened.second
+                                    sampleRate = reopened.third
+                                    sessionId = reopened.first.audioSessionId
+                                    keepGoing = true
+                                } else {
+                                    track = null
+                                    sessionId = 0
+                                }
+                            }
                         }
+                        if (!keepGoing) runCatching { reopened?.first?.release() }
+                        else NativeAudioEngine.configureExternalOutput(sampleRate, isFloat)
+                        runCatching { oldToRelease?.stop(); oldToRelease?.release() }
+                        if (!keepGoing) break
                     }
                 }
                 if ((++tsTick and 15) == 0 && writtenFrames > 0L) {

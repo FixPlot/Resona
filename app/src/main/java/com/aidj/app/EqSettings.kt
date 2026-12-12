@@ -189,6 +189,9 @@ object EqStore {
     private val persistScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var persistJob: Job? = null
     private val presetsLock = Any()
+    private val presetsFileLock = Any()
+    private var presetsSaveSeq = 0L
+    private var presetsSavedSeq = 0L
     @Volatile private var presetsLoaded = false
 
     private fun ensureCustomPresetsLoaded(ctx: Context) {
@@ -299,6 +302,7 @@ object EqStore {
         val next = block(prev)
         if (next == prev) return
         _config.value = next
+        persistMainPrefs(next)
         AudioSpectrumBus.userDelayOffsetMs = next.spectrumDelayMs.toLong()
         version++
         ResonaAudioEngine.pushMasterDsp(next)
@@ -453,6 +457,17 @@ object EqStore {
         }
     }
 
+    private fun flushCustomPresets(ctx: Context) {
+        synchronized(presetsFileLock) {
+            val (seq, latest) = synchronized(presetsLock) {
+                if (presetsSaveSeq <= presetsSavedSeq) return
+                presetsSaveSeq to _customPresets.value
+            }
+            saveCustomPresets(ctx, latest)
+            synchronized(presetsLock) { if (seq > presetsSavedSeq) presetsSavedSeq = seq }
+        }
+    }
+
     fun saveCustomPreset(rawName: String) {
         val name = rawName.trim().take(32)
         if (name.isEmpty()) return
@@ -468,17 +483,21 @@ object EqStore {
             parametricBands = cur.parametricBands.toList()
         )
         appCtx?.let { ensureCustomPresetsLoaded(it) }
-        val nextList = _customPresets.value.filterNot { it.name.equals(name, ignoreCase = true) } + preset
-        _customPresets.value = nextList
-        appCtx?.let { ctx -> persistScope.launch { saveCustomPresets(ctx, nextList) } }
+        synchronized(presetsLock) {
+            _customPresets.value = _customPresets.value.filterNot { it.name.equals(name, ignoreCase = true) } + preset
+            presetsSaveSeq++
+        }
+        appCtx?.let { ctx -> persistScope.launch { flushCustomPresets(ctx) } }
         update { it.copy(preset = EqPreset.CUSTOM, activeCustomPreset = name) }
     }
 
     fun deleteCustomPreset(name: String) {
         appCtx?.let { ensureCustomPresetsLoaded(it) }
-        val nextList = _customPresets.value.filterNot { it.name.equals(name, ignoreCase = true) }
-        _customPresets.value = nextList
-        appCtx?.let { ctx -> persistScope.launch { saveCustomPresets(ctx, nextList) } }
+        synchronized(presetsLock) {
+            _customPresets.value = _customPresets.value.filterNot { it.name.equals(name, ignoreCase = true) }
+            presetsSaveSeq++
+        }
+        appCtx?.let { ctx -> persistScope.launch { flushCustomPresets(ctx) } }
         if (_config.value.activeCustomPreset.equals(name, ignoreCase = true)) {
             update { it.copy(activeCustomPreset = null) }
         }
@@ -511,9 +530,11 @@ object EqStore {
 
         val imported = parsePowerampJson(raw, fallbackName) ?: parseAutoEqText(raw, fallbackName) ?: return null
         ensureCustomPresetsLoaded(ctx.applicationContext)
-        val nextList = _customPresets.value.filterNot { it.name.equals(imported.name, ignoreCase = true) } + imported
-        _customPresets.value = nextList
-        saveCustomPresets(ctx.applicationContext, nextList)
+        synchronized(presetsLock) {
+            _customPresets.value = _customPresets.value.filterNot { it.name.equals(imported.name, ignoreCase = true) } + imported
+            presetsSaveSeq++
+        }
+        flushCustomPresets(ctx.applicationContext)
         applyCustomPreset(imported)
         return imported
     }
@@ -754,6 +775,7 @@ object EqStore {
             if (existing != null) {
                 jsonToConfig(existing, _config.value)?.let { loaded ->
                     _config.value = loaded
+                    persistMainPrefs(loaded)
                     AudioSpectrumBus.userDelayOffsetMs = loaded.spectrumDelayMs.toLong()
                     version++
                     ResonaAudioEngine.pushMasterDsp(loaded)

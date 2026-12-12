@@ -99,7 +99,20 @@ fun LyricsEditorScreen(
     val st by DjEngine.state.collectAsState()
 
     var draft by remember(track.id) {
-        mutableStateOf(LyricsEditorCodec.fromTrackLyrics(initialLyrics, LyricsLoader.loadRawText(ctx, track)))
+        mutableStateOf(LyricsEditorCodec.fromTrackLyrics(initialLyrics, null))
+    }
+    var userEdited by remember(track.id) { mutableStateOf(false) }
+    var draftLoadRev by remember(track.id) { mutableIntStateOf(0) }
+    LaunchedEffect(track.id) {
+        if (initialLyrics == null || !initialLyrics.hasLyrics) {
+            val raw = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                LyricsLoader.loadRawText(ctx, track)
+            }
+            if (!raw.isNullOrBlank() && !userEdited) {
+                draft = LyricsEditorCodec.fromTrackLyrics(initialLyrics, raw)
+                draftLoadRev++
+            }
+        }
     }
     var activeTab by remember { mutableStateOf(EditorTab.TEXT) }
     var speed by remember(track.id) { mutableFloatStateOf(1.0f) }
@@ -189,12 +202,19 @@ fun LyricsEditorScreen(
                         if (draft.lines.isEmpty()) { AppToast.show(if (en) "Add some text first" else "Сначала добавь текст", isError = true); return@Button }
                         Haptics.snap(ctx, view); saving = true
                         scope.launch {
-                            val ttml = LyricsEditorCodec.toTtml(draft, durMs)
-                            val fallbackLrc = LyricsEditorCodec.toLrc(draft, track)
-                            val ok = LyricsLoader.saveEditedLyrics(ctx, track.id, ttml, fallbackLrc)
-                            saving = false
-                            AppToast.show(if (ok) (if (en) "Lyrics saved" else "Текст сохранён") else (if (en) "Save failed" else "Ошибка сохранения"), isError = !ok)
-                            if (ok) onClose()
+                            try {
+                                val ttml = LyricsEditorCodec.toTtml(draft, durMs)
+                                val fallbackLrc = LyricsEditorCodec.toLrc(draft, track)
+                                val ok = LyricsLoader.saveEditedLyrics(ctx, track.id, ttml, fallbackLrc)
+                                AppToast.show(if (ok) (if (en) "Lyrics saved" else "Текст сохранён") else (if (en) "Save failed" else "Ошибка сохранения"), isError = !ok)
+                                if (ok) onClose()
+                            } catch (e: kotlinx.coroutines.CancellationException) {
+                                throw e
+                            } catch (_: Exception) {
+                                AppToast.show(if (en) "Save failed" else "Ошибка сохранения", isError = true)
+                            } finally {
+                                saving = false
+                            }
                         }
                     },
                     enabled = !saving,
@@ -230,9 +250,9 @@ fun LyricsEditorScreen(
             // Tab content area
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 when (activeTab) {
-                    EditorTab.TEXT -> EditorTextTab(draft = draft, accent = accent, onChange = { draft = it })
-                    EditorTab.SYNC -> EditorSyncTab(draft = draft, posMs = posMs, accent = accent, onUpdate = { fn -> draft = fn(draft) })
-                    EditorTab.TIMING -> EditorTimingTab(draft = draft, posMs = posMs, accent = accent, onChange = { draft = it })
+                    EditorTab.TEXT -> EditorTextTab(draft = draft, accent = accent, loadRev = draftLoadRev, onChange = { userEdited = true; draft = it })
+                    EditorTab.SYNC -> EditorSyncTab(draft = draft, posMs = posMs, accent = accent, onUpdate = { fn -> userEdited = true; draft = fn(draft) })
+                    EditorTab.TIMING -> EditorTimingTab(draft = draft, posMs = posMs, accent = accent, onChange = { userEdited = true; draft = it })
                 }
             }
 
@@ -339,13 +359,14 @@ private fun TransportChip(label: String, onClick: () -> Unit) {
 private fun EditorTextTab(
     draft: EditDraft,
     accent: Color,
+    loadRev: Int = 0,
     onChange: (EditDraft) -> Unit
 ) {
     val en = LocalStrings.current.isEn
     val ctx = LocalContext.current
     val view = LocalView.current
-    var plainMode by remember { mutableStateOf(draft.lines.isEmpty()) }
-    var plainText by remember(plainMode) { mutableStateOf(LyricsEditorCodec.draftToPlainText(draft)) }
+    var plainMode by remember(loadRev) { mutableStateOf(draft.lines.isEmpty()) }
+    var plainText by remember(plainMode, loadRev) { mutableStateOf(LyricsEditorCodec.draftToPlainText(draft)) }
     var editingLineIdx by remember { mutableStateOf<Int?>(null) }
     var sylDialogLineIdx by remember { mutableStateOf<Int?>(null) }
     var bgDialogLineIdx by remember { mutableStateOf<Int?>(null) }
@@ -410,7 +431,7 @@ private fun EditorTextTab(
             )
         } else {
             LazyColumn(Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(bottom = 14.dp)) {
-                itemsIndexed(draft.lines, key = { _, l -> l.id }) { idx, line ->
+                itemsIndexed(draft.lines, key = { kIdx, l -> "${l.id}_$kIdx" }) { idx, line ->
                     Column(
                         Modifier.fillMaxWidth().clip(RoundedCornerShape(13.dp))
                             .background(Color.White.copy(alpha = 0.045f))
@@ -436,8 +457,10 @@ private fun EditorTextTab(
                                 ) {
                                     Text("BG: ${bg.text}", color = accent.copy(alpha = 0.88f), fontSize = 11.5.sp, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
                                     Text("×", color = Color(0xFFF87171), fontSize = 15.sp, fontWeight = FontWeight.Bold, modifier = Modifier.clickable {
-                                        val nextBgs = line.bgVocals.toMutableList().apply { removeAt(bIdx) }
-                                        onChange(draft.copy(lines = draft.lines.toMutableList().apply { this[idx] = line.copy(bgVocals = nextBgs) }))
+                                        if (idx in draft.lines.indices && bIdx in line.bgVocals.indices) {
+                                            val nextBgs = line.bgVocals.toMutableList().apply { removeAt(bIdx) }
+                                            onChange(draft.copy(lines = draft.lines.toMutableList().apply { this[idx] = line.copy(bgVocals = nextBgs) }))
+                                        }
                                     }.padding(horizontal = 6.dp))
                                 }
                             }
@@ -445,23 +468,25 @@ private fun EditorTextTab(
 
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                             MiniPill(if (line.isRight) "V2 →" else "← V1", if (line.isRight) accent else Color.White.copy(alpha = 0.78f)) {
-                                Haptics.tick(ctx, view)
-                                onChange(draft.copy(lines = draft.lines.toMutableList().apply { this[idx] = line.copy(isRight = !line.isRight) }))
+                                if (idx in draft.lines.indices) {
+                                    Haptics.tick(ctx, view)
+                                    onChange(draft.copy(lines = draft.lines.toMutableList().apply { this[idx] = line.copy(isRight = !line.isRight) }))
+                                }
                             }
                             MiniPill(if (en) "+ BG" else "+ Бэк", Color.White.copy(alpha = 0.82f)) { Haptics.tick(ctx, view); bgDialogLineIdx = idx }
                             MiniPill(if (en) "Syl (${line.syllables.size})" else "Слоги (${line.syllables.size})", accent) { Haptics.tick(ctx, view); sylDialogLineIdx = idx }
                             Spacer(Modifier.weight(1f))
                             if (idx > 0) MiniPill("↑", Color.White.copy(alpha = 0.7f)) {
-                                onChange(draft.copy(lines = draft.lines.toMutableList().apply { val t = removeAt(idx); add(idx - 1, t) }))
+                                if (idx in 1 until draft.lines.size) onChange(draft.copy(lines = draft.lines.toMutableList().apply { val t = removeAt(idx); add(idx - 1, t) }))
                             }
                             if (idx < draft.lines.lastIndex) MiniPill("↓", Color.White.copy(alpha = 0.7f)) {
-                                onChange(draft.copy(lines = draft.lines.toMutableList().apply { val t = removeAt(idx); add(idx + 1, t) }))
+                                if (idx in 0 until draft.lines.lastIndex) onChange(draft.copy(lines = draft.lines.toMutableList().apply { val t = removeAt(idx); add(idx + 1, t) }))
                             }
                             MiniPill("⧉", Color.White.copy(alpha = 0.7f)) {
-                                onChange(draft.copy(lines = draft.lines.toMutableList().apply { add(idx + 1, line.copy(id = LyricsEditorCodec.nextId(), startMs = -1L, endMs = -1L, syllables = line.syllables.map { it.copy(startMs = -1L, endMs = -1L) })) }))
+                                if (idx in draft.lines.indices) onChange(draft.copy(lines = draft.lines.toMutableList().apply { add(idx + 1, line.copy(id = LyricsEditorCodec.nextId(), startMs = -1L, endMs = -1L, syllables = line.syllables.map { it.copy(startMs = -1L, endMs = -1L) })) }))
                             }
                             MiniPill("×", Color(0xFFF87171)) {
-                                onChange(draft.copy(lines = draft.lines.toMutableList().apply { removeAt(idx) }))
+                                if (idx in draft.lines.indices) onChange(draft.copy(lines = draft.lines.toMutableList().apply { removeAt(idx) }))
                             }
                         }
                     }
@@ -727,12 +752,16 @@ private fun EditorSyncTab(
         }
     })
 
+    LaunchedEffect(gran, layer) {
+        isHolding = false; holdRef[0] = -1L; holdRef[1] = -1L
+    }
+
     val curOnUp by rememberUpdatedState(newValue = {
         val idx = holdRef[0].toInt()
-        if (isHolding && idx >= 0) {
+        if (isHolding) {
             isHolding = false
             val startSaved = holdRef[1]; holdRef[0] = -1L; holdRef[1] = -1L
-            val tk = tokens.getOrNull(idx)
+            val tk = if (idx in tokens.indices) tokens[idx] else null
             if (tk != null) {
                 val now = (DjEngine.currentPositionMs() + reactOffsetMs).coerceAtLeast(0L)
                 val end = maxOf((startSaved.takeIf { it >= 0L } ?: now) + 90L, now)
@@ -793,7 +822,7 @@ private fun EditorSyncTab(
             }
         } else {
             LazyColumn(state = listState, modifier = Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                itemsIndexed(draft.lines, key = { _, l -> l.id }) { lIdx, line ->
+                itemsIndexed(draft.lines, key = { kIdx, l -> "${l.id}_$kIdx" }) { lIdx, line ->
                     val lineTokens = tokens.withIndex().filter { it.value.lineIdx == lIdx }
                     if (lineTokens.isEmpty()) return@itemsIndexed
                     val isCurLine = lIdx == activeLineIdx
@@ -875,8 +904,11 @@ private fun EditorSyncTab(
                             awaitEachGesture {
                                 awaitFirstDown(requireUnconsumed = false)
                                 curOnDown()
-                                waitForUpOrCancellation()
-                                curOnUp()
+                                try {
+                                    waitForUpOrCancellation()
+                                } finally {
+                                    curOnUp()
+                                }
                             }
                         },
                     contentAlignment = Alignment.Center
@@ -943,7 +975,7 @@ private fun EditorTimingTab(
             }
         } else {
             LazyColumn(Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(bottom = 14.dp)) {
-                itemsIndexed(draft.lines, key = { _, l -> l.id }) { idx, line ->
+                itemsIndexed(draft.lines, key = { kIdx, l -> "${l.id}_$kIdx" }) { idx, line ->
                     val expanded = expandedLineIdx == idx
                     Column(
                         Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))

@@ -26,6 +26,9 @@ object PlaybackStatsStore {
     private var appCtx: Context? = null
     private var saveJob: Job? = null
     private val statsLock = Any()
+    private val fileLock = Any()
+    private val loadedDeferred = CompletableDeferred<Unit>()
+    private var replacedInMem = false
     @Volatile private var statsRev = 0
     @Volatile private var cachedTop100Rev = -1
     @Volatile private var cachedTop100Ranks: Map<Long, Int> = emptyMap()
@@ -48,21 +51,27 @@ object PlaybackStatsStore {
         appCtx = app
         LocalStatsStore.init(app)
         scope.launch {
-            val loaded = loadFile(app)
-            if (loaded.isNotEmpty()) {
-                synchronized(statsLock) {
-                    val merged = HashMap(loaded)
-                    _stats.value.forEach { (id, cur) ->
-                        val prev = merged[id]
-                        merged[id] = if (prev == null) cur else TrackPlayStat(
-                            playCount = maxOf(prev.playCount, cur.playCount),
-                            lastPlayedMs = maxOf(prev.lastPlayedMs, cur.lastPlayedMs),
-                            lastSkippedMs = maxOf(prev.lastSkippedMs, cur.lastSkippedMs)
-                        )
+            try {
+                val loaded = loadFile(app)
+                if (loaded.isNotEmpty()) {
+                    synchronized(statsLock) {
+                        if (!replacedInMem) {
+                            val merged = HashMap(loaded)
+                            _stats.value.forEach { (id, cur) ->
+                                val prev = merged[id]
+                                merged[id] = if (prev == null) cur else TrackPlayStat(
+                                    playCount = maxOf(prev.playCount, cur.playCount),
+                                    lastPlayedMs = maxOf(prev.lastPlayedMs, cur.lastPlayedMs),
+                                    lastSkippedMs = maxOf(prev.lastSkippedMs, cur.lastSkippedMs)
+                                )
+                            }
+                            _stats.value = merged
+                            statsRev++
+                        }
                     }
-                    _stats.value = merged
-                    statsRev++
                 }
+            } finally {
+                loadedDeferred.complete(Unit)
             }
         }
     }
@@ -140,6 +149,7 @@ object PlaybackStatsStore {
 
     fun importStats(entries: Map<Long, TrackPlayStat>, replace: Boolean) {
         val snap = synchronized(statsLock) {
+            if (replace) replacedInMem = true
             val next = if (replace) HashMap(entries) else HashMap(_stats.value).apply {
                 entries.forEach { (id, inc) ->
                     val prev = this[id]
@@ -392,20 +402,26 @@ object PlaybackStatsStore {
         return slice.last().first
     }
 
-    private fun scheduleSave(snap: Map<Long, TrackPlayStat>) {
+    private fun scheduleSave(@Suppress("UNUSED_PARAMETER") snap: Map<Long, TrackPlayStat>) {
         val app = appCtx ?: return
-        saveJob?.cancel()
-        saveJob = scope.launch {
-            delay(1200L)
-            runCatching {
-                val root = JSONObject()
-                snap.forEach { (id, st) ->
-                    root.put(id.toString(), JSONObject().put("c", st.playCount).put("t", st.lastPlayedMs).put("s", st.lastSkippedMs))
+        synchronized(statsLock) {
+            saveJob?.cancel()
+            saveJob = scope.launch {
+                loadedDeferred.await()
+                delay(1200L)
+                val latest = synchronized(statsLock) { HashMap(_stats.value) }
+                synchronized(fileLock) {
+                    runCatching {
+                        val root = JSONObject()
+                        latest.forEach { (id, st) ->
+                            root.put(id.toString(), JSONObject().put("c", st.playCount).put("t", st.lastPlayedMs).put("s", st.lastSkippedMs))
+                        }
+                        val f = File(app.filesDir, "playback_stats.json")
+                        val tmp = File(app.filesDir, "playback_stats.json.tmp")
+                        tmp.writeText(root.toString())
+                        if (!tmp.renameTo(f)) { tmp.copyTo(f, overwrite = true); tmp.delete() }
+                    }
                 }
-                val f = File(app.filesDir, "playback_stats.json")
-                val tmp = File(app.filesDir, "playback_stats.json.tmp")
-                tmp.writeText(root.toString())
-                if (!tmp.renameTo(f)) { tmp.copyTo(f, overwrite = true); tmp.delete() }
             }
         }
     }

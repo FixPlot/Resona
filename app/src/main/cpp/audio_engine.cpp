@@ -942,20 +942,26 @@ struct MasterAudioEngine {
         }
     }
 
-    int32_t writePcmRaw(int32_t idx, const uint8_t* raw, int32_t frames, int32_t enc) {
-        if (!raw || frames <= 0) return 0;
+    int32_t writePcmRaw(int32_t idx, const uint8_t* raw, int32_t frames, int32_t enc, size_t maxBytes) {
+        if (!raw || frames <= 0 || maxBytes == 0 || enc < kEnc16 || enc > kEncFloat) return 0;
         DeckLane& ln = lanes[idx];
         if (!ln.configured.load(std::memory_order_acquire)) return 0;
-        const uint64_t w = ln.writeFrame.load(std::memory_order_relaxed);
-        const uint64_t r = ln.effectiveReadFrame();
-        const uint64_t used = (w >= r) ? (w - r) : 0;
-        const uint64_t freeFrames = (used < kRingFrames - 64) ? (kRingFrames - 64 - used) : 0;
-        const int32_t toWrite = static_cast<int32_t>(std::min<uint64_t>(freeFrames, static_cast<uint64_t>(frames)));
-        if (toWrite <= 0) return 0;
+        if (ln.ringL.size() < kRingFrames || ln.ringR.size() < kRingFrames) return 0;
 
         const int32_t ch = ln.inputChannels;
         const int32_t bps = (enc == kEnc16) ? 2 : ((enc == kEnc24Le || enc == kEnc24Be) ? 3 : 4);
         const int32_t fStride = ch * bps;
+        if (fStride <= 0) return 0;
+        const uint64_t availFrames = static_cast<uint64_t>(maxBytes / static_cast<size_t>(fStride));
+        if (availFrames == 0) return 0;
+
+        const uint64_t w = ln.writeFrame.load(std::memory_order_relaxed);
+        const uint64_t r = ln.effectiveReadFrame();
+        const uint64_t used = (w >= r) ? (w - r) : 0;
+        const uint64_t freeFrames = (used < kRingFrames - 64) ? (kRingFrames - 64 - used) : 0;
+        const uint64_t reqFrames = std::min<uint64_t>(static_cast<uint64_t>(frames), availFrames);
+        const int32_t toWrite = static_cast<int32_t>(std::min<uint64_t>(freeFrames, reqFrames));
+        if (toWrite <= 0) return 0;
         auto decodeOne = [&](const uint8_t* p) -> float {
             switch (enc) {
                 case kEnc16: {
@@ -1184,20 +1190,26 @@ JNIEXPORT jint JNICALL Java_com_aidj_app_NativeAudioEngine_writePcmBuffer(
     JNIEnv* env, jclass, jlong handle, jobject directBuf, jint byteOffset, jint frames, jint encId
 ) {
     const int32_t idx = laneFromHandle(handle);
-    if (idx < 0 || !directBuf || frames <= 0) return 0;
+    if (idx < 0 || !directBuf || byteOffset < 0 || frames <= 0) return 0;
+    const jlong cap = env->GetDirectBufferCapacity(directBuf);
+    if (cap <= 0 || static_cast<jlong>(byteOffset) >= cap) return 0;
     const auto* raw = static_cast<const uint8_t*>(env->GetDirectBufferAddress(directBuf));
     if (!raw) return 0;
-    return engine().writePcmRaw(idx, raw + byteOffset, frames, encId);
+    const size_t maxBytes = static_cast<size_t>(cap - static_cast<jlong>(byteOffset));
+    return engine().writePcmRaw(idx, raw + byteOffset, frames, encId, maxBytes);
 }
 
 JNIEXPORT jint JNICALL Java_com_aidj_app_NativeAudioEngine_writePcmBytes(
     JNIEnv* env, jclass, jlong handle, jbyteArray data, jint byteOffset, jint frames, jint encId
 ) {
     const int32_t idx = laneFromHandle(handle);
-    if (idx < 0 || !data || frames <= 0) return 0;
+    if (idx < 0 || !data || byteOffset < 0 || frames <= 0) return 0;
+    const jsize arrLen = env->GetArrayLength(data);
+    if (byteOffset >= arrLen) return 0;
     jbyte* ptr = env->GetByteArrayElements(data, nullptr);
     if (!ptr) return 0;
-    const int32_t written = engine().writePcmRaw(idx, reinterpret_cast<const uint8_t*>(ptr) + byteOffset, frames, encId);
+    const size_t maxBytes = static_cast<size_t>(arrLen - byteOffset);
+    const int32_t written = engine().writePcmRaw(idx, reinterpret_cast<const uint8_t*>(ptr) + byteOffset, frames, encId, maxBytes);
     env->ReleaseByteArrayElements(data, ptr, JNI_ABORT);
     return written;
 }
@@ -1297,20 +1309,24 @@ JNIEXPORT void JNICALL Java_com_aidj_app_NativeAudioEngine_setExternalHwLatencyM
 
 JNIEXPORT jint JNICALL Java_com_aidj_app_NativeAudioEngine_renderOutputFloats(JNIEnv* env, jclass, jfloatArray dst, jint frames) {
     if (!dst || frames <= 0) return 0;
+    const int32_t safeFrames = std::min<int32_t>(frames, static_cast<int32_t>(env->GetArrayLength(dst) / 2));
+    if (safeFrames <= 0) return 0;
     jfloat* ptr = env->GetFloatArrayElements(dst, nullptr);
     if (!ptr) return 0;
-    engine().renderInterleaved(ptr, frames, true);
+    engine().renderInterleaved(ptr, safeFrames, true);
     env->ReleaseFloatArrayElements(dst, ptr, 0);
-    return frames;
+    return safeFrames;
 }
 
 JNIEXPORT jint JNICALL Java_com_aidj_app_NativeAudioEngine_renderOutputShorts(JNIEnv* env, jclass, jshortArray dst, jint frames) {
     if (!dst || frames <= 0) return 0;
+    const int32_t safeFrames = std::min<int32_t>(frames, static_cast<int32_t>(env->GetArrayLength(dst) / 2));
+    if (safeFrames <= 0) return 0;
     jshort* ptr = env->GetShortArrayElements(dst, nullptr);
     if (!ptr) return 0;
-    engine().renderInterleaved(ptr, frames, false);
+    engine().renderInterleaved(ptr, safeFrames, false);
     env->ReleaseShortArrayElements(dst, ptr, 0);
-    return frames;
+    return safeFrames;
 }
 
 JNIEXPORT void JNICALL Java_com_aidj_app_NativeAudioEngine_updateMasterDsp(
@@ -1348,24 +1364,31 @@ JNIEXPORT void JNICALL Java_com_aidj_app_NativeAudioEngine_updateMasterDsp(
     p.compThreshDb = static_cast<double>(compThresh);
     p.compMakeupDb = static_cast<double>(compMakeup);
 
-    const int32_t n = (bFreqs && bGains && bQs && bTypes && bChans)
-        ? std::min<int32_t>(kMaxEqBands, env->GetArrayLength(bFreqs))
-        : 0;
-    p.bandCount = n;
+    int32_t n = 0;
+    if (bFreqs && bGains && bQs && bTypes && bChans) {
+        n = std::min<int32_t>(kMaxEqBands, std::min<int32_t>(
+            std::min<int32_t>(env->GetArrayLength(bFreqs), env->GetArrayLength(bGains)),
+            std::min<int32_t>(env->GetArrayLength(bQs), std::min<int32_t>(env->GetArrayLength(bTypes), env->GetArrayLength(bChans)))
+        ));
+    }
+    p.bandCount = 0;
     if (n > 0) {
         jfloat* f = env->GetFloatArrayElements(bFreqs, nullptr);
         jfloat* g = env->GetFloatArrayElements(bGains, nullptr);
         jfloat* q = env->GetFloatArrayElements(bQs, nullptr);
         jint* t = env->GetIntArrayElements(bTypes, nullptr);
         jint* c = env->GetIntArrayElements(bChans, nullptr);
-        for (int32_t i = 0; i < n; ++i) {
-            p.bands[i] = {f[i], g[i], q[i], t[i], c[i]};
+        if (f && g && q && t && c) {
+            p.bandCount = n;
+            for (int32_t i = 0; i < n; ++i) {
+                p.bands[i] = {f[i], g[i], q[i], t[i], c[i]};
+            }
         }
-        env->ReleaseFloatArrayElements(bFreqs, f, JNI_ABORT);
-        env->ReleaseFloatArrayElements(bGains, g, JNI_ABORT);
-        env->ReleaseFloatArrayElements(bQs, q, JNI_ABORT);
-        env->ReleaseIntArrayElements(bTypes, t, JNI_ABORT);
-        env->ReleaseIntArrayElements(bChans, c, JNI_ABORT);
+        if (f) env->ReleaseFloatArrayElements(bFreqs, f, JNI_ABORT);
+        if (g) env->ReleaseFloatArrayElements(bGains, g, JNI_ABORT);
+        if (q) env->ReleaseFloatArrayElements(bQs, q, JNI_ABORT);
+        if (t) env->ReleaseIntArrayElements(bTypes, t, JNI_ABORT);
+        if (c) env->ReleaseIntArrayElements(bChans, c, JNI_ABORT);
     }
     engine().updateMasterDsp(p);
 }
@@ -1379,13 +1402,15 @@ JNIEXPORT void JNICALL Java_com_aidj_app_NativeAudioEngine_setSpectrumEnabled(JN
 
 JNIEXPORT jint JNICALL Java_com_aidj_app_NativeAudioEngine_readSpectrumSamples(JNIEnv* env, jclass, jfloatArray dst, jint maxCount) {
     if (!dst || maxCount <= 0) return 0;
+    const int32_t cap = std::min<int32_t>(maxCount, static_cast<int32_t>(env->GetArrayLength(dst)));
+    if (cap <= 0) return 0;
     auto& e = engine();
     const uint32_t w = e.specWrite.load(std::memory_order_acquire);
     uint32_t r = e.specRead.load(std::memory_order_relaxed);
     uint32_t avail = w - r;
     if (avail == 0) return 0;
     if (avail > kSpecCap - 128U) { r = w - 2048U; avail = 2048U; }
-    const int32_t toRead = static_cast<int32_t>(std::min<uint32_t>(avail, static_cast<uint32_t>(maxCount)));
+    const int32_t toRead = static_cast<int32_t>(std::min<uint32_t>(avail, static_cast<uint32_t>(cap)));
     jfloat* out = env->GetFloatArrayElements(dst, nullptr);
     if (!out) return 0;
     for (int32_t i = 0; i < toRead; ++i) out[i] = e.specRing[(r + static_cast<uint32_t>(i)) & kSpecMask];

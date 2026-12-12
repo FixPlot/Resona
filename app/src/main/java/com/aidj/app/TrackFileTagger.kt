@@ -287,12 +287,17 @@ object TrackFileTagger {
     private fun readId3DeepTags(verMajor: Int, ins: InputStream): DeepTags? {
         val rest = ByteArray(6)
         if (!readFully(ins, rest)) return null
+        val flags = rest[1].toInt() and 0xFF
         val tagSize = readSyncSafe(rest, 2)
         if (tagSize <= 10 || tagSize > 12_000_000) return null
         val data = ByteArray(tagSize)
         if (!readFully(ins, data)) return null
         val tags = LinkedHashMap<String, String>()
         var pos = 0
+        if ((flags and 0x40) != 0 && data.size >= 4) {
+            val extSize = if (verMajor >= 4) readSyncSafe(data, 0) else (be32(data, 0) + 4)
+            if (extSize in 4..data.size) pos = extSize
+        }
         while (pos + 10 <= data.size) {
             if (data[pos] == 0.toByte()) break
             val id = String(data, pos, 4, Charsets.ISO_8859_1)
@@ -377,8 +382,13 @@ object TrackFileTagger {
                     val b = ByteArray(len)
                     if (!readFully(ins, b)) break
                     var p = 4
-                    val mLen = be32(b, p); p += 4 + mLen
-                    val dLen = be32(b, p); p += 4 + dLen + 16
+                    if (p + 4 > b.size) { if (isLast) break; continue }
+                    val mLen = be32(b, p); p += 4
+                    if (mLen < 0 || p + mLen + 4 > b.size) { if (isLast) break; continue }
+                    p += mLen
+                    val dLen = be32(b, p); p += 4
+                    if (dLen < 0 || p + dLen + 20 > b.size) { if (isLast) break; continue }
+                    p += dLen + 16
                     val imgLen = be32(b, p); p += 4
                     if (imgLen in 64..15_000_000 && p + imgLen <= b.size) return@use b.copyOfRange(p, p + imgLen)
                 } else if (!skipFully(ins, len.toLong())) break
@@ -609,7 +619,8 @@ object TrackFileTagger {
 
         ctx.contentResolver.openInputStream(track.uri)?.use { ins ->
             val hdr = ByteArray(10)
-            if (readFully(ins, hdr) && isId3Magic(hdr)) {
+            if (!readFully(ins, hdr)) return false
+            if (isId3Magic(hdr)) {
                 val verMajor = hdr[3].toInt() and 0xFF
                 val flags = hdr[5].toInt() and 0xFF
                 val tagSize = readSyncSafe(hdr, 6)
@@ -631,6 +642,8 @@ object TrackFileTagger {
                     if (!skip) preserved.add(Triple(id, fFlags, body.copyOfRange(p, p + fSz)))
                     p += fSz
                 }
+            } else if (!(hdr[0] == 0xFF.toByte() && (hdr[1].toInt() and 0xE0) == 0xE0)) {
+                return false
             }
         } ?: return false
 

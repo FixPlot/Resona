@@ -37,6 +37,9 @@ object PlaylistStore {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val lock = Any()
+    private val fileLock = Any()
+    private var saveSeq = 0L
+    private var lastSavedSeq = 0L
     private var prefs: SharedPreferences? = null
     private var appCtx: Context? = null
     private var scanJob: Job? = null
@@ -60,23 +63,37 @@ object PlaylistStore {
 
     private fun ensureCustomLoaded(ctx: Context) {
         if (customLoaded) return
-        synchronized(lock) {
+        synchronized(fileLock) {
             if (customLoaded) return
             val disk = loadCustomDefs(ctx)
-            if (customDefs.isEmpty()) {
-                customDefs = disk
-            } else {
-                val ids = customDefs.mapTo(HashSet()) { it.id }
-                customDefs = customDefs + disk.filter { it.id !in ids }
+            synchronized(lock) {
+                if (!customLoaded) {
+                    if (customDefs.isEmpty()) {
+                        customDefs = disk
+                    } else {
+                        val ids = customDefs.mapTo(HashSet()) { it.id }
+                        customDefs = customDefs + disk.filter { it.id !in ids }
+                    }
+                    customLoaded = true
+                }
             }
-            customLoaded = true
         }
     }
 
-    private fun saveCustomDefsAsync(ctx: Context, snap: List<CustomPlaylistDef>) {
+    private fun saveCustomDefsAsync(ctx: Context, @Suppress("UNUSED_PARAMETER") snap: List<CustomPlaylistDef>) {
+        saveSeq++
         val app = ctx.applicationContext
-        scope.launch {
-            synchronized(lock) { saveCustomDefs(app, snap) }
+        scope.launch { flushCustomDefsNow(app) }
+    }
+
+    private fun flushCustomDefsNow(app: Context) {
+        synchronized(fileLock) {
+            val (seq, latest) = synchronized(lock) {
+                if (saveSeq <= lastSavedSeq) return
+                saveSeq to customDefs
+            }
+            saveCustomDefs(app, latest)
+            synchronized(lock) { if (seq > lastSavedSeq) lastSavedSeq = seq }
         }
     }
 
@@ -324,9 +341,10 @@ object PlaylistStore {
                 imported.forEach { map[it.name.lowercase(Locale.ROOT)] = it }
                 map.values.toList()
             }
-            saveCustomDefs(app, customDefs)
+            saveSeq++
             publishMergedLocked(allTracks)
         }
+        flushCustomDefsNow(app)
         return imported.size to matchedTracks
     }
 

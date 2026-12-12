@@ -64,8 +64,17 @@ object RadioStore {
     private var prefs: SharedPreferences? = null
     private var appCtx: Context? = null
     private val ioLock = Any()
+    private val fileLock = Any()
     private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val loadedDeferred = CompletableDeferred<Unit>()
+    private var dislikesSeq = 0L
+    private var dislikesSavedSeq = 0L
+    private var likesSeq = 0L
+    private var likesSavedSeq = 0L
+    private var pendingSeq = 0L
+    private var pendingSavedSeq = 0L
+    private var dislikesReplaced = false
+    private var likesReplaced = false
 
     suspend fun awaitLoaded() {
         loadedDeferred.await()
@@ -97,8 +106,8 @@ object RadioStore {
             val lik = loadStringSet(app, "radio_likes.json")
             val pend = loadPendingLikesFile(app)
             synchronized(ioLock) {
-                if (dis.isNotEmpty()) _disliked.value = dis + _disliked.value
-                if (lik.isNotEmpty()) _liked.value = lik + _liked.value
+                if (!dislikesReplaced && dis.isNotEmpty()) _disliked.value = dis + _disliked.value
+                if (!likesReplaced && lik.isNotEmpty()) _liked.value = lik + _liked.value
                 if (pend.isNotEmpty()) {
                     val curIds = _pendingLikes.value.mapTo(HashSet()) { it.id }
                     _pendingLikes.value = (pend.filterNot { it.id in curIds } + _pendingLikes.value).takeLast(300)
@@ -129,14 +138,20 @@ object RadioStore {
     fun addDisliked(artist: String, title: String) {
         val k = normKey(artist, title)
         if (k.isEmpty()) return
-        val next = _disliked.value + k
-        _disliked.value = next
-        appCtx?.let { saveStringSet(it, "radio_dislikes.json", next) }
+        synchronized(ioLock) {
+            _disliked.value = _disliked.value + k
+            dislikesSeq++
+        }
+        appCtx?.let { scheduleFlushStringSet(it, isDislikes = true) }
     }
 
     fun clearDislikes() {
-        _disliked.value = emptySet()
-        appCtx?.let { saveStringSet(it, "radio_dislikes.json", emptySet()) }
+        synchronized(ioLock) {
+            dislikesReplaced = true
+            _disliked.value = emptySet()
+            dislikesSeq++
+        }
+        appCtx?.let { scheduleFlushStringSet(it, isDislikes = true) }
     }
 
     fun exportListsJson(): JSONObject = JSONObject()
@@ -148,38 +163,48 @@ object RadioStore {
         o.optJSONArray("liked")?.let { a -> for (i in 0 until a.length()) a.optString(i).takeIf { it.isNotBlank() }?.let { inLiked.add(it) } }
         val inDis = LinkedHashSet<String>()
         o.optJSONArray("disliked")?.let { a -> for (i in 0 until a.length()) a.optString(i).takeIf { it.isNotBlank() }?.let { inDis.add(it) } }
-        val nextLiked = if (replace) inLiked else (_liked.value + inLiked)
-        val nextDis = if (replace) inDis else (_disliked.value + inDis)
-        _liked.value = nextLiked
-        _disliked.value = nextDis
+        synchronized(ioLock) {
+            if (replace) {
+                likesReplaced = true
+                dislikesReplaced = true
+            }
+            _liked.value = if (replace) inLiked else (_liked.value + inLiked)
+            _disliked.value = if (replace) inDis else (_disliked.value + inDis)
+            likesSeq++
+            dislikesSeq++
+        }
         appCtx?.let {
-            saveStringSet(it, "radio_likes.json", nextLiked)
-            saveStringSet(it, "radio_dislikes.json", nextDis)
+            scheduleFlushStringSet(it, isDislikes = false)
+            scheduleFlushStringSet(it, isDislikes = true)
         }
     }
 
     fun markLiked(artist: String, title: String) {
         val k = normKey(artist, title)
         if (k.isEmpty()) return
-        val next = _liked.value + k
-        _liked.value = next
-        appCtx?.let { saveStringSet(it, "radio_likes.json", next) }
+        synchronized(ioLock) {
+            _liked.value = _liked.value + k
+            likesSeq++
+        }
+        appCtx?.let { scheduleFlushStringSet(it, isDislikes = false) }
     }
 
     fun enqueueLike(item: PendingRadioLike) {
         synchronized(ioLock) {
             val cur = (_pendingLikes.value.filterNot { it.id == item.id } + item).takeLast(300)
             _pendingLikes.value = cur
-            appCtx?.let { savePendingLikesFile(it, cur) }
+            pendingSeq++
         }
+        appCtx?.let { scheduleFlushPendingLikes(it) }
     }
 
     fun removePendingLike(id: String) {
         synchronized(ioLock) {
             val next = _pendingLikes.value.filterNot { it.id == id }
             _pendingLikes.value = next
-            appCtx?.let { savePendingLikesFile(it, next) }
+            pendingSeq++
         }
+        appCtx?.let { scheduleFlushPendingLikes(it) }
     }
 
     private fun loadStringSet(ctx: Context, fileName: String): Set<String> = runCatching {
@@ -191,18 +216,34 @@ object RadioStore {
         }
     }.getOrDefault(emptySet())
 
-    private fun saveStringSet(ctx: Context, fileName: String, set: Set<String>) {
+    private fun scheduleFlushStringSet(ctx: Context, isDislikes: Boolean) {
         val app = ctx.applicationContext
-        val snap = set.toList()
+        val fileName = if (isDislikes) "radio_dislikes.json" else "radio_likes.json"
         ioScope.launch {
-            synchronized(ioLock) {
-                runCatching {
+            loadedDeferred.await()
+            synchronized(fileLock) {
+                val (seq, snap) = synchronized(ioLock) {
+                    if (isDislikes) {
+                        if (dislikesSeq <= dislikesSavedSeq) return@launch
+                        dislikesSeq to _disliked.value.toList()
+                    } else {
+                        if (likesSeq <= likesSavedSeq) return@launch
+                        likesSeq to _liked.value.toList()
+                    }
+                }
+                val ok = runCatching {
                     val arr = JSONArray()
                     snap.forEach { arr.put(it) }
                     val f = File(app.filesDir, fileName)
                     val tmp = File(app.filesDir, "$fileName.tmp")
                     tmp.writeText(arr.toString())
                     if (!tmp.renameTo(f)) { tmp.copyTo(f, overwrite = true); tmp.delete() }
+                }.isSuccess
+                if (ok) {
+                    synchronized(ioLock) {
+                        if (isDislikes && seq > dislikesSavedSeq) dislikesSavedSeq = seq
+                        if (!isDislikes && seq > likesSavedSeq) likesSavedSeq = seq
+                    }
                 }
             }
         }
@@ -226,12 +267,16 @@ object RadioStore {
         }.filter { it.artist.isNotBlank() && it.title.isNotBlank() }
     }.getOrDefault(emptyList())
 
-    private fun savePendingLikesFile(ctx: Context, list: List<PendingRadioLike>) {
+    private fun scheduleFlushPendingLikes(ctx: Context) {
         val app = ctx.applicationContext
-        val snap = list.toList()
         ioScope.launch {
-            synchronized(ioLock) {
-                runCatching {
+            loadedDeferred.await()
+            synchronized(fileLock) {
+                val (seq, snap) = synchronized(ioLock) {
+                    if (pendingSeq <= pendingSavedSeq) return@launch
+                    pendingSeq to _pendingLikes.value.toList()
+                }
+                val ok = runCatching {
                     val arr = JSONArray()
                     snap.forEach {
                         arr.put(
@@ -245,6 +290,11 @@ object RadioStore {
                     val tmp = File(app.filesDir, "radio_pending_likes.json.tmp")
                     tmp.writeText(arr.toString())
                     if (!tmp.renameTo(f)) { tmp.copyTo(f, overwrite = true); tmp.delete() }
+                }.isSuccess
+                if (ok) {
+                    synchronized(ioLock) {
+                        if (seq > pendingSavedSeq) pendingSavedSeq = seq
+                    }
                 }
             }
         }

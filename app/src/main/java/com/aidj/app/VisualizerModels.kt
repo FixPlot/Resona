@@ -202,6 +202,10 @@ object VisualizerStore {
     private var appCtx: Context? = null
     private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val ioLock = Any()
+    private val fileLock = Any()
+    private var saveSeq = 0L
+    private var lastSavedSeq = 0L
+    @Volatile private var customLoaded = false
     @Volatile private var customList: List<VisualizerPreset> = emptyList()
 
     fun init(ctx: Context) {
@@ -232,13 +236,7 @@ object VisualizerStore {
             targetFps = if (p.getInt("targetFps", 60) <= 35) 30 else 60,
             autoCycle = runCatching { VisualizerAutoCycle.valueOf(p.getString("autoCycle", "OFF")!!) }.getOrDefault(VisualizerAutoCycle.OFF)
         )
-        ioScope.launch {
-            val loaded = loadCustomPresets(app)
-            synchronized(ioLock) {
-                customList = loaded
-                _presets.value = VisualizerShaders.builtInPresets + loaded
-            }
-        }
+        ioScope.launch { ensureCustomLoaded(app) }
     }
 
     fun activePreset(cfg: VisualizerConfig = _config.value, list: List<VisualizerPreset> = _presets.value): VisualizerPreset =
@@ -387,15 +385,51 @@ object VisualizerStore {
         return parsed
     }
 
+    private fun ensureCustomLoaded(app: Context) {
+        if (customLoaded) return
+        synchronized(fileLock) {
+            if (customLoaded) return
+            val loaded = loadCustomPresets(app)
+            synchronized(ioLock) {
+                if (!customLoaded) {
+                    val cur = customList
+                    customList = if (cur.isEmpty()) loaded else {
+                        val names = cur.mapTo(HashSet()) { it.name.lowercase(Locale.ROOT) }
+                        loaded.filterNot { it.name.lowercase(Locale.ROOT) in names } + cur
+                    }
+                    _presets.value = VisualizerShaders.builtInPresets + customList
+                    customLoaded = true
+                }
+            }
+        }
+    }
+
+    private fun flushCustomPresets(app: Context) {
+        synchronized(fileLock) {
+            val (seq, latest) = synchronized(ioLock) {
+                if (saveSeq <= lastSavedSeq) return
+                saveSeq to customList
+            }
+            saveCustomPresets(app, latest)
+            synchronized(ioLock) { if (seq > lastSavedSeq) lastSavedSeq = seq }
+        }
+    }
+
     fun deleteCustomPreset(id: String) {
         val app = appCtx ?: return
+        ensureCustomLoaded(app)
+        var changed = false
         synchronized(ioLock) {
             val next = customList.filterNot { it.id == id }
-            if (next.size == customList.size) return
-            customList = next
-            _presets.value = VisualizerShaders.builtInPresets + next
-            ioScope.launch { saveCustomPresets(app, next) }
+            if (next.size != customList.size) {
+                customList = next
+                _presets.value = VisualizerShaders.builtInPresets + next
+                saveSeq++
+                changed = true
+            }
         }
+        if (!changed) return
+        ioScope.launch { flushCustomPresets(app) }
         if (_config.value.activePresetId == id) {
             selectPreset("prism_lasers", applyPresetDefaults = false)
         }
@@ -403,19 +437,20 @@ object VisualizerStore {
 
     private fun addCustomPreset(item: VisualizerPreset) {
         val app = appCtx ?: return
+        ensureCustomLoaded(app)
         synchronized(ioLock) {
             val next = customList.filterNot { it.name.equals(item.name, ignoreCase = true) } + item
             customList = next
             _presets.value = VisualizerShaders.builtInPresets + next
-            ioScope.launch { saveCustomPresets(app, next) }
+            saveSeq++
         }
+        ioScope.launch { flushCustomPresets(app) }
     }
 
     private fun customFile(ctx: Context): File = File(ctx.filesDir, "visualizer_presets.json")
 
     private fun saveCustomPresets(ctx: Context, list: List<VisualizerPreset>) {
-        synchronized(ioLock) {
-            runCatching {
+        runCatching {
                 val arr = JSONArray()
                 list.forEach { p ->
                     val o = JSONObject()
@@ -437,7 +472,6 @@ object VisualizerStore {
                 tmp.writeText(arr.toString(), Charsets.UTF_8)
                 if (!tmp.renameTo(f)) { tmp.copyTo(f, overwrite = true); tmp.delete() }
             }
-        }
     }
 
     private fun loadCustomPresets(ctx: Context): List<VisualizerPreset> = runCatching {

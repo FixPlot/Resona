@@ -477,6 +477,10 @@ object DjEngine {
     }
 
     fun recreateDecksForAudioConfig() {
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            scope.launch { recreateDecksForAudioConfig() }
+            return
+        }
         val ctx = appCtx ?: return
         val wasPlaying = _state.value.isPlaying
         val cur = queue.getOrNull(queueIndex)
@@ -510,6 +514,10 @@ object DjEngine {
     }
 
     fun applyDvcSessionMode() {
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            scope.launch { applyDvcSessionMode() }
+            return
+        }
         val ctx = appCtx ?: return
         val cfg = EqStore.config.value
         if (cfg.dvcEnabled || !cfg.allowExternalEq) {
@@ -626,7 +634,9 @@ object DjEngine {
     private fun handleActiveDeckError(error: PlaybackException) {
         val st = _state.value
         val cur = queue.getOrNull(queueIndex)
+        val isGuest = JamManager.isGuestActive()
         val errMsg = error.errorCodeName.ifBlank { "Playback error" }
+        activeGuestTransitionId = -1L
         mixJob?.cancel(); mixJob = null; cancelTail(); procA.resetTransition(); procB.resetTransition()
 
         android.util.Log.e("ResonaAudio", "Active deck error on ${cur?.fileName}: $errMsg (code=${error.errorCode})", error)
@@ -636,10 +646,10 @@ object DjEngine {
 
         if (cur != null && activeUsesFfmpeg && !isHardIoErr && ffmpegFailedTrackIds.add(cur.id)) {
             ensureDeckDecoderMode(activeIsA, cur.id)
-            startDirect(cur)
+            if (isGuest) startGuestDirect(cur, _playbackPosMs.value, st.isPlaying) else startDirect(cur)
             return
         }
-        if (cur != null && !isHardIoErr && (_playbackPosMs.value > 0L || cur.cueInMs > 1000L) && zeroCueRetryTrackIds.add(cur.id)) {
+        if (!isGuest && cur != null && !isHardIoErr && (_playbackPosMs.value > 0L || cur.cueInMs > 1000L) && zeroCueRetryTrackIds.add(cur.id)) {
             startDirect(cur)
             return
         }
@@ -660,11 +670,15 @@ object DjEngine {
             isError = true,
             durationMs = 4500L
         )
-        if (st.isPlaying && queueIndex + 1 in queue.indices && consecutiveErrors < 3) {
+        if (!isGuest && st.isPlaying && queueIndex + 1 in queue.indices && consecutiveErrors < 3) {
             consecutiveErrors++
             _state.update { it.copy(isMixing = false, mixProgress = 0f, status = "Skip ($errMsg)") }
             skipToIndex(queueIndex + 1, autoPlayIfPaused = true)
-        } else { consecutiveErrors = 0; pause(smooth = false); _state.update { it.copy(status = errMsg) } }
+        } else {
+            consecutiveErrors = 0
+            pause(abandonFocus = !isGuest, smooth = false)
+            _state.update { it.copy(isMixing = false, mixProgress = 0f, status = errMsg) }
+        }
     }
 
     fun recentArtistChain(limit: Int = 6, fromIndex: Int = -1): List<String> {
@@ -1560,6 +1574,7 @@ object DjEngine {
         cancelDjRequest()
         pendingVibeTrackId = -1L
         AiDjController.stopSpeaking()
+        activeGuestTransitionId = -1L
         mixJob?.cancel(); mixJob = null; tailJob?.cancel(); tailJob = null
         fadeActionJob?.cancel(); fadeActionJob = null
         syncQueueState(isPlaying = false, isMixing = false, status = AppStrings.current().statusPaused)
@@ -1821,6 +1836,7 @@ object DjEngine {
 
         AiDjController.stopSpeaking(startPendingTrack = false)
         mixJob?.cancel(); mixJob = null; tailJob?.cancel(); tailJob = null
+        ensureDeckDecoderMode(!activeIsA, opener.id)
         val outD = activeDeck(); val inD = spareDeck()
         val outBase = rawDeckVol(outD); val wasPlayingNow = _state.value.isPlaying
         pendingRestoreTrackId = -1L; pendingRestorePosMs = 0L
@@ -1934,6 +1950,7 @@ object DjEngine {
                 val speechFile = synth.speechFile
                 if (speechFile != null && speechFile.exists()) {
                     mixJob?.cancel(); mixJob = null; tailJob?.cancel(); tailJob = null
+                    ensureDeckDecoderMode(!activeIsA, firstTrack.id)
                     val outD = activeDeck(); val inD = spareDeck()
                     val outBase = rawDeckVol(outD); val wasPlayingNow = _state.value.isPlaying
                     pendingRestoreTrackId = -1L; pendingRestorePosMs = 0L
@@ -1941,6 +1958,7 @@ object DjEngine {
                     activeIsA = !activeIsA; procA.resetTransition(); procB.resetTransition()
 
                     val cue = firstTrack.cueInMs.takeIf { it > 1000L && it < firstTrack.durationMs - 15000L } ?: 0L
+                    setActiveLufsGain(lufsGain(firstTrack))
                     inD?.stop(); inD?.setPlaybackParameters(PlaybackParameters.DEFAULT); setDeckVol(inD, 0f)
                     inD?.setMediaItem(MediaItem.fromUri(firstTrack.uri), cue); inD?.prepare()
                     inD?.playWhenReady = false
@@ -2007,6 +2025,7 @@ object DjEngine {
 
         // Spotify-style Vibe Shift: fade out & silence current music, let DJ speak & cue in the new track
         if (vibeShift && !JamManager.isAiDjSuppressed() && aiCfg.enabled && aiCfg.speakOnVibe && aiCfg.effectiveDjKey.isNotBlank()) {
+            ensureDeckDecoderMode(!activeIsA, target.id)
             val outD = activeDeck()
             val inD = spareDeck()
             val outBase = rawDeckVol(outD)
@@ -2019,6 +2038,7 @@ object DjEngine {
             procA.resetTransition(); procB.resetTransition()
 
             val cue = target.cueInMs.takeIf { it > 1000L && it < target.durationMs - 15000L } ?: 0L
+            setActiveLufsGain(lufsGain(target))
             inD?.stop()
             inD?.setPlaybackParameters(PlaybackParameters.DEFAULT)
             setDeckVol(inD, 0f)
@@ -2093,6 +2113,10 @@ object DjEngine {
         _state.update { it.copy(isMixing = true, mixProgress = 0f, next = target, queue = queue.toList(), status = if (vibeShift) AppStrings.current().statusVibeShift else AppStrings.current().statusMixing) }
 
         mixJob = scope.launch {
+            val thisJob = coroutineContext[Job]
+            var completed = false
+            var hostTransitionNotified = false
+            try {
             if (target.isRemoteJam && target.uri.scheme != "file") {
                 val res = withContext(Dispatchers.IO) { JamAudioCache.ensureDownloaded(ctx, target) }
                 val f = res.getOrNull()
@@ -2146,6 +2170,7 @@ object DjEngine {
                 var inStarted = false
                 if (!plan.isShortBreak) { inD.play(); broadcastEq(ctx, inD.audioSessionId); inStarted = true }
                 if (JamManager.isHostActive()) {
+                    hostTransitionNotified = true
                     JamManager.onHostTransitionStarted(cur, target, plan, isAutoMix = true, fadeMs = fadeMs, useBassSwap = useBass, useVocalDuck = useVocalDuck, nextStartCueMs = baseCue, matchSpeed = plan.matchSpeed)
                 }
                 val steps = (fadeMs / 25L).coerceAtLeast(24L); val stepDt = (fadeMs / steps).coerceAtLeast(20L)
@@ -2161,7 +2186,8 @@ object DjEngine {
                 if (!inStarted) { inD.play(); broadcastEq(ctx, inD.audioSessionId) }
                 inP.resetTransition(); setDeckVol(inD, 1f)
                 activeIsA = !activeIsA; queueIndex = targetIdx; onAdvancedTrackForSleep(); ensureQueueAhead(); preloadAround(ctx)
-                if (JamManager.isHostActive()) JamManager.onHostTransitionEnded()
+                completed = true
+                if (hostTransitionNotified && JamManager.isHostActive()) { hostTransitionNotified = false; JamManager.onHostTransitionEnded() }
                 syncQueueState(isPlaying = true, isMixing = false, posMs = inD.currentPosition, status = AppStrings.current().statusOnAir)
 
                 if (plan.useEchoOut && plan.tailMs > 150L) {
@@ -2195,6 +2221,7 @@ object DjEngine {
                 inD.setMediaItem(MediaItem.fromUri(target.uri), cfCue); inD.prepare()
                 inD.play(); broadcastEq(ctx, inD.audioSessionId)
                 if (JamManager.isHostActive()) {
+                    hostTransitionNotified = true
                     JamManager.onHostTransitionStarted(cur, target, null, isAutoMix = false, fadeMs = fadeMs, useBassSwap = useBass, useVocalDuck = false, nextStartCueMs = cfCue, matchSpeed = matchSp)
                 }
                 _state.update { it.copy(isMixing = true, mixProgress = 0f, next = target, queue = queue.toList(), status = if (vibeShift) AppStrings.current().statusVibeShift else AppStrings.current().statusMixing) }
@@ -2212,11 +2239,30 @@ object DjEngine {
                 }
                 outD.stop(); outP.resetTransition(); inP.resetTransition(); setDeckVol(inD, inBase)
                 activeIsA = !activeIsA; queueIndex = targetIdx; onAdvancedTrackForSleep(); ensureQueueAhead(); preloadAround(ctx)
-                if (JamManager.isHostActive()) JamManager.onHostTransitionEnded()
+                completed = true
+                if (hostTransitionNotified && JamManager.isHostActive()) { hostTransitionNotified = false; JamManager.onHostTransitionEnded() }
                 syncQueueState(isPlaying = true, isMixing = false, posMs = inD.currentPosition, status = AppStrings.current().statusOnAir)
 
                 if (abs(matchSp - 1f) > 0.005f) {
                     for (k in 1..20) { delay(200L); inD.setPlaybackParameters(PlaybackParameters(matchSp + (1f - matchSp) * (k / 20f))) }
+                }
+            }
+            } finally {
+                if (hostTransitionNotified && JamManager.isHostActive()) JamManager.onHostTransitionEnded()
+                if (!completed && mixJob === thisJob) {
+                    _mixProgress.value = 0f
+                    procA.resetTransition(); procB.resetTransition()
+                    inD.stop(); inD.setPlaybackParameters(PlaybackParameters.DEFAULT); setDeckVol(inD, 0f)
+                    if (_state.value.isMixing) {
+                        _state.update {
+                            it.copy(
+                                isMixing = false,
+                                mixProgress = 0f,
+                                activeMixStyleLabel = "",
+                                status = if (it.isPlaying) AppStrings.current().statusOnAir else AppStrings.current().statusPaused
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -2708,6 +2754,7 @@ object DjEngine {
     private fun startGuestDirect(t: Track, posMs: Long, shouldPlay: Boolean) {
         ensureDecksReady()
         fadeActionJob?.cancel(); fadeActionJob = null
+        activeGuestTransitionId = -1L
         mixJob?.cancel(); mixJob = null; tailJob?.cancel(); tailJob = null
         cancelTail(); procA.resetTransition(); procB.resetTransition()
         jamSyncSpeed = 1.0f
@@ -2849,13 +2896,11 @@ object DjEngine {
         }
 
         mixJob = scope.launch {
+            var completed = false
             try {
                 val playableTo = if (toTrack.isRemoteJam && toTrack.uri.scheme != "file") {
                     val res = withContext(Dispatchers.IO) { JamAudioCache.ensureDownloaded(ctx, toTrack) }
-                    val f = res.getOrNull() ?: run {
-                        activeGuestTransitionId = -1L
-                        return@launch
-                    }
+                    val f = res.getOrNull() ?: return@launch
                     toTrack.copy(uri = android.net.Uri.fromFile(f))
                 } else toTrack
                 if (targetIdx in queue.indices) queue[targetIdx] = playableTo
@@ -2905,6 +2950,7 @@ object DjEngine {
                     if (!inStarted) { readyInD.play(); broadcastEq(ctx, readyInD.audioSessionId) }
                     inP.resetTransition(); setDeckVol(readyInD, 1f)
                     activeIsA = !activeIsA; queueIndex = targetIdx; preloadAround(ctx)
+                    completed = true
                     activeGuestTransitionId = -1L
                     syncQueueState(isPlaying = true, isMixing = false, posMs = readyInD.currentPosition, status = AppStrings.current().statusOnAir)
 
@@ -2953,6 +2999,7 @@ object DjEngine {
                     }
                     outD.stop(); outP.resetTransition(); inP.resetTransition(); setDeckVol(readyInD, 1f)
                     activeIsA = !activeIsA; queueIndex = targetIdx; preloadAround(ctx)
+                    completed = true
                     activeGuestTransitionId = -1L
                     syncQueueState(isPlaying = true, isMixing = false, posMs = readyInD.currentPosition, status = AppStrings.current().statusOnAir)
                     if (abs(tr.matchSpeed - 1f) > 0.005f) {
@@ -2960,7 +3007,23 @@ object DjEngine {
                     }
                 }
             } finally {
-                if (activeGuestTransitionId == tr.id) activeGuestTransitionId = -1L
+                val ownsTr = (activeGuestTransitionId == tr.id)
+                if (ownsTr) activeGuestTransitionId = -1L
+                if (!completed && ownsTr) {
+                    _mixProgress.value = 0f
+                    procA.resetTransition(); procB.resetTransition()
+                    readyInD.stop(); readyInD.setPlaybackParameters(PlaybackParameters.DEFAULT); setDeckVol(readyInD, 0f)
+                    if (_state.value.isMixing) {
+                        _state.update {
+                            it.copy(
+                                isMixing = false,
+                                mixProgress = 0f,
+                                activeMixStyleLabel = "",
+                                status = if (it.isPlaying) AppStrings.current().statusOnAir else AppStrings.current().statusPaused
+                            )
+                        }
+                    }
+                }
             }
         }
     }
@@ -2969,6 +3032,9 @@ object DjEngine {
         scope.launch {
             jamExtraTracks = emptyList()
             activeGuestTransitionId = -1L
+            mixJob?.cancel(); mixJob = null; cancelTail()
+            procA.resetTransition(); procB.resetTransition()
+            _mixProgress.value = 0f
             setJamSyncSpeed(1.0f)
             val cur = queue.getOrNull(queueIndex)
             val clearedRemote = cur?.isRemoteJam == true

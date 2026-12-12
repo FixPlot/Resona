@@ -128,11 +128,11 @@ object TrackRepository {
             val root = loadRawIndexJson(context)
             val k = indexKey(track)
             val obj = root.optJSONObject(k) ?: root.optJSONObject(track.fileName) ?: JSONObject()
-            if (bpm > 0f) obj.put("bpm", ((bpm * 10.0).toInt()) / 10.0)
+            obj.put("bpm", if (bpm > 0f) ((bpm * 10.0).toInt()) / 10.0 else 0.0)
             obj.put("key", key)
-            obj.put("cue_in", cueInMs / 1000.0)
-            if (cueOutMs > 0L) obj.put("cue_out", cueOutMs / 1000.0)
-            if (midOutMs > 0L) obj.put("mid_out", midOutMs / 1000.0)
+            obj.put("cue_in", cueInMs.coerceAtLeast(0L) / 1000.0)
+            obj.put("cue_out", cueOutMs.coerceAtLeast(0L) / 1000.0)
+            obj.put("mid_out", midOutMs.coerceAtLeast(0L) / 1000.0)
             root.put(k, obj)
             writeIndexAtomically(context, root)
         }
@@ -203,8 +203,7 @@ object TrackRepository {
         return when {
             mode == FolderMode.ALL -> queryAudio(context, onlySpotifyFlac = false, allowedFolders = null, indexMap = indexMap)
             mode == FolderMode.CUSTOM && selected.isNotEmpty() -> {
-                val filtered = queryAudio(context, onlySpotifyFlac = false, allowedFolders = selected, indexMap = indexMap)
-                filtered.ifEmpty { queryAudio(context, onlySpotifyFlac = false, allowedFolders = null, indexMap = indexMap) }
+                queryAudio(context, onlySpotifyFlac = false, allowedFolders = selected, indexMap = indexMap)
             }
             else -> {
                 val spotify = queryAudio(context, onlySpotifyFlac = true, allowedFolders = null, indexMap = indexMap)

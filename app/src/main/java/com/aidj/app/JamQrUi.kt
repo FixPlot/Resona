@@ -310,10 +310,18 @@ private fun Camera2QrPreview(onDecoded: (String) -> Unit) {
                             } ?: cm.cameraIdList.firstOrNull()
                         }.getOrNull() ?: return
 
+                        val capSize = runCatching {
+                            val map = cm.getCameraCharacteristics(camId)
+                                .get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)
+                            map?.getOutputSizes(ImageFormat.YUV_420_888)
+                                ?.filter { it.width in 320..1280 && it.height in 240..960 }
+                                ?.minByOrNull { kotlin.math.abs(it.width * it.height - 640 * 480) }
+                        }.getOrNull() ?: android.util.Size(640, 480)
+
                         val ht = HandlerThread("ResonaQrCam").apply { start() }
                         val hd = Handler(ht.looper)
-                        val ir = ImageReader.newInstance(640, 480, ImageFormat.YUV_420_888, 2)
-                        st.setDefaultBufferSize(640, 480)
+                        val ir = ImageReader.newInstance(capSize.width, capSize.height, ImageFormat.YUV_420_888, 2)
+                        st.setDefaultBufferSize(capSize.width, capSize.height)
                         val previewSurface = Surface(st)
 
                         synchronized(holder.lock) {
@@ -330,70 +338,104 @@ private fun Camera2QrPreview(onDecoded: (String) -> Unit) {
                         }
 
                         ir.setOnImageAvailableListener({ r ->
-                            val img = runCatching { r.acquireLatestImage() }.getOrNull() ?: return@setOnImageAvailableListener
-                            try {
-                                val now = System.currentTimeMillis()
-                                if (holder.closed || doneFlag.get() || now - holder.lastDecodeMs < 180L) return@setOnImageAvailableListener
-                                holder.lastDecodeMs = now
-                                val plane = img.planes[0]
-                                val buf = plane.buffer
-                                val bytes = ByteArray(buf.remaining())
-                                buf.get(bytes)
-                                val src = PlanarYUVLuminanceSource(
-                                    bytes, plane.rowStride, img.height, 0, 0, img.width, img.height, false
-                                )
-                                val bin = BinaryBitmap(HybridBinarizer(src))
-                                val text = runCatching { zxingReader.decodeWithState(bin).text }.getOrNull()
-                                zxingReader.reset()
-                                if (!text.isNullOrBlank() && JamQrCodec.decode(text) != null && doneFlag.compareAndSet(false, true)) {
-                                    android.os.Handler(android.os.Looper.getMainLooper()).post {
-                                        curOnDecoded(text)
+                            var yBytes: ByteArray? = null
+                            var imgW = 0
+                            var imgH = 0
+                            synchronized(holder.lock) {
+                                if (holder.closed || holder.reader !== r) return@setOnImageAvailableListener
+                                val img = runCatching { r.acquireLatestImage() }.getOrNull() ?: return@setOnImageAvailableListener
+                                try {
+                                    val now = System.currentTimeMillis()
+                                    if (doneFlag.get() || now - holder.lastDecodeMs < 180L) return@setOnImageAvailableListener
+                                    holder.lastDecodeMs = now
+                                    val plane = img.planes[0]
+                                    val buf = plane.buffer
+                                    val iw = img.width
+                                    val ih = img.height
+                                    val rs = plane.rowStride
+                                    val ps = plane.pixelStride.coerceAtLeast(1)
+                                    val rem = buf.remaining()
+                                    if (iw <= 0 || ih <= 0 || rs <= 0 || rem <= 0) return@setOnImageAvailableListener
+                                    val packed = ByteArray(iw * ih)
+                                    if (ps == 1 && rs == iw && rem >= iw * ih) {
+                                        buf.get(packed, 0, iw * ih)
+                                    } else {
+                                        val basePos = buf.position()
+                                        val rowTmp = ByteArray(rs.coerceAtLeast(iw))
+                                        for (row in 0 until ih) {
+                                            val rowOff = row * rs
+                                            if (rowOff >= rem) break
+                                            val toRead = minOf(rs, rem - rowOff)
+                                            buf.position(basePos + rowOff)
+                                            buf.get(rowTmp, 0, toRead)
+                                            val dstOff = row * iw
+                                            if (ps == 1) {
+                                                System.arraycopy(rowTmp, 0, packed, dstOff, minOf(iw, toRead))
+                                            } else {
+                                                var col = 0
+                                                while (col < iw && col * ps < toRead) {
+                                                    packed[dstOff + col] = rowTmp[col * ps]
+                                                    col++
+                                                }
+                                            }
+                                        }
                                     }
+                                    yBytes = packed; imgW = iw; imgH = ih
+                                } finally {
+                                    runCatching { img.close() }
                                 }
-                            } finally {
-                                img.close()
+                            }
+                            val data = yBytes ?: return@setOnImageAvailableListener
+                            val text = runCatching {
+                                val src = PlanarYUVLuminanceSource(data, imgW, imgH, 0, 0, imgW, imgH, false)
+                                zxingReader.decodeWithState(BinaryBitmap(HybridBinarizer(src))).text
+                            }.getOrNull()
+                            zxingReader.reset()
+                            if (!text.isNullOrBlank() && JamQrCodec.decode(text) != null && doneFlag.compareAndSet(false, true)) {
+                                android.os.Handler(android.os.Looper.getMainLooper()).post { curOnDecoded(text) }
                             }
                         }, hd)
 
                         runCatching {
                             cm.openCamera(camId, object : CameraDevice.StateCallback() {
                                 override fun onOpened(dev: CameraDevice) {
-                                    val (pSurf, rSurf, hdl) = synchronized(holder.lock) {
-                                        if (holder.closed) {
+                                    synchronized(holder.lock) {
+                                        val pSurf = holder.previewSurface
+                                        val rSurf = holder.reader?.surface
+                                        val hdl = holder.handler
+                                        if (holder.closed || pSurf == null || rSurf == null || hdl == null || !pSurf.isValid || !rSurf.isValid) {
                                             runCatching { dev.close() }
                                             return
                                         }
                                         holder.camera = dev
-                                        Triple(holder.previewSurface, holder.reader?.surface, holder.handler)
-                                    }
-                                    if (pSurf == null || rSurf == null || hdl == null) {
-                                        runCatching { dev.close() }
-                                        return
-                                    }
-                                    runCatching {
-                                        val req = dev.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW).apply {
-                                            addTarget(pSurf)
-                                            addTarget(rSurf)
-                                            set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE)
-                                        }
-                                        @Suppress("DEPRECATION")
-                                        dev.createCaptureSession(
-                                            listOf(pSurf, rSurf),
-                                            object : CameraCaptureSession.StateCallback() {
-                                                override fun onConfigured(s: CameraCaptureSession) {
-                                                    synchronized(holder.lock) {
-                                                        if (holder.closed) {
-                                                            runCatching { s.close() }
-                                                            return
+                                        runCatching {
+                                            val req = dev.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW).apply {
+                                                addTarget(pSurf)
+                                                addTarget(rSurf)
+                                                set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE)
+                                            }
+                                            @Suppress("DEPRECATION")
+                                            dev.createCaptureSession(
+                                                listOf(pSurf, rSurf),
+                                                object : CameraCaptureSession.StateCallback() {
+                                                    override fun onConfigured(s: CameraCaptureSession) {
+                                                        synchronized(holder.lock) {
+                                                            if (holder.closed) {
+                                                                runCatching { s.close() }
+                                                                return
+                                                            }
+                                                            holder.session = s
+                                                            runCatching { s.setRepeatingRequest(req.build(), null, hdl) }
                                                         }
-                                                        holder.session = s
-                                                        runCatching { s.setRepeatingRequest(req.build(), null, hdl) }
                                                     }
-                                                }
-                                                override fun onConfigureFailed(s: CameraCaptureSession) {}
-                                            },
-                                            hdl
-                                        )
+                                                    override fun onConfigureFailed(s: CameraCaptureSession) {}
+                                                },
+                                                hdl
+                                            )
+                                        }.onFailure {
+                                            holder.camera = null
+                                            runCatching { dev.close() }
+                                        }
                                     }
                                 }
                                 override fun onDisconnected(dev: CameraDevice) {
@@ -405,6 +447,8 @@ private fun Camera2QrPreview(onDecoded: (String) -> Unit) {
                                     runCatching { dev.close() }
                                 }
                             }, hd)
+                        }.onFailure {
+                            holder.close()
                         }
                     }
                     override fun onSurfaceTextureSizeChanged(st: SurfaceTexture, w: Int, h: Int) {}

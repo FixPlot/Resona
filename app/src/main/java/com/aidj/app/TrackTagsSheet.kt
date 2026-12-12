@@ -142,8 +142,7 @@ fun TrackActionMenuSheet(
                 if (!track.isRemoteJam) {
                     rowDiv()
                     MenuActionRow(if (en) "Edit Tags & DJ Metadata" else "Редактировать теги и BPM", accent, { IconEdit(accent, 17.dp) }) { Haptics.tick(ctx, view); onOpenEditTags() }
-                    rowDiv()
-}
+                }
                 if (primaryArtist.isNotBlank() && !primaryArtist.equals("Unknown", true)) {
                     rowDiv()
                     MenuActionRow((if (en) "Artist: " else "Исполнитель: ") + primaryArtist, Color.White, { IconMic(Color.White.copy(alpha = 0.8f), 17.dp) }) { Haptics.tick(ctx, view); onGoArtist(primaryArtist) }
@@ -518,6 +517,7 @@ fun TrackTagEditorSheet(
     fun performSave(allowFileWrite: Boolean) {
         saving = true
         scope.launch {
+            try {
             val edit = TrackTagEdit(
                 title = title.trim().ifEmpty { track.title },
                 artist = artist.trim().ifEmpty { "Unknown" },
@@ -541,14 +541,25 @@ fun TrackTagEditorSheet(
                 )
             )
 
-            val newBpm = bpmText.replace(',', '.').toFloatOrNull()?.coerceIn(40f, 240f) ?: track.bpm
-            val newCueIn = ((cueInText.replace(',', '.').toDoubleOrNull() ?: (track.cueInMs / 1000.0)) * 1000.0).toLong().coerceIn(0L, track.durationMs)
-            val newCueOut = cueOutText.replace(',', '.').toDoubleOrNull()?.let { (it * 1000.0).toLong().coerceIn(0L, track.durationMs) } ?: track.cueOutMs
-            val newMidOut = midOutText.replace(',', '.').toDoubleOrNull()?.let { (it * 1000.0).toLong().coerceIn(0L, track.durationMs) } ?: track.midOutMs
+            val maxDur = track.durationMs.coerceAtLeast(0L)
+            val newBpm = bpmText.trim().let { s ->
+                if (s.isEmpty()) 0f else s.replace(',', '.').toFloatOrNull()?.coerceIn(40f, 240f) ?: track.bpm
+            }
+            val newCueIn = cueInText.trim().let { s ->
+                if (s.isEmpty()) 0L else s.replace(',', '.').toDoubleOrNull()?.let { (it * 1000.0).toLong().coerceIn(0L, maxDur) } ?: track.cueInMs.coerceIn(0L, maxDur)
+            }
+            val newCueOut = cueOutText.trim().let { s ->
+                if (s.isEmpty()) 0L else s.replace(',', '.').toDoubleOrNull()?.let { (it * 1000.0).toLong().coerceIn(0L, maxDur) } ?: track.cueOutMs.coerceIn(0L, maxDur)
+            }
+            val newMidOut = midOutText.trim().let { s ->
+                if (s.isEmpty()) 0L else s.replace(',', '.').toDoubleOrNull()?.let { (it * 1000.0).toLong().coerceIn(0L, maxDur) } ?: track.midOutMs.coerceIn(0L, maxDur)
+            }
 
             val djChanged = newBpm != track.bpm || camelotKey != track.key || newCueIn != track.cueInMs || newCueOut != track.cueOutMs || newMidOut != track.midOutMs
             if (djChanged && !track.isRadio) {
-                TrackRepository.saveManualDjMeta(ctx, track, newBpm, camelotKey, newCueIn, newCueOut, newMidOut)
+                withContext(Dispatchers.IO) {
+                    TrackRepository.saveManualDjMeta(ctx, track, newBpm, camelotKey, newCueIn, newCueOut, newMidOut)
+                }
             }
 
             val updated = track.copy(
@@ -556,7 +567,6 @@ fun TrackTagEditorSheet(
                 bpm = newBpm, key = camelotKey, cueInMs = newCueIn, cueOutMs = newCueOut, midOutMs = newMidOut
             )
             DjEngine.updateTrackMetadata(ctx, updated, coverChanged = false)
-            saving = false
             AppToast.show(
                 when {
                     wroteFile -> if (en) "Tags written to file" else "Теги записаны в файл"
@@ -566,6 +576,9 @@ fun TrackTagEditorSheet(
             )
             onSaved(updated)
             onDismiss()
+            } finally {
+                saving = false
+            }
         }
     }
 
@@ -766,24 +779,29 @@ fun CoverArtPickerSheet(
     fun applyCover(action: CoverWriteAction, allowWrite: Boolean) {
         applying = true
         scope.launch {
-            val wrote = if (allowWrite && canWriteFile) {
-                TrackFileTagger.writeTagsToFile(ctx, track, null, action)
-            } else false
-            when (action) {
-                is CoverWriteAction.Remove -> TrackMetaStore.setCoverRemoved(ctx, track.id, true)
-                is CoverWriteAction.Replace -> TrackMetaStore.saveCustomCover(ctx, track.id, action.jpegBytes)
-                is CoverWriteAction.Keep -> TrackMetaStore.clearCustomCover(ctx, track.id)
-            }
-            DjEngine.updateTrackMetadata(ctx, track, coverChanged = true)
-            applying = false
-            AppToast.show(
-                when {
-                    action is CoverWriteAction.Remove -> if (en) "Cover removed" else "Обложка удалена"
-                    wrote -> if (en) "Cover embedded in file" else "Обложка вшита в файл"
-                    else -> if (en) "Cover updated" else "Обложка обновлена"
+            try {
+                val wrote = if (allowWrite && canWriteFile) {
+                    TrackFileTagger.writeTagsToFile(ctx, track, null, action)
+                } else false
+                withContext(Dispatchers.IO) {
+                    when (action) {
+                        is CoverWriteAction.Remove -> TrackMetaStore.setCoverRemoved(ctx, track.id, true)
+                        is CoverWriteAction.Replace -> TrackMetaStore.saveCustomCover(ctx, track.id, action.jpegBytes)
+                        is CoverWriteAction.Keep -> TrackMetaStore.clearCustomCover(ctx, track.id)
+                    }
                 }
-            )
-            onDismiss()
+                DjEngine.updateTrackMetadata(ctx, track, coverChanged = true)
+                AppToast.show(
+                    when {
+                        action is CoverWriteAction.Remove -> if (en) "Cover removed" else "Обложка удалена"
+                        wrote -> if (en) "Cover embedded in file" else "Обложка вшита в файл"
+                        else -> if (en) "Cover updated" else "Обложка обновлена"
+                    }
+                )
+                onDismiss()
+            } finally {
+                applying = false
+            }
         }
     }
 
