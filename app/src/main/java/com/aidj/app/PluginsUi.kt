@@ -166,6 +166,65 @@ fun PluginsSettingsContent(accent: Color) {
                             }
                         }
                     }
+                    if (ResonaPluginContract.CAP_STEM_SPLIT in pl.capabilities && pl.enabled) {
+                        Column(
+                            Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
+                                .background(Color.White.copy(alpha = 0.04f))
+                                .border(0.6.dp, Color.White.copy(alpha = 0.09f), RoundedCornerShape(10.dp))
+                                .padding(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                if (en) "MDX-Net Model" else "Модель разделения (MDX-Net)",
+                                color = Color.White.copy(alpha = 0.72f), fontSize = 11.sp, fontWeight = FontWeight.SemiBold
+                            )
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                listOf(
+                                    "fast" to (if (en) "Fast · MDX-Net 1" else "Быстрая · MDX-Net 1"),
+                                    "hq" to (if (en) "HQ · Voc FT" else "Качество · Voc FT")
+                                ).forEach { (id, label) ->
+                                    val sel = st.stemModel == id
+                                    Box(
+                                        Modifier.weight(1f).clip(RoundedCornerShape(8.dp))
+                                            .background(if (sel) accent.copy(alpha = 0.24f) else Color.White.copy(alpha = 0.05f))
+                                            .border(0.8.dp, if (sel) accent else Color.White.copy(alpha = 0.12f), RoundedCornerShape(8.dp))
+                                            .clickable { Haptics.tick(ctx, view); PluginManager.setStemModel(ctx, id) }
+                                            .padding(vertical = 7.dp, horizontal = 6.dp),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text(
+                                            label,
+                                            color = if (sel) accent else Color.White.copy(alpha = 0.78f),
+                                            fontSize = 11.sp, fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium,
+                                            maxLines = 1, overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                            }
+                            Row(
+                                Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Column(Modifier.weight(1f).padding(end = 8.dp)) {
+                                    Text(
+                                        if (en) "Clean vocals for Neural Lyrics" else "Чистить вокал для Neural Lyrics",
+                                        color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold
+                                    )
+                                    Text(
+                                        if (en) "Feeds isolated acapella to CTC & Duet (slower, studio-grade)"
+                                        else "Подаёт чистую акапеллу в нейро-синк и дуэты (дольше, но точнее)",
+                                        color = Color.White.copy(alpha = 0.54f), fontSize = 10.5.sp, lineHeight = 14.sp
+                                    )
+                                }
+                                Switch(
+                                    checked = st.useStemsForLyrics,
+                                    onCheckedChange = { on -> Haptics.tick(ctx, view); PluginManager.setUseStemsForLyrics(ctx, on) },
+                                    colors = SwitchDefaults.colors(checkedTrackColor = accent, checkedThumbColor = Color(0xFF0A0B0F))
+                                )
+                            }
+                        }
+                    }
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedButton(
                             onClick = {

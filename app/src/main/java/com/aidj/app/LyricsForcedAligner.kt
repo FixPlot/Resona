@@ -55,12 +55,19 @@ object LyricsForcedAligner {
         val pl = PluginManager.findActivePlugin(ResonaPluginContract.CAP_LYRICS_ALIGN) ?: return ENGINE_TAG
         val sid = pl.id.filter { it.isLetterOrDigit() || it == '_' }.ifBlank { "plug" }
         val sver = pl.versionName.filter { it.isLetterOrDigit() || it == '_' }.ifBlank { "1" }
-        return "${ENGINE_TAG}_p_${sid}_${sver}"
+        val st = PluginManager.findActivePlugin(ResonaPluginContract.CAP_STEM_SPLIT)
+        val stTag = if (st != null && PluginManager.isUseStemsForLyrics()) {
+            val sm = PluginManager.getStemModel().filter { it.isLetterOrDigit() }.ifBlank { "fast" }
+            "_st_${sm}"
+        } else ""
+        return "${ENGINE_TAG}_p_${sid}_${sver}${stTag}"
     }
 
     fun resultEngineLabel(lyrics: TrackLyrics): String {
         val src = lyrics.source
         return when {
+            src.contains("Neural Stem + Duet", ignoreCase = true) -> "Neural Stem + Duet"
+            src.contains("Neural Stem", ignoreCase = true) -> "Neural Stem"
             src.contains("Neural Hybrid + Duet", ignoreCase = true) -> "Neural Hybrid + Duet"
             src.contains("Neural Hybrid", ignoreCase = true) -> "Neural Hybrid"
             src.contains("Neural CTC + Duet", ignoreCase = true) -> "Neural CTC + Duet"
@@ -190,34 +197,60 @@ object LyricsForcedAligner {
                 val hasPlugin = PluginManager.findActivePlugin(ResonaPluginContract.CAP_LYRICS_ALIGN) != null
                 if (hasPlugin) {
                     val isUnsynced = baseLyrics.syncType == LyricSyncType.UNSYNCED
+                    val hasStemPlugin = PluginManager.findActivePlugin(ResonaPluginContract.CAP_STEM_SPLIT) != null &&
+                        PluginManager.isUseStemsForLyrics()
+                    var isolatedVocalUri: android.net.Uri? = null
+                    if (hasStemPlugin) {
+                        val stRes = PluginManager.requestStemSeparation(
+                            ctx = app, track = track,
+                            wantVocals = true, wantInst = true, vocalsOnly16k = false
+                        ) { sp -> _alignProgress.value = (0.06f + sp * 0.44f).coerceIn(0.06f, 0.50f) }
+                        val stOk = stRes?.getOrNull()
+                        if (stOk?.vocalsUri != null) {
+                            isolatedVocalUri = stOk.vocalsUri
+                        } else if (stRes != null && stRes.isFailure) {
+                            val r = stRes.exceptionOrNull()?.message?.take(60).orEmpty()
+                            val en = AppStrings.current().isEn
+                            AppToast.show(if (en) "Stem Engine error ($r) · raw mix" else "Сбой Stem Engine ($r) · обычный микс", isError = true)
+                        }
+                    }
+                    val useStem = isolatedVocalUri != null
                     var dspGuide: TrackLyrics? = null
                     if (!isUnsynced) {
-                        dspGuide = if (!forceRefresh) getCachedForEngine(app, track.id, hash, ENGINE_TAG) else null
+                        dspGuide = if (!forceRefresh && !useStem) getCachedForEngine(app, track.id, hash, ENGINE_TAG) else null
                         if (dspGuide == null) {
-                            _alignProgress.value = 0.10f
-                            val guideFeats = extractVocalFeatures(app, track)
+                            _alignProgress.value = if (useStem) 0.53f else 0.10f
+                            val guideFeats = extractVocalFeatures(app, track, isolatedVocalUri)
                             if (guideFeats != null) {
-                                _alignProgress.value = 0.22f
+                                _alignProgress.value = if (useStem) 0.60f else 0.22f
                                 dspGuide = runHsmmAlignment(track, baseLyrics, guideFeats)
-                                saveCache(app, track.id, hash, dspGuide, ENGINE_TAG)
+                                if (!useStem) saveCache(app, track.id, hash, dspGuide, ENGINE_TAG)
                             }
                         }
                     }
-                    val pStart = if (isUnsynced) 0.08f else 0.25f
-                    val pSpan = if (isUnsynced) 0.68f else 0.71f
+                    val pStart = when {
+                        useStem && isUnsynced -> 0.52f
+                        useStem -> 0.62f
+                        isUnsynced -> 0.08f
+                        else -> 0.25f
+                    }
+                    val pEnd = if (isUnsynced) 0.84f else 0.96f
                     val pluginInput = dspGuide ?: baseLyrics
-                    val pluginRes = PluginManager.requestLyricsAlignment(app, track, pluginInput) { p ->
-                        _alignProgress.value = (pStart + p * pSpan).coerceIn(pStart, 0.96f)
+                    val pluginRes = PluginManager.requestLyricsAlignment(
+                        ctx = app, track = track, baseLyrics = pluginInput,
+                        audioUriOverride = isolatedVocalUri, isIsolatedVocal = useStem
+                    ) { p ->
+                        _alignProgress.value = (pStart + p * (pEnd - pStart)).coerceIn(pStart, pEnd)
                     }
                     if (pluginRes != null) {
                         val pluginAligned = pluginRes.getOrNull()
                         if (pluginAligned != null) {
                             var finalLyrics = pluginAligned
                             if (isUnsynced) {
-                                _alignProgress.value = 0.80f
-                                val uFeats = extractVocalFeatures(app, track)
+                                _alignProgress.value = 0.86f
+                                val uFeats = extractVocalFeatures(app, track, isolatedVocalUri)
                                 if (uFeats != null) {
-                                    _alignProgress.value = 0.92f
+                                    _alignProgress.value = 0.94f
                                     finalLyrics = refineUnsyncedWithHsmm(track, pluginAligned, uFeats)
                                 }
                             }
@@ -324,14 +357,15 @@ object LyricsForcedAligner {
         }
     }
 
-    private suspend fun extractVocalFeatures(ctx: Context, track: Track): VocalFeatures? {
+    private suspend fun extractVocalFeatures(ctx: Context, track: Track, uriOverride: android.net.Uri? = null): VocalFeatures? {
         val extractor = MediaExtractor()
         var codec: MediaCodec? = null
         try {
-            if (track.uri.scheme == "file" && !track.uri.path.isNullOrBlank()) {
-                extractor.setDataSource(track.uri.path!!)
+            val srcUri = uriOverride ?: track.uri
+            if (srcUri.scheme == "file" && !srcUri.path.isNullOrBlank()) {
+                extractor.setDataSource(srcUri.path!!)
             } else {
-                extractor.setDataSource(ctx, track.uri, null)
+                extractor.setDataSource(ctx, srcUri, null)
             }
             var audioIdx = -1
             var fmt: MediaFormat? = null

@@ -3,25 +3,26 @@
   "plugins": [
     {
       "id": "neural_lyrics",
-      "version": "1.0.9",
+      "version": "1.0.10",
       "packageName": "com.aidj.plugin.neurallyrics",
       "name": "Resona Neural Lyrics",
       "descRu": "Офлайн нейросетевой послоговый синк текстов (CavaAlign CTC, RU/EN) и автоматическое разделение дуэтов Лево/Право (CAM++).",
       "descEn": "Offline neural CTC syllable alignment (RU/EN) and automatic CAM++ Left/Right duet vocal separation.",
       "capabilities": ["lyrics_align", "duet_split"],
       "size": "~58 MB",
-      "apkUrl": "https://github.com/FixPlot/Resona-Plugins/releases/download/neural-lyrics-v1.0.9/Resona-NeuralLyrics-v1.0.9.apk",
+      "apkUrl": "https://github.com/FixPlot/Resona-Plugins/releases/download/neural-lyrics-v1.0.10/Resona-NeuralLyrics-v1.0.10.apk",
       "pageUrl": "https://github.com/FixPlot/Resona-Plugins/releases"
     },
     {
       "id": "stem_engine",
+      "version": "1.0.1",
       "packageName": "com.aidj.plugin.stems",
       "name": "Resona Stem Engine",
-      "descRu": "Локальное отделение вокала и инструментов для караоке и чистых DJ-переходов (в разработке).",
-      "descEn": "Local vocal & instrument separation module for karaoke and clean DJ transitions (coming soon).",
+      "descRu": "Локальное отделение вокала и минуса (MDX-Net Fast + HQ) для Neural Lyrics, караоке и чистых DJ-переходов.",
+      "descEn": "Local vocal & instrumental separation (MDX-Net Fast + HQ) for Neural Lyrics, karaoke and clean DJ transitions.",
       "capabilities": ["stem_separation"],
-      "size": "~45 MB",
-      "apkUrl": "",
+      "size": "~74 MB",
+      "apkUrl": "https://github.com/FixPlot/Resona-Plugins/releases/download/stem-engine-v1.0.1/Resona-StemEngine-v1.0.1.apk",
       "pageUrl": "https://github.com/FixPlot/Resona-Plugins/releases"
     }
   ]

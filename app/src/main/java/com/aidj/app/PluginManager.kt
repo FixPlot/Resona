@@ -43,6 +43,8 @@ object ResonaPluginContract {
     const val MSG_ALIGN_LYRICS = 10
     const val MSG_PROGRESS = 11
     const val MSG_RESULT = 12
+    const val MSG_SEPARATE_STEMS = 20
+    const val MSG_CLEAR_STEM_CACHE = 21
 }
 
 @Immutable
@@ -80,7 +82,17 @@ data class PluginsUiState(
     val isRefreshing: Boolean = false,
     val downloadingId: String? = null,
     val downloadProgress: Float = 0f,
-    val lastError: String? = null
+    val lastError: String? = null,
+    val stemModel: String = "fast",
+    val useStemsForLyrics: Boolean = true
+)
+
+data class StemSeparationResult(
+    val vocalsUri: Uri?,
+    val instUri: Uri?,
+    val model: String,
+    val cached: Boolean,
+    val elapsedMs: Long
 )
 
 object PluginManager {
@@ -149,7 +161,11 @@ object PluginManager {
         val app = ctx.applicationContext
         if (appCtx == null) appCtx = app
         if (prefs == null) {
-            prefs = app.getSharedPreferences("ai_dj_plugins", Context.MODE_PRIVATE)
+            val sp = app.getSharedPreferences("ai_dj_plugins", Context.MODE_PRIVATE)
+            prefs = sp
+            val sm = sp.getString("stem_model", "fast") ?: "fast"
+            val ul = sp.getBoolean("use_stems_lyrics", true)
+            _state.update { it.copy(stemModel = sm, useStemsForLyrics = ul) }
             refreshInstalled(app)
         }
     }
@@ -201,6 +217,23 @@ object PluginManager {
         _state.update { st ->
             st.copy(installed = st.installed.map { if (it.id == pluginId) it.copy(enabled = enabled) else it })
         }
+    }
+
+    fun getStemModel(): String = _state.value.stemModel
+
+    fun setStemModel(ctx: Context, model: String) {
+        init(ctx)
+        val norm = if (model == "hq") "hq" else "fast"
+        prefs?.edit()?.putString("stem_model", norm)?.apply()
+        _state.update { it.copy(stemModel = norm) }
+    }
+
+    fun isUseStemsForLyrics(): Boolean = _state.value.useStemsForLyrics
+
+    fun setUseStemsForLyrics(ctx: Context, enabled: Boolean) {
+        init(ctx)
+        prefs?.edit()?.putBoolean("use_stems_lyrics", enabled)?.apply()
+        _state.update { it.copy(useStemsForLyrics = enabled) }
     }
 
     fun isHeavyWarningAccepted(ctx: Context): Boolean {
@@ -380,6 +413,8 @@ object PluginManager {
         ctx: Context,
         track: Track,
         baseLyrics: TrackLyrics,
+        audioUriOverride: Uri? = null,
+        isIsolatedVocal: Boolean = false,
         onProgress: (Float) -> Unit
     ): Result<TrackLyrics>? {
         init(ctx)
@@ -405,11 +440,13 @@ object PluginManager {
                 runCatching {
                     val reqData = Bundle().apply {
                         putInt("apiVersion", ResonaPluginContract.API_VERSION)
-                        putString("audioUri", track.uri.toString())
+                        val targetUri = audioUriOverride ?: track.uri
+                        putString("audioUri", targetUri.toString())
                         putString("title", track.title)
                         putString("artist", track.artist)
                         putLong("durationMs", track.durationMs)
                         putString("lyricsJson", baseLyrics.toJson().toString())
+                        putBoolean("isIsolatedVocal", isIsolatedVocal)
                     }
                     val m = Message.obtain(null, ResonaPluginContract.MSG_ALIGN_LYRICS).apply {
                         data = reqData
@@ -422,6 +459,88 @@ object PluginManager {
                 if (!done.isCompleted) done.complete(Result.failure(IllegalStateException("Plugin service crashed")))
             }
         }
+        val targetUri = audioUriOverride ?: track.uri
+        val needGrant = targetUri.scheme == "content" && targetUri.authority != "com.aidj.plugin.stems.files"
+        val granted = needGrant && runCatching {
+            app.grantUriPermission(plugin.packageName, targetUri, Intent.FLAG_GRANT_READ_URI_PERMISSION); true
+        }.getOrDefault(false)
+        val intent = Intent(ResonaPluginContract.ACTION_PLUGIN_SERVICE).setClassName(plugin.packageName, plugin.serviceClass)
+        val bound = runCatching { app.bindService(intent, conn, Context.BIND_AUTO_CREATE) }.getOrDefault(false)
+        if (!bound) {
+            if (granted) runCatching { app.revokeUriPermission(plugin.packageName, targetUri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+            return Result.failure(IllegalStateException("Failed to bind ${plugin.name}"))
+        }
+        return try {
+            withTimeoutOrNull(180_000L) { done.await() } ?: Result.failure(IllegalStateException("Plugin timeout"))
+        } finally {
+            runCatching { app.unbindService(conn) }
+            if (granted) runCatching { app.revokeUriPermission(plugin.packageName, targetUri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+        }
+    }
+
+    suspend fun requestStemSeparation(
+        ctx: Context,
+        track: Track,
+        model: String = getStemModel(),
+        startMs: Long = -1L,
+        endMs: Long = -1L,
+        wantVocals: Boolean = true,
+        wantInst: Boolean = true,
+        vocalsOnly16k: Boolean = false,
+        onProgress: (Float) -> Unit = {}
+    ): Result<StemSeparationResult>? {
+        init(ctx)
+        val plugin = findActivePlugin(ResonaPluginContract.CAP_STEM_SPLIT) ?: return null
+        val app = ctx.applicationContext
+        val done = CompletableDeferred<Result<StemSeparationResult>>()
+        val reply = Messenger(object : Handler(Looper.getMainLooper()) {
+            override fun handleMessage(msg: Message) {
+                when (msg.what) {
+                    ResonaPluginContract.MSG_PROGRESS -> onProgress(msg.data.getFloat("progress", 0f).coerceIn(0f, 1f))
+                    ResonaPluginContract.MSG_RESULT -> if (!done.isCompleted) {
+                        val ok = msg.data.getBoolean("ok", false)
+                        if (ok) {
+                            val voc = msg.data.getString("vocalsUri")?.takeIf { it.isNotBlank() }?.let { Uri.parse(it) }
+                            val inst = msg.data.getString("instUri")?.takeIf { it.isNotBlank() }?.let { Uri.parse(it) }
+                            done.complete(Result.success(StemSeparationResult(
+                                vocalsUri = voc, instUri = inst,
+                                model = msg.data.getString("model", model),
+                                cached = msg.data.getBoolean("cached", false),
+                                elapsedMs = msg.data.getLong("elapsedMs", 0L)
+                            )))
+                        } else {
+                            done.complete(Result.failure(IllegalStateException(msg.data.getString("error") ?: "Stem separation failed")))
+                        }
+                    }
+                }
+            }
+        })
+        val conn = object : ServiceConnection {
+            override fun onServiceConnected(name: ComponentName?, service: IBinder?) {
+                runCatching {
+                    val req = Bundle().apply {
+                        putInt("apiVersion", ResonaPluginContract.API_VERSION)
+                        putString("audioUri", track.uri.toString())
+                        putString("model", model)
+                        putLong("startMs", startMs)
+                        putLong("endMs", endMs)
+                        putBoolean("wantVocals", wantVocals)
+                        putBoolean("wantInst", wantInst)
+                        putBoolean("vocalsOnly16k", vocalsOnly16k)
+                        putString("cacheKey", "${track.id}_${track.durationMs}")
+                        putString("callerPackage", app.packageName)
+                    }
+                    val m = Message.obtain(null, ResonaPluginContract.MSG_SEPARATE_STEMS).apply {
+                        data = req
+                        replyTo = reply
+                    }
+                    Messenger(service).send(m)
+                }.onFailure { if (!done.isCompleted) done.complete(Result.failure(it)) }
+            }
+            override fun onServiceDisconnected(name: ComponentName?) {
+                if (!done.isCompleted) done.complete(Result.failure(IllegalStateException("Stem service crashed")))
+            }
+        }
         val granted = track.uri.scheme == "content" && runCatching {
             app.grantUriPermission(plugin.packageName, track.uri, Intent.FLAG_GRANT_READ_URI_PERMISSION); true
         }.getOrDefault(false)
@@ -432,7 +551,7 @@ object PluginManager {
             return Result.failure(IllegalStateException("Failed to bind ${plugin.name}"))
         }
         return try {
-            withTimeoutOrNull(180_000L) { done.await() } ?: Result.failure(IllegalStateException("Plugin timeout"))
+            withTimeoutOrNull(300_000L) { done.await() } ?: Result.failure(IllegalStateException("Stem Engine timeout"))
         } finally {
             runCatching { app.unbindService(conn) }
             if (granted) runCatching { app.revokeUriPermission(plugin.packageName, track.uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
