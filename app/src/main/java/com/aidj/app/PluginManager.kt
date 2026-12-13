@@ -69,7 +69,8 @@ data class CatalogPlugin(
     val sizeLabel: String,
     val apkUrl: String = "",
     val pageUrl: String = "${AppUpdater.REPO_URL}/releases",
-    val sha256: String = ""
+    val sha256: String = "",
+    val version: String = ""
 )
 
 @Immutable
@@ -118,6 +119,31 @@ object PluginManager {
     private var prefs: SharedPreferences? = null
     private var appCtx: Context? = null
     private var downloadJob: Job? = null
+
+    private val apkVerRx = Regex("""-v(\d+(?:\.\d+)+)""")
+
+    fun resolveCatalogVersion(item: CatalogPlugin): String {
+        val explicit = item.version.trim().removePrefix("v").removePrefix("V")
+        if (explicit.isNotBlank()) return explicit
+        return apkVerRx.find(item.apkUrl)?.groupValues?.getOrNull(1).orEmpty()
+    }
+
+    fun isNewerVersion(installedVer: String, catalogVer: String): Boolean {
+        val c = catalogVer.trim().removePrefix("v").removePrefix("V")
+        val i = installedVer.trim().removePrefix("v").removePrefix("V")
+        if (c.isBlank()) return false
+        if (i.isBlank()) return true
+        val cp = Regex("\\d+").findAll(c).mapNotNull { it.value.toIntOrNull() }.toList()
+        val ip = Regex("\\d+").findAll(i).mapNotNull { it.value.toIntOrNull() }.toList()
+        if (cp.isEmpty()) return c != i
+        val n = maxOf(cp.size, ip.size)
+        for (k in 0 until n) {
+            val cv = cp.getOrElse(k) { 0 }
+            val iv = ip.getOrElse(k) { 0 }
+            if (cv != iv) return cv > iv
+        }
+        return false
+    }
 
     fun init(ctx: Context) {
         val app = ctx.applicationContext
@@ -228,7 +254,8 @@ object PluginManager {
                 sizeLabel = o.optString("size", "").trim(),
                 apkUrl = o.optString("apkUrl", "").trim(),
                 pageUrl = o.optString("pageUrl", "${AppUpdater.REPO_URL}/releases").trim(),
-                sha256 = o.optString("sha256", "").trim()
+                sha256 = o.optString("sha256", ""),
+                            version = o.optString("version", "").trim()
             )
         }.filterNotNull()
     }.getOrDefault(emptyList())

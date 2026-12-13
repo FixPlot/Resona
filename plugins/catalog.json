@@ -3,6 +3,7 @@
   "plugins": [
     {
       "id": "neural_lyrics",
+      "version": "1.0.2",
       "packageName": "com.aidj.plugin.neurallyrics",
       "name": "Resona Neural Lyrics",
       "descRu": "Офлайн нейросетевой послоговый синк текстов (CavaAlign CTC, RU/EN) и автоматическое разделение дуэтов Лево/Право (CAM++).",

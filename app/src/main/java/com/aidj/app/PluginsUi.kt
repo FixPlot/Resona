@@ -202,7 +202,10 @@ fun PluginsSettingsContent(accent: Color) {
         )
 
         st.catalog.forEach { item ->
-            val isInstalled = item.packageName.isNotBlank() && item.packageName in installedPkgs
+            val installedPl = st.installed.firstOrNull { item.packageName.isNotBlank() && it.packageName == item.packageName }
+            val isInstalled = installedPl != null
+            val catalogVer = PluginManager.resolveCatalogVersion(item)
+            val hasUpdate = isInstalled && PluginManager.isNewerVersion(installedPl!!.versionName, catalogVer)
             val isDl = st.downloadingId == item.id
             Column(
                 Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
@@ -213,13 +216,22 @@ fun PluginsSettingsContent(accent: Color) {
             ) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
                     Text(item.name, color = Color.White, fontSize = 14.5.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                    if (isInstalled) {
+                    if (hasUpdate) {
+                        Text(
+                            "v${installedPl!!.versionName} → v$catalogVer",
+                            color = accent, fontSize = 11.sp, fontWeight = FontWeight.Bold
+                        )
+                    } else if (isInstalled) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                             IconCheck(Color(0xFF34D399), 14.dp)
-                            Text(if (en) "Installed" else "Установлен", color = Color(0xFF34D399), fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                            Text(
+                                if (en) "Up to date · v${installedPl!!.versionName}" else "Актуально · v${installedPl!!.versionName}",
+                                color = Color(0xFF34D399), fontSize = 11.sp, fontWeight = FontWeight.Bold
+                            )
                         }
                     } else if (item.sizeLabel.isNotBlank()) {
-                        Text(item.sizeLabel, color = Color.White.copy(alpha = 0.55f), fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                        val meta = if (catalogVer.isNotBlank()) "v$catalogVer · ${item.sizeLabel}" else item.sizeLabel
+                        Text(meta, color = Color.White.copy(alpha = 0.55f), fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
                     }
                 }
                 Text(if (en) item.descEn else item.descRu, color = Color.White.copy(alpha = 0.68f), fontSize = 12.sp, lineHeight = 16.sp)
@@ -244,18 +256,38 @@ fun PluginsSettingsContent(accent: Color) {
                 } else {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         if (item.apkUrl.isNotBlank()) {
-                            Button(
-                                onClick = {
-                                    Haptics.snap(ctx, view)
-                                    runWithHeavyWarning(item.name) {
-                                        PluginManager.downloadAndInstallApk(ctx, item.id, item.apkUrl, item.id, item.sha256)
+                            if (!isInstalled || hasUpdate) {
+                                Button(
+                                    onClick = {
+                                        Haptics.snap(ctx, view)
+                                        runWithHeavyWarning(item.name) {
+                                            PluginManager.downloadAndInstallApk(ctx, item.id, item.apkUrl, item.id, item.sha256)
+                                        }
+                                    },
+                                    enabled = st.downloadingId == null,
+                                    colors = ButtonDefaults.buttonColors(containerColor = accent),
+                                    shape = RoundedCornerShape(10.dp), modifier = Modifier.weight(1.25f).height(38.dp)
+                                ) {
+                                    val lbl = when {
+                                        hasUpdate && catalogVer.isNotBlank() -> if (en) "Update to v$catalogVer" else "Обновить до v$catalogVer"
+                                        hasUpdate -> if (en) "Update APK" else "Обновить APK"
+                                        else -> if (en) "Download APK" else "Скачать APK"
                                     }
-                                },
-                                enabled = st.downloadingId == null,
-                                colors = ButtonDefaults.buttonColors(containerColor = accent),
-                                shape = RoundedCornerShape(10.dp), modifier = Modifier.weight(1.25f).height(38.dp)
-                            ) {
-                                Text(if (isInstalled) (if (en) "Update APK" else "Обновить APK") else (if (en) "Download APK" else "Скачать APK"), color = Color(0xFF0A0B0F), fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                    Text(lbl, color = Color(0xFF0A0B0F), fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                }
+                            } else {
+                                OutlinedButton(
+                                    onClick = {
+                                        Haptics.snap(ctx, view)
+                                        runWithHeavyWarning(item.name) {
+                                            PluginManager.downloadAndInstallApk(ctx, item.id, item.apkUrl, item.id, item.sha256)
+                                        }
+                                    },
+                                    enabled = st.downloadingId == null,
+                                    shape = RoundedCornerShape(10.dp), modifier = Modifier.weight(1.25f).height(38.dp)
+                                ) {
+                                    Text(if (en) "Reinstall" else "Переустановить", color = Color.White.copy(alpha = 0.85f), fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                }
                             }
                         }
                         OutlinedButton(

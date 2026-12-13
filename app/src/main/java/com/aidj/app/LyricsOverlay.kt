@@ -133,10 +133,13 @@ fun LyricsOverlay(
     }
     var trJob by remember { mutableStateOf<Job?>(null) }
     var pendingRefreshToast by remember(track.id) { mutableStateOf(false) }
-    val canAlign =
-        lyrics != null && lyrics.hasLyrics &&
-        lyrics.syncType == LyricSyncType.LINE && !track.isRemoteJam
     val plugSt by PluginManager.state.collectAsState()
+    val hasNeuralAlign = remember(plugSt.installed) {
+        PluginManager.findActivePlugin(ResonaPluginContract.CAP_LYRICS_ALIGN) != null
+    }
+    val canAlign =
+        lyrics != null && lyrics.hasLyrics && !track.isRemoteJam &&
+        (lyrics.syncType == LyricSyncType.LINE || (lyrics.syncType == LyricSyncType.UNSYNCED && hasNeuralAlign))
     val alignEngineKey = remember(plugSt.installed) { LyricsForcedAligner.activeEngineTag() }
     var alignedOn by remember(track.id, lyricsHash, alignEngineKey) { mutableStateOf(true) }
     var isAligning by remember(track.id) { mutableStateOf(false) }
@@ -188,7 +191,7 @@ fun LyricsOverlay(
         val en = AppStrings.current().isEn
         if (!forceRefresh && alignedLyrics != null && !isAligning) {
             alignedOn = !alignedOn
-            showQuickToast(if (alignedOn) (if (en) "Forced Alignment: On" else "Послоговый синк: Вкл") else (if (en) "Original line sync" else "Исходный построчный текст"))
+            showQuickToast(if (alignedOn) (if (en) "Forced Alignment: On" else "Послоговый синк: Вкл") else (if (lyr.syncType == LyricSyncType.UNSYNCED) (if (en) "Original plain lyrics" else "Исходный обычный текст") else (if (en) "Original line sync" else "Исходный построчный текст")))
             return
         }
         alignJob?.cancel()

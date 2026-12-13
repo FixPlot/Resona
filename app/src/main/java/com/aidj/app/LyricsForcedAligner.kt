@@ -183,13 +183,23 @@ object LyricsForcedAligner {
                         _alignProgress.value = 1f
                         return@withLock Result.success(pluginAligned)
                     } else {
-                        val en = AppStrings.current().isEn
                         val reason = pluginRes.exceptionOrNull()?.message?.take(70).orEmpty()
+                        if (baseLyrics.syncType == LyricSyncType.UNSYNCED) {
+                            return@withLock Result.failure(IllegalStateException(reason.ifBlank { "Plugin alignment failed" }))
+                        }
+                        val en = AppStrings.current().isEn
                         AppToast.show(
                             if (en) "Plugin error ($reason) · using DSP" else "Сбой плагина ($reason) · откат на DSP",
                             isError = true
                         )
                     }
+                }
+                if (baseLyrics.syncType == LyricSyncType.UNSYNCED) {
+                    val en = AppStrings.current().isEn
+                    return@withLock Result.failure(IllegalStateException(
+                        if (en) "Unsynced lyrics require an active neural plugin"
+                        else "Для обычного текста нужен активный нейро-плагин"
+                    ))
                 }
                 val feats = extractVocalFeatures(app, track)
                     ?: return@withLock Result.failure(IllegalStateException("Could not decode audio"))
