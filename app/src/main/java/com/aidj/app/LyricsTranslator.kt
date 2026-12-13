@@ -103,6 +103,11 @@ object LyricsTranslator {
         return f.exists() && f.length() > 16L
     }
 
+    fun getMemCached(trackId: Long, lang: String, expectedHash: String? = null): TrackLyricsTranslation? {
+        val c = memCache.get(trackId.toString() + "_" + lang)
+        return if (c != null && (expectedHash == null || c.lyricsHash == expectedHash)) c else null
+    }
+
     fun getCached(ctx: Context, trackId: Long, lang: String, expectedHash: String? = null): TrackLyricsTranslation? {
         val key = trackId.toString() + "_" + lang
         val c = memCache.get(key) ?: readFromDisk(ctx.applicationContext, trackId, lang)?.also { memCache.put(key, it) }

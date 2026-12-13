@@ -131,11 +131,12 @@ object LibraryAiStore {
         val prov = runCatching {
             LibraryAiProvider.valueOf(p.getString("provider", LibraryAiProvider.GEMINI.name)!!)
         }.getOrDefault(LibraryAiProvider.GEMINI)
+        val k = prov.name
         _config.value = LibraryAiConfig(
             provider = prov,
-            apiKey = p.getString("apiKey", "") ?: "",
-            baseUrl = p.getString("baseUrl", "") ?: "",
-            model = p.getString("model", "") ?: ""
+            apiKey = p.getString("prov_${k}_key", null) ?: (p.getString("apiKey", "") ?: ""),
+            baseUrl = p.getString("prov_${k}_url", null) ?: (p.getString("baseUrl", "") ?: ""),
+            model = p.getString("prov_${k}_model", null) ?: (p.getString("model", "") ?: "")
         )
         loadCachedModelsFor(_config.value)
     }
@@ -145,11 +146,15 @@ object LibraryAiStore {
         val next = block(prev)
         if (next == prev) return
         _config.value = next
+        val k = next.provider.name
         prefs?.edit()
-            ?.putString("provider", next.provider.name)
+            ?.putString("provider", k)
             ?.putString("apiKey", next.apiKey.trim())
             ?.putString("baseUrl", next.baseUrl.trim())
             ?.putString("model", next.model.trim())
+            ?.putString("prov_${k}_key", next.apiKey.trim())
+            ?.putString("prov_${k}_url", next.baseUrl.trim())
+            ?.putString("prov_${k}_model", next.model.trim())
             ?.apply()
         if (prev.provider != next.provider || prev.effectiveBaseUrl != next.effectiveBaseUrl) {
             loadCachedModelsFor(next)
@@ -159,17 +164,17 @@ object LibraryAiStore {
     fun switchProvider(target: LibraryAiProvider) {
         update { cur ->
             if (cur.provider == target) return@update cur
-            val oldIsDefault = cur.model.isBlank() || cur.model in cur.provider.presetModels
-            val nextModel = if (oldIsDefault) target.defaultModel else cur.model
-            val oldIsPresetUrl = cur.baseUrl.isBlank() ||
-                cur.baseUrl.equals(cur.provider.defaultBaseUrl(), true) ||
-                LibraryAiPresets.compatProxies.any { it.baseUrl.equals(cur.baseUrl, true) }
-            val nextBase = when {
-                target == LibraryAiProvider.OPENAI_COMPAT -> if (oldIsPresetUrl) "" else cur.baseUrl
-                oldIsPresetUrl -> ""
-                else -> cur.baseUrl
-            }
-            cur.copy(provider = target, model = nextModel, baseUrl = nextBase)
+            val ok = cur.provider.name
+            prefs?.edit()
+                ?.putString("prov_${ok}_key", cur.apiKey.trim())
+                ?.putString("prov_${ok}_url", cur.baseUrl.trim())
+                ?.putString("prov_${ok}_model", cur.model.trim())
+                ?.apply()
+            val nk = target.name
+            val nextKey = prefs?.getString("prov_${nk}_key", "") ?: ""
+            val nextUrl = prefs?.getString("prov_${nk}_url", "") ?: ""
+            val nextModel = prefs?.getString("prov_${nk}_model", "")?.takeIf { it.isNotBlank() } ?: target.defaultModel
+            cur.copy(provider = target, apiKey = nextKey, baseUrl = nextUrl, model = nextModel)
         }
     }
 

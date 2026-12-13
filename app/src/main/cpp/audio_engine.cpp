@@ -821,7 +821,6 @@ struct MasterAudioEngine {
             const int32_t srNow = (outRate > 0) ? outRate : actualSampleRate.load(std::memory_order_acquire);
             actualSampleRate.store(std::max(8000, srNow), std::memory_order_release);
             ln.resetRtStateLocked(srNow);
-            ln.buildTablesLocked(srNow);
             ln.configured.store(true, std::memory_order_release);
             ln.rtEnabled.store(true, std::memory_order_release);
             syncRateDependentLocked(srNow);

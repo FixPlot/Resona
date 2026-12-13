@@ -315,12 +315,15 @@ fun AppIconSettingsContent(
                 Button(
                     onClick = {
                         Haptics.snap(ctx, view)
-                        val ok = AppIconManager.applyLauncherIdentity(ctx, pickedIcon, pickedName)
-                        AppToast.show(
-                            if (ok) (if (en) "Applied: ${pickedName.label} · ${pickedIcon.en}" else "Применено: ${pickedName.label} · ${pickedIcon.ru}")
-                            else (if (en) "Failed to switch icon" else "Не удалось сменить иконку"),
-                            isError = !ok
-                        )
+                        val targetIc = pickedIcon; val targetNm = pickedName
+                        scope.launch {
+                            val ok = withContext(Dispatchers.IO) { AppIconManager.applyLauncherIdentity(ctx, targetIc, targetNm) }
+                            AppToast.show(
+                                if (ok) (if (en) "Applied: ${targetNm.label} · ${targetIc.en}" else "Применено: ${targetNm.label} · ${targetIc.ru}")
+                                else (if (en) "Failed to switch icon" else "Не удалось сменить иконку"),
+                                isError = !ok
+                            )
+                        }
                     },
                     enabled = hasChanges,
                     colors = ButtonDefaults.buttonColors(containerColor = accent, disabledContainerColor = Color.White.copy(alpha = 0.10f)),
@@ -338,8 +341,10 @@ fun AppIconSettingsContent(
                         onClick = {
                             Haptics.tick(ctx, view)
                             pickedIcon = AppIconStyle.CLASSIC; pickedName = AppLauncherName.RESONA
-                            AppIconManager.applyLauncherIdentity(ctx, AppIconStyle.CLASSIC, AppLauncherName.RESONA)
-                            AppToast.show(if (en) "Reset to default Resona" else "Сброшено на стандартную Resona")
+                            scope.launch {
+                                withContext(Dispatchers.IO) { AppIconManager.applyLauncherIdentity(ctx, AppIconStyle.CLASSIC, AppLauncherName.RESONA) }
+                                AppToast.show(if (en) "Reset to default Resona" else "Сброшено на стандартную Resona")
+                            }
                         },
                         shape = RoundedCornerShape(12.dp),
                         modifier = Modifier.weight(0.7f).height(44.dp)

@@ -16,11 +16,12 @@ import java.util.concurrent.ConcurrentHashMap
 object LyricsLoader {
     private val cache = LruCache<Long, TrackLyrics>(36)
     fun trimMemory(aggressive: Boolean) { cache.trimToSize(if (aggressive) 4 else 12) }
-    private val emptyIds = ConcurrentHashMap.newKeySet<Long>()
+    private val emptyIds = ConcurrentHashMap<Long, Long>()
+    private const val MEM_MISS_TTL_MS = 10L * 60L * 1000L
     private val upgradingIds = ConcurrentHashMap.newKeySet<Long>()
     private val forceRefreshIds = ConcurrentHashMap.newKeySet<Long>()
     private val prevBeforeRefresh = ConcurrentHashMap<Long, TrackLyrics>()
-    private val tsRegex = Regex("""\[(\d{1,2}):(\d{2})(?:[.:](\d{1,3}))?]""")
+    private val tsRegex = Regex("""\[(\d{1,3}):(\d{2})(?:[.:](\d{1,4}))?]""")
     private val bgScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val jamLanClient by lazy { AppHttp.withTimeouts(4, 8, 8, noProxy = true) }
 
@@ -101,7 +102,11 @@ object LyricsLoader {
 
     fun getCached(trackId: Long): TrackLyrics? {
         if (forceRefreshIds.contains(trackId)) return null
-        return cache.get(trackId) ?: if (emptyIds.contains(trackId)) TrackLyrics() else null
+        cache.get(trackId)?.let { return it }
+        val missedAt = emptyIds[trackId] ?: return null
+        if (System.currentTimeMillis() - missedAt < MEM_MISS_TTL_MS) return TrackLyrics()
+        emptyIds.remove(trackId)
+        return null
     }
 
     fun onlineCacheStats(ctx: Context): Pair<Int, Long> {
@@ -222,7 +227,7 @@ object LyricsLoader {
                     cache.put(track.id, chosen)
                     return@withContext chosen
                 }
-                emptyIds.add(track.id)
+                emptyIds[track.id] = System.currentTimeMillis()
                 return@withContext TrackLyrics()
             }
 
@@ -251,7 +256,7 @@ object LyricsLoader {
                 }
             }
 
-            if (allowOnline) emptyIds.add(track.id)
+            if (allowOnline) emptyIds[track.id] = System.currentTimeMillis()
             TrackLyrics()
         }
     }
@@ -513,12 +518,23 @@ object LyricsLoader {
     private fun parseId3Lyrics(verMajor: Int, ins: InputStream): String? {
         val rest = ByteArray(6)
         if (!readFully(ins, rest)) return null
+        val flags = rest[1].toInt() and 0xFF
         val tagSize = ((rest[2].toInt() and 0x7F) shl 21) or ((rest[3].toInt() and 0x7F) shl 14) or
             ((rest[4].toInt() and 0x7F) shl 7) or (rest[5].toInt() and 0x7F)
         if (tagSize <= 10 || tagSize > 4_000_000) return null
         val data = ByteArray(tagSize)
         if (!readFully(ins, data)) return null
         var pos = 0
+        if ((flags and 0x40) != 0 && data.size >= 4) {
+            val extSize = if (verMajor >= 4) {
+                ((data[0].toInt() and 0x7F) shl 21) or ((data[1].toInt() and 0x7F) shl 14) or
+                    ((data[2].toInt() and 0x7F) shl 7) or (data[3].toInt() and 0x7F)
+            } else {
+                (((data[0].toInt() and 0xFF) shl 24) or ((data[1].toInt() and 0xFF) shl 16) or
+                    ((data[2].toInt() and 0xFF) shl 8) or (data[3].toInt() and 0xFF)) + 4
+            }
+            if (extSize in 4..data.size) pos = extSize
+        }
         while (pos + 10 <= data.size) {
             val id = String(data, pos, 4, Charsets.ISO_8859_1)
             if (id[0] == '\u0000') break

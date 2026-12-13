@@ -204,7 +204,33 @@ internal class VisualizerGlController : TextureView.SurfaceTextureListener {
 
         var mainProgram = 0
         var blitProgram = 0
+        var blitTexLoc = -1
         var compiledKey = ""
+        var uLocRes = -1; var uLocTime = -1; var uLocDt = -1; var uLocFrame = -1
+        var uLocCh0 = -1; var uLocCh1 = -1
+        var uLocBass = -1; var uLocMid = -1; var uLocTreble = -1; var uLocEnergy = -1; var uLocBeat = -1
+        var uLocAccent = -1; var uLocSec = -1
+        var uLocSens = -1; var uLocSpeed = -1; var uLocBright = -1; var uLocFb = -1
+
+        fun cacheMainUniforms(prog: Int) {
+            uLocRes = GLES30.glGetUniformLocation(prog, "iResolution")
+            uLocTime = GLES30.glGetUniformLocation(prog, "iTime")
+            uLocDt = GLES30.glGetUniformLocation(prog, "iTimeDelta")
+            uLocFrame = GLES30.glGetUniformLocation(prog, "iFrame")
+            uLocCh0 = GLES30.glGetUniformLocation(prog, "iChannel0")
+            uLocCh1 = GLES30.glGetUniformLocation(prog, "iChannel1")
+            uLocBass = GLES30.glGetUniformLocation(prog, "uBass")
+            uLocMid = GLES30.glGetUniformLocation(prog, "uMid")
+            uLocTreble = GLES30.glGetUniformLocation(prog, "uTreble")
+            uLocEnergy = GLES30.glGetUniformLocation(prog, "uEnergy")
+            uLocBeat = GLES30.glGetUniformLocation(prog, "uBeat")
+            uLocAccent = GLES30.glGetUniformLocation(prog, "uAccent")
+            uLocSec = GLES30.glGetUniformLocation(prog, "uSecondary")
+            uLocSens = GLES30.glGetUniformLocation(prog, "uSensitivity")
+            uLocSpeed = GLES30.glGetUniformLocation(prog, "uSpeed")
+            uLocBright = GLES30.glGetUniformLocation(prog, "uBrightness")
+            uLocFb = GLES30.glGetUniformLocation(prog, "uFeedback")
+        }
 
         val rawBars = FloatArray(AudioSpectrumBus.BARS)
         val rawWave = FloatArray(AudioSpectrumBus.WAVE_POINTS)
@@ -218,7 +244,7 @@ internal class VisualizerGlController : TextureView.SurfaceTextureListener {
         var trebleSm = 0f
         var energySm = 0f
         var beatSm = 0f
-        var simTime = 0f
+        var simTime = 0.0
         var frameIdx = 0
         var pausedFrames = 0
 
@@ -243,7 +269,10 @@ internal class VisualizerGlController : TextureView.SurfaceTextureListener {
 
             val ctxAttribs = intArrayOf(EGL14.EGL_CONTEXT_CLIENT_VERSION, 3, EGL14.EGL_NONE)
             context = EGL14.eglCreateContext(display, eglConfig, EGL14.EGL_NO_CONTEXT, ctxAttribs, 0)
-            if (context == EGL14.EGL_NO_CONTEXT) return
+            if (context == EGL14.EGL_NO_CONTEXT) {
+                VisualizerStore.reportShaderError("OpenGL ES 3.0 context unavailable on this device")
+                return
+            }
 
             val surfAttribs = intArrayOf(EGL14.EGL_NONE)
             surface = EGL14.eglCreateWindowSurface(display, eglConfig, st, surfAttribs, 0)
@@ -277,6 +306,7 @@ internal class VisualizerGlController : TextureView.SurfaceTextureListener {
             val blitRes = buildProgram(VisualizerShaders.VERTEX_SHADER, VisualizerShaders.BLIT_FRAGMENT_SHADER)
             blitProgram = blitRes.first
             if (blitProgram == 0) return
+            blitTexLoc = GLES30.glGetUniformLocation(blitProgram, "uTex")
 
             GLES30.glGenFramebuffers(2, fbo, 0)
             GLES30.glGenTextures(2, fboTex, 0)
@@ -367,6 +397,7 @@ internal class VisualizerGlController : TextureView.SurfaceTextureListener {
                         val fallbackSrc = VisualizerShaders.fragmentSourceFor(VisualizerShaders.builtInPresets.first())
                         mainProgram = buildProgram(VisualizerShaders.VERTEX_SHADER, fallbackSrc).first
                     }
+                    if (mainProgram != 0) cacheMainUniforms(mainProgram)
                     clearFbos()
                     frameIdx = 0
                 }
@@ -397,12 +428,13 @@ internal class VisualizerGlController : TextureView.SurfaceTextureListener {
                     pausedFrames = if (playNow) 0 else (pausedFrames + 1).coerceAtMost(200)
                     val dec = exp(-dt / 0.18f)
                     val idleAmp = if (keepNow) 0.14f else 0f
+                    val simF = simTime.toFloat()
                     for (i in 0 until AudioSpectrumBus.BARS) {
-                        val idle = if (keepNow) (0.08f + 0.06f * kotlin.math.sin(simTime * 1.4f + i * 0.25f)) else 0f
+                        val idle = if (keepNow) (0.08f + 0.06f * kotlin.math.sin(simF * 1.4f + i * 0.25f)) else 0f
                         smoothBars[i] = smoothBars[i] * dec + idle * (1f - dec)
                     }
                     for (i in 0 until AudioSpectrumBus.WAVE_POINTS) {
-                        val idleW = if (keepNow) (idleAmp * kotlin.math.sin(simTime * 2.2f + i * 0.22f)) else 0f
+                        val idleW = if (keepNow) (idleAmp * kotlin.math.sin(simF * 2.2f + i * 0.22f)) else 0f
                         smoothWave[i] = smoothWave[i] * dec + idleW * (1f - dec)
                     }
                 }
@@ -456,29 +488,25 @@ internal class VisualizerGlController : TextureView.SurfaceTextureListener {
                 GLES30.glActiveTexture(GLES30.GL_TEXTURE1)
                 GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, fboTex[readIdx])
 
-                fun set1i(n: String, v: Int) { val l = GLES30.glGetUniformLocation(mainProgram, n); if (l >= 0) GLES30.glUniform1i(l, v) }
-                fun set1f(n: String, v: Float) { val l = GLES30.glGetUniformLocation(mainProgram, n); if (l >= 0) GLES30.glUniform1f(l, v) }
-                fun set3f(n: String, a: Float, b: Float, c: Float) { val l = GLES30.glGetUniformLocation(mainProgram, n); if (l >= 0) GLES30.glUniform3f(l, a, b, c) }
-
                 val pCol = primaryArgb
                 val sCol = secondaryArgb
-                set3f("iResolution", fboW.toFloat(), fboH.toFloat(), 1f)
-                set1f("iTime", simTime)
-                set1f("iTimeDelta", dt)
-                set1i("iFrame", frameIdx)
-                set1i("iChannel0", 0)
-                set1i("iChannel1", 1)
-                set1f("uBass", bassSm)
-                set1f("uMid", midSm)
-                set1f("uTreble", trebleSm)
-                set1f("uEnergy", energySm)
-                set1f("uBeat", beatSm)
-                set3f("uAccent", ((pCol ushr 16) and 0xFF) / 255f, ((pCol ushr 8) and 0xFF) / 255f, (pCol and 0xFF) / 255f)
-                set3f("uSecondary", ((sCol ushr 16) and 0xFF) / 255f, ((sCol ushr 8) and 0xFF) / 255f, (sCol and 0xFF) / 255f)
-                set1f("uSensitivity", sens)
-                set1f("uSpeed", cfg.speed)
-                set1f("uBrightness", cfg.brightness)
-                set1f("uFeedback", cfg.feedback)
+                if (uLocRes >= 0) GLES30.glUniform3f(uLocRes, fboW.toFloat(), fboH.toFloat(), 1f)
+                if (uLocTime >= 0) GLES30.glUniform1f(uLocTime, simTime.toFloat())
+                if (uLocDt >= 0) GLES30.glUniform1f(uLocDt, dt)
+                if (uLocFrame >= 0) GLES30.glUniform1i(uLocFrame, frameIdx)
+                if (uLocCh0 >= 0) GLES30.glUniform1i(uLocCh0, 0)
+                if (uLocCh1 >= 0) GLES30.glUniform1i(uLocCh1, 1)
+                if (uLocBass >= 0) GLES30.glUniform1f(uLocBass, bassSm)
+                if (uLocMid >= 0) GLES30.glUniform1f(uLocMid, midSm)
+                if (uLocTreble >= 0) GLES30.glUniform1f(uLocTreble, trebleSm)
+                if (uLocEnergy >= 0) GLES30.glUniform1f(uLocEnergy, energySm)
+                if (uLocBeat >= 0) GLES30.glUniform1f(uLocBeat, beatSm)
+                if (uLocAccent >= 0) GLES30.glUniform3f(uLocAccent, ((pCol ushr 16) and 0xFF) / 255f, ((pCol ushr 8) and 0xFF) / 255f, (pCol and 0xFF) / 255f)
+                if (uLocSec >= 0) GLES30.glUniform3f(uLocSec, ((sCol ushr 16) and 0xFF) / 255f, ((sCol ushr 8) and 0xFF) / 255f, (sCol and 0xFF) / 255f)
+                if (uLocSens >= 0) GLES30.glUniform1f(uLocSens, sens)
+                if (uLocSpeed >= 0) GLES30.glUniform1f(uLocSpeed, cfg.speed)
+                if (uLocBright >= 0) GLES30.glUniform1f(uLocBright, cfg.brightness)
+                if (uLocFb >= 0) GLES30.glUniform1f(uLocFb, cfg.feedback)
 
                 GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, quadVbo)
                 GLES30.glEnableVertexAttribArray(0)
@@ -491,8 +519,7 @@ internal class VisualizerGlController : TextureView.SurfaceTextureListener {
                 GLES30.glUseProgram(blitProgram)
                 GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
                 GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, fboTex[writeIdx])
-                val uTexLoc = GLES30.glGetUniformLocation(blitProgram, "uTex")
-                if (uTexLoc >= 0) GLES30.glUniform1i(uTexLoc, 0)
+                if (blitTexLoc >= 0) GLES30.glUniform1i(blitTexLoc, 0)
                 GLES30.glDrawArrays(GLES30.GL_TRIANGLE_STRIP, 0, 4)
 
                 if (!EGL14.eglSwapBuffers(display, surface)) {
@@ -501,7 +528,7 @@ internal class VisualizerGlController : TextureView.SurfaceTextureListener {
                 }
 
                 readIdx = writeIdx
-                simTime += dt
+                simTime += dt.toDouble(); if (simTime > 43200.0) simTime -= 43200.0
                 frameIdx++
 
                 val targetMs = if (!playNow && keepNow) 33L else if (cfg.targetFps <= 35) 33L else 16L

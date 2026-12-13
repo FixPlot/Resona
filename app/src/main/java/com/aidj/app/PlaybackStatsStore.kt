@@ -402,6 +402,35 @@ object PlaybackStatsStore {
         return slice.last().first
     }
 
+    private fun writeStatsFileNow(app: Context, latest: Map<Long, TrackPlayStat>) {
+        synchronized(fileLock) {
+            runCatching {
+                val root = JSONObject()
+                latest.forEach { (id, st) ->
+                    root.put(id.toString(), JSONObject().put("c", st.playCount).put("t", st.lastPlayedMs).put("s", st.lastSkippedMs))
+                }
+                val f = File(app.filesDir, "playback_stats.json")
+                val tmp = File(app.filesDir, "playback_stats.json.tmp")
+                tmp.writeText(root.toString())
+                if (!tmp.renameTo(f)) { tmp.copyTo(f, overwrite = true); tmp.delete() }
+            }
+        }
+    }
+
+    fun flushNow() {
+        val app = appCtx ?: return
+        synchronized(statsLock) {
+            val hadPending = saveJob?.isActive == true
+            saveJob?.cancel(); saveJob = null
+            if (!hadPending) return
+        }
+        scope.launch {
+            loadedDeferred.await()
+            val latest = synchronized(statsLock) { HashMap(_stats.value) }
+            writeStatsFileNow(app, latest)
+        }
+    }
+
     private fun scheduleSave(@Suppress("UNUSED_PARAMETER") snap: Map<Long, TrackPlayStat>) {
         val app = appCtx ?: return
         synchronized(statsLock) {
@@ -410,18 +439,7 @@ object PlaybackStatsStore {
                 loadedDeferred.await()
                 delay(1200L)
                 val latest = synchronized(statsLock) { HashMap(_stats.value) }
-                synchronized(fileLock) {
-                    runCatching {
-                        val root = JSONObject()
-                        latest.forEach { (id, st) ->
-                            root.put(id.toString(), JSONObject().put("c", st.playCount).put("t", st.lastPlayedMs).put("s", st.lastSkippedMs))
-                        }
-                        val f = File(app.filesDir, "playback_stats.json")
-                        val tmp = File(app.filesDir, "playback_stats.json.tmp")
-                        tmp.writeText(root.toString())
-                        if (!tmp.renameTo(f)) { tmp.copyTo(f, overwrite = true); tmp.delete() }
-                    }
-                }
+                writeStatsFileNow(app, latest)
             }
         }
     }

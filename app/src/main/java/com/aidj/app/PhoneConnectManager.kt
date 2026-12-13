@@ -453,8 +453,7 @@ object PhoneConnectManager {
         val dj = DjEngine.state.value
         val cur = dj.current ?: return
         val wasPlaying = dj.isPlaying
-        val pos = DjEngine.playbackPosMs.value
-        if (wasPlaying) DjEngine.pause()
+        val pos = DjEngine.currentPositionMs()
 
         val matchKey = "${cur.artist.trim().lowercase(Locale.ROOT)}::${cur.title.trim().lowercase(Locale.ROOT)}"
         scope.launch {
@@ -494,6 +493,7 @@ object PhoneConnectManager {
             withContext(Dispatchers.Main) {
                 val en = AppStrings.current().isEn
                 if (ok) {
+                    if (wasPlaying && DjEngine.state.value.isPlaying) DjEngine.pause(smooth = false)
                     _state.update { it.copy(controlPcMode = true) }
                     pollWake.trySend(Unit)
                     AppToast.show(if (en) "Playing on PC" else "Передано на ПК")
@@ -507,12 +507,23 @@ object PhoneConnectManager {
 
     fun pullHandoffFromPc() {
         val pc = _state.value.pcState
+        val allTracks = DjEngine.state.value.allTracks
+        val hasQuery = pc.fileName.isNotBlank() || pc.matchKey.isNotBlank()
+        val foundLocal = hasQuery && (
+            allTracks.any { pc.fileName.isNotBlank() && it.fileName.equals(pc.fileName, ignoreCase = true) } ||
+            allTracks.any { pc.matchKey.isNotBlank() && "${it.artist.trim().lowercase(Locale.ROOT)}::${it.title.trim().lowercase(Locale.ROOT)}" == pc.matchKey }
+        )
+        if (hasQuery && !foundLocal) {
+            val en = AppStrings.current().isEn
+            AppToast.show(if (en) "Track not found on phone" else "Трек не найден на телефоне", isError = true)
+            return
+        }
         val wasPlaying = pc.isPlaying
         val elapsed = if (wasPlaying && pc.syncedAtMs > 0L) (System.currentTimeMillis() - pc.syncedAtMs).coerceIn(0L, 2500L) else 0L
         val pos = (pc.posMs + elapsed).coerceAtLeast(0L)
         sendPcCommand("pause")
         _state.update { it.copy(controlPcMode = false) }
-        if (pc.fileName.isNotBlank() || pc.matchKey.isNotBlank()) {
+        if (foundLocal) {
             DjEngine.receiveHandoff(pc.fileName, pc.matchKey, pos, wasPlaying)
         }
     }

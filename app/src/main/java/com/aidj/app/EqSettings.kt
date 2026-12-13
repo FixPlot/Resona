@@ -325,6 +325,13 @@ object EqStore {
         }
     }
 
+    fun flushNow() {
+        persistJob?.cancel(); persistJob = null
+        val cfg = _config.value
+        persistMainPrefs(cfg)
+        if (_deviceProfilesEnabled.value) saveRouteProfile(_activeRoute.value, cfg)
+    }
+
     private fun persistMainPrefs(next: EqConfig) {
         prefs?.edit()
             ?.putBoolean("eqEnabled", next.eqEnabled)

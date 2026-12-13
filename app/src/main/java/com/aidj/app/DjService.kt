@@ -62,6 +62,7 @@ class DjService : Service() {
     private var lastNotifSubtitle: String = ""
     private var lastNotifOngoing: Boolean? = null
     private var lastNotifArt: Bitmap? = null
+    private var inForeground: Boolean = false
 
     private val noisyReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -90,6 +91,13 @@ class DjService : Service() {
             setCallback(object : MediaSession.Callback() {
                 override fun onPlay() = PlaybackRouter.play(this@DjService)
                 override fun onPause() = PlaybackRouter.pause()
+                override fun onStop() {
+                    PlaybackRouter.pause()
+                    if (!PhoneConnectManager.state.value.serverRunning && !JamManager.state.value.isActive && inForeground) {
+                        stopForeground(STOP_FOREGROUND_DETACH)
+                        inForeground = false
+                    }
+                }
                 override fun onSkipToNext() = PlaybackRouter.next(this@DjService, directLocal = true)
                 override fun onSkipToPrevious() = PlaybackRouter.prev(this@DjService, directLocal = true)
                 override fun onSeekTo(pos: Long) {
@@ -120,6 +128,7 @@ class DjService : Service() {
                 DjEngine.pause(smooth = false)
                 JamManager.stopSession(silent = true)
                 PhoneConnectManager.stopLibraryServer(fromServiceStop = true)
+                inForeground = false
                 stopForeground(STOP_FOREGROUND_REMOVE)
                 stopSelf()
                 return START_NOT_STICKY
@@ -132,6 +141,7 @@ class DjService : Service() {
     private fun startFg(n: Notification) {
         if (Build.VERSION.SDK_INT >= 29) startForeground(1, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
         else startForeground(1, n)
+        inForeground = true
     }
 
     private fun updateNotification() {
@@ -187,7 +197,8 @@ class DjService : Service() {
             PlaybackState.Builder()
                 .setActions(
                     PlaybackState.ACTION_PLAY_PAUSE or PlaybackState.ACTION_PLAY or PlaybackState.ACTION_PAUSE or
-                        PlaybackState.ACTION_SKIP_TO_NEXT or PlaybackState.ACTION_SKIP_TO_PREVIOUS or PlaybackState.ACTION_SEEK_TO
+                        PlaybackState.ACTION_STOP or PlaybackState.ACTION_SKIP_TO_NEXT or
+                        PlaybackState.ACTION_SKIP_TO_PREVIOUS or PlaybackState.ACTION_SEEK_TO
                 )
                 .setState(pbState, DjEngine.currentPositionMs(), speed)
                 .build()
@@ -197,7 +208,7 @@ class DjService : Service() {
         val title = t?.title ?: "Resona"
         val subtitle = when {
             jam.isActive && st.isPlaying -> "Jam (${jam.memberCount}) · ${t?.artist ?: st.status}"
-            jam.isActive -> if (jam.isHost) "Jam Хост (${jam.memberCount})" else "Jam · ${jam.hostName}"
+            jam.isActive -> if (jam.isHost) (if (AppStrings.current().isEn) "Jam Host (${jam.memberCount})" else "Jam Хост (${jam.memberCount})") else "Jam · ${jam.hostName}"
             st.isPlaying -> t?.artist ?: st.status
             conn.serverRunning -> "PC Wi-Fi · ${conn.localIp}:${PhoneConnectManager.PHONE_HTTP_PORT}"
             else -> t?.artist ?: st.status
@@ -208,13 +219,22 @@ class DjService : Service() {
             lastNotifSubtitle != subtitle ||
             lastNotifOngoing != ongoing ||
             lastNotifArt !== safeArt
-        if (notifChanged) {
+        if (notifChanged || (ongoing && !inForeground)) {
             lastNotifPlaying = st.isPlaying
             lastNotifTitle = title
             lastNotifSubtitle = subtitle
             lastNotifOngoing = ongoing
             lastNotifArt = safeArt
-            getSystemService(NotificationManager::class.java).notify(1, buildNotif(st, safeArt))
+            val notif = buildNotif(st, safeArt)
+            if (ongoing && !inForeground) {
+                runCatching { startFg(notif) }.onFailure { getSystemService(NotificationManager::class.java).notify(1, notif) }
+            } else {
+                getSystemService(NotificationManager::class.java).notify(1, notif)
+                if (!ongoing && inForeground) {
+                    stopForeground(STOP_FOREGROUND_DETACH)
+                    inForeground = false
+                }
+            }
         }
     }
 
@@ -230,7 +250,7 @@ class DjService : Service() {
         val jam = JamManager.state.value
         val subtitle = when {
             jam.isActive && st.isPlaying -> "Jam (${jam.memberCount}) · ${st.current?.artist ?: st.status}"
-            jam.isActive -> if (jam.isHost) "Jam Хост (${jam.memberCount})" else "Jam · ${jam.hostName}"
+            jam.isActive -> if (jam.isHost) (if (AppStrings.current().isEn) "Jam Host (${jam.memberCount})" else "Jam Хост (${jam.memberCount})") else "Jam · ${jam.hostName}"
             st.isPlaying -> st.current?.artist ?: st.status
             conn.serverRunning -> "PC Wi-Fi · ${conn.localIp}:${PhoneConnectManager.PHONE_HTTP_PORT}"
             else -> st.current?.artist ?: st.status

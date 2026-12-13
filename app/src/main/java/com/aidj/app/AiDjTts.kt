@@ -80,12 +80,20 @@ internal fun AiDjController.synthesizeGeminiTts(ctx: Context, cfg: AiDjConfig, s
     if (b64.isEmpty()) throw IllegalStateException(AppStrings.current().errEmptyAudio)
 
     val audioBytes = Base64.decode(b64, Base64.DEFAULT)
-    val outFile = File(ctx.cacheDir, "dj_speech_$stamp.wav")
     val isWav = audioBytes.size >= 4 &&
         audioBytes[0] == 'R'.code.toByte() && audioBytes[1] == 'I'.code.toByte() &&
         audioBytes[2] == 'F'.code.toByte() && audioBytes[3] == 'F'.code.toByte()
     val lowMime = mime.lowercase(Locale.US)
-    if (!isWav && (lowMime.contains("pcm") || lowMime.contains("l16"))) {
+    val isRawPcm = !isWav && (lowMime.contains("pcm") || lowMime.contains("l16"))
+    val ext = when {
+        isWav || isRawPcm || lowMime.contains("wav") -> "wav"
+        lowMime.contains("mpeg") || lowMime.contains("mp3") -> "mp3"
+        lowMime.contains("ogg") || lowMime.contains("opus") -> "ogg"
+        lowMime.contains("mp4") || lowMime.contains("aac") || lowMime.contains("m4a") -> "m4a"
+        else -> "wav"
+    }
+    val outFile = File(ctx.cacheDir, "dj_speech_$stamp.$ext")
+    if (isRawPcm) {
         val rate = Regex("""rate=(\d+)""").find(lowMime)?.groupValues?.get(1)?.toIntOrNull() ?: 24000
         writePcmAsWav(audioBytes, rate, outFile)
     } else {
@@ -207,13 +215,17 @@ internal fun AiDjController.fmtTrackMeta(t: Track): String = buildList {
     add("энергия ${(t.energy * 100).toInt()}%")
 }.joinToString(", ")
 
+private val aiDjTimeoutClients = java.util.concurrent.ConcurrentHashMap<Int, okhttp3.OkHttpClient>()
+
 internal fun AiDjController.postJson(urlStr: String, body: JSONObject, timeoutMs: Int, stage: String = "Gemini", apiKey: String = ""): JSONObject {
     val req = Request.Builder()
         .url(urlStr)
         .apply { if (apiKey.isNotBlank()) header("x-goog-api-key", apiKey) }
         .post(body.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
         .build()
-    val cli = if (timeoutMs == 30_000) AiDjController.httpClient else AiDjController.httpClient.newBuilder().readTimeout(timeoutMs.toLong(), TimeUnit.MILLISECONDS).build()
+    val cli = if (timeoutMs == 30_000) AiDjController.httpClient else aiDjTimeoutClients.computeIfAbsent(timeoutMs) { ms ->
+        AiDjController.httpClient.newBuilder().readTimeout(ms.toLong(), TimeUnit.MILLISECONDS).build()
+    }
     return try {
         cli.newCall(req).execute().use { resp ->
             val code = resp.code

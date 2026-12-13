@@ -238,7 +238,7 @@ object VolumeHudController {
     }
 
     fun toggleMute(ctx: Context) {
-        if (PlaybackRouter.isPcRemote() || _state.value.isPcMode) {
+        if (PlaybackRouter.isPcRemote()) {
             val cur = _state.value
             val curVol = if (cur.pcMuted) 0f else cur.pcVolume
             val next = if (curVol > 0.005f) {
@@ -317,11 +317,12 @@ object VolumeHudController {
 }
 
 private class VolumeKeyWindowCallback(
-    private val ctx: Context,
+    ctx: Context,
     val delegate: Window.Callback
 ) : Window.Callback by delegate {
+    private val appCtx: Context = ctx.applicationContext
     override fun dispatchKeyEvent(event: KeyEvent?): Boolean {
-        if (event != null && VolumeHudController.handleHardwareKey(ctx, event.keyCode, event.action, event.repeatCount)) {
+        if (event != null && VolumeHudController.handleHardwareKey(appCtx, event.keyCode, event.action, event.repeatCount)) {
             return true
         }
         return delegate.dispatchKeyEvent(event)
@@ -363,8 +364,9 @@ fun BindWindowVolumeKeys(
             }
         }
         if (wrapped == null) {
+            val appCtx = ctx.applicationContext
             val listener = ViewCompat.OnUnhandledKeyEventListenerCompat { _, event ->
-                VolumeHudController.handleHardwareKey(ctx, event.keyCode, event.action, event.repeatCount)
+                VolumeHudController.handleHardwareKey(appCtx, event.keyCode, event.action, event.repeatCount)
             }
             ViewCompat.addOnUnhandledKeyEventListener(view.rootView, listener)
             unhandledListener = listener

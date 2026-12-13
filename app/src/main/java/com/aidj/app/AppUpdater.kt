@@ -521,7 +521,7 @@ object AppUpdater {
         var apkUrl = ""
         var apkName = ""
         val assetsReq = Request.Builder()
-            .url("$REPO_URL/releases/expanded_assets/${URLEncoder.encode(rawTag, "UTF-8")}")
+            .url("$REPO_URL/releases/expanded_assets/${URLEncoder.encode(rawTag, "UTF-8").replace("+", "%20")}")
             .header("User-Agent", webUa)
             .header("Accept", "text/html")
             .header("X-Requested-With", "XMLHttpRequest")

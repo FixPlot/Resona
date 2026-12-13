@@ -7,8 +7,8 @@ import org.xmlpull.v1.XmlPullParser
 import java.io.StringReader
 
 object LyricsParsers {
-    private val lineTsRx = Regex("""\[(\d{1,2}):(\d{2})(?:[.:](\d{1,3}))?]""")
-    private val wordTsRx = Regex("""<(\d{1,2}):(\d{2})(?:[.:](\d{1,3}))?>""")
+    private val lineTsRx = Regex("""\[(\d{1,3}):(\d{2})(?:[.:](\d{1,4}))?]""")
+    private val wordTsRx = Regex("""<(\d{1,3}):(\d{2})(?:[.:](\d{1,4}))?>""")
     private val bgTagRx = Regex("""^\[bg:(.*)]$""", RegexOption.IGNORE_CASE)
     private val speakerRx = Regex("""^(v\d+|m|f|male|female)\s*:\s*""", RegexOption.IGNORE_CASE)
 
@@ -56,10 +56,10 @@ object LyricsParsers {
         val min = m.groupValues[1].toLongOrNull() ?: 0L
         val sec = m.groupValues[2].toLongOrNull() ?: 0L
         val fracStr = m.groupValues[3]
-        val fracMs = when (fracStr.length) {
-            1 -> (fracStr.toLongOrNull() ?: 0L) * 100L
-            2 -> (fracStr.toLongOrNull() ?: 0L) * 10L
-            3 -> fracStr.toLongOrNull() ?: 0L
+        val fracMs = when {
+            fracStr.length == 1 -> (fracStr.toLongOrNull() ?: 0L) * 100L
+            fracStr.length == 2 -> (fracStr.toLongOrNull() ?: 0L) * 10L
+            fracStr.length >= 3 -> fracStr.take(3).toLongOrNull() ?: 0L
             else -> 0L
         }
         return min * 60_000L + sec * 1_000L + fracMs
@@ -714,7 +714,7 @@ object LyricsParsers {
                     }
                 }
             }
-            val scaleMs = if (hasFraction || maxRawTime < 1200.0) 1000.0 else 1.0
+            val scaleMs = if (hasFraction || maxRawTime < 7200.0) 1000.0 else 1.0
             fun toMs(o: JSONObject, k1: String, k2: String): Long {
                 val v = o.optDouble(k1, o.optDouble(k2, Double.NaN))
                 return if (v.isFinite() && v >= 0.0) (v * scaleMs).toLong() else -1L

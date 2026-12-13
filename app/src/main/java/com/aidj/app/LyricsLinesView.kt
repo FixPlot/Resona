@@ -333,6 +333,7 @@ internal fun SpicyLyricsLinesView(
     }
 
     val activeIsInterlude = activeIndex in lyrics.lines.indices && lyrics.lines[activeIndex].isInterlude
+    val activeStartMs = if (activeIndex in lyrics.lines.indices) lyrics.lines[activeIndex].startMs else -1L
     val clearAllBlur = userBrowsing
 
     LaunchedEffect(activeIndex, lyrics.isSynced, userBrowsing) {
@@ -407,7 +408,7 @@ internal fun SpicyLyricsLinesView(
             }
     ) {
         itemsIndexed(lyrics.lines, key = { idx, ln -> "${idx}_${ln.startMs}_${ln.isInterlude}" }) { idx, line ->
-            val isActive = lyrics.isSynced && idx == activeIndex
+            val isActive = lyrics.isSynced && (idx == activeIndex || (activeIndex >= 0 && !line.isInterlude && !activeIsInterlude && line.startMs >= 0L && line.startMs == activeStartMs && abs(idx - activeIndex) <= 2))
             val isPreStart = lyrics.isSynced && activeIndex < 0
             val dist = when {
                 activeIndex >= 0 -> abs(idx - activeIndex)

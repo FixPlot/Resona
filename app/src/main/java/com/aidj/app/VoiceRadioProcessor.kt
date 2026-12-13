@@ -27,7 +27,7 @@ class VoiceRadioProcessor : BaseAudioProcessor() {
     private var sampleBuf = DoubleArray(2)
 
     override fun onConfigure(input: AudioProcessor.AudioFormat): AudioProcessor.AudioFormat {
-        if (input.encoding != C.ENCODING_PCM_16BIT && input.encoding != C.ENCODING_PCM_FLOAT) {
+        if ((input.encoding != C.ENCODING_PCM_16BIT && input.encoding != C.ENCODING_PCM_FLOAT) || input.channelCount !in 1..2) {
             throw AudioProcessor.UnhandledAudioFormatException(input)
         }
         sampleRate = input.sampleRate.coerceAtLeast(8000)

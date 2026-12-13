@@ -298,7 +298,10 @@ object ArtworkLoader {
 
             if (!removed && bmp == null) readFlacPictureBytes(ctx, track)?.let { bmp = decodeSampled(it, maxCoverDim) }
             if (!removed && bmp == null && Build.VERSION.SDK_INT >= 29) {
-                bmp = runCatching { ctx.contentResolver.loadThumbnail(track.uri, Size(maxCoverDim, maxCoverDim), null) }.getOrNull()
+                bmp = runCatching {
+                    val th = ctx.contentResolver.loadThumbnail(track.uri, Size(maxCoverDim, maxCoverDim), null)
+                    if (th.config == Bitmap.Config.HARDWARE) th.copy(Bitmap.Config.ARGB_8888, false).also { th.recycle() } else th
+                }.getOrNull()
             }
         }
         val parts = ArrayList<String>()
@@ -333,9 +336,13 @@ object ArtworkLoader {
 
     private fun fastBlur(src: Bitmap, radius: Int): Bitmap {
         val r = radius.coerceIn(1, 20)
-        val w = src.width; val h = src.height
+        val safeSrc = if (Build.VERSION.SDK_INT >= 26 && src.config == Bitmap.Config.HARDWARE) {
+            src.copy(Bitmap.Config.ARGB_8888, false)
+        } else src
+        val w = safeSrc.width; val h = safeSrc.height
         val pix = IntArray(w * h); val tmp = IntArray(w * h)
-        src.getPixels(pix, 0, w, 0, 0, w, h)
+        safeSrc.getPixels(pix, 0, w, 0, 0, w, h)
+        if (safeSrc !== src) safeSrc.recycle()
         val div = r * 2 + 1; val half = div / 2
         repeat(3) {
             for (y in 0 until h) {
@@ -392,7 +399,10 @@ object ArtworkLoader {
 
     internal fun extractPalette(bmp: Bitmap?): Triple<Color, Color, Color> {
         if (bmp == null) return Triple(Color(0xFF1F2A44), Color(0xFF101522), Color(0xFF38BDF8))
-        val sm = Bitmap.createScaledBitmap(bmp, 24, 24, true)
+        val rawSm = Bitmap.createScaledBitmap(bmp, 24, 24, true)
+        val sm = if (Build.VERSION.SDK_INT >= 26 && rawSm.config == Bitmap.Config.HARDWARE) {
+            rawSm.copy(Bitmap.Config.ARGB_8888, false).also { if (rawSm !== bmp) rawSm.recycle() }
+        } else rawSm
         val hsv = FloatArray(3); var sSin = 0.0; var sCos = 0.0; var sSat = 0.0; var wSum = 0.0
         for (y in 0 until sm.height) for (x in 0 until sm.width) {
             AndroidColor.colorToHSV(sm.getPixel(x, y), hsv)

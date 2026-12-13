@@ -69,6 +69,11 @@ object LyricsForcedAligner {
     private fun alignFile(ctx: Context, trackId: Long): File =
         File(alignDir(ctx), "${trackId}_${ENGINE_TAG}.json")
 
+    fun getMemCached(trackId: Long, expectedHash: String): TrackLyrics? {
+        val memKey = "$ENGINE_TAG:$expectedHash"
+        return memCache.get(trackId)?.takeIf { it.first == memKey }?.second
+    }
+
     fun getCached(ctx: Context, trackId: Long, expectedHash: String): TrackLyrics? {
         val memKey = "$ENGINE_TAG:$expectedHash"
         memCache.get(trackId)?.let { (h, lyr) -> if (h == memKey) return lyr }

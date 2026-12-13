@@ -184,7 +184,13 @@ fun VisualizerStudioSheet(
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f)
                     )
-                    IconClose(Color(0xFFFCA5A5), 13.dp)
+                    Box(
+                        Modifier
+                            .size(26.dp)
+                            .clip(CircleShape)
+                            .clickable { Haptics.tick(ctx, view); VisualizerStore.reportShaderError(null) },
+                        contentAlignment = Alignment.Center
+                    ) { IconClose(Color(0xFFFCA5A5), 13.dp) }
                 }
             }
 

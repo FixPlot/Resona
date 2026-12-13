@@ -814,6 +814,10 @@ object TrackFileTagger {
     private fun safeOverwriteUriWithBackup(ctx: Context, track: Track, preparedFile: File): Boolean {
         if (!hasValidAudioTrack(ctx, preparedFile, null)) return false
         val bakDir = File(ctx.filesDir, "tag_backups").apply { mkdirs() }
+        runCatching {
+            val cutoff = System.currentTimeMillis() - 24L * 60L * 60L * 1000L
+            bakDir.listFiles()?.forEach { f -> if (f.isFile && f.lastModified() < cutoff) f.delete() }
+        }
         val bak = File(bakDir, "bak_${track.id}.orig")
         val backedUp = runCatching {
             ctx.contentResolver.openInputStream(track.uri)?.use { ins ->

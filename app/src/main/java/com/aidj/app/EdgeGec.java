@@ -85,12 +85,14 @@ public class EdgeGec {
 
     public static String generateToken(long fileTime) {
         // Round down to the nearest 5-minute block
+        if (fileTime < 0L) fileTime = 0L;
         fileTime -= fileTime % 3000000000L;
 
         // Build data prefix without risking locale-specific commas like %d can inject
         String dataStr = fileTime + "6A5AA1D4EAFF4E9FB37E23D68491D6F4";
         byte[] bytes = dataStr.getBytes(StandardCharsets.US_ASCII);
         int len = bytes.length;
+        if (len < 7 || len > 71) throw new IllegalArgumentException("Invalid EdgeGec input length: " + len);
 
         int[] w = new int[64];
         w[14] = ((bytes[0] & 0xFF) << 16) | ((bytes[1] & 0xFF) << 8) | (bytes[2] & 0xFF);

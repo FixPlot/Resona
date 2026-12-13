@@ -115,10 +115,21 @@ fun LyricsOverlay(
     var translateOn by remember(track.id, lyricsHash) { mutableStateOf(trCfg.autoTranslate) }
     var isTranslating by remember(track.id) { mutableStateOf(false) }
     var translation by remember(track.id, targetLang, lyricsHash) {
-        mutableStateOf(LyricsTranslator.getCached(ctx, track.id, targetLang, lyricsHash))
+        mutableStateOf(LyricsTranslator.getMemCached(track.id, targetLang, lyricsHash))
     }
     var hasCachedTr by remember(track.id, targetLang, lyricsHash, translation) {
-        mutableStateOf(translation != null || LyricsTranslator.hasDiskCache(ctx, track.id, targetLang, lyricsHash))
+        mutableStateOf(translation != null)
+    }
+    LaunchedEffect(track.id, targetLang, lyricsHash) {
+        if (translation == null) {
+            val disk = withContext(Dispatchers.IO) { LyricsTranslator.getCached(ctx, track.id, targetLang, lyricsHash) }
+            if (disk != null) {
+                translation = disk
+                hasCachedTr = true
+            } else {
+                hasCachedTr = withContext(Dispatchers.IO) { LyricsTranslator.hasDiskCache(ctx, track.id, targetLang, lyricsHash) }
+            }
+        }
     }
     var trJob by remember { mutableStateOf<Job?>(null) }
     var pendingRefreshToast by remember(track.id) { mutableStateOf(false) }
@@ -129,7 +140,12 @@ fun LyricsOverlay(
     var isAligning by remember(track.id) { mutableStateOf(false) }
     val alignProg by LyricsForcedAligner.alignProgress.collectAsState()
     var alignedLyrics by remember(track.id, lyricsHash, theme.lyricsForcedAlign) {
-        mutableStateOf(if (canAlign && lyricsHash != null) LyricsForcedAligner.getCached(ctx, track.id, lyricsHash) else null)
+        mutableStateOf(if (canAlign && lyricsHash != null) LyricsForcedAligner.getMemCached(track.id, lyricsHash) else null)
+    }
+    LaunchedEffect(track.id, lyricsHash, canAlign) {
+        if (canAlign && lyricsHash != null && alignedLyrics == null) {
+            alignedLyrics = withContext(Dispatchers.IO) { LyricsForcedAligner.getCached(ctx, track.id, lyricsHash) }
+        }
     }
     var alignJob by remember { mutableStateOf<Job?>(null) }
     val displayLyrics = if (canAlign && alignedOn && alignedLyrics != null) alignedLyrics else lyrics

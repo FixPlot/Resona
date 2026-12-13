@@ -133,6 +133,7 @@ object DjEngine {
     private var tickerJob: Job? = null
     private var mixJob: Job? = null
     private var tailJob: Job? = null
+    private var tempoReturnJob: Job? = null
     private var queueFillJob: Job? = null
     private var requestJob: Job? = null
     @Volatile private var activeMood: DjMoodPlan? = null
@@ -145,6 +146,7 @@ object DjEngine {
     private var queueBuiltWithoutBpm = false
     private var contextSource: List<Track>? = null
     private var contextLabel: String = ""
+    private var contextPlayedCount: Int = 0
     var onStateChanged: (() -> Unit)? = null
 
     private fun activeDeck() = if (activeIsA) deckA else deckB
@@ -163,6 +165,7 @@ object DjEngine {
         val s = speed.coerceIn(0.5f, 1.5f)
         editorPlaybackSpeed = s
         scope.launch {
+            tempoReturnJob?.cancel(); tempoReturnJob = null
             activeDeck()?.setPlaybackParameters(
                 if (kotlin.math.abs(s - 1f) < 0.01f) PlaybackParameters.DEFAULT
                 else PlaybackParameters(s, 1f)
@@ -261,7 +264,7 @@ object DjEngine {
                 focusResumeJob?.cancel(); focusResumeJob = null
                 if (_state.value.isPlaying || AiDjController.uiState.value.isSpeaking) {
                     resumeOnFocusGain = true
-                    pause(abandonFocus = false, smooth = true)
+                    pause(abandonFocus = false, smooth = false)
                 }
             } else if (lastCallActive) {
                 lastCallActive = false
@@ -276,14 +279,14 @@ object DjEngine {
                 AudioManager.AUDIOFOCUS_LOSS -> {
                     focusResumeJob?.cancel(); focusResumeJob = null
                     hasAudioFocus = false; resumeOnFocusGain = false; focusDuckMultiplier = 1f
-                    if (_state.value.isPlaying) pause(abandonFocus = false, smooth = true)
+                    if (_state.value.isPlaying) pause(abandonFocus = false, smooth = false)
                 }
                 AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> {
                     focusResumeJob?.cancel(); focusResumeJob = null
                     hasAudioFocus = false; focusDuckMultiplier = 1f
                     if (isCallActive()) lastCallActive = true
                     if (_state.value.isPlaying || AiDjController.uiState.value.isSpeaking) {
-                        resumeOnFocusGain = true; pause(abandonFocus = false, smooth = true)
+                        resumeOnFocusGain = true; pause(abandonFocus = false, smooth = false)
                     }
                 }
                 AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> { focusDuckMultiplier = 0.25f; applyDeckVolumes() }
@@ -1088,7 +1091,9 @@ object DjEngine {
             val list = withContext(Dispatchers.IO) { TrackRepository.scanTracks(ctx) }
             val oldIds = tracks.mapTo(HashSet()) { it.id }
             val newIds = list.mapTo(HashSet()) { it.id }
-            if (oldIds == newIds) return@launch
+            val oldSig = tracks.associate { it.id to "${it.title}|${it.artist}|${it.album}|${it.durationMs}|${it.folderPath}" }
+            val newSig = list.associate { it.id to "${it.title}|${it.artist}|${it.album}|${it.durationMs}|${it.folderPath}" }
+            if (oldSig == newSig) return@launch
 
             val oldById = tracks.associateBy { it.id }
             val merged = list.map { t ->
@@ -1182,9 +1187,9 @@ object DjEngine {
         if (ctxList != null && ctxList.isNotEmpty()) {
             val cur = queue.getOrNull(queueIndex)
             val idxInCtx = if (_state.value.orderMode == DjOrderMode.SEQUENTIAL && cur != null) {
-                ctxList.indexOfFirst { it.id == cur.id }.takeIf { it >= 0 } ?: (queueIndex % ctxList.size)
+                ctxList.indexOfFirst { it.id == cur.id }.takeIf { it >= 0 } ?: (contextPlayedCount % ctxList.size)
             } else {
-                queueIndex % ctxList.size
+                contextPlayedCount % ctxList.size
             }
             return (ctxList.size - idxInCtx).coerceAtLeast(1)
         }
@@ -1208,6 +1213,7 @@ object DjEngine {
 
     private fun onAdvancedTrackForSleep(delta: Int = 1) {
         if (delta == 0) return
+        if (contextSource != null) contextPlayedCount = (contextPlayedCount + delta).coerceAtLeast(0)
         val cur = _sleepTimer.value
         if (cur.mode == SleepTimerMode.END_OF_PLAYLIST || cur.mode == SleepTimerMode.END_OF_QUEUE) {
             sleepTracksAfterCurrent = (sleepTracksAfterCurrent - delta).coerceAtLeast(0)
@@ -1390,7 +1396,11 @@ object DjEngine {
     fun playTrackFromLibrary(track: Track) {
         val ctx = appCtx ?: return
         if (PhoneConnectManager.state.value.controlPcMode) PhoneConnectManager.setControlPcMode(false)
-        contextSource = null; contextLabel = ""
+        contextSource = null; contextLabel = ""; contextPlayedCount = 0
+        if (activeMood != null) {
+            activeMood = null; isManualMood = false
+            _state.update { it.copy(activeMoodLabel = "", isRequestBusy = false) }
+        }
         if (queue.getOrNull(queueIndex)?.id == track.id) { seekTo(0L); if (!_state.value.isPlaying) togglePlay(ctx); return }
         if (queue.isEmpty()) { queue.add(track); queueIndex = 0; ensureQueueAhead(); skipToIndex(0, autoPlayIfPaused = true); return }
         while (queue.size > queueIndex + 1) queue.removeAt(queue.lastIndex)
@@ -1448,6 +1458,7 @@ object DjEngine {
     fun clearActiveContext() {
         contextSource = null
         contextLabel = ""
+        contextPlayedCount = 0
         regenerateQueue()
     }
 
@@ -1467,6 +1478,7 @@ object DjEngine {
         val track = list[index]
         contextSource = list
         contextLabel = label
+        contextPlayedCount = index.coerceAtLeast(0)
         mixJob?.cancel(); mixJob = null; tailJob?.cancel(); tailJob = null
         pendingVibeTrackId = -1L
         activeMood = null; isManualMood = false
@@ -1576,7 +1588,8 @@ object DjEngine {
         pendingVibeTrackId = -1L
         AiDjController.stopSpeaking()
         activeGuestTransitionId = -1L
-        mixJob?.cancel(); mixJob = null; tailJob?.cancel(); tailJob = null
+        mixJob?.cancel(); mixJob = null; tempoReturnJob?.cancel(); tempoReturnJob = null
+        cancelTail()
         fadeActionJob?.cancel(); fadeActionJob = null
         syncQueueState(isPlaying = false, isMixing = false, status = AppStrings.current().statusPaused)
         val d = activeDeck()
@@ -1761,7 +1774,7 @@ object DjEngine {
         if (!requestAudioFocus()) return
         if (PhoneConnectManager.state.value.controlPcMode) PhoneConnectManager.setControlPcMode(false)
         fadeActionJob?.cancel(); fadeActionJob = null
-        mixJob?.cancel(); mixJob = null; tailJob?.cancel(); tailJob = null
+        mixJob?.cancel(); mixJob = null; tempoReturnJob?.cancel(); tempoReturnJob = null; tailJob?.cancel(); tailJob = null
         pendingVibeTrackId = -1L; preSpokenSourceTrackId = -1L
         cancelTail(); procA.resetTransition(); procB.resetTransition()
         ensureDeckDecoderMode(activeIsA, t.id)
@@ -2210,7 +2223,7 @@ object DjEngine {
                 }
 
                 if (abs(plan.matchSpeed - 1f) > 0.004f) {
-                    for (k in 1..40) { delay(80L); inD.setPlaybackParameters(PlaybackParameters(plan.matchSpeed + (1f - plan.matchSpeed) * (k / 40f))) }
+                    launchTempoReturn(inD, plan.matchSpeed, 40, 80L)
                 }
             } else {
                 val outBase = 1f; val inBase = 1f
@@ -2245,7 +2258,7 @@ object DjEngine {
                 syncQueueState(isPlaying = true, isMixing = false, posMs = inD.currentPosition, status = AppStrings.current().statusOnAir)
 
                 if (abs(matchSp - 1f) > 0.005f) {
-                    for (k in 1..20) { delay(200L); inD.setPlaybackParameters(PlaybackParameters(matchSp + (1f - matchSp) * (k / 20f))) }
+                    launchTempoReturn(inD, matchSp, 20, 200L)
                 }
             }
             } finally {
@@ -2305,7 +2318,7 @@ object DjEngine {
                         lastCallActive = true
                         if (st.isPlaying || AiDjController.uiState.value.isSpeaking) {
                             resumeOnFocusGain = true
-                            pause(abandonFocus = false, smooth = true)
+                            pause(abandonFocus = false, smooth = false)
                             continue
                         }
                     } else if (lastCallActive) {
@@ -2443,8 +2456,22 @@ object DjEngine {
         }
     }
 
+    private fun launchTempoReturn(deck: ExoPlayer, startSpeed: Float, steps: Int, stepMs: Long) {
+        tempoReturnJob?.cancel()
+        tempoReturnJob = scope.launch {
+            for (k in 1..steps) {
+                delay(stepMs)
+                if (activeDeck() !== deck || _state.value.isMixing || abs(editorPlaybackSpeed - 1f) >= 0.01f) return@launch
+                val sp = startSpeed + (1f - startSpeed) * (k.toFloat() / steps)
+                deck.setPlaybackParameters(if (k == steps) PlaybackParameters.DEFAULT else PlaybackParameters(sp))
+            }
+        }
+    }
+
     fun release() {
         savePlaybackCheckpoint()
+        EqStore.flushNow()
+        PlaybackStatsStore.flushNow()
         JamManager.stopSession(silent = true, fromRelease = true)
         PhoneConnectManager.stopLibraryServer(fromServiceStop = true)
         pendingVibeTrackId = -1L
@@ -2467,7 +2494,7 @@ object DjEngine {
             }
         }
         modeChangedListener = null; modeListenerRegistered = false; modeListenerActive = false
-        queueFillJob?.cancel(); queueFillJob = null; requestJob?.cancel(); duckJob?.cancel(); mixJob?.cancel(); tailJob?.cancel(); tickerJob?.cancel(); tickerJob = null
+        queueFillJob?.cancel(); queueFillJob = null; requestJob?.cancel(); duckJob?.cancel(); mixJob?.cancel(); mixJob = null; tempoReturnJob?.cancel(); tempoReturnJob = null; tailJob?.cancel(); tailJob = null; tickerJob?.cancel(); tickerJob = null
         appCtx?.let { ctx ->
             openSessions.forEach { sid ->
                 ctx.sendBroadcast(Intent(AudioEffect.ACTION_CLOSE_AUDIO_EFFECT_CONTROL_SESSION).apply {
