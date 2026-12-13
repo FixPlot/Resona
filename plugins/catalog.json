@@ -9,7 +9,7 @@
       "descEn": "Offline neural CTC syllable alignment (RU/EN) and automatic CAM++ Left/Right duet vocal separation.",
       "capabilities": ["lyrics_align", "duet_split"],
       "size": "~58 MB",
-      "apkUrl": "https://github.com/FixPlot/Resona-Plugins/releases/download/neural-lyrics-v1.0.0/Resona-NeuralLyrics-v1.0.0.apk",
+      "apkUrl": "https://github.com/FixPlot/Resona-Plugins/releases/download/neural-lyrics-v1.0.1/Resona-NeuralLyrics-v1.0.1.apk",
       "pageUrl": "https://github.com/FixPlot/Resona-Plugins/releases"
     },
     {
