@@ -32,7 +32,7 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 
 enum class SettingsSection {
-    AUDIO_OUTPUT, MIXER, LIBRARY, APPEARANCE, APP_ICON, LYRICS, AI_DJ, RADIO, LOCAL_STATS, LASTFM, PC_CONNECT, APP_SYSTEM
+    AUDIO_OUTPUT, MIXER, LIBRARY, APPEARANCE, APP_ICON, PLUGINS, LYRICS, AI_DJ, RADIO, LOCAL_STATS, LASTFM, PC_CONNECT, APP_SYSTEM
 }
 
 private fun sectionTitle(sec: SettingsSection, en: Boolean): String = when (sec) {
@@ -41,6 +41,7 @@ private fun sectionTitle(sec: SettingsSection, en: Boolean): String = when (sec)
     SettingsSection.LIBRARY -> if (en) "Library & Analysis" else "Библиотека и анализ"
     SettingsSection.APPEARANCE -> if (en) "Look & Theme" else "Интерфейс и тема"
     SettingsSection.APP_ICON -> if (en) "App Icon & Name" else "Иконка и название"
+    SettingsSection.PLUGINS -> if (en) "Plugins & Extensions" else "Плагины и модули"
     SettingsSection.LYRICS -> if (en) "Lyrics" else "Тексты песен"
     SettingsSection.AI_DJ -> if (en) "Voice AI DJ" else "Голосовой AI DJ"
     SettingsSection.RADIO -> if (en) "Discovery Radio" else "Discovery Радио"
@@ -96,6 +97,7 @@ fun SettingsScreenContent(
                 SettingsSection.LIBRARY -> LibrarySettingsContent(st, theme, accent, onOpenFolders, onImportIndex, onRescan)
                 SettingsSection.APPEARANCE -> AppearanceSettingsContent(theme, accent) { showGradColorPicker = true }
                 SettingsSection.APP_ICON -> AppIconSettingsContent(accent = accent, onPickGalleryImage = onPickIconImage)
+                SettingsSection.PLUGINS -> PluginsSettingsContent(accent = accent)
                 SettingsSection.LYRICS -> LyricsSettingsPanel(st, theme, accent)
                 SettingsSection.AI_DJ -> AiDjSettingsTab(st, accent)
                 SettingsSection.RADIO -> RadioSettingsCard(st, accent)
@@ -244,6 +246,7 @@ private fun SettingsRootMenu(
     val ana by TrackAnalyzer.state.collectAsState()
     val upd by AppUpdater.state.collectAsState()
     val appId by AppIconManager.state.collectAsState()
+    val plugSt by PluginManager.state.collectAsState()
     val visCfg by VisualizerStore.config.collectAsState()
     val visPresets by VisualizerStore.presets.collectAsState()
     val activeVis = remember(visCfg.activePresetId, visPresets) { VisualizerStore.activePreset(visCfg, visPresets) }
@@ -426,6 +429,21 @@ private fun SettingsRootMenu(
                 selected = selectedSection == SettingsSection.APP_ICON,
                 icon = { IconPhoneDevice(accent, 19.dp) }
             ) { onOpen(SettingsSection.APP_ICON) }
+            SettingsDivider()
+            val plugSub = if (plugSt.installed.isNotEmpty()) {
+                val onCnt = plugSt.installed.count { it.enabled }
+                if (en) "$onCnt / ${plugSt.installed.size} active · companion APKs" else "Активно: $onCnt из ${plugSt.installed.size} · модули"
+            } else {
+                if (en) "Download AI modules & companion APKs" else "Скачать AI-модули и дополнения (.apk)"
+            }
+            SettingsMenuRow(
+                title = sectionTitle(SettingsSection.PLUGINS, en),
+                subtitle = plugSub,
+                accent = accent,
+                active = plugSt.installed.any { it.enabled },
+                selected = selectedSection == SettingsSection.PLUGINS,
+                icon = { IconPlugin(accent, 19.dp) }
+            ) { onOpen(SettingsSection.PLUGINS) }
             SettingsDivider()
             SettingsMenuRow(
                 title = if (en) "Interactive Guide" else "Интерактивный гид",

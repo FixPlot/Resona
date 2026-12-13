@@ -1,0 +1,404 @@
+package com.aidj.app
+
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.content.ServiceConnection
+import android.content.SharedPreferences
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.os.Handler
+import android.os.IBinder
+import android.os.Looper
+import android.os.Message
+import android.os.Messenger
+import androidx.compose.runtime.Immutable
+import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import okhttp3.Request
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.io.FileOutputStream
+import java.util.Locale
+
+object ResonaPluginContract {
+    const val API_VERSION = 1
+    const val ACTION_PLUGIN_SERVICE = "com.aidj.app.PLUGIN_SERVICE"
+    const val META_ID = "com.aidj.plugin.id"
+    const val META_NAME = "com.aidj.plugin.name"
+    const val META_DESC = "com.aidj.plugin.description"
+    const val META_CAPABILITIES = "com.aidj.plugin.capabilities"
+    const val META_API_VERSION = "com.aidj.plugin.api_version"
+
+    const val CAP_LYRICS_ALIGN = "lyrics_align"
+    const val CAP_DUET_SPLIT = "duet_split"
+    const val CAP_STEM_SPLIT = "stem_separation"
+
+    const val MSG_PING = 1
+    const val MSG_ALIGN_LYRICS = 10
+    const val MSG_PROGRESS = 11
+    const val MSG_RESULT = 12
+}
+
+@Immutable
+data class InstalledPlugin(
+    val id: String,
+    val packageName: String,
+    val serviceClass: String,
+    val name: String,
+    val description: String,
+    val versionName: String,
+    val apiVersion: Int,
+    val capabilities: Set<String>,
+    val enabled: Boolean
+)
+
+@Immutable
+data class CatalogPlugin(
+    val id: String,
+    val packageName: String,
+    val name: String,
+    val descRu: String,
+    val descEn: String,
+    val capabilities: List<String>,
+    val sizeLabel: String,
+    val apkUrl: String = "",
+    val pageUrl: String = "${AppUpdater.REPO_URL}/releases",
+    val sha256: String = ""
+)
+
+@Immutable
+data class PluginsUiState(
+    val installed: List<InstalledPlugin> = emptyList(),
+    val catalog: List<CatalogPlugin> = PluginManager.defaultCatalog,
+    val isRefreshing: Boolean = false,
+    val downloadingId: String? = null,
+    val downloadProgress: Float = 0f,
+    val lastError: String? = null
+)
+
+object PluginManager {
+    private const val CATALOG_URL = "https://raw.githubusercontent.com/FixPlot/Resona/main/plugins/catalog.json"
+
+    val defaultCatalog: List<CatalogPlugin> = listOf(
+        CatalogPlugin(
+            id = "neural_lyrics",
+            packageName = "com.aidj.plugin.neurallyrics",
+            name = "Resona Neural Lyrics",
+            descRu = "Нейросетевой послоговый/побуквенный синк текстов (CTC) и разделение дуэтов Лево/Право.",
+            descEn = "On-device neural CTC syllable/word alignment and automatic Left/Right duet vocal split.",
+            capabilities = listOf(ResonaPluginContract.CAP_LYRICS_ALIGN, ResonaPluginContract.CAP_DUET_SPLIT),
+            sizeLabel = "~65 MB",
+            apkUrl = "",
+            pageUrl = "${AppUpdater.REPO_URL}/releases"
+        ),
+        CatalogPlugin(
+            id = "stem_engine",
+            packageName = "com.aidj.plugin.stems",
+            name = "Resona Stem Engine",
+            descRu = "Локальное отделение вокала и инструментов для караоке и чистых DJ-переходов.",
+            descEn = "Local vocal & instrument separation module for karaoke and clean DJ transitions.",
+            capabilities = listOf(ResonaPluginContract.CAP_STEM_SPLIT),
+            sizeLabel = "~45 MB",
+            apkUrl = "",
+            pageUrl = "${AppUpdater.REPO_URL}/releases"
+        )
+    )
+
+    private val _state = MutableStateFlow(PluginsUiState())
+    val state = _state.asStateFlow()
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val client by lazy { AppHttp.withTimeouts(12, 45, 15) }
+    private var prefs: SharedPreferences? = null
+    private var appCtx: Context? = null
+    private var downloadJob: Job? = null
+
+    fun init(ctx: Context) {
+        val app = ctx.applicationContext
+        if (appCtx == null) appCtx = app
+        if (prefs == null) {
+            prefs = app.getSharedPreferences("ai_dj_plugins", Context.MODE_PRIVATE)
+            refreshInstalled(app)
+        }
+    }
+
+    fun refreshInstalled(ctx: Context) {
+        val app = ctx.applicationContext
+        appCtx = app
+        val p = prefs ?: app.getSharedPreferences("ai_dj_plugins", Context.MODE_PRIVATE).also { prefs = it }
+        val disabled = p.getStringSet("disabled_ids", emptySet()) ?: emptySet()
+        val pm = app.packageManager
+        val intent = Intent(ResonaPluginContract.ACTION_PLUGIN_SERVICE)
+        val services = runCatching {
+            if (Build.VERSION.SDK_INT >= 33) {
+                pm.queryIntentServices(intent, PackageManager.ResolveInfoFlags.of(PackageManager.GET_META_DATA.toLong()))
+            } else {
+                @Suppress("DEPRECATION")
+                pm.queryIntentServices(intent, PackageManager.GET_META_DATA)
+            }
+        }.getOrDefault(emptyList())
+
+        val found = services.mapNotNull { ri ->
+            val si = ri.serviceInfo ?: return@mapNotNull null
+            if (!si.exported) return@mapNotNull null
+            val meta = si.metaData
+            val id = meta?.getString(ResonaPluginContract.META_ID)?.trim().orEmpty().ifEmpty { si.packageName }
+            val name = meta?.getString(ResonaPluginContract.META_NAME)?.trim().orEmpty()
+                .ifEmpty { ri.loadLabel(pm)?.toString()?.trim().orEmpty().ifEmpty { si.packageName } }
+            val desc = meta?.getString(ResonaPluginContract.META_DESC)?.trim().orEmpty()
+            val caps = meta?.getString(ResonaPluginContract.META_CAPABILITIES).orEmpty()
+                .split(',', ';', ' ').map { it.trim().lowercase(Locale.ROOT) }.filter { it.isNotEmpty() }.toSet()
+            val apiVer = meta?.getInt(ResonaPluginContract.META_API_VERSION, ResonaPluginContract.API_VERSION)
+                ?: ResonaPluginContract.API_VERSION
+            val verName = runCatching {
+                val pi = if (Build.VERSION.SDK_INT >= 33) pm.getPackageInfo(si.packageName, PackageManager.PackageInfoFlags.of(0L))
+                else @Suppress("DEPRECATION") pm.getPackageInfo(si.packageName, 0)
+                pi.versionName ?: "1.0"
+            }.getOrDefault("1.0")
+            InstalledPlugin(id, si.packageName, si.name, name, desc, verName, apiVer, caps, id !in disabled)
+        }.distinctBy { "${it.packageName}/${it.serviceClass}" }
+
+        _state.update { it.copy(installed = found) }
+    }
+
+    fun setPluginEnabled(pluginId: String, enabled: Boolean) {
+        val p = prefs ?: return
+        val cur = HashSet(p.getStringSet("disabled_ids", emptySet()) ?: emptySet())
+        if (enabled) cur.remove(pluginId) else cur.add(pluginId)
+        p.edit().putStringSet("disabled_ids", cur).apply()
+        _state.update { st ->
+            st.copy(installed = st.installed.map { if (it.id == pluginId) it.copy(enabled = enabled) else it })
+        }
+    }
+
+    fun refreshCatalog(ctx: Context) {
+        init(ctx)
+        refreshInstalled(ctx)
+        if (_state.value.isRefreshing) return
+        _state.update { it.copy(isRefreshing = true, lastError = null) }
+        scope.launch {
+            try {
+                val req = Request.Builder().url(CATALOG_URL).header("User-Agent", "Resona-Android").get().build()
+                val remote = client.newCall(req).execute().use { r ->
+                    if (!r.isSuccessful) return@use null
+                    val body = r.body?.string().orEmpty().trim()
+                    if (body.isEmpty()) return@use null
+                    parseCatalogJson(body)
+                }
+                _state.update { it.copy(isRefreshing = false, catalog = remote?.takeIf { l -> l.isNotEmpty() } ?: defaultCatalog) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                _state.update { it.copy(isRefreshing = false) }
+            }
+        }
+    }
+
+    private fun parseCatalogJson(raw: String): List<CatalogPlugin> = runCatching {
+        val arr = if (raw.startsWith("[")) JSONArray(raw) else JSONObject(raw).optJSONArray("plugins") ?: return emptyList()
+        List(arr.length()) { i ->
+            val o = arr.optJSONObject(i) ?: return@List null
+            val id = o.optString("id").trim(); val name = o.optString("name").trim()
+            if (id.isEmpty() || name.isEmpty()) return@List null
+            val capsArr = o.optJSONArray("capabilities")
+            val caps = if (capsArr != null) List(capsArr.length()) { capsArr.optString(it).trim() }.filter { it.isNotEmpty() } else emptyList()
+            CatalogPlugin(
+                id = id,
+                packageName = o.optString("packageName", "").trim(),
+                name = name,
+                descRu = o.optString("descRu", o.optString("descEn", "")).trim(),
+                descEn = o.optString("descEn", o.optString("descRu", "")).trim(),
+                capabilities = caps,
+                sizeLabel = o.optString("size", "").trim(),
+                apkUrl = o.optString("apkUrl", "").trim(),
+                pageUrl = o.optString("pageUrl", "${AppUpdater.REPO_URL}/releases").trim(),
+                sha256 = o.optString("sha256", "").trim()
+            )
+        }.filterNotNull()
+    }.getOrDefault(emptyList())
+
+    fun downloadAndInstallApk(ctx: Context, downloadId: String, rawUrl: String, fileHint: String, expectedSha256: String = "") {
+        val app = ctx.applicationContext
+        appCtx = app
+        val url = rawUrl.trim()
+        val en = AppStrings.current().isEn
+        if (!url.startsWith("https://", true) && !url.startsWith("http://", true)) {
+            AppToast.show(if (en) "Enter a valid http(s) APK link" else "Укажи корректную http(s)-ссылку на APK", isError = true)
+            return
+        }
+        downloadJob?.cancel()
+        _state.update { it.copy(downloadingId = downloadId, downloadProgress = 0f, lastError = null) }
+        downloadJob = scope.launch {
+            val dir = File(app.cacheDir, "updates").apply { mkdirs() }
+            val safe = fileHint.filter { it.isLetterOrDigit() || it == '.' || it == '-' || it == '_' }.ifBlank { "plugin" }
+            val name = if (safe.endsWith(".apk", true)) safe else "ResonaPlugin-$safe.apk"
+            val outFile = File(dir, name)
+            val tmpFile = File(dir, "$name.part")
+            var cancelHook: DisposableHandle? = null
+            try {
+                val req = Request.Builder().url(url).header("User-Agent", "Resona-Android").build()
+                val call = client.newCall(req)
+                cancelHook = coroutineContext[Job]?.invokeOnCompletion { if (it is CancellationException) call.cancel() }
+                call.execute().use { resp ->
+                    if (!resp.isSuccessful) error("HTTP ${resp.code}")
+                    val body = resp.body ?: error("Empty APK body")
+                    val total = body.contentLength()
+                    val md = java.security.MessageDigest.getInstance("SHA-256")
+                    val buf = ByteArray(32768)
+                    var got = 0L; var lastUi = 0L
+                    body.byteStream().use { ins ->
+                        FileOutputStream(tmpFile).use { fos ->
+                            while (true) {
+                                ensureActive()
+                                val n = ins.read(buf)
+                                if (n <= 0) break
+                                fos.write(buf, 0, n)
+                                md.update(buf, 0, n)
+                                got += n
+                                val now = System.currentTimeMillis()
+                                if (now - lastUi >= 90L) {
+                                    lastUi = now
+                                    val prog = if (total > 0L) (got.toFloat() / total).coerceIn(0f, 1f) else 0f
+                                    _state.update { it.copy(downloadProgress = prog) }
+                                }
+                            }
+                        }
+                    }
+                    if (got < 65_536L || (total > 0L && got < total)) error("Incomplete APK download")
+                    if (expectedSha256.length == 64) {
+                        val hex = md.digest().joinToString("") { "%02x".format(it) }
+                        if (!hex.equals(expectedSha256, true)) error("APK SHA-256 mismatch")
+                    }
+                }
+                if (!tmpFile.renameTo(outFile)) { tmpFile.copyTo(outFile, overwrite = true); tmpFile.delete() }
+                _state.update { it.copy(downloadingId = null, downloadProgress = 1f, lastError = null) }
+                withContext(Dispatchers.Main) { AppUpdater.triggerInstall(app, outFile) }
+            } catch (e: CancellationException) {
+                runCatching { tmpFile.delete() }
+                _state.update { it.copy(downloadingId = null, downloadProgress = 0f) }
+                throw e
+            } catch (e: Exception) {
+                runCatching { tmpFile.delete() }
+                val msg = e.message?.take(120) ?: "Download failed"
+                _state.update { it.copy(downloadingId = null, downloadProgress = 0f, lastError = msg) }
+                AppToast.show(msg, isError = true)
+            } finally {
+                cancelHook?.dispose()
+            }
+        }
+    }
+
+    fun cancelDownload() {
+        downloadJob?.cancel(); downloadJob = null
+        _state.update { it.copy(downloadingId = null, downloadProgress = 0f) }
+    }
+
+    fun openExternalUrl(ctx: Context, url: String) {
+        runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+    }
+
+    fun findActivePlugin(capability: String): InstalledPlugin? =
+        _state.value.installed.firstOrNull { it.enabled && capability in it.capabilities }
+
+    suspend fun pingPlugin(ctx: Context, plugin: InstalledPlugin): Result<String> = withContext(Dispatchers.IO) {
+        val app = ctx.applicationContext
+        val done = CompletableDeferred<Result<String>>()
+        val reply = Messenger(object : Handler(Looper.getMainLooper()) {
+            override fun handleMessage(msg: Message) {
+                if (msg.what == ResonaPluginContract.MSG_RESULT && !done.isCompleted) {
+                    val ok = msg.data.getBoolean("ok", true)
+                    val info = msg.data.getString("info").orEmpty().ifBlank { "OK (API v${plugin.apiVersion})" }
+                    done.complete(if (ok) Result.success(info) else Result.failure(IllegalStateException(msg.data.getString("error") ?: "Plugin error")))
+                }
+            }
+        })
+        val conn = object : ServiceConnection {
+            override fun onServiceConnected(name: ComponentName?, service: IBinder?) {
+                runCatching {
+                    val m = Message.obtain(null, ResonaPluginContract.MSG_PING).apply { replyTo = reply }
+                    Messenger(service).send(m)
+                }.onFailure { if (!done.isCompleted) done.complete(Result.failure(it)) }
+            }
+            override fun onServiceDisconnected(name: ComponentName?) {
+                if (!done.isCompleted) done.complete(Result.failure(IllegalStateException("Disconnected")))
+            }
+        }
+        val intent = Intent(ResonaPluginContract.ACTION_PLUGIN_SERVICE).setClassName(plugin.packageName, plugin.serviceClass)
+        val bound = runCatching { app.bindService(intent, conn, Context.BIND_AUTO_CREATE) }.getOrDefault(false)
+        if (!bound) return@withContext Result.failure(IllegalStateException("Bind failed"))
+        try {
+            withTimeoutOrNull(4_000L) { done.await() } ?: Result.failure(IllegalStateException("Ping timeout"))
+        } finally {
+            runCatching { app.unbindService(conn) }
+        }
+    }
+
+    suspend fun requestLyricsAlignment(
+        ctx: Context,
+        track: Track,
+        baseLyrics: TrackLyrics,
+        onProgress: (Float) -> Unit
+    ): Result<TrackLyrics>? {
+        init(ctx)
+        val plugin = findActivePlugin(ResonaPluginContract.CAP_LYRICS_ALIGN) ?: return null
+        val app = ctx.applicationContext
+        val done = CompletableDeferred<Result<TrackLyrics>>()
+        val reply = Messenger(object : Handler(Looper.getMainLooper()) {
+            override fun handleMessage(msg: Message) {
+                when (msg.what) {
+                    ResonaPluginContract.MSG_PROGRESS -> onProgress(msg.data.getFloat("progress", 0f).coerceIn(0f, 1f))
+                    ResonaPluginContract.MSG_RESULT -> if (!done.isCompleted) {
+                        val ok = msg.data.getBoolean("ok", false)
+                        val json = msg.data.getString("alignedJson").orEmpty()
+                        val parsed = if (ok && json.isNotBlank()) TrackLyrics.fromJson(json)?.takeIf { it.hasLyrics && it.isRichSynced } else null
+                        if (parsed != null) done.complete(Result.success(parsed))
+                        else done.complete(Result.failure(IllegalStateException(msg.data.getString("error") ?: "Plugin returned no alignment")))
+                    }
+                }
+            }
+        })
+        val conn = object : ServiceConnection {
+            override fun onServiceConnected(name: ComponentName?, service: IBinder?) {
+                runCatching {
+                    val reqData = Bundle().apply {
+                        putInt("apiVersion", ResonaPluginContract.API_VERSION)
+                        putString("audioUri", track.uri.toString())
+                        putString("title", track.title)
+                        putString("artist", track.artist)
+                        putLong("durationMs", track.durationMs)
+                        putString("lyricsJson", baseLyrics.toJson().toString())
+                    }
+                    val m = Message.obtain(null, ResonaPluginContract.MSG_ALIGN_LYRICS).apply {
+                        data = reqData
+                        replyTo = reply
+                    }
+                    Messenger(service).send(m)
+                }.onFailure { if (!done.isCompleted) done.complete(Result.failure(it)) }
+            }
+            override fun onServiceDisconnected(name: ComponentName?) {
+                if (!done.isCompleted) done.complete(Result.failure(IllegalStateException("Plugin service crashed")))
+            }
+        }
+        val granted = track.uri.scheme == "content" && runCatching {
+            app.grantUriPermission(plugin.packageName, track.uri, Intent.FLAG_GRANT_READ_URI_PERMISSION); true
+        }.getOrDefault(false)
+        val intent = Intent(ResonaPluginContract.ACTION_PLUGIN_SERVICE).setClassName(plugin.packageName, plugin.serviceClass)
+        val bound = runCatching { app.bindService(intent, conn, Context.BIND_AUTO_CREATE) }.getOrDefault(false)
+        if (!bound) {
+            if (granted) runCatching { app.revokeUriPermission(plugin.packageName, track.uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+            return Result.failure(IllegalStateException("Failed to bind ${plugin.name}"))
+        }
+        return try {
+            withTimeoutOrNull(180_000L) { done.await() } ?: Result.failure(IllegalStateException("Plugin timeout"))
+        } finally {
+            runCatching { app.unbindService(conn) }
+            if (granted) runCatching { app.revokeUriPermission(plugin.packageName, track.uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+        }
+    }
+}

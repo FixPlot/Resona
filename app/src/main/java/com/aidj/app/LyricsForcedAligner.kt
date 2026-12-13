@@ -161,6 +161,14 @@ object LyricsForcedAligner {
             }
             _alignProgress.value = 0.10f
             try {
+                PluginManager.requestLyricsAlignment(app, track, baseLyrics) { p ->
+                    _alignProgress.value = (0.10f + p * 0.86f).coerceIn(0.10f, 0.96f)
+                }?.getOrNull()?.let { pluginAligned ->
+                    saveCache(app, track.id, hash, pluginAligned)
+                    memCache.put(track.id, "$ENGINE_TAG:$hash" to pluginAligned)
+                    _alignProgress.value = 1f
+                    return@withLock Result.success(pluginAligned)
+                }
                 val feats = extractVocalFeatures(app, track)
                     ?: return@withLock Result.failure(IllegalStateException("Could not decode audio"))
                 _alignProgress.value = 0.78f

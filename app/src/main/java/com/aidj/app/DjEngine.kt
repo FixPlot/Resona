@@ -382,6 +382,7 @@ object DjEngine {
         AiDjController.init(c)
         RadioStore.init(c)
         RadioEngine.init(c)
+        PluginManager.init(c)
         if (!modeListenerRegistered) {
             modeListenerRegistered = true
             val am = (c.getSystemService(Context.AUDIO_SERVICE) as? AudioManager)?.also { audioManager = it }
