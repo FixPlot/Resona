@@ -77,7 +77,9 @@ object TrackRepository {
 
     fun getSelectedFolders(ctx: Context): Set<String> {
         val p = ctx.applicationContext.getSharedPreferences(PREF_FOLDERS, Context.MODE_PRIVATE)
-        return p.getStringSet("selected", emptySet())?.toSet() ?: emptySet()
+        return p.getStringSet("selected", emptySet())
+            ?.map { if (it == RuStrings.internalStorage || it == EnStrings.internalStorage) "" else it }
+            ?.toSet() ?: emptySet()
     }
 
     fun setFolders(ctx: Context, mode: FolderMode, selected: Set<String>) {
@@ -97,7 +99,7 @@ object TrackRepository {
                 val s = getSelectedFolders(ctx)
                 when (s.size) {
                     0 -> str.allFolders
-                    1 -> s.first().substringAfterLast('/')
+                    1 -> s.first().ifBlank { str.internalStorage }.substringAfterLast('/')
                     else -> "${str.selectedCountPrefix}${s.size}"
                 }
             }
@@ -227,15 +229,14 @@ object TrackRepository {
     }
 
     private fun extractFolder(raw: String?): String {
-        if (raw.isNullOrBlank()) return AppStrings.current().internalStorage
-        val cleaned = if (Build.VERSION.SDK_INT >= 29) {
+        if (raw.isNullOrBlank()) return ""
+        return if (Build.VERSION.SDK_INT >= 29) {
             raw.trim().trim('/')
         } else {
             val parent = File(raw).parent ?: ""
             val root = Environment.getExternalStorageDirectory().absolutePath
             parent.removePrefix(root).trim('/')
         }
-        return cleaned.ifEmpty { AppStrings.current().internalStorage }
     }
 
     fun listAudioFolders(ctx: Context): List<AudioFolder> {
@@ -256,8 +257,9 @@ object TrackRepository {
                 }
             }
         }
+        val rootLabel = AppStrings.current().internalStorage
         return counts.entries
-            .map { (path, cnt) -> AudioFolder(path, path.substringAfterLast('/'), cnt) }
+            .map { (path, cnt) -> AudioFolder(path, if (path.isBlank()) rootLabel else path.substringAfterLast('/'), cnt) }
             .sortedWith(compareByDescending<AudioFolder> { it.trackCount }.thenBy { it.path.lowercase() })
     }
 

@@ -320,12 +320,11 @@ internal fun DjScreen(
         activeScreen = ActiveScreen.SETTINGS
     }
 
-    BackHandler(enabled = showDeskMode || isVisStageOpen || showLyricsEditor || showOnboarding || showSpotlightTour || showInlineLyrics || activeScreen != ActiveScreen.PLAYER) {
+    BackHandler(enabled = showDeskMode || isVisStageOpen || showLyricsEditor || showSpotlightTour || showInlineLyrics || activeScreen != ActiveScreen.PLAYER) {
         when {
             showDeskMode -> showDeskMode = false
             isVisStageOpen -> VisualizerStore.exitImmersive()
             showLyricsEditor -> showLyricsEditor = false
-            showOnboarding -> {} // block accidental back navigation into underlying UI
             showSpotlightTour -> { showSpotlightTour = false; activeScreen = ActiveScreen.PLAYER }
             activeScreen == ActiveScreen.PLAYER && showInlineLyrics -> showInlineLyrics = false
             activeScreen == ActiveScreen.SETTINGS && settingsSection != null && !isLand -> settingsSection = null

@@ -659,7 +659,15 @@ object TrackAnalyzer {
             if (timedOut || totalMonoSamples < sampleRate * 5L) return null
             if (wfCount > 0) wfWindows.add(0.82f * sqrt(wfSqSum / wfCount).toFloat() + 0.18f * wfPeakMax)
 
-            val waveBars = resampleWaveform(wfWindows.data, wfWindows.size, WAVE_BARS)
+            val decodedWfSec = (totalMonoSamples.toDouble() / sampleRate).coerceAtLeast(1.0)
+            val fullTrackSec = (track.durationMs / 1000.0).coerceAtLeast(decodedWfSec)
+            val waveBars = if (fullTrackSec > decodedWfSec * 1.03) {
+                val headCount = ((decodedWfSec / fullTrackSec) * WAVE_BARS).roundToInt().coerceIn(8, WAVE_BARS)
+                val head = resampleWaveform(wfWindows.data, wfWindows.size, headCount)
+                FloatArray(WAVE_BARS) { i -> if (i < headCount) head[i] else 0f }
+            } else {
+                resampleWaveform(wfWindows.data, wfWindows.size, WAVE_BARS)
+            }
             val peaksStr = encodePeaks(waveBars)
 
             var lufsMean = 0.04

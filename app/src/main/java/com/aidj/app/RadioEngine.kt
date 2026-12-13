@@ -259,8 +259,6 @@ object RadioEngine {
         val raw = ArrayList<RadioCandidate>(32)
         val aiCfg = AiDjStore.config.value
         if (aiCfg.effectiveDjKey.isNotBlank()) raw.addAll(fetchGeminiCandidates(aiCfg, seed, allTracks, moodPrompt))
-        val lfmKey = LastFmStore.state.value.apiKey.trim()
-        if (lfmKey.isNotBlank() && seed != null) raw.addAll(fetchLastFmCandidates(lfmKey, seed))
         if (raw.size < 4 && seed != null) raw.addAll(fetchDeezerCandidates(seed))
 
         val out = ArrayList<RadioCandidate>()
@@ -314,44 +312,6 @@ object RadioEngine {
         }
         res
     }.getOrDefault(emptyList())
-
-    private fun fetchLastFmCandidates(apiKey: String, seed: Track): List<RadioCandidate> {
-        val res = ArrayList<RadioCandidate>()
-        val primaryArtist = seed.artist.substringBefore(',').substringBefore(" feat").trim()
-        runCatching {
-            val url = "https://ws.audioscrobbler.com/2.0/?method=track.getsimilar&artist=" +
-                enc(primaryArtist) + "&track=" + enc(seed.title) + "&api_key=" + enc(apiKey) + "&limit=22&format=json"
-            val body = httpGetText(url) ?: return@runCatching
-            val arr = JSONObject(body).optJSONObject("similartracks")?.optJSONArray("track") ?: return@runCatching
-            for (i in 0 until arr.length()) {
-                val o = arr.optJSONObject(i) ?: continue
-                val t = o.optString("name").trim()
-                val a = o.optJSONObject("artist")?.optString("name")?.trim().orEmpty()
-                if (a.isNotEmpty() && t.isNotEmpty()) res.add(RadioCandidate(a, t))
-            }
-        }
-        if (res.size < 8) {
-            runCatching {
-                val url = "https://ws.audioscrobbler.com/2.0/?method=artist.getsimilar&artist=" +
-                    enc(primaryArtist) + "&api_key=" + enc(apiKey) + "&limit=10&format=json"
-                val body = httpGetText(url) ?: return@runCatching
-                val arr = JSONObject(body).optJSONObject("similarartists")?.optJSONArray("artist") ?: return@runCatching
-                val simArtists = List(arr.length()) { arr.optJSONObject(it)?.optString("name")?.trim().orEmpty() }
-                    .filter { it.isNotEmpty() }.shuffled().take(3)
-                for (art in simArtists) {
-                    val tUrl = "https://ws.audioscrobbler.com/2.0/?method=artist.gettoptracks&artist=" +
-                        enc(art) + "&api_key=" + enc(apiKey) + "&limit=6&format=json"
-                    val tBody = httpGetText(tUrl) ?: continue
-                    val tArr = JSONObject(tBody).optJSONObject("toptracks")?.optJSONArray("track") ?: continue
-                    for (j in 0 until tArr.length()) {
-                        val tn = tArr.optJSONObject(j)?.optString("name")?.trim().orEmpty()
-                        if (tn.isNotEmpty()) res.add(RadioCandidate(art, tn))
-                    }
-                }
-            }
-        }
-        return res
-    }
 
     private fun fetchDeezerCandidates(seed: Track): List<RadioCandidate> = runCatching {
         val primary = seed.artist.substringBefore(',').substringBefore(" feat").trim()

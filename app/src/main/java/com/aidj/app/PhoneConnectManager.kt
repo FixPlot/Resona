@@ -725,7 +725,9 @@ object PhoneConnectManager {
                 providedPin.toByteArray(Charsets.UTF_8),
                 stSnap.lanPin.toByteArray(Charsets.UTF_8)
             )
-            val isAuthorized = pinMatches
+            val isJamScopedPath = path.startsWith("/track/") || path.startsWith("/art/") ||
+                path.startsWith("/lyrics/") || (path.startsWith("/jam/") && path != "/jam/join")
+            val isAuthorized = pinMatches || (isJamScopedPath && JamManager.isValidSessionToken(providedPin))
             if (path != "/ping" && !isAuthorized) {
                 val prev = pinFailures[remoteIp]
                 val fails = (if (prev != null && nowMs >= prev.second) prev.first else 0) + 1

@@ -272,7 +272,7 @@ fun LibraryScreenContent(
                         val title = if (curDrill.name.isBlank()) untagged else GenreStore.displayGenre(curDrill.name, en)
                         Triple(title, "${items.size} $tracksWord", items)
                     }
-                    is LibDrillDown.FolderView -> st.allTracks.filter { it.folderPath == curDrill.path }.let { Triple(curDrill.path.substringAfterLast('/'), "${it.size} $tracksWord", it) }
+                    is LibDrillDown.FolderView -> st.allTracks.filter { it.folderPath == curDrill.path }.let { Triple(curDrill.path.ifBlank { s.internalStorage }.substringAfterLast('/'), "${it.size} $tracksWord", it) }
                 }
             }
             val drillCtxLabel = if (curDrill is LibDrillDown.TracksHubView && curDrill.kind == TracksSmartKind.ALL) "" else hdrTitle
@@ -554,7 +554,7 @@ fun LibraryScreenContent(
                     }
                     GroupList(groups, accent, "lib_genres") { drill = LibDrillDown.GenreView(it.key) }
                 }
-                LibCategory.FOLDERS -> GroupList(remember(st.allTracks) { st.allTracks.groupBy { it.folderPath.ifBlank { s.internalStorage } }.map { (p, l) -> GroupCardInfo(p, p.substringAfterLast('/'), "${l.size} $tracksWord · $p", l) }.sortedByDescending { it.tracks.size } }, accent, "lib_folders") { drill = LibDrillDown.FolderView(it.key) }
+                LibCategory.FOLDERS -> GroupList(remember(st.allTracks, s.internalStorage) { st.allTracks.groupBy { it.folderPath }.map { (p, l) -> val title = p.ifBlank { s.internalStorage }.substringAfterLast('/'); val sub = if (p.isBlank()) "${l.size} $tracksWord" else "${l.size} $tracksWord · $p"; GroupCardInfo(p, title, sub, l) }.sortedByDescending { it.tracks.size } }, accent, "lib_folders") { drill = LibDrillDown.FolderView(it.key) }
                 LibCategory.FAVORITES -> {
                     val favList = remember(st.allTracks, favIds) { st.allTracks.filter { it.id in favIds } }
                     val favCtx = if (en) "Favorites" else "Избранное"
@@ -965,13 +965,10 @@ fun SearchScreenContent(
 
     var listBottomInRoot by remember { mutableFloatStateOf(0f) }
     val imeBottomPx = WindowInsets.ime.getBottom(density)
-    val extraImePadDp = remember(imeBottomPx, listBottomInRoot, view.height) {
-        if (imeBottomPx <= 0 || listBottomInRoot <= 0f) 0.dp
-        else {
-            val belowListPx = (view.height - listBottomInRoot).coerceAtLeast(0f)
-            val overlapPx = (imeBottomPx - belowListPx).coerceAtLeast(0f)
-            with(density) { overlapPx.toDp() }
-        }
+    val extraImePadDp = if (imeBottomPx <= 0 || listBottomInRoot <= 0f) 0.dp else {
+        val belowListPx = (view.height - listBottomInRoot).coerceAtLeast(0f)
+        val overlapPx = (imeBottomPx - belowListPx).coerceAtLeast(0f)
+        with(density) { overlapPx.toDp() }
     }
 
     var debouncedQuery by remember { mutableStateOf(query.trim()) }

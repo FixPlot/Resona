@@ -187,7 +187,17 @@ object AppIconManager {
         if (clean.isEmpty()) return false
         val sm = ctx.getSystemService(ShortcutManager::class.java) ?: return false
         if (!sm.isRequestPinShortcutSupported) return false
-        val bmp = customBitmap ?: renderStyleBitmap(fallbackStyle, 256)
+        val bmp = if (customBitmap != null) {
+            val sz = 256
+            val out = Bitmap.createBitmap(sz, sz, Bitmap.Config.ARGB_8888)
+            val c = AndroidCanvas(out)
+            c.drawColor(fallbackStyle.bgColor.toArgb())
+            val inset = (sz * 0.14f)
+            c.drawBitmap(customBitmap, null, RectF(inset, inset, sz - inset, sz - inset), Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG))
+            out
+        } else {
+            renderStyleBitmap(fallbackStyle, 256)
+        }
         val launchIntent = Intent(ctx, MainActivity::class.java).apply {
             action = Intent.ACTION_MAIN
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)

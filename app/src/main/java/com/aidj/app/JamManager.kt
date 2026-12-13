@@ -42,7 +42,17 @@ object JamManager {
     private val snapshotMutex = Mutex()
     @Volatile private var hostSessionId: String = ""
     @Volatile private var joinedHostSessionId: String = ""
+    @Volatile private var localJamToken: String = ""
     private var joinJob: Job? = null
+
+    fun isValidSessionToken(token: String): Boolean {
+        val cur = localJamToken
+        if (cur.isEmpty() || token.isEmpty() || !_state.value.isActive) return false
+        return java.security.MessageDigest.isEqual(
+            token.toByteArray(Charsets.UTF_8),
+            cur.toByteArray(Charsets.UTF_8)
+        )
+    }
 
     private var appCtx: Context? = null
     @Volatile private var selfId: String = ""
@@ -253,6 +263,7 @@ object JamManager {
         sessionGen.incrementAndGet()
         hostSessionId = UUID.randomUUID().toString().take(12)
         joinedHostSessionId = ""
+        localJamToken = UUID.randomUUID().toString().replace("-", "").take(16)
         if (PhoneConnectManager.state.value.controlPcMode) PhoneConnectManager.setControlPcMode(false)
         val ip = PhoneConnectManager.ensureServerForJam()
         peersMap.clear()
@@ -289,6 +300,7 @@ object JamManager {
         sessionGen.incrementAndGet()
         hostSessionId = ""
         joinedHostSessionId = ""
+        localJamToken = ""
         hostMaintenanceJob?.cancel(); hostMaintenanceJob = null
         pushDebounceJob?.cancel(); pushDebounceJob = null
         guestSyncJob?.cancel(); guestSyncJob = null
@@ -423,7 +435,8 @@ object JamManager {
             try {
                 val myIp = PhoneConnectManager.ensureServerForJam()
                 serverAcquired = true
-                val myPin = PhoneConnectManager.state.value.let { if (it.requireLanPin) it.lanPin else "" }
+                val myPin = UUID.randomUUID().toString().replace("-", "").take(16)
+                localJamToken = myPin
                 val localTracks = DjEngine.state.value.allTracks.filter { !it.isRadio && !it.isRemoteJam }
 
                 val catArr = JSONArray()
@@ -468,12 +481,13 @@ object JamManager {
                 activeDownloadTrackId = 0L
 
                 val hostName = resp.optString("hostName", "Resona Host")
+                val sessionToken = resp.optString("jamToken", "").trim().ifEmpty { pin }
                 _state.update {
                     it.copy(
                         role = JamRole.GUEST,
                         hostName = hostName,
                         hostAddress = addr,
-                        hostPin = pin,
+                        hostPin = sessionToken,
                         isConnecting = false,
                         isBufferingTrack = false,
                         lastError = null
@@ -483,15 +497,15 @@ object JamManager {
 
                 resp.optJSONObject("sync")?.let { syncObj ->
                     updateClockFilter(t0, t1, syncObj.optLong("hostNowMs", 0L))
-                    applyHostSnapshot(syncObj, addr, pin)
+                    applyHostSnapshot(syncObj, addr, sessionToken)
                 }
                 repeat(2) {
                     delay(80L)
-                    runCatching { pollHostOnce(addr, pin, clockOnly = true) }
+                    runCatching { pollHostOnce(addr, sessionToken, clockOnly = true) }
                 }
 
                 if (sessionGen.get() != myGen || !_state.value.isGuest) return@launch
-                startGuestSyncLoop(addr, pin, myGen)
+                startGuestSyncLoop(addr, sessionToken, myGen)
                 val en = AppStrings.current().isEn
                 AppToast.show(if (en) "Joined $hostName" else "Подключено к $hostName")
             } catch (e: CancellationException) {
@@ -577,7 +591,7 @@ object JamManager {
         }
         val conn = PhoneConnectManager.state.value
         val ip = conn.localIp.takeIf { it.isNotBlank() && !it.startsWith("127.") } ?: PhoneConnectManager.detectLanIpPublic()
-        val pin = if (conn.requireLanPin) conn.lanPin else ""
+        val pin = localJamToken.ifEmpty { if (conn.requireLanPin) conn.lanPin else "" }
         return JamTrackDto.fromLocalTrack(t, selfId, selfName, ip, PhoneConnectManager.PHONE_HTTP_PORT, pin)
     }
 
@@ -772,6 +786,7 @@ object JamManager {
                 val resp = JSONObject()
                     .put("ok", true)
                     .put("hostName", selfName)
+                    .put("jamToken", localJamToken)
                     .put("sync", buildHostSyncJson())
                 200 to resp.toString()
             }
@@ -1146,7 +1161,7 @@ object JamManager {
                 if (track != null) {
                     val conn = PhoneConnectManager.state.value
                     val myIp = conn.localIp.takeIf { it.isNotBlank() && !it.startsWith("127.") } ?: PhoneConnectManager.detectLanIpPublic()
-                    val myPin = if (conn.requireLanPin) conn.lanPin else ""
+                    val myPin = localJamToken.ifEmpty { if (conn.requireLanPin) conn.lanPin else "" }
                     val dto = if (track.isRemoteJam) {
                         trackDtoRegistry[track.id] ?: return@launch
                     } else {

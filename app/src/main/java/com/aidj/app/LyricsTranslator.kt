@@ -209,21 +209,37 @@ object LyricsTranslator {
         val chunks = buildChunks(indexedLines, slot.provider, parallel)
         val merged = LinkedHashMap<Int, TranslatedLine>(indexedLines.size)
 
+        suspend fun translateChunkRetry(ch: List<Pair<Int, String>>): Map<Int, TranslatedLine> {
+            var lastErr: Exception? = null
+            for (attempt in 0 until 3) {
+                currentCoroutineContext().ensureActive()
+                try {
+                    return translateChunk(cfg, slot, track, ch, targetLang)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    lastErr = e
+                    val m = e.message.orEmpty().lowercase(Locale.ROOT)
+                    val transient = "429" in m || "502" in m || "503" in m || "504" in m || "timeout" in m || "timed out" in m || "rate" in m
+                    if (!transient || attempt == 2) throw e
+                    delay(900L * (attempt + 1))
+                }
+            }
+            throw (lastErr ?: IllegalStateException("Translation failed"))
+        }
+
         try {
             if (parallel <= 1 || chunks.size <= 1) {
                 for (ch in chunks) {
                     currentCoroutineContext().ensureActive()
-                    val part = translateChunk(cfg, slot, track, ch, targetLang)
-                    merged.putAll(part)
+                    merged.putAll(translateChunkRetry(ch))
                 }
             } else {
                 val gate = Semaphore(parallel)
                 val parts = coroutineScope {
                     chunks.map { ch ->
                         async {
-                            gate.withPermit {
-                                translateChunk(cfg, slot, track, ch, targetLang)
-                            }
+                            gate.withPermit { translateChunkRetry(ch) }
                         }
                     }.awaitAll()
                 }
