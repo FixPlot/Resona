@@ -61,6 +61,8 @@ object LyricsForcedAligner {
     fun resultEngineLabel(lyrics: TrackLyrics): String {
         val src = lyrics.source
         return when {
+            src.contains("Neural Hybrid + Duet", ignoreCase = true) -> "Neural Hybrid + Duet"
+            src.contains("Neural Hybrid", ignoreCase = true) -> "Neural Hybrid"
             src.contains("Neural CTC + Duet", ignoreCase = true) -> "Neural CTC + Duet"
             src.contains("Neural", ignoreCase = true) -> "Neural CTC"
             else -> "DSP"
@@ -89,6 +91,20 @@ object LyricsForcedAligner {
         val eng = activeEngineTag()
         val memKey = "$eng:$expectedHash"
         return memCache.get(trackId)?.takeIf { it.first == memKey }?.second
+    }
+
+    private fun getCachedForEngine(ctx: Context, trackId: Long, expectedHash: String, eng: String): TrackLyrics? {
+        val memKey = "$eng:$expectedHash"
+        memCache.get(trackId)?.let { (h, lyr) -> if (h == memKey) return lyr }
+        val f = alignFile(ctx, trackId, eng)
+        if (!f.exists() || f.length() < 16L) return null
+        return runCatching {
+            val raw = f.readText(Charsets.UTF_8)
+            val o = JSONObject(raw)
+            if (o.optString("eng", "") != eng) return null
+            if (o.optString("hash", "") != expectedHash) return null
+            TrackLyrics.fromJson(raw)?.takeIf { it.hasLyrics && it.isRichSynced }
+        }.getOrNull()
     }
 
     fun getCached(ctx: Context, trackId: Long, expectedHash: String): TrackLyrics? {
@@ -169,29 +185,63 @@ object LyricsForcedAligner {
                     return@withLock Result.success(it)
                 }
             }
-            _alignProgress.value = 0.10f
+            _alignProgress.value = 0.06f
             try {
-                val pluginRes = PluginManager.requestLyricsAlignment(app, track, baseLyrics) { p ->
-                    _alignProgress.value = (0.10f + p * 0.86f).coerceIn(0.10f, 0.96f)
-                }
-                if (pluginRes != null) {
-                    val pluginAligned = pluginRes.getOrNull()
-                    if (pluginAligned != null) {
-                        val pEng = activeEngineTag()
-                        saveCache(app, track.id, hash, pluginAligned, pEng)
-                        memCache.put(track.id, "$pEng:$hash" to pluginAligned)
-                        _alignProgress.value = 1f
-                        return@withLock Result.success(pluginAligned)
-                    } else {
-                        val reason = pluginRes.exceptionOrNull()?.message?.take(70).orEmpty()
-                        if (baseLyrics.syncType == LyricSyncType.UNSYNCED) {
-                            return@withLock Result.failure(IllegalStateException(reason.ifBlank { "Plugin alignment failed" }))
+                val hasPlugin = PluginManager.findActivePlugin(ResonaPluginContract.CAP_LYRICS_ALIGN) != null
+                if (hasPlugin) {
+                    val isUnsynced = baseLyrics.syncType == LyricSyncType.UNSYNCED
+                    var dspGuide: TrackLyrics? = null
+                    if (!isUnsynced) {
+                        dspGuide = if (!forceRefresh) getCachedForEngine(app, track.id, hash, ENGINE_TAG) else null
+                        if (dspGuide == null) {
+                            _alignProgress.value = 0.10f
+                            val guideFeats = extractVocalFeatures(app, track)
+                            if (guideFeats != null) {
+                                _alignProgress.value = 0.22f
+                                dspGuide = runHsmmAlignment(track, baseLyrics, guideFeats)
+                                saveCache(app, track.id, hash, dspGuide, ENGINE_TAG)
+                            }
                         }
-                        val en = AppStrings.current().isEn
-                        AppToast.show(
-                            if (en) "Plugin error ($reason) · using DSP" else "Сбой плагина ($reason) · откат на DSP",
-                            isError = true
-                        )
+                    }
+                    val pStart = if (isUnsynced) 0.08f else 0.25f
+                    val pSpan = if (isUnsynced) 0.68f else 0.71f
+                    val pluginInput = dspGuide ?: baseLyrics
+                    val pluginRes = PluginManager.requestLyricsAlignment(app, track, pluginInput) { p ->
+                        _alignProgress.value = (pStart + p * pSpan).coerceIn(pStart, 0.96f)
+                    }
+                    if (pluginRes != null) {
+                        val pluginAligned = pluginRes.getOrNull()
+                        if (pluginAligned != null) {
+                            var finalLyrics = pluginAligned
+                            if (isUnsynced) {
+                                _alignProgress.value = 0.80f
+                                val uFeats = extractVocalFeatures(app, track)
+                                if (uFeats != null) {
+                                    _alignProgress.value = 0.92f
+                                    finalLyrics = refineUnsyncedWithHsmm(track, pluginAligned, uFeats)
+                                }
+                            }
+                            val pEng = activeEngineTag()
+                            saveCache(app, track.id, hash, finalLyrics, pEng)
+                            memCache.put(track.id, "$pEng:$hash" to finalLyrics)
+                            _alignProgress.value = 1f
+                            return@withLock Result.success(finalLyrics)
+                        } else {
+                            val reason = pluginRes.exceptionOrNull()?.message?.take(70).orEmpty()
+                            if (isUnsynced) {
+                                return@withLock Result.failure(IllegalStateException(reason.ifBlank { "Plugin alignment failed" }))
+                            }
+                            val en = AppStrings.current().isEn
+                            AppToast.show(
+                                if (en) "Plugin error ($reason) · using DSP" else "Сбой плагина ($reason) · откат на DSP",
+                                isError = true
+                            )
+                            if (dspGuide != null) {
+                                memCache.put(track.id, "$ENGINE_TAG:$hash" to dspGuide)
+                                _alignProgress.value = 1f
+                                return@withLock Result.success(dspGuide)
+                            }
+                        }
                     }
                 }
                 if (baseLyrics.syncType == LyricSyncType.UNSYNCED) {
@@ -850,6 +900,98 @@ object LyricsForcedAligner {
         val m = trailingBgRx.matchEntire(text.trim()) ?: return text.trim() to null
         val lead = m.groupValues[1].trim(); val bg = m.groupValues[2].trim()
         return if (lead.isNotEmpty() && bg.isNotEmpty() && bg.split(Regex("\\s+")).size <= 5) lead to bg else text.trim() to null
+    }
+
+    private fun refineUnsyncedWithHsmm(track: Track, aligned: TrackLyrics, feats: VocalFeatures): TrackLyrics {
+        val lines = aligned.lines
+        if (lines.isEmpty() || feats.count < 20) return aligned
+        val nextRealStart = LongArray(lines.size) { -1L }
+        var upcoming = -1L
+        for (i in lines.lastIndex downTo 0) {
+            nextRealStart[i] = upcoming
+            if (!lines[i].isInterlude && lines[i].startMs >= 0L) upcoming = lines[i].startMs
+        }
+        val songMsPerW = estimateSongMsPerWeight(lines, nextRealStart)
+        val durMs = maxOf(
+            track.durationMs,
+            lines.maxOfOrNull { maxOf(it.startMs, it.endMs) } ?: 1L,
+            1L
+        ).toDouble()
+        fun avgVocProb(syls: List<LyricSyllable>): Float {
+            if (syls.isEmpty()) return 0f
+            var sum = 0.0; var cnt = 0
+            for (sy in syls) {
+                val f0 = ((sy.startMs / durMs) * feats.count).toInt().coerceIn(0, feats.count - 1)
+                val f1 = ((sy.endMs / durMs) * feats.count).toInt().coerceIn(f0, feats.count - 1)
+                for (f in f0..f1) { sum += feats.vocGlobalProb[f]; cnt++ }
+            }
+            return if (cnt > 0) (sum / cnt).toFloat() else 0f
+        }
+        var prevEndMs = 0L
+        var refinedCount = 0
+        val out = ArrayList<LyricLine>(lines.size)
+        for (i in lines.indices) {
+            val ln = lines[i]
+            if (ln.isInterlude || ln.text.isBlank() || ln.startMs < 0L) {
+                out.add(ln)
+                if (ln.endMs > prevEndMs) prevEndMs = ln.endMs
+                continue
+            }
+            val toks = tokenizeLine(ln.text)
+            if (toks.size < 2) {
+                out.add(ln)
+                if (ln.endMs > prevEndMs) prevEndMs = ln.endMs
+                continue
+            }
+            val syls = ln.syllables
+            val lineSpan = (ln.endMs - ln.startMs).coerceAtLeast(1L)
+            var badGeom = syls.isEmpty()
+            if (!badGeom && syls.size >= 3 && lineSpan >= 1200L) {
+                val words = ArrayList<Pair<Long, Long>>()
+                var ws = syls[0].startMs; var we = syls[0].endMs; var wLen = syls[0].text.length
+                var leadShortFrozen = false
+                for (si in syls.indices) {
+                    val sy = syls[si]
+                    if (si > 0 && syls[si - 1].spaceAfter) {
+                        if (words.isEmpty() && wLen <= 4 && (we - ws) > lineSpan * 0.55) leadShortFrozen = true
+                        words.add(ws to we)
+                        ws = sy.startMs; we = sy.endMs; wLen = sy.text.length
+                    } else {
+                        we = maxOf(we, sy.endMs); wLen += sy.text.length
+                    }
+                }
+                words.add(ws to we)
+                val crampedTail = words.size >= 4 &&
+                    (words.last().second - words[words.size - 2].first) < 130L &&
+                    (words[0].second - words[0].first) > lineSpan * 0.45
+                badGeom = leadShortFrozen || crampedTail
+            }
+            val nominalStart = ln.startMs
+            val winStart = maxOf(prevEndMs, nominalStart - 80L).coerceAtLeast(0L)
+            val rawNext = nextRealStart[i]
+            val capEnd = when {
+                rawNext > nominalStart + 200L -> minOf(rawNext - 20L, maxOf(ln.endMs + 140L, nominalStart + 260L))
+                else -> maxOf(ln.endMs + 140L, nominalStart + 260L)
+            }
+            val winEnd = capEnd.coerceAtLeast(nominalStart + 220L)
+            val hsmmSyls = alignLineTwoStage(winStart, nominalStart, winEnd, toks, feats, songMsPerW)
+            val neuralP = avgVocProb(syls)
+            val hsmmP = avgVocProb(hsmmSyls)
+            val badAcoustic = hsmmP > neuralP + 0.14f && hsmmP > neuralP * 1.35f
+            if (hsmmSyls.isNotEmpty() && (badGeom || badAcoustic)) {
+                val ns = minOf(nominalStart, hsmmSyls.first().startMs)
+                val ne = maxOf(ns + 150L, hsmmSyls.last().endMs)
+                prevEndMs = ne
+                refinedCount++
+                out.add(ln.copy(startMs = ns, endMs = ne, syllables = hsmmSyls))
+            } else {
+                prevEndMs = maxOf(prevEndMs, ln.endMs)
+                out.add(ln)
+            }
+        }
+        if (refinedCount == 0) return aligned
+        val newSrc = aligned.source.replace("Neural CTC", "Neural Hybrid")
+        return aligned.copy(lines = out, source = newSrc)
     }
 
     private fun runHsmmAlignment(track: Track, base: TrackLyrics, feats: VocalFeatures): TrackLyrics {
