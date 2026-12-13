@@ -351,12 +351,8 @@ fun PluginsSettingsContent(accent: Color) {
             },
             text = {
                 Text(
-                    if (en) "Module «$pendingHeavyTitle» runs on-device neural networks (ONNX) locally.
-
-Processing a track uses heavy CPU/RAM and takes ~10–30 s offline. Results are cached so each track is analyzed only once. Without plugins, Resona uses the fast built-in DSP aligner."
-                    else "Модуль «$pendingHeavyTitle» запускает локальные нейросети (ONNX) прямо на устройстве.
-
-Анализ трека сильно нагружает процессор и ОЗУ и занимает ~10–30 сек офлайн. Результат кэшируется, поэтому трек обрабатывается один раз. Без плагина Resona использует быстрый встроенный DSP.",
+                    if (en) "Module «$pendingHeavyTitle» runs on-device neural networks (ONNX) locally.\n\nProcessing a track uses heavy CPU/RAM and takes ~10–30 s offline. Results are cached so each track is analyzed only once. Without plugins, Resona uses the fast built-in DSP aligner."
+                    else "Модуль «$pendingHeavyTitle» запускает локальные нейросети (ONNX) прямо на устройстве.\n\nАнализ трека сильно нагружает процессор и ОЗУ и занимает ~10–30 сек офлайн. Результат кэшируется, поэтому трек обрабатывается один раз. Без плагина Resona использует быстрый встроенный DSP.",
                     fontSize = 12.5.sp,
                     lineHeight = 18.sp
                 )
