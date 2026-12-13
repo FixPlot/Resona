@@ -177,6 +177,16 @@ object PluginManager {
         }
     }
 
+    fun isHeavyWarningAccepted(ctx: Context): Boolean {
+        init(ctx)
+        return prefs?.getBoolean("heavy_warn_ack", false) == true
+    }
+
+    fun acceptHeavyWarning(ctx: Context) {
+        init(ctx)
+        prefs?.edit()?.putBoolean("heavy_warn_ack", true)?.apply()
+    }
+
     fun refreshCatalog(ctx: Context) {
         init(ctx)
         refreshInstalled(ctx)

@@ -133,16 +133,18 @@ fun LyricsOverlay(
     }
     var trJob by remember { mutableStateOf<Job?>(null) }
     var pendingRefreshToast by remember(track.id) { mutableStateOf(false) }
-    val canAlign = theme.lyricsForcedAlign &&
+    val canAlign =
         lyrics != null && lyrics.hasLyrics &&
         lyrics.syncType == LyricSyncType.LINE && !track.isRemoteJam
-    var alignedOn by remember(track.id, lyricsHash, theme.lyricsForcedAlign) { mutableStateOf(true) }
+    val plugSt by PluginManager.state.collectAsState()
+    val alignEngineKey = remember(plugSt.installed) { LyricsForcedAligner.activeEngineTag() }
+    var alignedOn by remember(track.id, lyricsHash, alignEngineKey) { mutableStateOf(true) }
     var isAligning by remember(track.id) { mutableStateOf(false) }
     val alignProg by LyricsForcedAligner.alignProgress.collectAsState()
-    var alignedLyrics by remember(track.id, lyricsHash, theme.lyricsForcedAlign) {
+    var alignedLyrics by remember(track.id, lyricsHash, alignEngineKey) {
         mutableStateOf(if (canAlign && lyricsHash != null) LyricsForcedAligner.getMemCached(track.id, lyricsHash) else null)
     }
-    LaunchedEffect(track.id, lyricsHash, canAlign) {
+    LaunchedEffect(track.id, lyricsHash, canAlign, alignEngineKey) {
         if (canAlign && lyricsHash != null && alignedLyrics == null) {
             alignedLyrics = withContext(Dispatchers.IO) { LyricsForcedAligner.getCached(ctx, track.id, lyricsHash) }
         }
@@ -191,13 +193,15 @@ fun LyricsOverlay(
         }
         alignJob?.cancel()
         isAligning = true; alignedOn = true
-        showQuickToast(if (en) "Aligning lyrics to audio..." else "Синхронизирую текст с аудио...")
+        val activePl = PluginManager.findActivePlugin(ResonaPluginContract.CAP_LYRICS_ALIGN)
+        showQuickToast(if (activePl != null) (if (en) "Aligning via ${activePl.name}..." else "Анализ: ${activePl.name}...") else (if (en) "Aligning lyrics · DSP..." else "Синхронизация · DSP..."))
         alignJob = scope.launch {
             val res = LyricsForcedAligner.align(ctx, track, lyr, forceRefresh = forceRefresh)
             isAligning = false
             res.onSuccess { data ->
                 alignedLyrics = data; alignedOn = true
-                showQuickToast(if (en) "Aligned · DSP" else "Готово · DSP")
+                val engLbl = LyricsForcedAligner.resultEngineLabel(data)
+                showQuickToast(if (en) "Aligned · $engLbl" else "Готово · $engLbl")
             }.onFailure { err ->
                 alignedOn = false
                 showQuickToast(err.message?.takeIf { it.isNotBlank() } ?: (if (en) "Alignment failed" else "Ошибка синхронизации"), isError = true)

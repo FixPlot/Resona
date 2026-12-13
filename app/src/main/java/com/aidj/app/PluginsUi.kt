@@ -61,6 +61,17 @@ fun PluginsSettingsContent(accent: Color) {
     var showCustomUrl by remember { mutableStateOf(false) }
     var customUrl by remember { mutableStateOf("") }
     var showApiInfo by remember { mutableStateOf(false) }
+    var pendingHeavyAction by remember { mutableStateOf<(() -> Unit)?>(null) }
+    var pendingHeavyTitle by remember { mutableStateOf("") }
+
+    fun runWithHeavyWarning(moduleName: String, action: () -> Unit) {
+        if (PluginManager.isHeavyWarningAccepted(ctx)) {
+            action()
+        } else {
+            pendingHeavyTitle = moduleName
+            pendingHeavyAction = action
+        }
+    }
 
     LaunchedEffect(Unit) {
         PluginManager.refreshCatalog(ctx)
@@ -135,7 +146,11 @@ fun PluginsSettingsContent(accent: Color) {
                         }
                         Switch(
                             checked = pl.enabled,
-                            onCheckedChange = { Haptics.tick(ctx, view); PluginManager.setPluginEnabled(pl.id, it) },
+                            onCheckedChange = { on ->
+                                Haptics.tick(ctx, view)
+                                if (on) runWithHeavyWarning(pl.name) { PluginManager.setPluginEnabled(pl.id, true) }
+                                else PluginManager.setPluginEnabled(pl.id, false)
+                            },
                             colors = SwitchDefaults.colors(checkedTrackColor = accent, checkedThumbColor = Color(0xFF0A0B0F))
                         )
                     }
@@ -232,7 +247,9 @@ fun PluginsSettingsContent(accent: Color) {
                             Button(
                                 onClick = {
                                     Haptics.snap(ctx, view)
-                                    PluginManager.downloadAndInstallApk(ctx, item.id, item.apkUrl, item.id, item.sha256)
+                                    runWithHeavyWarning(item.name) {
+                                        PluginManager.downloadAndInstallApk(ctx, item.id, item.apkUrl, item.id, item.sha256)
+                                    }
                                 },
                                 enabled = st.downloadingId == null,
                                 colors = ButtonDefaults.buttonColors(containerColor = accent),
@@ -275,7 +292,7 @@ fun PluginsSettingsContent(accent: Color) {
                         singleLine = true, shape = RoundedCornerShape(12.dp), colors = fieldColors, modifier = Modifier.fillMaxWidth()
                     )
                     Button(
-                        onClick = { Haptics.snap(ctx, view); PluginManager.downloadAndInstallApk(ctx, "custom_url", customUrl, "custom_${System.currentTimeMillis()}") },
+                        onClick = { Haptics.snap(ctx, view); runWithHeavyWarning("Plugin APK") { PluginManager.downloadAndInstallApk(ctx, "custom_url", customUrl, "custom_${System.currentTimeMillis()}") } },
                         enabled = customUrl.isNotBlank() && st.downloadingId == null,
                         colors = ButtonDefaults.buttonColors(containerColor = accent),
                         shape = RoundedCornerShape(10.dp), modifier = Modifier.fillMaxWidth().height(40.dp)
@@ -314,5 +331,54 @@ fun PluginsSettingsContent(accent: Color) {
         }
 
         st.lastError?.let { err -> Text(err, color = Color(0xFFF87171), fontSize = 11.5.sp) }
+    }
+
+    pendingHeavyAction?.let { act ->
+        AlertDialog(
+            onDismissRequest = { pendingHeavyAction = null },
+            containerColor = Color(0xFF141824),
+            titleContentColor = Color.White,
+            textContentColor = Color.White.copy(alpha = 0.86f),
+            title = {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    IconSparkle(Color(0xFFF59E0B), 20.dp)
+                    Text(
+                        if (en) "Heavy neural load" else "Высокая нагрузка на телефон",
+                        fontSize = 16.5.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            },
+            text = {
+                Text(
+                    if (en) "Module «$pendingHeavyTitle» runs on-device neural networks (ONNX) locally.
+
+Processing a track uses heavy CPU/RAM and takes ~10–30 s offline. Results are cached so each track is analyzed only once. Without plugins, Resona uses the fast built-in DSP aligner."
+                    else "Модуль «$pendingHeavyTitle» запускает локальные нейросети (ONNX) прямо на устройстве.
+
+Анализ трека сильно нагружает процессор и ОЗУ и занимает ~10–30 сек офлайн. Результат кэшируется, поэтому трек обрабатывается один раз. Без плагина Resona использует быстрый встроенный DSP.",
+                    fontSize = 12.5.sp,
+                    lineHeight = 18.sp
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        Haptics.snap(ctx, view)
+                        PluginManager.acceptHeavyWarning(ctx)
+                        pendingHeavyAction = null
+                        act()
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFF59E0B))
+                ) {
+                    Text(if (en) "Continue" else "Продолжить", color = Color(0xFF0A0B0F), fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { Haptics.tick(ctx, view); pendingHeavyAction = null }) {
+                    Text(if (en) "Cancel" else "Отмена", color = Color.White.copy(alpha = 0.72f))
+                }
+            }
+        )
     }
 }

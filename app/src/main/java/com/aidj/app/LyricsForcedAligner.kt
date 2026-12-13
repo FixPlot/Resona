@@ -51,6 +51,22 @@ object LyricsForcedAligner {
     private val sinTab = DoubleArray(FFT_N / 2) { i -> sin(-2.0 * PI * i / FFT_N) }
     private val ENGINE_TAG = "v$CACHE_VER"
 
+    fun activeEngineTag(): String {
+        val pl = PluginManager.findActivePlugin(ResonaPluginContract.CAP_LYRICS_ALIGN) ?: return ENGINE_TAG
+        val sid = pl.id.filter { it.isLetterOrDigit() || it == '_' }.ifBlank { "plug" }
+        val sver = pl.versionName.filter { it.isLetterOrDigit() || it == '_' }.ifBlank { "1" }
+        return "${ENGINE_TAG}_p_${sid}_${sver}"
+    }
+
+    fun resultEngineLabel(lyrics: TrackLyrics): String {
+        val src = lyrics.source
+        return when {
+            src.contains("Neural CTC + Duet", ignoreCase = true) -> "Neural CTC + Duet"
+            src.contains("Neural", ignoreCase = true) -> "Neural CTC"
+            else -> "DSP"
+        }
+    }
+
     fun cleanupLegacyOnnxAsync(ctx: Context) {
         val dir = File(ctx.applicationContext.filesDir, "onnx_models")
         if (!dir.exists()) return
@@ -66,23 +82,25 @@ object LyricsForcedAligner {
     private fun alignDir(ctx: Context): File =
         File(ctx.applicationContext.filesDir, "lyrics_aligned").apply { mkdirs() }
 
-    private fun alignFile(ctx: Context, trackId: Long): File =
-        File(alignDir(ctx), "${trackId}_${ENGINE_TAG}.json")
+    private fun alignFile(ctx: Context, trackId: Long, engTag: String = activeEngineTag()): File =
+        File(alignDir(ctx), "${trackId}_${engTag}.json")
 
     fun getMemCached(trackId: Long, expectedHash: String): TrackLyrics? {
-        val memKey = "$ENGINE_TAG:$expectedHash"
+        val eng = activeEngineTag()
+        val memKey = "$eng:$expectedHash"
         return memCache.get(trackId)?.takeIf { it.first == memKey }?.second
     }
 
     fun getCached(ctx: Context, trackId: Long, expectedHash: String): TrackLyrics? {
-        val memKey = "$ENGINE_TAG:$expectedHash"
+        val eng = activeEngineTag()
+        val memKey = "$eng:$expectedHash"
         memCache.get(trackId)?.let { (h, lyr) -> if (h == memKey) return lyr }
-        val f = alignFile(ctx, trackId)
+        val f = alignFile(ctx, trackId, eng)
         if (!f.exists() || f.length() < 16L) return null
         return runCatching {
             val raw = f.readText(Charsets.UTF_8)
             val o = JSONObject(raw)
-            if (o.optString("eng", "") != ENGINE_TAG) return null
+            if (o.optString("eng", "") != eng) return null
             if (o.optString("hash", "") != expectedHash) return null
             TrackLyrics.fromJson(raw)?.takeIf { it.hasLyrics && it.isRichSynced }
         }.getOrNull()?.also { memCache.put(trackId, memKey to it) }
@@ -91,17 +109,9 @@ object LyricsForcedAligner {
     fun invalidate(ctx: Context, trackId: Long) {
         memCache.remove(trackId)
         runCatching {
-            val dir = alignDir(ctx)
-            File(dir, "${trackId}_gem5.json").delete()
-            File(dir, "${trackId}_gem4.json").delete()
-            File(dir, "${trackId}_ctc3.json").delete()
-            File(dir, "${trackId}_$ENGINE_TAG.json").delete()
-            File(dir, "${trackId}_v6.json").delete()
-            File(dir, "${trackId}_v5.json").delete()
-            File(dir, "${trackId}_v4.json").delete()
-            File(dir, "${trackId}_v3.json").delete()
-            File(dir, "${trackId}_v2.json").delete()
-            File(dir, "${trackId}_v1.json").delete()
+            val prefix = "${trackId}_"
+            alignDir(ctx).listFiles { f -> f.isFile && f.name.startsWith(prefix) && f.name.endsWith(".json") }
+                ?.forEach { it.delete() }
         }
     }
 
@@ -118,7 +128,7 @@ object LyricsForcedAligner {
         return removed
     }
 
-    private fun saveCache(ctx: Context, trackId: Long, hash: String, lyrics: TrackLyrics) {
+    private fun saveCache(ctx: Context, trackId: Long, hash: String, lyrics: TrackLyrics, engTag: String = ENGINE_TAG) {
         runCatching {
             val dir = alignDir(ctx)
             File(dir, "${trackId}_v1.json").delete()
@@ -130,9 +140,9 @@ object LyricsForcedAligner {
             File(dir, "${trackId}_v4.json").delete()
             File(dir, "${trackId}_v3.json").delete()
             File(dir, "${trackId}_v2.json").delete()
-            val f = alignFile(ctx, trackId)
+            val f = alignFile(ctx, trackId, engTag)
             val tmp = File(f.parentFile, f.name + ".tmp")
-            val payload = lyrics.toJson().put("ver", CACHE_VER).put("eng", ENGINE_TAG).put("hash", hash).toString()
+            val payload = lyrics.toJson().put("ver", CACHE_VER).put("eng", engTag).put("hash", hash).toString()
             tmp.writeText(payload, Charsets.UTF_8)
             if (!tmp.renameTo(f)) { tmp.copyTo(f, overwrite = true); tmp.delete() }
         }
@@ -161,19 +171,31 @@ object LyricsForcedAligner {
             }
             _alignProgress.value = 0.10f
             try {
-                PluginManager.requestLyricsAlignment(app, track, baseLyrics) { p ->
+                val pluginRes = PluginManager.requestLyricsAlignment(app, track, baseLyrics) { p ->
                     _alignProgress.value = (0.10f + p * 0.86f).coerceIn(0.10f, 0.96f)
-                }?.getOrNull()?.let { pluginAligned ->
-                    saveCache(app, track.id, hash, pluginAligned)
-                    memCache.put(track.id, "$ENGINE_TAG:$hash" to pluginAligned)
-                    _alignProgress.value = 1f
-                    return@withLock Result.success(pluginAligned)
+                }
+                if (pluginRes != null) {
+                    val pluginAligned = pluginRes.getOrNull()
+                    if (pluginAligned != null) {
+                        val pEng = activeEngineTag()
+                        saveCache(app, track.id, hash, pluginAligned, pEng)
+                        memCache.put(track.id, "$pEng:$hash" to pluginAligned)
+                        _alignProgress.value = 1f
+                        return@withLock Result.success(pluginAligned)
+                    } else {
+                        val en = AppStrings.current().isEn
+                        val reason = pluginRes.exceptionOrNull()?.message?.take(70).orEmpty()
+                        AppToast.show(
+                            if (en) "Plugin error ($reason) · using DSP" else "Сбой плагина ($reason) · откат на DSP",
+                            isError = true
+                        )
+                    }
                 }
                 val feats = extractVocalFeatures(app, track)
                     ?: return@withLock Result.failure(IllegalStateException("Could not decode audio"))
                 _alignProgress.value = 0.78f
                 val aligned = runHsmmAlignment(track, baseLyrics, feats)
-                saveCache(app, track.id, hash, aligned)
+                saveCache(app, track.id, hash, aligned, ENGINE_TAG)
                 memCache.put(track.id, "$ENGINE_TAG:$hash" to aligned)
                 _alignProgress.value = 1f
                 Result.success(aligned)
