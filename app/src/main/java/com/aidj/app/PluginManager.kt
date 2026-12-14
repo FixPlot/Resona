@@ -84,7 +84,7 @@ data class PluginsUiState(
     val downloadProgress: Float = 0f,
     val lastError: String? = null,
     val stemModel: String = "fast",
-    val useStemsForLyrics: Boolean = true
+    val useStemsForLyrics: Boolean = false
 )
 
 data class StemSeparationResult(
@@ -164,7 +164,7 @@ object PluginManager {
             val sp = app.getSharedPreferences("ai_dj_plugins", Context.MODE_PRIVATE)
             prefs = sp
             val sm = sp.getString("stem_model", "fast") ?: "fast"
-            val ul = sp.getBoolean("use_stems_lyrics", true)
+            val ul = sp.getBoolean("use_stems_lyrics", false)
             _state.update { it.copy(stemModel = sm, useStemsForLyrics = ul) }
             refreshInstalled(app)
         }
