@@ -1,4 +1,7 @@
 package com.aidj.app
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 
 import android.content.Intent
 import android.net.Uri
