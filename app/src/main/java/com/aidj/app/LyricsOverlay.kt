@@ -137,6 +137,10 @@ fun LyricsOverlay(
     val hasNeuralAlign = remember(plugSt.installed) {
         PluginManager.findActivePlugin(ResonaPluginContract.CAP_LYRICS_ALIGN) != null
     }
+    val hasStemPlugin = remember(plugSt.installed) {
+        PluginManager.findActivePlugin(ResonaPluginContract.CAP_STEM_SPLIT) != null
+    }
+    val karaokeSt by StemPlaybackController.state.collectAsState()
     val canAlign =
         lyrics != null && lyrics.hasLyrics && !track.isRemoteJam &&
         (lyrics.syncType == LyricSyncType.LINE || (lyrics.syncType == LyricSyncType.UNSYNCED && hasNeuralAlign))
@@ -329,7 +333,15 @@ fun LyricsOverlay(
                     onClose = { Haptics.tick(ctx, view); curClose() }
                 )
                 Box(Modifier.fillMaxHeight().padding(vertical = 18.dp).width(0.6.dp).background(Color.White.copy(alpha = 0.12f)))
-                lyricsStage(Modifier.weight(1f).fillMaxHeight())
+                Column(Modifier.weight(1f).fillMaxHeight()) {
+                    if (hasStemPlugin && !track.isRemoteJam) {
+                        KaraokeControlBar(track = track, st = karaokeSt, accent = accent)
+                    }
+                    if (hasStemPlugin && !track.isRemoteJam) {
+                    KaraokeControlBar(track = track, st = karaokeSt, accent = accent)
+                }
+                lyricsStage(Modifier.weight(1f).fillMaxWidth())
+                }
             }
         } else {
             Column(modifier = Modifier.fillMaxSize().statusBarsPadding()) {
@@ -747,3 +759,124 @@ private fun SpicyLyricsLandscapeSidebar(
         }
     }
 }
+
+@Composable
+private fun KaraokeControlBar(
+    track: Track,
+    st: KaraokeUiState,
+    accent: Color
+) {
+    val ctx = LocalContext.current
+    val view = LocalView.current
+    val en = LocalStrings.current.isEn
+    val forThis = st.trackId == track.id
+    val isActive = forThis && st.isActive
+    val isLoading = forThis && st.isLoading
+    val modelTag = PluginManager.getStemModel().uppercase()
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 20.dp, vertical = 4.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .background(if (isActive) accent.copy(alpha = 0.14f) else Color.White.copy(alpha = 0.06f))
+            .border(
+                0.7.dp,
+                if (isActive) accent.copy(alpha = 0.45f) else Color.White.copy(alpha = 0.12f),
+                RoundedCornerShape(12.dp)
+            )
+            .padding(horizontal = 12.dp, vertical = 7.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        Row(
+            Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier
+                    .weight(1f)
+                    .clickable(enabled = !isLoading) {
+                        Haptics.tick(ctx, view)
+                        StemPlaybackController.toggleKaraoke(ctx, track)
+                    }
+            ) {
+                Box(
+                    Modifier.size(8.dp).clip(CircleShape)
+                        .background(if (isActive) accent else Color.White.copy(alpha = 0.35f))
+                )
+                Text(
+                    text = when {
+                        isLoading -> if (en) "Splitting vocals… ${(st.progress * 100).toInt()}%" else "Отделяем вокал… ${(st.progress * 100).toInt()}%"
+                        isActive -> if (en) "Karaoke · Vocal ${(st.vocalLevel * 100).toInt()}%" else "Караоке · Вокал ${(st.vocalLevel * 100).toInt()}%"
+                        else -> if (en) "Karaoke · Strip vocals ($modelTag)" else "Караоке · Убрать вокал ($modelTag)"
+                    },
+                    color = if (isActive) accent else Color.White.copy(alpha = 0.88f),
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            if (isLoading || isActive) {
+                Text(
+                    text = if (isLoading) (if (en) "Cancel" else "Отмена") else (if (en) "Off" else "Выкл"),
+                    color = Color.White.copy(alpha = 0.75f),
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(Color.White.copy(alpha = 0.10f))
+                        .clickable {
+                            Haptics.tick(ctx, view)
+                            StemPlaybackController.disableKaraoke(restoreOriginal = isActive)
+                        }
+                        .padding(horizontal = 9.dp, vertical = 4.dp)
+                )
+            }
+        }
+        if (isLoading) {
+            LinearProgressIndicator(
+                progress = { st.progress.coerceIn(0.02f, 1f) },
+                modifier = Modifier.fillMaxWidth().height(3.dp).clip(RoundedCornerShape(50)),
+                color = accent,
+                trackColor = Color.White.copy(alpha = 0.14f)
+            )
+        } else if (isActive) {
+            Row(
+                Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Slider(
+                    value = st.vocalLevel,
+                    onValueChange = { StemPlaybackController.setVocalLevel(it) },
+                    valueRange = 0f..1f,
+                    modifier = Modifier.weight(1f).height(26.dp),
+                    colors = SliderDefaults.colors(
+                        thumbColor = accent,
+                        activeTrackColor = accent,
+                        inactiveTrackColor = Color.White.copy(alpha = 0.18f)
+                    )
+                )
+                listOf(0f to "0%", 0.20f to "20%", 1f to "100%").forEach { (lvl, lbl) ->
+                    val sel = kotlin.math.abs(st.vocalLevel - lvl) < 0.04f
+                    Text(
+                        text = lbl,
+                        color = if (sel) Color(0xFF0A0B0F) else Color.White.copy(alpha = 0.78f),
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(if (sel) accent else Color.White.copy(alpha = 0.10f))
+                            .clickable { Haptics.tick(ctx, view); StemPlaybackController.setVocalLevel(lvl) }
+                            .padding(horizontal = 6.dp, vertical = 3.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+

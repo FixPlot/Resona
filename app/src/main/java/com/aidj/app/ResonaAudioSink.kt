@@ -39,6 +39,22 @@ class ResonaAudioSink(
     private var byteScratch = ByteArray(0)
     private var lastReconnectAttemptMs = 0L
     private var sinkListener: AudioSink.Listener? = null
+    @Volatile private var stemInstPcm: ShortArray? = null
+    @Volatile private var stemStartUs: Long = 0L
+    @Volatile private var stemSampleRate: Int = 44100
+    @Volatile private var stemBlend: Float = 0f
+    private var stemScratch = ByteArray(0)
+
+    fun setStemInstrumentalWindow(pcmStereo16: ShortArray?, startMs: Long, sampleRate: Int = 44100) {
+        stemInstPcm = pcmStereo16
+        stemStartUs = startMs * 1000L
+        stemSampleRate = sampleRate.coerceAtLeast(8000)
+        if (pcmStereo16 == null) stemBlend = 0f
+    }
+
+    fun setStemBlend(blend: Float) {
+        stemBlend = blend.coerceIn(0f, 1f)
+    }
 
     override fun setListener(listener: AudioSink.Listener) {
         sinkListener = listener
@@ -245,7 +261,19 @@ class ResonaAudioSink(
             pendingDiscontinuity = false
         }
 
-        val written = if (buffer.isDirect) {
+        val sPcm = stemInstPcm
+        val sBlend = stemBlend
+        val useStemBlend = sPcm != null && sBlend > 0.002f && inChannels == 2 &&
+            (inEncoding == C.ENCODING_PCM_16BIT || inEncoding == C.ENCODING_PCM_FLOAT)
+        val written = if (useStemBlend && sPcm != null) {
+            val needBytes = framesToWrite * frameBytes
+            if (stemScratch.size < needBytes) stemScratch = ByteArray(needBytes)
+            val savedPos = buffer.position()
+            buffer.get(stemScratch, 0, needBytes)
+            buffer.position(savedPos)
+            blendStemIntoScratch(stemScratch, framesToWrite, presentationTimeUs, sPcm, stemStartUs, stemSampleRate, sBlend)
+            NativeAudioEngine.writePcmBytes(h, stemScratch, 0, framesToWrite, encId)
+        } else if (buffer.isDirect) {
             NativeAudioEngine.writePcmBuffer(h, buffer, buffer.position(), framesToWrite, encId)
         } else {
             val needBytes = framesToWrite * frameBytes
@@ -284,6 +312,51 @@ class ResonaAudioSink(
         }
         lastReportedPosUs = posUs
         return posUs
+    }
+
+    private fun blendStemIntoScratch(
+        dst: ByteArray, frames: Int, ptsUs: Long,
+        instPcm: ShortArray, startUs: Long, instSr: Int, blend: Float
+    ) {
+        val instFrames = instPcm.size / 2
+        if (instFrames <= 1) return
+        val dry = 1f - blend
+        val isFloat = inEncoding == C.ENCODING_PCM_FLOAT
+        val usPerFrame = 1_000_000.0 / inSampleRate
+        val srRatio = instSr.toDouble() / 1_000_000.0
+        for (f in 0 until frames) {
+            val relUs = (ptsUs + f * usPerFrame) - startUs
+            if (relUs < 0.0) continue
+            val pos = relUs * srRatio
+            val i0 = pos.toInt()
+            if (i0 < 0 || i0 >= instFrames) continue
+            val i1 = if (i0 + 1 < instFrames) i0 + 1 else i0
+            val frac = (pos - i0).toFloat()
+            val b0 = i0 * 2; val b1 = i1 * 2
+            val instL = (instPcm[b0] + (instPcm[b1] - instPcm[b0]) * frac) / 32768f
+            val instR = (instPcm[b0 + 1] + (instPcm[b1 + 1] - instPcm[b0 + 1]) * frac) / 32768f
+            if (!isFloat) {
+                val o = f * 4
+                val origL = (((dst[o + 1].toInt() shl 8) or (dst[o].toInt() and 0xFF)).toShort()) / 32768f
+                val origR = (((dst[o + 3].toInt() shl 8) or (dst[o + 2].toInt() and 0xFF)).toShort()) / 32768f
+                val mL = ((origL * dry + instL * blend).coerceIn(-1f, 1f) * 32767f).toInt()
+                val mR = ((origR * dry + instR * blend).coerceIn(-1f, 1f) * 32767f).toInt()
+                dst[o] = (mL and 0xFF).toByte(); dst[o + 1] = ((mL shr 8) and 0xFF).toByte()
+                dst[o + 2] = (mR and 0xFF).toByte(); dst[o + 3] = ((mR shr 8) and 0xFF).toByte()
+            } else {
+                val o = f * 8
+                val bitsL = (dst[o].toInt() and 0xFF) or ((dst[o + 1].toInt() and 0xFF) shl 8) or
+                    ((dst[o + 2].toInt() and 0xFF) shl 16) or ((dst[o + 3].toInt() and 0xFF) shl 24)
+                val bitsR = (dst[o + 4].toInt() and 0xFF) or ((dst[o + 5].toInt() and 0xFF) shl 8) or
+                    ((dst[o + 6].toInt() and 0xFF) shl 16) or ((dst[o + 7].toInt() and 0xFF) shl 24)
+                val outL = java.lang.Float.floatToRawIntBits((java.lang.Float.intBitsToFloat(bitsL) * dry + instL * blend).coerceIn(-1f, 1f))
+                val outR = java.lang.Float.floatToRawIntBits((java.lang.Float.intBitsToFloat(bitsR) * dry + instR * blend).coerceIn(-1f, 1f))
+                dst[o] = (outL and 0xFF).toByte(); dst[o + 1] = ((outL shr 8) and 0xFF).toByte()
+                dst[o + 2] = ((outL shr 16) and 0xFF).toByte(); dst[o + 3] = ((outL shr 24) and 0xFF).toByte()
+                dst[o + 4] = (outR and 0xFF).toByte(); dst[o + 5] = ((outR shr 8) and 0xFF).toByte()
+                dst[o + 6] = ((outR shr 16) and 0xFF).toByte(); dst[o + 7] = ((outR shr 24) and 0xFF).toByte()
+            }
+        }
     }
 
     override fun playToEndOfStream() {

@@ -84,7 +84,8 @@ data class PluginsUiState(
     val downloadProgress: Float = 0f,
     val lastError: String? = null,
     val stemModel: String = "fast",
-    val useStemsForLyrics: Boolean = false
+    val useStemsForLyrics: Boolean = false,
+    val useStemsForDj: Boolean = true
 )
 
 data class StemSeparationResult(
@@ -165,7 +166,8 @@ object PluginManager {
             prefs = sp
             val sm = sp.getString("stem_model", "fast") ?: "fast"
             val ul = sp.getBoolean("use_stems_lyrics", false)
-            _state.update { it.copy(stemModel = sm, useStemsForLyrics = ul) }
+            val ud = sp.getBoolean("use_stems_dj", true)
+            _state.update { it.copy(stemModel = sm, useStemsForLyrics = ul, useStemsForDj = ud) }
             refreshInstalled(app)
         }
     }
@@ -234,6 +236,15 @@ object PluginManager {
         init(ctx)
         prefs?.edit()?.putBoolean("use_stems_lyrics", enabled)?.apply()
         _state.update { it.copy(useStemsForLyrics = enabled) }
+    }
+
+    fun isUseStemsForDj(): Boolean = _state.value.useStemsForDj
+
+    fun setUseStemsForDj(ctx: Context, enabled: Boolean) {
+        init(ctx)
+        prefs?.edit()?.putBoolean("use_stems_dj", enabled)?.apply()
+        _state.update { it.copy(useStemsForDj = enabled) }
+        if (!enabled) StemPlaybackController.clearDjWindow()
     }
 
     fun isHeavyWarningAccepted(ctx: Context): Boolean {

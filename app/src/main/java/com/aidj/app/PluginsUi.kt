@@ -223,6 +223,28 @@ fun PluginsSettingsContent(accent: Color) {
                                     colors = SwitchDefaults.colors(checkedTrackColor = accent, checkedThumbColor = Color(0xFF0A0B0F))
                                 )
                             }
+                            Row(
+                                Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Column(Modifier.weight(1f).padding(end = 8.dp)) {
+                                    Text(
+                                        if (en) "Clean Stem DJ transitions" else "Стем-переходы в DJ-микшере",
+                                        color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold
+                                    )
+                                    Text(
+                                        if (en) "Pre-strips vocals on track outro in background (Fast, ~15s)"
+                                        else "В фоне убирает вокал на стыке треков перед миксом (Fast, ~15с)",
+                                        color = Color.White.copy(alpha = 0.54f), fontSize = 10.5.sp, lineHeight = 14.sp
+                                    )
+                                }
+                                Switch(
+                                    checked = st.useStemsForDj,
+                                    onCheckedChange = { on -> Haptics.tick(ctx, view); PluginManager.setUseStemsForDj(ctx, on) },
+                                    colors = SwitchDefaults.colors(checkedTrackColor = accent, checkedThumbColor = Color(0xFF0A0B0F))
+                                )
+                            }
                         }
                     }
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
