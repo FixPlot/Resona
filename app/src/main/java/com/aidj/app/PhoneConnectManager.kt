@@ -67,6 +67,7 @@ data class PcRemoteState(
     val bpm: Float = 0f,
     val key: String = "",
     val art: ImageBitmap? = null,
+    val artBitmap: Bitmap? = null,
     val bgBitmap: Bitmap? = null,
     val bgTop: Color = Color(0xFF1F2A44),
     val bgMid: Color = Color(0xFF101522),
@@ -76,6 +77,7 @@ data class PcRemoteState(
 
 private data class PcArtBundle(
     val art: ImageBitmap,
+    val artBitmap: Bitmap?,
     val bgBitmap: Bitmap?,
     val bgTop: Color,
     val bgMid: Color,
@@ -118,18 +120,23 @@ object PhoneConnectManager {
     private var pollJob: Job? = null
     private val pollWake = Channel<Unit>(Channel.CONFLATED)
     @Volatile private var appForeground = true
+    @Volatile private var lastVolumeCmdAtMs = 0L
     private val pinFailures = java.util.concurrent.ConcurrentHashMap<String, Pair<Int, Long>>()
 
     fun setAppForeground(fg: Boolean) {
         if (appForeground == fg) return
         appForeground = fg
         if (!fg) {
-            pollJob?.cancel()
-            pollJob = null
+            if (!_state.value.controlPcMode) {
+                pollJob?.cancel()
+                pollJob = null
+            }
         } else {
             val addr = _state.value.pcAddress
             if (addr.isNotBlank() && pollJob?.isActive != true) {
                 startPollingPc(addr, silent = true)
+            } else if (pollJob?.isActive == true) {
+                pollWake.trySend(Unit)
             }
         }
     }
@@ -199,7 +206,17 @@ object PhoneConnectManager {
     fun setControlPcMode(enabled: Boolean) {
         if (enabled && !_state.value.pcConnected) return
         _state.update { it.copy(controlPcMode = enabled) }
-        if (enabled) pollWake.trySend(Unit)
+        if (enabled) {
+            val addr = _state.value.pcAddress
+            if (addr.isNotBlank() && pollJob?.isActive != true) startPollingPc(addr, silent = true)
+            pollWake.trySend(Unit)
+            appCtx?.let { DjService.send(it, DjService.ACT_CONNECT_KEEPALIVE) }
+        } else {
+            if (!appForeground) {
+                pollJob?.cancel(); pollJob = null
+            }
+            appCtx?.let { DjService.send(it, DjService.ACT_SYNC) }
+        }
     }
 
     fun normalizePcAddr(raw: String): String {
@@ -240,6 +257,7 @@ object PhoneConnectManager {
         pollJob?.cancel(); pollJob = null
         appCtx?.getSharedPreferences("ai_dj_connect", Context.MODE_PRIVATE)?.edit()?.remove("pc_addr")?.apply()
         _state.update { it.copy(pcAddress = "", pcConnected = false, controlPcMode = false, lastError = null) }
+        appCtx?.let { DjService.send(it, DjService.ACT_SYNC) }
     }
 
     fun scanForPcs() {
@@ -288,15 +306,16 @@ object PhoneConnectManager {
 
     private fun startPollingPc(addr: String, silent: Boolean) {
         pollJob?.cancel()
-        if (!appForeground) return
+        if (!appForeground && !_state.value.controlPcMode) return
         pollJob = scope.launch {
             val prevPc = _state.value.pcState
             var lastArtId = if (prevPc.art != null && prevPc.trackId != 0L) prevPc.trackId else -1L
             var artBundle: PcArtBundle? = if (lastArtId != -1L) {
-                PcArtBundle(prevPc.art!!, prevPc.bgBitmap, prevPc.bgTop, prevPc.bgMid, prevPc.accent)
+                PcArtBundle(prevPc.art!!, prevPc.artBitmap, prevPc.bgBitmap, prevPc.bgTop, prevPc.bgMid, prevPc.accent)
             } else null
             var failCount = 0
             while (isActive) {
+                if (!appForeground && !_state.value.controlPcMode) break
                 try {
                     val rb = Request.Builder().url("http://$addr/api/state").get()
                     if (serverRunning.get()) {
@@ -334,8 +353,8 @@ object PhoneConnectManager {
                         posMs = o.optLong("posMs", 0L),
                         durMs = o.optLong("durMs", 0L),
                         syncedAtMs = System.currentTimeMillis(),
-                        volume = o.optDouble("volume", 0.85).toFloat().coerceIn(0f, 1f),
-                        muted = o.optBoolean("muted", false),
+                        volume = if (System.currentTimeMillis() - lastVolumeCmdAtMs < 900L) _state.value.pcState.volume else o.optDouble("volume", 0.85).toFloat().coerceIn(0f, 1f),
+                        muted = if (System.currentTimeMillis() - lastVolumeCmdAtMs < 900L) _state.value.pcState.muted else o.optBoolean("muted", false),
                         autoMix = o.optBoolean("autoMix", true),
                         activeMood = o.optString("activeMood", ""),
                         trackId = tid,
@@ -346,6 +365,7 @@ object PhoneConnectManager {
                         bpm = tr?.optDouble("bpm", 0.0)?.toFloat() ?: 0f,
                         key = tr?.optString("key", "") ?: "",
                         art = artBundle?.art,
+                        artBitmap = artBundle?.artBitmap,
                         bgBitmap = artBundle?.bgBitmap,
                         bgTop = artBundle?.bgTop ?: Color(0xFF1F2A44),
                         bgMid = artBundle?.bgMid ?: Color(0xFF101522),
@@ -364,6 +384,7 @@ object PhoneConnectManager {
                 } catch (e: Exception) {
                     failCount++
                     if (failCount >= 3) {
+                        val wasControl = _state.value.controlPcMode
                         _state.update {
                             it.copy(
                                 pcConnected = false,
@@ -371,13 +392,16 @@ object PhoneConnectManager {
                                 lastError = if (silent) null else (e.message ?: "PC unreachable")
                             )
                         }
+                        if (wasControl) appCtx?.let { DjService.send(it, DjService.ACT_SYNC) }
                     }
                 }
+                if (!appForeground && !_state.value.controlPcMode) break
                 val waitMs = when {
                     failCount >= 8 -> 30_000L
                     failCount >= 5 -> 15_000L
                     failCount >= 3 -> 5_000L
-                    _state.value.controlPcMode -> 650L
+                    _state.value.controlPcMode && appForeground -> 650L
+                    _state.value.controlPcMode -> 1_600L
                     else -> 2_200L
                 }
                 withTimeoutOrNull(waitMs) { pollWake.receive() }
@@ -403,7 +427,7 @@ object PhoneConnectManager {
                 if (scaled.config == Bitmap.Config.ARGB_8888) scaled
                 else scaled.copy(Bitmap.Config.ARGB_8888, false).also { c -> if (scaled !== bmp) scaled.recycle(); c }
             }.getOrNull()
-            PcArtBundle(bmp.asImageBitmap(), bgSmall, top, mid, acc)
+            PcArtBundle(bmp.asImageBitmap(), bmp, bgSmall, top, mid, acc)
         }
     }.getOrNull()
 
@@ -425,6 +449,7 @@ object PhoneConnectManager {
                 }
                 "mix" -> pc.copy(autoMix = !pc.autoMix)
                 "volume" -> {
+                    lastVolumeCmdAtMs = now
                     val v = (value as? Number)?.toFloat()?.coerceIn(0f, 1f) ?: pc.volume
                     pc.copy(volume = v, muted = v <= 0.001f)
                 }
@@ -496,6 +521,7 @@ object PhoneConnectManager {
                     if (wasPlaying && DjEngine.state.value.isPlaying) DjEngine.pause(smooth = false)
                     _state.update { it.copy(controlPcMode = true) }
                     pollWake.trySend(Unit)
+                    appCtx?.let { DjService.send(it, DjService.ACT_CONNECT_KEEPALIVE) }
                     AppToast.show(if (en) "Playing on PC" else "Передано на ПК")
                     onSuccess?.invoke()
                 } else {
@@ -523,6 +549,7 @@ object PhoneConnectManager {
         val pos = (pc.posMs + elapsed).coerceAtLeast(0L)
         sendPcCommand("pause")
         _state.update { it.copy(controlPcMode = false) }
+        appCtx?.let { DjService.send(it, DjService.ACT_SYNC) }
         if (foundLocal) {
             DjEngine.receiveHandoff(pc.fileName, pc.matchKey, pos, wasPlaying)
         }
@@ -842,6 +869,7 @@ object PhoneConnectManager {
                         ?: allTracks.firstOrNull { mk.isNotBlank() && "${it.artist.trim().lowercase(Locale.ROOT)}::${it.title.trim().lowercase(Locale.ROOT)}" == mk }
                     if (match == null) { writeJson(out, 404, """{"ok":false,"error":"Track not found"}"""); return }
                     _state.update { it.copy(controlPcMode = false) }
+                    appCtx?.let { DjService.send(it, DjService.ACT_SYNC) }
                     DjEngine.receiveHandoff(fn, mk, o.optLong("positionMs", 0L), o.optBoolean("isPlaying", true))
                     writeJson(out, 200, """{"ok":true}""")
                 }
