@@ -274,7 +274,7 @@ internal fun BoxScope.LazyListFastScrollbar(
                     Box(
                         modifier = Modifier
                             .align(Alignment.CenterEnd)
-                            .padding(end = 2.dp, vertical = 12.dp)
+                            .padding(end = 2.dp, top = 12.dp, bottom = 12.dp)
                             .width(2.dp)
                             .fillMaxHeight()
                             .graphicsLayer { alpha = railTrackAlpha }
