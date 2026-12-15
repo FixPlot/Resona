@@ -1,8 +1,10 @@
 package com.aidj.app
 
 import android.os.SystemClock
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -17,6 +19,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.LayoutCoordinates
@@ -29,9 +32,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
 @Composable
@@ -55,41 +57,60 @@ internal fun BoxScope.LazyListFastScrollbar(
     val ctx = LocalContext.current
     val view = LocalView.current
     val density = LocalDensity.current
-    val scope = rememberCoroutineScope()
 
     var showBar by remember { mutableStateOf(true) }
     var dragFraction by remember { mutableFloatStateOf(0f) }
     var activeLabel by remember { mutableStateOf("") }
     var trackTopInRoot by remember { mutableFloatStateOf(0f) }
     var trackHeightPx by remember { mutableFloatStateOf(1f) }
-    var thumbCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
-    var scrollJob by remember { mutableStateOf<Job?>(null) }
+    var railCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
     var lastHapticLabel by remember { mutableStateOf("") }
     var lastHapticAt by remember { mutableLongStateOf(0L) }
+
+    val scrollTargets = remember(state) { Channel<Pair<Int, Int>>(Channel.CONFLATED) }
+    LaunchedEffect(state) {
+        for ((idx, off) in scrollTargets) {
+            state.scrollToItem(idx, off)
+        }
+    }
 
     LaunchedEffect(state.isScrollInProgress, isDragging) {
         if (state.isScrollInProgress || isDragging) {
             showBar = true
         } else {
-            delay(1500L)
+            delay(1350L)
             showBar = false
         }
     }
 
     val barAlpha by animateFloatAsState(
         targetValue = if (showBar || isDragging) 1f else 0f,
-        animationSpec = tween(if (showBar || isDragging) 120 else 280),
+        animationSpec = tween(if (showBar || isDragging) 140 else 320),
         label = "fastScrollAlpha"
     )
-    val bubbleAlpha by animateFloatAsState(
+    val railTrackAlpha by animateFloatAsState(
+        targetValue = if (isDragging) 1f else 0f,
+        animationSpec = tween(150),
+        label = "fastScrollRail"
+    )
+    val bubbleProgress by animateFloatAsState(
         targetValue = if (isDragging && activeLabel.isNotEmpty()) 1f else 0f,
-        animationSpec = tween(120),
+        animationSpec = if (isDragging) {
+            spring(dampingRatio = 0.78f, stiffness = Spring.StiffnessMediumLow)
+        } else {
+            tween(150)
+        },
         label = "fastScrollBubble"
     )
     val thumbWidth by animateDpAsState(
-        targetValue = if (isDragging) 6.dp else 4.dp,
-        animationSpec = tween(120),
+        targetValue = if (isDragging) 5.5.dp else 3.5.dp,
+        animationSpec = spring(dampingRatio = 0.8f, stiffness = Spring.StiffnessMedium),
         label = "fastScrollWidth"
+    )
+    val thumbHeight by animateDpAsState(
+        targetValue = if (isDragging) 54.dp else 44.dp,
+        animationSpec = spring(dampingRatio = 0.8f, stiffness = Spring.StiffnessMedium),
+        label = "fastScrollHeight"
     )
 
     val scrollFraction by remember(state) {
@@ -108,10 +129,10 @@ internal fun BoxScope.LazyListFastScrollbar(
     }
 
     val shownFraction = if (isDragging) dragFraction else scrollFraction
-    val padVPx = with(density) { 8.dp.toPx() }
-    val thumbTouchHeightDp = 72.dp
-    val thumbTouchHeightPx = with(density) { thumbTouchHeightDp.toPx() }
-    val maxTravelPx = (trackHeightPx - padVPx * 2f - thumbTouchHeightPx).coerceAtLeast(1f)
+    val padVPx = with(density) { 6.dp.toPx() }
+    val thumbBoxHeightDp = 64.dp
+    val thumbBoxHeightPx = with(density) { thumbBoxHeightDp.toPx() }
+    val maxTravelPx = (trackHeightPx - padVPx * 2f - thumbBoxHeightPx).coerceAtLeast(1f)
     val offsetYPx = (padVPx + shownFraction * maxTravelPx).roundToInt()
 
     val curState by rememberUpdatedState(state)
@@ -119,6 +140,7 @@ internal fun BoxScope.LazyListFastScrollbar(
     val curTrackTop by rememberUpdatedState(trackTopInRoot)
     val curMaxTravel by rememberUpdatedState(maxTravelPx)
     val curPadV by rememberUpdatedState(padVPx)
+    val curOffsetY by rememberUpdatedState(offsetYPx)
     val curLabelFn by rememberUpdatedState(labelForIndex)
 
     Box(
@@ -131,28 +153,42 @@ internal fun BoxScope.LazyListFastScrollbar(
                 }
             }
     ) {
-        if (bubbleAlpha > 0.01f && activeLabel.isNotEmpty()) {
-            val bubbleH = with(density) { 36.dp.toPx() }
-            val bubbleY = (offsetYPx + (thumbTouchHeightPx - bubbleH) / 2f)
+        if (bubbleProgress > 0.01f && activeLabel.isNotEmpty()) {
+            val isShortGlyph = activeLabel.length <= 2
+            val bubbleH = with(density) { (if (isShortGlyph) 46.dp else 38.dp).toPx() }
+            val bubbleY = (offsetYPx + (thumbBoxHeightPx - bubbleH) / 2f)
                 .roundToInt()
                 .coerceIn(0, (trackHeightPx - bubbleH).roundToInt().coerceAtLeast(0))
             Box(
                 modifier = Modifier
                     .align(Alignment.TopEnd)
                     .offset { IntOffset(0, bubbleY) }
-                    .padding(end = 36.dp)
-                    .graphicsLayer { alpha = bubbleAlpha }
-                    .defaultMinSize(minWidth = 38.dp, minHeight = 36.dp)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(Color(0xEB141824))
-                    .border(1.dp, accent.copy(alpha = 0.7f), RoundedCornerShape(12.dp))
-                    .padding(horizontal = 11.dp, vertical = 6.dp),
+                    .padding(end = 28.dp)
+                    .graphicsLayer {
+                        alpha = bubbleProgress.coerceIn(0f, 1f)
+                        val sc = 0.80f + 0.20f * bubbleProgress
+                        scaleX = sc
+                        scaleY = sc
+                        transformOrigin = TransformOrigin(1f, 0.5f)
+                    }
+                    .defaultMinSize(
+                        minWidth = if (isShortGlyph) 46.dp else 54.dp,
+                        minHeight = if (isShortGlyph) 46.dp else 38.dp
+                    )
+                    .clip(RoundedCornerShape(if (isShortGlyph) 14.dp else 12.dp))
+                    .background(Color(0xD612151E))
+                    .border(
+                        0.8.dp,
+                        Color.White.copy(alpha = 0.16f),
+                        RoundedCornerShape(if (isShortGlyph) 14.dp else 12.dp)
+                    )
+                    .padding(horizontal = if (isShortGlyph) 10.dp else 13.dp, vertical = 6.dp),
                 contentAlignment = Alignment.Center
             ) {
                 Text(
                     text = activeLabel,
-                    color = accent,
-                    fontSize = 14.sp,
+                    color = Color.White,
+                    fontSize = if (isShortGlyph) 19.sp else 13.5.sp,
                     fontWeight = FontWeight.Bold,
                     maxLines = 1
                 )
@@ -162,47 +198,59 @@ internal fun BoxScope.LazyListFastScrollbar(
         if (barAlpha > 0.02f) {
             Box(
                 modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .offset { IntOffset(0, offsetYPx) }
-                    .width(28.dp)
-                    .height(thumbTouchHeightDp)
-                    .onGloballyPositioned { thumbCoords = it }
+                    .align(Alignment.CenterEnd)
+                    .fillMaxHeight()
+                    .width(22.dp)
+                    .onGloballyPositioned { railCoords = it }
                     .pointerInput(Unit) {
                         awaitEachGesture {
                             val down = awaitFirstDown(requireUnconsumed = false)
                             down.consume()
-                            val grabY = down.position.y
+                            val localY = down.position.y
+                            val curThumbTop = curOffsetY.toFloat()
+                            val curThumbBot = curThumbTop + thumbBoxHeightPx
+                            val grabOffset = if (localY in (curThumbTop - 12f)..(curThumbBot + 12f)) {
+                                (localY - curThumbTop).coerceIn(0f, thumbBoxHeightPx)
+                            } else {
+                                thumbBoxHeightPx * 0.5f
+                            }
+
                             isDragging = true
                             showBar = true
                             Haptics.tick(ctx, view)
 
                             fun applyRootY(rootY: Float) {
-                                val top = (rootY - grabY - (curTrackTop + curPadV)).coerceIn(0f, curMaxTravel)
+                                val top = (rootY - grabOffset - (curTrackTop + curPadV)).coerceIn(0f, curMaxTravel)
                                 val frac = (top / curMaxTravel).coerceIn(0f, 1f)
                                 dragFraction = frac
-                                val total = curState.layoutInfo.totalItemsCount.takeIf { it > 0 } ?: curItemCount
-                                val visCount = curState.layoutInfo.visibleItemsInfo.size
-                                val maxScrollIdx = (total - visCount).coerceAtLeast(0)
-                                val targetIdx = if (frac >= 0.995f) (total - 1).coerceAtLeast(0)
-                                else (frac * maxScrollIdx).roundToInt().coerceIn(0, (total - 1).coerceAtLeast(0))
+                                val info = curState.layoutInfo
+                                val total = info.totalItemsCount.takeIf { it > 0 } ?: curItemCount
+                                val vis = info.visibleItemsInfo
+                                val avgItemPx = if (vis.isNotEmpty()) {
+                                    (vis.sumOf { it.size }.toFloat() / vis.size).coerceAtLeast(1f)
+                                } else 1f
+                                val maxScrollPx = (total * avgItemPx - info.viewportSize.height).coerceAtLeast(0f)
+                                val targetPx = frac * maxScrollPx
+                                val targetIdx = if (frac >= 0.996f) (total - 1).coerceAtLeast(0)
+                                else (targetPx / avgItemPx).toInt().coerceIn(0, (total - 1).coerceAtLeast(0))
+                                val targetOff = if (frac >= 0.996f) 0
+                                else (targetPx - targetIdx * avgItemPx).roundToInt().coerceAtLeast(0)
+
                                 val labelIdx = (frac * (total - 1).coerceAtLeast(0)).roundToInt().coerceIn(0, (total - 1).coerceAtLeast(0))
                                 val lbl = curLabelFn?.invoke(labelIdx).orEmpty()
                                 activeLabel = lbl
                                 if (lbl.isNotEmpty() && lbl != lastHapticLabel) {
                                     val now = SystemClock.uptimeMillis()
-                                    if (now - lastHapticAt >= 40L) {
+                                    if (now - lastHapticAt >= 36L) {
                                         lastHapticLabel = lbl
                                         lastHapticAt = now
                                         Haptics.tick(ctx, view)
                                     }
                                 }
-                                scrollJob?.cancel()
-                                scrollJob = scope.launch {
-                                    curState.scrollToItem(targetIdx, 0)
-                                }
+                                scrollTargets.trySend(targetIdx to targetOff)
                             }
 
-                            thumbCoords?.takeIf { it.isAttached }?.let { c ->
+                            railCoords?.takeIf { it.isAttached }?.let { c ->
                                 applyRootY(c.localToRoot(down.position).y)
                             }
 
@@ -212,7 +260,7 @@ internal fun BoxScope.LazyListFastScrollbar(
                                     val change = event.changes.firstOrNull { it.id == down.id } ?: break
                                     if (!change.pressed) break
                                     change.consume()
-                                    val coords = thumbCoords?.takeIf { it.isAttached } ?: continue
+                                    val coords = railCoords?.takeIf { it.isAttached } ?: continue
                                     applyRootY(coords.localToRoot(change.position).y)
                                 }
                             } finally {
@@ -220,18 +268,46 @@ internal fun BoxScope.LazyListFastScrollbar(
                                 lastHapticLabel = ""
                             }
                         }
-                    },
-                contentAlignment = Alignment.CenterEnd
+                    }
             ) {
+                if (railTrackAlpha > 0.01f) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.CenterEnd)
+                            .padding(end = 2.dp, vertical = 12.dp)
+                            .width(2.dp)
+                            .fillMaxHeight()
+                            .graphicsLayer { alpha = railTrackAlpha }
+                            .clip(RoundedCornerShape(50))
+                            .background(Color.White.copy(alpha = 0.08f))
+                    )
+                }
                 Box(
                     modifier = Modifier
-                        .padding(end = 1.dp)
-                        .width(thumbWidth)
-                        .height(52.dp)
-                        .graphicsLayer { alpha = barAlpha }
-                        .clip(RoundedCornerShape(50))
-                        .background(if (isDragging) accent else accent.copy(alpha = 0.80f))
-                )
+                        .align(Alignment.TopEnd)
+                        .offset { IntOffset(0, offsetYPx) }
+                        .width(22.dp)
+                        .height(thumbBoxHeightDp),
+                    contentAlignment = Alignment.CenterEnd
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .padding(end = 1.dp)
+                            .width(thumbWidth)
+                            .height(thumbHeight)
+                            .graphicsLayer { alpha = barAlpha }
+                            .clip(RoundedCornerShape(50))
+                            .background(
+                                if (isDragging) accent
+                                else Color.White.copy(alpha = 0.34f)
+                            )
+                            .border(
+                                0.5.dp,
+                                if (isDragging) Color.White.copy(alpha = 0.35f) else Color.White.copy(alpha = 0.16f),
+                                RoundedCornerShape(50)
+                            )
+                    )
+                }
             }
         }
     }

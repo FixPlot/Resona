@@ -127,10 +127,16 @@ private fun fastScrollLetter(raw: String): String {
     return if (ch.isDigit()) "#" else ch.uppercase()
 }
 
-private fun fastScrollMonthYear(sec: Long): String {
+private val RU_MONTHS_SHORT = arrayOf("Янв", "Фев", "Мар", "Апр", "Май", "Июн", "Июл", "Авг", "Сен", "Окт", "Ноя", "Дек")
+private val EN_MONTHS_SHORT = arrayOf("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
+
+private fun fastScrollMonthYear(sec: Long, en: Boolean): String {
     if (sec <= 0L) return "—"
     val cal = java.util.Calendar.getInstance().apply { timeInMillis = sec * 1000L }
-    return "%02d.%02d".format(cal.get(java.util.Calendar.MONTH) + 1, cal.get(java.util.Calendar.YEAR) % 100)
+    val m = cal.get(java.util.Calendar.MONTH).coerceIn(0, 11)
+    val y = cal.get(java.util.Calendar.YEAR) % 100
+    val name = if (en) EN_MONTHS_SHORT[m] else RU_MONTHS_SHORT[m]
+    return "$name %02d".format(y)
 }
 
 private fun trackSubLine(tr: Track): String = buildString {
@@ -384,7 +390,7 @@ fun LibraryScreenContent(
                 val isTop100 = curDrill is LibDrillDown.TracksHubView && curDrill.kind == TracksSmartKind.TOP_100
                 val drillListState = rememberSessionLazyListState("lib_drill_$curDrill")
                 Box(Modifier.fillMaxWidth().weight(1f)) {
-                    LazyColumn(Modifier.fillMaxSize(), state = drillListState, contentPadding = PaddingValues(bottom = 10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    LazyColumn(Modifier.fillMaxSize().padding(end = 9.dp), state = drillListState, contentPadding = PaddingValues(bottom = 10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         itemsIndexed(list, key = { _, tr -> tr.id }, contentType = { _, _ -> "track" }) { idx, tr ->
                             val plays = if (isTop100) (drillStats[tr.id]?.playCount ?: 0) else 0
                             TrackListRow(tr, st.current?.id == tr.id, tr.id in favIds, accent, { openTrack(list, idx, tr, drillCtxLabel) }, { FavoritesStore.toggle(tr.id) }, { Haptics.tick(ctx, view); onOpenTrackMenu(tr, activeCustomPlaylist) }, playCount = plays)
@@ -405,10 +411,10 @@ fun LibraryScreenContent(
                                         TrackSort.BPM -> if (tr.bpm > 0f) "${tr.bpm.toInt()} BPM" else "—"
                                         TrackSort.ENERGY -> "${(tr.energy * 100).toInt()}%"
                                         TrackSort.DURATION -> fmtTime(tr.durationMs)
-                                        TrackSort.DATE_ADDED -> fastScrollMonthYear(tr.dateAddedSec)
+                                        TrackSort.DATE_ADDED -> fastScrollMonthYear(tr.dateAddedSec, en)
                                     }
                                     TracksSmartKind.NOT_PLAYED -> fastScrollLetter(tr.title)
-                                    TracksSmartKind.NEW -> fastScrollMonthYear(tr.dateAddedSec)
+                                    TracksSmartKind.NEW -> fastScrollMonthYear(tr.dateAddedSec, en)
                                     else -> "#${idx + 1}"
                                 }
                             } else "#${idx + 1}"
@@ -601,7 +607,7 @@ fun LibraryScreenContent(
                     else {
                         val favListState = rememberSessionLazyListState("lib_favs")
                         Box(Modifier.fillMaxWidth().weight(1f)) {
-                            LazyColumn(Modifier.fillMaxSize(), state = favListState, contentPadding = PaddingValues(bottom = 10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            LazyColumn(Modifier.fillMaxSize().padding(end = 9.dp), state = favListState, contentPadding = PaddingValues(bottom = 10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                 itemsIndexed(favList, key = { _, tr -> tr.id }, contentType = { _, _ -> "track" }) { idx, tr ->
                                     TrackListRow(tr, st.current?.id == tr.id, true, accent, { openTrack(favList, idx, tr, favCtx) }, { FavoritesStore.toggle(tr.id) }, { Haptics.tick(ctx, view); onOpenTrackMenu(tr, null) })
                                 }
@@ -883,7 +889,7 @@ private fun PickTracksForPlaylistSheet(
             Spacer(Modifier.height(10.dp))
             val pickListState = rememberLazyListState()
             Box(Modifier.fillMaxWidth().weight(1f)) {
-            LazyColumn(Modifier.fillMaxSize(), state = pickListState, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            LazyColumn(Modifier.fillMaxSize().padding(end = 9.dp), state = pickListState, verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 items(available, key = { it.id }) { tr ->
                     val checked = tr.id in selectedIds
                     Row(
@@ -958,7 +964,7 @@ private fun GroupList(groups: List<GroupCardInfo>, accent: Color, stateKey: Stri
     val groupListState = rememberSessionLazyListState(stateKey)
     val rowCount = if (isLand) (groups.size + 1) / 2 else groups.size
     Box(Modifier.fillMaxSize()) {
-        LazyColumn(Modifier.fillMaxSize(), state = groupListState, contentPadding = PaddingValues(bottom = 10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        LazyColumn(Modifier.fillMaxSize().padding(end = 9.dp), state = groupListState, contentPadding = PaddingValues(bottom = 10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             if (isLand) {
                 items(groups.chunked(2), key = { it.first().key }) { pair ->
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1141,7 +1147,7 @@ fun SearchScreenContent(
                 }
         ) {
         LazyColumn(
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier.fillMaxSize().padding(end = 9.dp),
             state = searchListState,
             contentPadding = PaddingValues(bottom = 10.dp + extraImePadDp),
             verticalArrangement = Arrangement.spacedBy(4.dp)
