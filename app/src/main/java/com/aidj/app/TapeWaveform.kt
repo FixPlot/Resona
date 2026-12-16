@@ -13,6 +13,8 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
@@ -31,7 +33,14 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Paint
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.text.font.FontWeight
@@ -328,42 +337,211 @@ fun PowerampTapeWaveform(
             contentAlignment = Alignment.Center
         ) { IconNext(Color.White, 19.dp) }
 
-        // Crisp Play <-> Pause pill morph (zero overlap)
-        Box(Modifier.alpha(ovAlpha).scale(ovScale), contentAlignment = Alignment.Center) {
-            AnimatedContent(
-                targetState = isPlaying,
-                transitionSpec = {
-                    (fadeIn(tween(150, delayMillis = 60)) + scaleIn(spring(stiffness = Spring.StiffnessMedium), initialScale = 0.90f)) togetherWith
-                        (fadeOut(tween(80)) + scaleOut(tween(80), targetScale = 0.92f))
-                },
-                label = "playmorph"
-            ) { playing ->
-                if (playing) {
-                    Row(
+        // Seamless Play <-> Pause pill morph (zero flicker, single fused backdrop)
+        val morphT by animateFloatAsState(
+            targetValue = if (isPlaying) 1f else 0f,
+            animationSpec = spring(
+                dampingRatio = if (isPlaying) 0.72f else 0.64f,
+                stiffness = if (isPlaying) 420f else 360f
+            ),
+            label = "playPillMorph"
+        )
+        val p = morphT.coerceIn(0f, 1f)
+        val toggleInteraction = remember { MutableInteractionSource() }
+        val isPressed by toggleInteraction.collectIsPressedAsState()
+        val pressScale by animateFloatAsState(
+            targetValue = if (isPressed) 0.92f else 1f,
+            animationSpec = spring(dampingRatio = 0.60f, stiffness = 620f),
+            label = "playPressScale"
+        )
+        val pillGap = (8f * (1f - p)).dp
+        val centerW = (66f + (28f - 66f) * morphT).coerceIn(26f, 72f).dp
+        val centerH = (66f + (32f - 66f) * morphT).coerceIn(30f, 72f).dp
+        val iconSize = (27f + (16f - 27f) * p).dp
+        val sidePadH = (10f + (12f - 10f) * p).dp
+        var leftPillW by remember { mutableIntStateOf(0) }
+        var rightPillW by remember { mutableIntStateOf(0) }
+        val density = LocalDensity.current
+
+        Box(
+            modifier = Modifier.graphicsLayer {
+                alpha = ovAlpha
+                val sc = ovScale * (if (isPlaying) pressScale else 1f)
+                scaleX = sc
+                scaleY = sc
+            },
+            contentAlignment = Alignment.Center
+        ) {
+            Box(
+                modifier = Modifier.then(
+                    if (isPlaying) {
+                        Modifier.clickable(
+                            interactionSource = toggleInteraction,
+                            indication = null,
+                            enabled = !isScrubbing
+                        ) { onToggle() }
+                    } else Modifier
+                ),
+                contentAlignment = Alignment.Center
+            ) {
+                Canvas(
+                    modifier = Modifier
+                        .matchParentSize()
+                        .graphicsLayer { alpha = 0.93f }
+                ) {
+                    val w = size.width
+                    val h = size.height
+                    val cy = h / 2f
+                    val gapPx = with(density) { pillGap.toPx() }
+                    val cWPx = with(density) { centerW.toPx() }
+                    val cHPx = with(density) { centerH.toPx() }
+                    val lw = leftPillW.toFloat().coerceIn(0f, w)
+                    val rw = rightPillW.toFloat().coerceIn(0f, w)
+                    val cx = if (lw > 0f) lw + gapPx + cWPx / 2f else w / 2f
+                    val pillH = with(density) { (30f + 2f * p).dp.toPx() }
+                    val pillR = CornerRadius(pillH / 2f, pillH / 2f)
+                    val bgCol = Color(0xFF06070B)
+
+                    val leftEnd = lw + (cx - lw) * p
+                    if (leftEnd > 1f) {
+                        drawRoundRect(
+                            color = bgCol,
+                            topLeft = Offset(0f, cy - pillH / 2f),
+                            size = Size(leftEnd, pillH),
+                            cornerRadius = pillR
+                        )
+                    }
+                    val rightStart = (w - rw) + (cx - (w - rw)) * p
+                    val rightWDraw = (w - rightStart).coerceAtLeast(0f)
+                    if (rightWDraw > 1f) {
+                        drawRoundRect(
+                            color = bgCol,
+                            topLeft = Offset(rightStart, cy - pillH / 2f),
+                            size = Size(rightWDraw, pillH),
+                            cornerRadius = pillR
+                        )
+                    }
+                    val cScale = if (!isPlaying) pressScale else 1f
+                    val cRad = ((cHPx / 2f) * cScale).coerceAtLeast(pillH / 2f * 0.9f)
+                    drawCircle(
+                        color = bgCol,
+                        radius = cRad,
+                        center = Offset(cx, cy)
+                    )
+                }
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(pillGap)
+                ) {
+                    Box(
                         modifier = Modifier
-                            .shadow(10.dp, RoundedCornerShape(50))
-                            .clip(RoundedCornerShape(50))
-                            .background(Color.Black.copy(alpha = 0.92f))
-                            .clickable(enabled = !isScrubbing) { onToggle() }
-                            .padding(horizontal = 14.dp, vertical = 7.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            .onSizeChanged { leftPillW = it.width }
+                            .height(32.dp)
+                            .padding(horizontal = sidePadH),
+                        contentAlignment = Alignment.Center
                     ) {
                         LiveTimeText(smoothPosState, dragState, durationMs, isRight = false, showRemaining = false)
-                        IconPause(Color.White, 16.dp)
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .size(width = centerW, height = centerH)
+                            .graphicsLayer {
+                                if (!isPlaying) {
+                                    scaleX = pressScale
+                                    scaleY = pressScale
+                                }
+                            }
+                            .clip(CircleShape)
+                            .clickable(
+                                interactionSource = toggleInteraction,
+                                indication = null,
+                                enabled = !isScrubbing
+                            ) { onToggle() },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        MorphingPlayPauseIcon(
+                            progress = p,
+                            tint = Color.White,
+                            size = iconSize
+                        )
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .onSizeChanged { rightPillW = it.width }
+                            .height(32.dp)
+                            .padding(horizontal = sidePadH),
+                        contentAlignment = Alignment.Center
+                    ) {
                         LiveTimeText(smoothPosState, dragState, durationMs, isRight = true, showRemaining = showRemaining)
                     }
-                } else {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        TimePillBox { LiveTimeText(smoothPosState, dragState, durationMs, isRight = false, showRemaining = false) }
-                        Box(
-                            modifier = Modifier.size(66.dp).shadow(12.dp, CircleShape).clip(CircleShape)
-                                .background(Color.Black).clickable(enabled = !isScrubbing) { onToggle() },
-                            contentAlignment = Alignment.Center
-                        ) { IconPlay(Color.White, 27.dp) }
-                        TimePillBox { LiveTimeText(smoothPosState, dragState, durationMs, isRight = true, showRemaining = showRemaining) }
-                    }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun MorphingPlayPauseIcon(
+    isPlaying: Boolean,
+    tint: Color,
+    size: Dp
+) {
+    val p by animateFloatAsState(
+        targetValue = if (isPlaying) 1f else 0f,
+        animationSpec = spring(dampingRatio = 0.72f, stiffness = 460f),
+        label = "playPauseIconMorph"
+    )
+    MorphingPlayPauseIcon(progress = p.coerceIn(0f, 1f), tint = tint, size = size)
+}
+
+@Composable
+internal fun MorphingPlayPauseIcon(
+    progress: Float,
+    tint: Color,
+    size: Dp
+) {
+    val t = progress.coerceIn(0f, 1f)
+    val pathTop = remember { Path() }
+    val pathBot = remember { Path() }
+    val paint = remember { Paint().apply { isAntiAlias = true } }
+    val cachedEffect = remember { arrayOf<Any?>(0f, null) }
+
+    Canvas(Modifier.size(size)) {
+        val w = this.size.width
+        val h = this.size.height
+        fun lx(a: Float, b: Float) = (a + (b - a) * t) * w
+        fun ly(a: Float, b: Float) = (a + (b - a) * t) * h
+        val ov = ((1f - t * 3f).coerceIn(0f, 1f)) * 0.045f
+
+        pathTop.reset()
+        pathTop.moveTo(lx(0.22f, 0.16f), ly(0.14f, 0.20f))
+        pathTop.lineTo(lx(0.88f, 0.84f), ly(0.50f, 0.20f))
+        pathTop.lineTo(lx(0.88f, 0.84f), ly(0.50f, 0.40f))
+        pathTop.lineTo(lx(0.22f, 0.16f), ly(0.50f + ov, 0.40f))
+        pathTop.close()
+
+        pathBot.reset()
+        pathBot.moveTo(lx(0.22f, 0.16f), ly(0.50f - ov, 0.60f))
+        pathBot.lineTo(lx(0.88f, 0.84f), ly(0.50f, 0.60f))
+        pathBot.lineTo(lx(0.88f, 0.84f), ly(0.50f, 0.80f))
+        pathBot.lineTo(lx(0.22f, 0.16f), ly(0.86f, 0.80f))
+        pathBot.close()
+
+        val r = minOf(w, h) * 0.085f
+        if (cachedEffect[0] != r) {
+            cachedEffect[0] = r
+            cachedEffect[1] = PathEffect.cornerPathEffect(r)
+        }
+        paint.color = tint
+        paint.pathEffect = cachedEffect[1] as? PathEffect
+
+        rotate(degrees = 90f * t) {
+            drawIntoCanvas { canvas ->
+                canvas.drawPath(pathTop, paint)
+                canvas.drawPath(pathBot, paint)
             }
         }
     }

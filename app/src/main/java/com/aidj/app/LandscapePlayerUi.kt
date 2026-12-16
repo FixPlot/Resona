@@ -260,7 +260,7 @@ internal fun LandscapeNavigationRail(
                         .clickable { Haptics.tick(ctx, view); onTogglePlay() },
                     contentAlignment = Alignment.Center
                 ) {
-                    if (railPlaying) IconPause(accent, 16.dp) else IconPlay(accent, 16.dp)
+                    MorphingPlayPauseIcon(isPlaying = railPlaying, tint = accent, size = 16.dp)
                 }
             }
 
@@ -564,6 +564,19 @@ internal fun LandscapePlayerView(
     ) {
         val coverSize = maxHeight.coerceAtMost(maxWidth * 0.46f).coerceAtLeast(150.dp)
         val compactH = maxHeight < 325.dp
+        val coverPlayScale by animateFloatAsState(
+            targetValue = if (unified.isPlaying) 1.0f else 0.90f,
+            animationSpec = spring(
+                dampingRatio = if (unified.isPlaying) 0.56f else 0.78f,
+                stiffness = if (unified.isPlaying) 320f else 380f
+            ),
+            label = "landCoverScale"
+        )
+        val coverShadowDp by animateDpAsState(
+            targetValue = if (unified.isPlaying) 16.dp else 6.dp,
+            animationSpec = spring(dampingRatio = 0.76f, stiffness = 360f),
+            label = "landCoverShadow"
+        )
 
         Row(
             modifier = Modifier.fillMaxSize(),
@@ -592,7 +605,12 @@ internal fun LandscapePlayerView(
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
-                            .graphicsLayer { translationX = pcShift }
+                            .padding(5.dp)
+                            .graphicsLayer {
+                                translationX = pcShift
+                                scaleX = coverPlayScale
+                                scaleY = coverPlayScale
+                            }
                             .pointerInput(Unit) {
                                 detectHorizontalDragGestures(
                                     onDragStart = { pcDragX = 0f },
@@ -605,7 +623,7 @@ internal fun LandscapePlayerView(
                                     onDragCancel = { pcDragX = 0f }
                                 )
                             }
-                            .shadow(14.dp, shape, ambientColor = Color.Black, spotColor = Color.Black)
+                            .shadow(coverShadowDp, shape, ambientColor = Color.Black, spotColor = Color.Black)
                             .clip(shape)
                             .border(
                                 if (unified.isMixing) 2.dp else 0.6.dp,
@@ -660,12 +678,14 @@ internal fun LandscapePlayerView(
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
+                                .padding(5.dp)
                                 .graphicsLayer {
                                     val off = ((pagerState.currentPage - page) + pagerState.currentPageOffsetFraction).absoluteValue.coerceIn(0f, 1f)
-                                    val sc = 1f - 0.05f * off
+                                    val playSc = 1f - (1f - coverPlayScale) * (1f - off)
+                                    val sc = (1f - 0.05f * off) * playSc
                                     scaleX = sc; scaleY = sc; alpha = 1f - 0.22f * off
                                 }
-                                .shadow(14.dp, shape, ambientColor = Color.Black, spotColor = Color.Black)
+                                .shadow(if (page == pagerState.currentPage) coverShadowDp else 10.dp, shape, ambientColor = Color.Black, spotColor = Color.Black)
                                 .clip(shape)
                                 .border(
                                     if (st.isMixing && page == st.queueIndex) 2.dp else 0.5.dp,

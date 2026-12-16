@@ -302,10 +302,24 @@ internal fun DeskModeOverlay(
             val coverBlock: @Composable () -> Unit = {
                 val shape = RoundedCornerShape((theme.coverCornerDp + 2f).dp)
                 var dragSum by remember { mutableFloatStateOf(0f) }
+                val deskScale by animateFloatAsState(
+                    targetValue = if (effPlaying) 1.0f else 0.91f,
+                    animationSpec = spring(
+                        dampingRatio = if (effPlaying) 0.58f else 0.78f,
+                        stiffness = if (effPlaying) 320f else 380f
+                    ),
+                    label = "deskCoverScale"
+                )
+                val deskShadow by animateDpAsState(
+                    targetValue = if (effPlaying) 20.dp else 8.dp,
+                    animationSpec = spring(dampingRatio = 0.76f, stiffness = 360f),
+                    label = "deskCoverShadow"
+                )
                 Box(
                     modifier = Modifier
                         .size(coverSide)
-                        .shadow(18.dp, shape, ambientColor = Color.Black, spotColor = Color.Black)
+                        .graphicsLayer { scaleX = deskScale; scaleY = deskScale }
+                        .shadow(deskShadow, shape, ambientColor = Color.Black, spotColor = Color.Black)
                         .clip(shape)
                         .border(1.dp, if (effMixing) accent else Color.White.copy(alpha = 0.16f), shape)
                         .background(Color(0xFF141824))
@@ -537,7 +551,7 @@ internal fun DeskModeOverlay(
                                 Box(Modifier.size(40.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.08f)).clickable { Haptics.snap(ctx, view); onVibe() }, contentAlignment = Alignment.Center) { IconSparkle(accent, 19.dp) }
                                 Box(Modifier.size(40.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.08f)).clickable { Haptics.tick(ctx, view); onPrev() }, contentAlignment = Alignment.Center) { IconPrev(Color.White, 19.dp) }
                                 Box(Modifier.size(48.dp).clip(CircleShape).background(accent).clickable { Haptics.snap(ctx, view); onToggle() }, contentAlignment = Alignment.Center) {
-                                    if (effPlaying) IconPause(Color(0xFF0A0B0F), 22.dp) else IconPlay(Color(0xFF0A0B0F), 22.dp)
+                                    MorphingPlayPauseIcon(isPlaying = effPlaying, tint = Color(0xFF0A0B0F), size = 22.dp)
                                 }
                                 Box(Modifier.size(40.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.08f)).clickable { Haptics.tick(ctx, view); onNextQuick() }, contentAlignment = Alignment.Center) { IconNext(Color.White, 19.dp) }
                                 Box(Modifier.size(40.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.08f)).clickable(enabled = effTrack != null) {

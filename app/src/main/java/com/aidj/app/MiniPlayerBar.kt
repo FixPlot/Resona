@@ -264,7 +264,7 @@ fun MiniPlayerBar(
                     .clickable { onToggle() },
                 contentAlignment = Alignment.Center
             ) {
-                if (playingNow) IconPause(Color.White, 22.dp) else IconPlay(Color.White, 22.dp)
+                MorphingPlayPauseIcon(isPlaying = playingNow, tint = Color.White, size = 22.dp)
             }
         }
 

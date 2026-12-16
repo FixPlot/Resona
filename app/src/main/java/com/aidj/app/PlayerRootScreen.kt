@@ -564,10 +564,23 @@ internal fun DjScreen(
                                 )
                             } else {
                                 BoxWithConstraints(
-                                    Modifier.fillMaxSize().statusBarsPadding().padding(top = 6.dp, bottom = 6.dp)
+                                    Modifier.fillMaxSize().statusBarsPadding().padding(top = 0.dp, bottom = 6.dp)
                                 ) {
                                     val coverSize = (maxWidth - 24.dp).coerceAtMost(maxHeight * 0.54f)
                                     val horizPad = ((maxWidth - coverSize) / 2f).coerceAtLeast(12.dp)
+                                    val coverPlayScale by animateFloatAsState(
+                                        targetValue = if (unified.isPlaying) 1.0f else 0.90f,
+                                        animationSpec = spring(
+                                            dampingRatio = if (unified.isPlaying) 0.56f else 0.78f,
+                                            stiffness = if (unified.isPlaying) 320f else 380f
+                                        ),
+                                        label = "portCoverScale"
+                                    )
+                                    val coverShadowDp by animateDpAsState(
+                                        targetValue = if (unified.isPlaying) 18.dp else 6.dp,
+                                        animationSpec = spring(dampingRatio = 0.76f, stiffness = 360f),
+                                        label = "portCoverShadow"
+                                    )
 
                                     Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
                                         if (unified.isPcRemote) {
@@ -577,7 +590,7 @@ internal fun DjScreen(
                                             Box(
                                                 modifier = Modifier
                                                     .fillMaxWidth()
-                                                    .height(coverSize)
+                                                    .height(coverSize + 12.dp)
                                                     .padding(horizontal = horizPad)
                                                     .pointerInput(Unit) {
                                                         var dy = 0f
@@ -609,9 +622,14 @@ internal fun DjScreen(
                                                 Box(
                                                     modifier = Modifier
                                                         .fillMaxSize()
-                                                        .graphicsLayer { translationX = pcShift }
+                                                        .padding(vertical = 6.dp)
+                                                        .graphicsLayer {
+                                                            translationX = pcShift
+                                                            scaleX = coverPlayScale
+                                                            scaleY = coverPlayScale
+                                                        }
                                                         .tourTarget("cover")
-                                                        .shadow(14.dp, shape, ambientColor = Color.Black, spotColor = Color.Black)
+                                                        .shadow(coverShadowDp, shape, ambientColor = Color.Black, spotColor = Color.Black)
                                                         .clip(shape)
                                                         .border(
                                                             if (unified.isMixing) 2.dp else 0.5.dp,
@@ -660,7 +678,7 @@ internal fun DjScreen(
                                                 contentPadding = PaddingValues(horizontal = horizPad),
                                                 pageSpacing = 12.dp,
                                                 beyondViewportPageCount = 1,
-                                                modifier = Modifier.fillMaxWidth().height(coverSize).pointerInput(Unit) {
+                                                modifier = Modifier.fillMaxWidth().height(coverSize + 12.dp).pointerInput(Unit) {
                                                     var dy = 0f
                                                     detectVerticalDragGestures(
                                                         onDragStart = { dy = 0f },
@@ -679,9 +697,10 @@ internal fun DjScreen(
                                                 LaunchedEffect(pageTrack?.id, artRev) { if (pageTrack != null) pageVis = ArtworkLoader.load(ctx, pageTrack) }
                                                 val shape = RoundedCornerShape(theme.coverCornerDp.dp)
                                                 Box(
-                                                    Modifier.fillMaxSize().graphicsLayer {
+                                                    Modifier.fillMaxSize().padding(vertical = 6.dp).graphicsLayer {
                                                         val off = ((pagerState.currentPage - page) + pagerState.currentPageOffsetFraction).absoluteValue.coerceIn(0f, 1f)
-                                                        val sc = 1f - 0.05f * off
+                                                        val playSc = 1f - (1f - coverPlayScale) * (1f - off)
+                                                        val sc = (1f - 0.05f * off) * playSc
                                                         scaleX = sc; scaleY = sc; alpha = 1f - 0.22f * off
                                                     },
                                                     contentAlignment = Alignment.Center
@@ -689,7 +708,7 @@ internal fun DjScreen(
                                                     Box(
                                                         modifier = Modifier.fillMaxSize()
                                                             .then(if (page == pagerState.currentPage) Modifier.tourTarget("cover") else Modifier)
-                                                            .shadow(14.dp, shape, ambientColor = Color.Black, spotColor = Color.Black).clip(shape)
+                                                            .shadow(if (page == pagerState.currentPage) coverShadowDp else 10.dp, shape, ambientColor = Color.Black, spotColor = Color.Black).clip(shape)
                                                             .border(
                                                                 if (st.isMixing && page == st.queueIndex) 2.dp else 0.5.dp,
                                                                 if (st.isMixing && page == st.queueIndex) accent else Color.White.copy(alpha = 0.14f),
@@ -760,7 +779,7 @@ internal fun DjScreen(
                                             }
                                         }
 
-                                        Spacer(Modifier.height(14.dp))
+                                        Spacer(Modifier.height(8.dp))
 
                                         Row(Modifier.fillMaxWidth().padding(horizontal = 22.dp), verticalAlignment = Alignment.CenterVertically) {
                                             Column(Modifier.weight(1f)) {
