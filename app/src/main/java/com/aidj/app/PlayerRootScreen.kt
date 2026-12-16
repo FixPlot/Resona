@@ -644,10 +644,8 @@ internal fun DjScreen(
                                                 secondary = bgTop,
                                                 cornerDp = theme.coverCornerDp,
                                                 coverScale = coverPlayScale,
-                                                visibilityProvider = {
-                                                    if (unified.isPcRemote) 1f
-                                                    else (1f - pagerState.currentPageOffsetFraction.absoluteValue * 2.6f).coerceIn(0f, 1f)
-                                                },
+                                                isScrollingProvider = { !unified.isPcRemote && pagerState.isScrollInProgress },
+                                                pageOffsetProvider = { if (unified.isPcRemote) 0f else pagerState.currentPageOffsetFraction.absoluteValue },
                                                 modifier = Modifier.size(coverSize)
                                             )
                                         if (unified.isPcRemote) {
