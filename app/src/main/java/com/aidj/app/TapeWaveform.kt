@@ -33,6 +33,7 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.Paint
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
@@ -356,7 +357,7 @@ fun PowerampTapeWaveform(
         )
         val pillGap = (8f * (1f - p)).dp
         val centerW = (66f + (28f - 66f) * morphT).coerceIn(26f, 72f).dp
-        val centerH = (66f + (32f - 66f) * morphT).coerceIn(30f, 72f).dp
+        val centerH = (66f + (32f - 66f) * morphT).coerceIn(32f, 72f).dp
         val iconSize = (27f + (16f - 27f) * p).dp
         val sidePadH = (10f + (12f - 10f) * p).dp
         var leftPillW by remember { mutableIntStateOf(0) }
@@ -387,7 +388,10 @@ fun PowerampTapeWaveform(
                 Canvas(
                     modifier = Modifier
                         .matchParentSize()
-                        .graphicsLayer { alpha = 0.93f }
+                        .graphicsLayer {
+                            alpha = 0.93f
+                            compositingStrategy = CompositingStrategy.Offscreen
+                        }
                 ) {
                     val w = size.width
                     val h = size.height
@@ -401,33 +405,50 @@ fun PowerampTapeWaveform(
                     val pillH = with(density) { (30f + 2f * p).dp.toPx() }
                     val pillR = CornerRadius(pillH / 2f, pillH / 2f)
                     val bgCol = Color(0xFF06070B)
+                    val cScale = if (!isPlaying) pressScale else 1f
+                    val cRad = ((cHPx / 2f) * cScale).coerceAtLeast(pillH / 2f)
 
-                    val leftEnd = lw + (cx - lw) * p
-                    if (leftEnd > 1f) {
+                    if (p >= 0.92f && cRad <= pillH / 2f + 0.5f) {
                         drawRoundRect(
                             color = bgCol,
                             topLeft = Offset(0f, cy - pillH / 2f),
-                            size = Size(leftEnd, pillH),
+                            size = Size(w, pillH),
                             cornerRadius = pillR
                         )
-                    }
-                    val rightStart = (w - rw) + (cx - (w - rw)) * p
-                    val rightWDraw = (w - rightStart).coerceAtLeast(0f)
-                    if (rightWDraw > 1f) {
-                        drawRoundRect(
+                    } else {
+                        val mergeRaw = ((p - 0.45f) / 0.40f).coerceIn(0f, 1f)
+                        val m = mergeRaw * mergeRaw * (3f - 2f * mergeRaw)
+
+                        val leftTarget = minOf(w, cx + pillH * 0.55f)
+                        val leftEnd = lw + (leftTarget - lw) * m
+                        if (leftEnd > 1f) {
+                            drawRoundRect(
+                                color = bgCol,
+                                topLeft = Offset(0f, cy - pillH / 2f),
+                                size = Size(leftEnd, pillH),
+                                cornerRadius = pillR
+                            )
+                        }
+
+                        val rightBase = (w - rw).coerceAtLeast(0f)
+                        val rightTarget = maxOf(0f, cx - pillH * 0.55f)
+                        val rightStart = rightBase + (rightTarget - rightBase) * m
+                        val rightWDraw = (w - rightStart).coerceAtLeast(0f)
+                        if (rightWDraw > 1f) {
+                            drawRoundRect(
+                                color = bgCol,
+                                topLeft = Offset(rightStart, cy - pillH / 2f),
+                                size = Size(rightWDraw, pillH),
+                                cornerRadius = pillR
+                            )
+                        }
+
+                        drawCircle(
                             color = bgCol,
-                            topLeft = Offset(rightStart, cy - pillH / 2f),
-                            size = Size(rightWDraw, pillH),
-                            cornerRadius = pillR
+                            radius = cRad,
+                            center = Offset(cx, cy)
                         )
                     }
-                    val cScale = if (!isPlaying) pressScale else 1f
-                    val cRad = ((cHPx / 2f) * cScale).coerceAtLeast(pillH / 2f * 0.9f)
-                    drawCircle(
-                        color = bgCol,
-                        radius = cRad,
-                        center = Offset(cx, cy)
-                    )
                 }
 
                 Row(

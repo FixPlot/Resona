@@ -303,16 +303,16 @@ internal fun DeskModeOverlay(
                 val shape = RoundedCornerShape((theme.coverCornerDp + 2f).dp)
                 var dragSum by remember { mutableFloatStateOf(0f) }
                 val deskScale by animateFloatAsState(
-                    targetValue = if (effPlaying) 1.0f else 0.91f,
+                    targetValue = if (effPlaying) 1.0f else 0.955f,
                     animationSpec = spring(
-                        dampingRatio = if (effPlaying) 0.58f else 0.78f,
-                        stiffness = if (effPlaying) 320f else 380f
+                        dampingRatio = if (effPlaying) 0.60f else 0.80f,
+                        stiffness = if (effPlaying) 340f else 380f
                     ),
                     label = "deskCoverScale"
                 )
                 val deskShadow by animateDpAsState(
-                    targetValue = if (effPlaying) 20.dp else 8.dp,
-                    animationSpec = spring(dampingRatio = 0.76f, stiffness = 360f),
+                    targetValue = if (effPlaying) 18.dp else 10.dp,
+                    animationSpec = spring(dampingRatio = 0.78f, stiffness = 360f),
                     label = "deskCoverShadow"
                 )
                 Box(

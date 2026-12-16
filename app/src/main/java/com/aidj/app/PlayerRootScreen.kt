@@ -569,16 +569,16 @@ internal fun DjScreen(
                                     val coverSize = (maxWidth - 24.dp).coerceAtMost(maxHeight * 0.54f)
                                     val horizPad = ((maxWidth - coverSize) / 2f).coerceAtLeast(12.dp)
                                     val coverPlayScale by animateFloatAsState(
-                                        targetValue = if (unified.isPlaying) 1.0f else 0.90f,
+                                        targetValue = if (unified.isPlaying) 1.0f else 0.955f,
                                         animationSpec = spring(
-                                            dampingRatio = if (unified.isPlaying) 0.56f else 0.78f,
-                                            stiffness = if (unified.isPlaying) 320f else 380f
+                                            dampingRatio = if (unified.isPlaying) 0.60f else 0.80f,
+                                            stiffness = if (unified.isPlaying) 340f else 380f
                                         ),
                                         label = "portCoverScale"
                                     )
                                     val coverShadowDp by animateDpAsState(
-                                        targetValue = if (unified.isPlaying) 18.dp else 6.dp,
-                                        animationSpec = spring(dampingRatio = 0.76f, stiffness = 360f),
+                                        targetValue = if (unified.isPlaying) 16.dp else 9.dp,
+                                        animationSpec = spring(dampingRatio = 0.78f, stiffness = 360f),
                                         label = "portCoverShadow"
                                     )
 
