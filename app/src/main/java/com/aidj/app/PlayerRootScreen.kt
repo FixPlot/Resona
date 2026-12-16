@@ -1222,7 +1222,7 @@ internal fun DjScreen(
                     Box(Modifier.weight(1f).fillMaxWidth()) {
                         mainScreenContent()
 
-                        AnimatedVisibility(
+                        androidx.compose.animation.AnimatedVisibility(
                             visible = miniPlayerVisible,
                             enter = fadeIn(tween(200)),
                             exit = fadeOut(tween(140)),
@@ -1243,7 +1243,7 @@ internal fun DjScreen(
                         }
 
                         // Floating frosted-glass Mini-Player overlaid cleanly without resizing Player
-                        AnimatedVisibility(
+                        androidx.compose.animation.AnimatedVisibility(
                             visible = miniPlayerVisible,
                             enter = slideInVertically(
                                 animationSpec = spring(dampingRatio = 0.78f, stiffness = 420f),
