@@ -5,13 +5,15 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.isActive
-import kotlin.math.cos
 import kotlin.math.exp
 import kotlin.math.sin
 
@@ -23,7 +25,9 @@ internal fun CoverPulseHalo(
     isPcRemote: Boolean,
     accent: Color,
     secondary: Color,
+    cornerDp: Float = 22f,
     coverScale: Float = 1f,
+    visibilityProvider: () -> Float = { 1f },
     modifier: Modifier = Modifier
 ) {
     if (!enabled) return
@@ -60,7 +64,7 @@ internal fun CoverPulseHalo(
                 lastNs = now
 
                 val tgtPresence = if (isPlaying) 1f else 0f
-                val presAlpha = 1f - exp(-dt / (if (isPlaying) 0.22f else 0.24f))
+                val presAlpha = 1f - exp(-dt / (if (isPlaying) 0.22f else 0.20f))
                 presenceRef[0] = presenceRef[0] + (tgtPresence - presenceRef[0]) * presAlpha
                 if (!isPlaying && presenceRef[0] < 0.003f) presenceRef[0] = 0f
 
@@ -75,18 +79,18 @@ internal fun CoverPulseHalo(
                             val baseAlpha = 1f - exp(-dt / 0.65f)
                             baseBassRef[0] = baseBassRef[0] + (rawBass - baseBassRef[0]) * baseAlpha
                             val punch = ((rawBass - baseBassRef[0] * 0.84f) * 2.35f).coerceIn(0f, 1f)
-                            (rawBass * 0.52f + punch * 0.68f).coerceIn(0f, 1f)
+                            (rawBass * 0.48f + punch * 0.68f).coerceIn(0f, 1f)
                         } else {
                             pulseRef[0] * exp(-dt / 0.20f)
                         }
                     } else {
-                        (0.28f + 0.18f * sin(phaseRef[0] * 1.7f)).coerceIn(0f, 1f)
+                        (0.24f + 0.16f * sin(phaseRef[0] * 1.7f)).coerceIn(0f, 1f)
                     }
-                    val k = if (targetPulse > pulseRef[0]) (1f - exp(-dt / 0.030f)) else (1f - exp(-dt / 0.160f))
+                    val k = if (targetPulse > pulseRef[0]) (1f - exp(-dt / 0.028f)) else (1f - exp(-dt / 0.155f))
                     pulseRef[0] = (pulseRef[0] + (targetPulse - pulseRef[0]) * k).coerceIn(0f, 1f)
-                    phaseRef[0] = (phaseRef[0] + dt * (0.52f + pulseRef[0] * 1.10f)) % 628.3185f
+                    phaseRef[0] = (phaseRef[0] + dt * (0.52f + pulseRef[0] * 0.95f)) % 628.3185f
                 } else {
-                    val nextP = pulseRef[0] * exp(-dt / 0.14f)
+                    val nextP = pulseRef[0] * exp(-dt / 0.13f)
                     pulseRef[0] = if (nextP < 0.003f) 0f else nextP
                 }
 
@@ -99,61 +103,76 @@ internal fun CoverPulseHalo(
 
     val accentState = rememberUpdatedState(accent)
     val secondaryState = rememberUpdatedState(secondary)
+    val cornerState = rememberUpdatedState(cornerDp)
     val scaleState = rememberUpdatedState(coverScale)
+    val visState = rememberUpdatedState(visibilityProvider)
 
     Spacer(
         modifier = modifier.drawWithCache {
             val acc = accentState.value
-            val sec = lerp(secondaryState.value, acc, 0.44f)
+            val glowMain = lerp(acc, Color.White, 0.08f)
+            val glowSub = lerp(secondaryState.value, acc, 0.56f)
+            val rimCol = lerp(acc, Color.White, 0.28f)
             val ctr = Offset(size.width / 2f, size.height / 2f)
-            val minSide = minOf(size.width, size.height).coerceAtLeast(1f)
-            val baseRad = minSide * 0.78f
-            val lobeRad = minSide * 0.66f
-            val primaryBrush = Brush.radialGradient(
-                0.00f to acc,
-                0.46f to acc.copy(alpha = 0.86f),
-                0.74f to acc.copy(alpha = 0.28f),
-                1.00f to Color.Transparent,
-                center = ctr,
-                radius = baseRad
-            )
-            val secondaryBrush = Brush.radialGradient(
-                0.00f to sec,
-                0.52f to sec.copy(alpha = 0.56f),
-                1.00f to Color.Transparent,
-                center = ctr,
-                radius = lobeRad
+            val cornerPx = cornerState.value.dp.toPx()
+            val cornerRad = CornerRadius(cornerPx, cornerPx)
+            val minSpreadPx = 4.5.dp.toPx()
+            val maxExtraPx = 7.5.dp.toPx()
+            val rimStrokePx = 2.4.dp.toPx()
+
+            val contourBrush = Brush.linearGradient(
+                colors = listOf(glowMain, glowSub, glowMain),
+                start = Offset.Zero,
+                end = Offset(size.width, size.height)
             )
 
             onDrawBehind {
                 @Suppress("UNUSED_VARIABLE")
                 val tick = frameTick.intValue
+                val vis = visState.value().coerceIn(0f, 1f)
+                if (vis <= 0.01f) return@onDrawBehind
+
                 val pres = presenceRef[0]
                 val p = pulseRef[0]
                 if (pres <= 0.004f && p <= 0.004f) return@onDrawBehind
 
                 val coverSc = scaleState.value
-                val phase = phaseRef[0]
-                val drift = minSide * (0.026f + 0.024f * p)
-                val dx = cos(phase) * drift
-                val dy = sin(phase * 0.83f) * drift
+                val spreadPx = minSpreadPx + maxExtraPx * p
+                val totalAlpha = ((pres * 0.13f + p * 0.30f).coerceIn(0f, 0.43f)) * vis
+                val rimAlpha = ((pres * 0.10f + p * 0.28f).coerceIn(0f, 0.38f)) * vis
 
-                val mainAlpha = (pres * 0.23f + p * 0.41f).coerceIn(0f, 0.66f)
-                val mainSc = coverSc * (0.94f + 0.06f * pres + 0.17f * p)
                 withTransform({
-                    translate(left = dx * 0.5f, top = dy * 0.5f)
-                    scale(scaleX = mainSc, scaleY = mainSc, pivot = ctr)
+                    scale(scaleX = coverSc, scaleY = coverSc, pivot = ctr)
                 }) {
-                    drawCircle(brush = primaryBrush, radius = baseRad, center = ctr, alpha = mainAlpha)
-                }
+                    val layers = 7
+                    val weightSum = 4.12f
+                    for (k in layers - 1 downTo 0) {
+                        val u = (k + 1).toFloat() / layers.toFloat()
+                        val halfW = spreadPx * (u * u * 0.65f + u * 0.35f)
+                        val wFactor = 1f - u * 0.72f
+                        val layerAlpha = (totalAlpha * wFactor / weightSum).coerceIn(0f, 0.22f)
+                        if (layerAlpha > 0.002f) {
+                            drawRoundRect(
+                                brush = contourBrush,
+                                topLeft = Offset.Zero,
+                                size = size,
+                                cornerRadius = cornerRad,
+                                alpha = layerAlpha,
+                                style = Stroke(width = halfW * 2f)
+                            )
+                        }
+                    }
 
-                val secAlpha = (pres * 0.15f + p * 0.24f).coerceIn(0f, 0.42f)
-                val secSc = coverSc * (0.96f + 0.04f * pres + 0.13f * p)
-                withTransform({
-                    translate(left = -dx, top = -dy)
-                    scale(scaleX = secSc, scaleY = secSc, pivot = ctr)
-                }) {
-                    drawCircle(brush = secondaryBrush, radius = lobeRad, center = ctr, alpha = secAlpha)
+                    if (rimAlpha > 0.003f) {
+                        drawRoundRect(
+                            color = rimCol,
+                            topLeft = Offset.Zero,
+                            size = size,
+                            cornerRadius = cornerRad,
+                            alpha = rimAlpha,
+                            style = Stroke(width = rimStrokePx)
+                        )
+                    }
                 }
             }
         }

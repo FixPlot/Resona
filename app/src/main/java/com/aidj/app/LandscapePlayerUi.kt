@@ -595,8 +595,13 @@ internal fun LandscapePlayerView(
                     isPcRemote = unified.isPcRemote,
                     accent = accent,
                     secondary = bgTop,
+                    cornerDp = theme.coverCornerDp,
                     coverScale = coverPlayScale,
-                    modifier = Modifier.fillMaxSize()
+                    visibilityProvider = {
+                        if (unified.isPcRemote) 1f
+                        else (1f - pagerState.currentPageOffsetFraction.absoluteValue * 2.6f).coerceIn(0f, 1f)
+                    },
+                    modifier = Modifier.fillMaxSize().padding(5.dp)
                 )
             Box(
                 modifier = Modifier
