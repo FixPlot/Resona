@@ -631,6 +631,20 @@ internal fun DjScreen(
                                     )
 
                                     Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
+                                        Box(
+                                            modifier = Modifier.fillMaxWidth().height(coverSize + 12.dp),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            CoverPulseHalo(
+                                                enabled = theme.coverPulseHalo,
+                                                isPlaying = unified.isPlaying,
+                                                isUiActive = playerUiActive && activeScreen == ActiveScreen.PLAYER,
+                                                isPcRemote = unified.isPcRemote,
+                                                accent = accent,
+                                                secondary = bgTop,
+                                                coverScale = coverPlayScale,
+                                                modifier = Modifier.size(coverSize)
+                                            )
                                         if (unified.isPcRemote) {
                                             val shape = RoundedCornerShape(theme.coverCornerDp.dp)
                                             var pcDragX by remember { mutableFloatStateOf(0f) }
@@ -825,6 +839,8 @@ internal fun DjScreen(
                                                     }
                                                 }
                                             }
+                                        }
+
                                         }
 
                                         Spacer(Modifier.height(8.dp))

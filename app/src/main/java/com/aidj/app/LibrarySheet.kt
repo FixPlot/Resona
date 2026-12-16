@@ -1,5 +1,16 @@
 package com.aidj.app
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -246,9 +257,7 @@ fun LibraryScreenContent(
 
     val tracksWord = if (en) "tracks" else "треков"
     val miniPad = LocalMiniPlayerBottomInset.current
-    val activeCustomPlaylist = remember(drill, playlists) {
-        (drill as? LibDrillDown.PlaylistView)?.let { pv -> playlists.firstOrNull { it.id == pv.id && it.isCustom } }
-    }
+
 
     Column(Modifier.fillMaxSize().background(Color(0xFF0A0D14).copy(alpha = if (th.bottomGradStrength > 0 && th.bottomGradForLists) 0.44f else 0.72f)).statusBarsPadding().padding(horizontal = 16.dp).padding(top = 12.dp, bottom = 6.dp)) {
         LazyRow(horizontalArrangement = Arrangement.spacedBy(7.dp), modifier = Modifier.fillMaxWidth()) {
@@ -259,15 +268,55 @@ fun LibraryScreenContent(
                     LibCategory.PLAYLISTS -> if (playlists.isNotEmpty()) " (${playlists.size})" else ""
                     else -> ""
                 }
-                Box(Modifier.clip(RoundedCornerShape(50)).background(if (sel) accent else Color.White.copy(alpha = 0.08f)).clickable { UiSessionState.libReturnToSearch = false; drill = null; cat = c }.padding(horizontal = 13.dp, vertical = 7.dp)) {
-                    Text((if (en) c.en else c.ru) + suf, color = if (sel) Color(0xFF0A0B0F) else Color.White.copy(alpha = 0.86f), fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                val chipBg by animateColorAsState(if (sel) accent else Color.White.copy(alpha = 0.08f), tween(180), label = "libChipBg")
+                val chipTxt by animateColorAsState(if (sel) Color(0xFF0A0B0F) else Color.White.copy(alpha = 0.86f), tween(180), label = "libChipTxt")
+                Box(Modifier.clip(RoundedCornerShape(50)).background(chipBg).clickable { Haptics.tick(ctx, view); UiSessionState.libReturnToSearch = false; drill = null; cat = c }.padding(horizontal = 13.dp, vertical = 7.dp)) {
+                    Text((if (en) c.en else c.ru) + suf, color = chipTxt, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                 }
             }
         }
         Spacer(Modifier.height(10.dp))
 
-        val curDrill = drill
-        if (curDrill != null) {
+        AnimatedContent(
+            targetState = cat to drill,
+            transitionSpec = {
+                val (fromCat, fromDrill) = initialState
+                val (toCat, toDrill) = targetState
+                when {
+                    fromDrill == null && toDrill != null -> {
+                        (slideInHorizontally(tween(240, easing = FastOutSlowInEasing)) { it / 5 } +
+                            fadeIn(tween(210))) togetherWith
+                            (slideOutHorizontally(tween(180, easing = FastOutSlowInEasing)) { -it / 10 } +
+                                scaleOut(tween(180, easing = FastOutSlowInEasing), targetScale = 0.95f) +
+                                fadeOut(tween(125)))
+                    }
+                    fromDrill != null && toDrill == null -> {
+                        (slideInHorizontally(tween(240, easing = FastOutSlowInEasing)) { -it / 10 } +
+                            scaleIn(tween(240, easing = FastOutSlowInEasing), initialScale = 0.95f) +
+                            fadeIn(tween(210))) togetherWith
+                            (slideOutHorizontally(tween(180, easing = FastOutSlowInEasing)) { it / 5 } +
+                                fadeOut(tween(120)))
+                    }
+                    fromDrill == null && toDrill == null && fromCat != toCat -> {
+                        val forward = toCat.ordinal > fromCat.ordinal
+                        (slideInHorizontally(tween(210, easing = FastOutSlowInEasing)) { if (forward) it / 10 else -it / 10 } +
+                            fadeIn(tween(180))) togetherWith
+                            (slideOutHorizontally(tween(140, easing = FastOutSlowInEasing)) { if (forward) -it / 14 else it / 14 } +
+                                fadeOut(tween(100)))
+                    }
+                    else -> {
+                        fadeIn(tween(180)) togetherWith fadeOut(tween(110))
+                    }
+                }
+            },
+            modifier = Modifier.fillMaxWidth().weight(1f),
+            label = "libContentNav"
+        ) { (curCat, curDrill) ->
+            Column(Modifier.fillMaxSize()) {
+            if (curDrill != null) {
+                val activeCustomPlaylist = remember(curDrill, playlists) {
+                    (curDrill as? LibDrillDown.PlaylistView)?.let { pv -> playlists.firstOrNull { it.id == pv.id && it.isCustom } }
+                }
             val drillStats = if (curDrill is LibDrillDown.TracksHubView) PlaybackStatsStore.stats.collectAsState().value else emptyMap()
             val (hdrTitle, hdrSub, list) = remember(curDrill, st.allTracks, playlists, drillStats, genreMap, sortBy, sortAsc, en) {
                 when (curDrill) {
@@ -425,7 +474,7 @@ fun LibraryScreenContent(
                 }
             }
         } else {
-            when (cat) {
+            when (curCat) {
                 LibCategory.TRACKS -> {
                     val hubStats by PlaybackStatsStore.stats.collectAsState()
                     val hubRows = remember(st.allTracks, hubStats) {
@@ -630,6 +679,8 @@ fun LibraryScreenContent(
                     scrollable = true,
                     onPlayTrack = { tr -> onPlayTrack(tr); onOpenPlayer() }
                 )
+            }
+            }
             }
         }
     }

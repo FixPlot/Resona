@@ -585,8 +585,22 @@ internal fun LandscapePlayerView(
         ) {
             // Left: Square Swipable Cover Art (Local Pager or PC Remote Card)
             Box(
+                modifier = Modifier.size(coverSize),
+                contentAlignment = Alignment.Center
+            ) {
+                CoverPulseHalo(
+                    enabled = theme.coverPulseHalo,
+                    isPlaying = unified.isPlaying,
+                    isUiActive = isUiActive,
+                    isPcRemote = unified.isPcRemote,
+                    accent = accent,
+                    secondary = bgTop,
+                    coverScale = coverPlayScale,
+                    modifier = Modifier.fillMaxSize()
+                )
+            Box(
                 modifier = Modifier
-                    .size(coverSize)
+                    .fillMaxSize()
                     .clipToBounds()
                     .pointerInput(Unit) {
                         var dy = 0f
@@ -770,6 +784,7 @@ internal fun LandscapePlayerView(
                         }
                     }
                 }
+            }
             }
 
             // Right: Track Meta + Controls + Wide Waveform OR Inline Lyrics

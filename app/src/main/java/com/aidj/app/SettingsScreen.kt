@@ -116,7 +116,7 @@ fun SettingsScreenContent(
                     onOpenUpdateSheet = onOpenUpdateSheet
                 )
             }
-            Spacer(Modifier.height(14.dp))
+            Spacer(Modifier.height(14.dp + LocalMiniPlayerBottomInset.current))
         }
     }
 
@@ -166,9 +166,18 @@ fun SettingsScreenContent(
                 targetState = section,
                 transitionSpec = {
                     val forward = targetState != null && initialState == null
-                    val dir = if (forward) 1 else -1
-                    (slideInHorizontally(tween(230, easing = FastOutSlowInEasing)) { dir * it / 6 } + fadeIn(tween(200))) togetherWith
-                        (slideOutHorizontally(tween(180, easing = FastOutSlowInEasing)) { -dir * it / 6 } + fadeOut(tween(140)))
+                    if (forward) {
+                        (slideInHorizontally(tween(240, easing = FastOutSlowInEasing)) { it / 5 } + fadeIn(tween(210))) togetherWith
+                            (slideOutHorizontally(tween(180, easing = FastOutSlowInEasing)) { -it / 10 } +
+                                scaleOut(tween(180, easing = FastOutSlowInEasing), targetScale = 0.95f) +
+                                fadeOut(tween(125)))
+                    } else {
+                        (slideInHorizontally(tween(240, easing = FastOutSlowInEasing)) { -it / 10 } +
+                            scaleIn(tween(240, easing = FastOutSlowInEasing), initialScale = 0.95f) +
+                            fadeIn(tween(210))) togetherWith
+                            (slideOutHorizontally(tween(180, easing = FastOutSlowInEasing)) { it / 5 } +
+                                fadeOut(tween(120)))
+                    }
                 },
                 modifier = Modifier.fillMaxSize(),
                 label = "settingsNav"
@@ -468,7 +477,7 @@ private fun SettingsRootMenu(
             lineHeight = 16.sp,
             modifier = Modifier.padding(horizontal = 6.dp)
         )
-        Spacer(Modifier.height(8.dp))
+        Spacer(Modifier.height(8.dp + LocalMiniPlayerBottomInset.current))
     }
 }
 
@@ -591,6 +600,12 @@ private fun AppearanceSettingsContent(theme: ThemeConfig, accent: Color, onOpenC
             SegmentedChoice(listOf(WaveformStyle.TAPE to s.waveTape, WaveformStyle.STATIC to s.waveStatic), theme.waveformStyle, accent) { w -> ThemeStore.update { it.copy(waveformStyle = w) } }
             Spacer(Modifier.height(6.dp))
             ToggleRow(s.showRemTitle, s.showRemSub, theme.showRemaining, accent) { v -> ThemeStore.update { it.copy(showRemaining = v) } }
+            ToggleRow(
+                if (s.isEn) "Cover beat halo" else "Пульсирующий ореол обложки",
+                if (s.isEn) "Soft glowing aura behind cover art pulsing to the bass" else "Мягкое свечение за обложкой, дышащее в такт басу и ритму",
+                theme.coverPulseHalo,
+                accent
+            ) { v -> ThemeStore.update { it.copy(coverPulseHalo = v) } }
             ToggleRow(
                 if (s.isEn) "Custom volume bar" else "Кастомная панель громкости",
                 if (s.isEn) "Replaces system volume popup inside Resona" else "Заменяет системную полоску внутри плеера на раскрывающуюся пилюлю",
