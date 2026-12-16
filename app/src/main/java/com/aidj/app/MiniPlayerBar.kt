@@ -154,16 +154,6 @@ fun MiniPlayerBar(
         animationSpec = spring(dampingRatio = 0.62f, stiffness = 600f),
         label = "miniPlayScale"
     )
-    val playBtnBg by animateColorAsState(
-        targetValue = if (playingNow) accent.copy(alpha = 0.17f) else Color.White.copy(alpha = 0.09f),
-        animationSpec = tween(200),
-        label = "miniPlayBg"
-    )
-    val playBtnBorder by animateColorAsState(
-        targetValue = if (playingNow) accent.copy(alpha = 0.42f) else Color.White.copy(alpha = 0.14f),
-        animationSpec = tween(200),
-        label = "miniPlayBorder"
-    )
 
     Box(
         modifier = Modifier
@@ -328,14 +318,12 @@ fun MiniPlayerBar(
 
                 Box(
                     modifier = Modifier
-                        .size(40.dp)
+                        .size(44.dp)
                         .graphicsLayer {
                             scaleX = playBtnScale
                             scaleY = playBtnScale
                         }
                         .clip(CircleShape)
-                        .background(playBtnBg)
-                        .border(0.6.dp, playBtnBorder, CircleShape)
                         .clickable(
                             interactionSource = playBtnInteraction,
                             indication = null
@@ -347,8 +335,8 @@ fun MiniPlayerBar(
                 ) {
                     MorphingPlayPauseIcon(
                         isPlaying = playingNow,
-                        tint = if (playingNow) accent else Color.White,
-                        size = 18.dp
+                        tint = Color.White,
+                        size = 22.dp
                     )
                 }
             }
