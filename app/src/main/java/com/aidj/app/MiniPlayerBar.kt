@@ -1,11 +1,25 @@
 package com.aidj.app
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
@@ -16,9 +30,11 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -30,15 +46,6 @@ import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlin.math.abs
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
-import androidx.compose.ui.graphics.graphicsLayer
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -106,6 +113,14 @@ fun MiniPlayerBar(
         }
     }
 
+    var dragOffsetY by remember { mutableFloatStateOf(0f) }
+    val animDragY by animateFloatAsState(
+        targetValue = dragOffsetY,
+        animationSpec = spring(dampingRatio = 0.74f, stiffness = 520f),
+        label = "miniDragY"
+    )
+    val liftFrac = (-animDragY / 44f).coerceIn(0f, 1f)
+
     val trackAlpha by animateFloatAsState(
         targetValue = if (showInlineVolume) 0f else 1f,
         animationSpec = tween(150, easing = FastOutSlowInEasing),
@@ -117,165 +132,236 @@ fun MiniPlayerBar(
         label = "miniTrackShift"
     )
 
-    Column(
+    val playingNow = if (isPc) conn.pcState.isPlaying else st.isPlaying
+    val isMixingNow = if (isPc) conn.pcState.isMixing else st.isMixing
+    val cardShape = RoundedCornerShape(16.dp)
+    val cardBg = Color(0xFF121622).copy(
+        alpha = if (th.bottomGradStrength > 0 && th.bottomGradForLists) 0.86f else 0.94f
+    )
+    val borderCol by animateColorAsState(
+        targetValue = when {
+            showInlineVolume || isMixingNow -> accent.copy(alpha = 0.48f)
+            else -> Color.White.copy(alpha = 0.13f)
+        },
+        animationSpec = tween(220),
+        label = "miniBorderCol"
+    )
+
+    val playBtnInteraction = remember { MutableInteractionSource() }
+    val playBtnPressed by playBtnInteraction.collectIsPressedAsState()
+    val playBtnScale by animateFloatAsState(
+        targetValue = if (playBtnPressed) 0.88f else 1f,
+        animationSpec = spring(dampingRatio = 0.62f, stiffness = 600f),
+        label = "miniPlayScale"
+    )
+    val playBtnBg by animateColorAsState(
+        targetValue = if (playingNow) accent.copy(alpha = 0.17f) else Color.White.copy(alpha = 0.09f),
+        animationSpec = tween(200),
+        label = "miniPlayBg"
+    )
+    val playBtnBorder by animateColorAsState(
+        targetValue = if (playingNow) accent.copy(alpha = 0.42f) else Color.White.copy(alpha = 0.14f),
+        animationSpec = tween(200),
+        label = "miniPlayBorder"
+    )
+
+    Box(
         modifier = Modifier
             .fillMaxWidth()
-            .background(Color(0xFF0E111A).copy(alpha = if (th.bottomGradStrength > 0 && th.bottomGradForLists) 0.56f else 0.94f))
+            .padding(horizontal = 10.dp)
+            .padding(top = 4.dp, bottom = 8.dp)
+            .graphicsLayer {
+                translationY = animDragY
+                val sc = 1f + 0.018f * liftFrac
+                scaleX = sc
+                scaleY = sc
+            }
             .pointerInput(Unit) {
-                var dy = 0f
                 detectVerticalDragGestures(
-                    onDragStart = { dy = 0f },
-                    onVerticalDrag = { _, a -> dy += a },
-                    onDragEnd = { if (dy < -55f) curExpand() }
+                    onDragStart = { dragOffsetY = 0f },
+                    onVerticalDrag = { _, dy ->
+                        dragOffsetY = (dragOffsetY + dy * 0.58f).coerceIn(-46f, 10f)
+                    },
+                    onDragEnd = {
+                        val open = dragOffsetY < -22f
+                        dragOffsetY = 0f
+                        if (open) {
+                            Haptics.tick(ctx, view)
+                            curExpand()
+                        }
+                    },
+                    onDragCancel = { dragOffsetY = 0f }
                 )
             }
     ) {
-        Box(Modifier.fillMaxWidth().height(0.6.dp).background(if (showInlineVolume) accent.copy(alpha = 0.42f) else Color.White.copy(alpha = 0.10f)))
-
-        Row(
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(62.dp)
-                .padding(end = 10.dp),
-            verticalAlignment = Alignment.CenterVertically
+                .shadow(14.dp, cardShape, ambientColor = Color.Black, spotColor = Color.Black)
+                .clip(cardShape)
+                .background(cardBg)
+                .border(0.75.dp, borderCol, cardShape)
         ) {
-            Box(
+            Row(
                 modifier = Modifier
-                    .weight(1f)
-                    .fillMaxHeight()
+                    .fillMaxWidth()
+                    .height(58.dp)
+                    .padding(end = 10.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
                 Box(
                     modifier = Modifier
-                        .fillMaxSize()
-                        .graphicsLayer {
-                            alpha = trackAlpha
-                            translationY = trackShiftY
-                        }
+                        .weight(1f)
+                        .fillMaxHeight()
                 ) {
-        if (isPc) {
-                        val pc = conn.pcState
-                        Row(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .clickable(enabled = !showInlineVolume) { onExpand() }
-                                .padding(start = 12.dp, end = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Box(
-                                Modifier.size(44.dp).clip(RoundedCornerShape(10.dp)).background(accent.copy(alpha = 0.16f)),
-                                contentAlignment = Alignment.Center
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .graphicsLayer {
+                                alpha = trackAlpha
+                                translationY = trackShiftY
+                            }
+                    ) {
+                        if (isPc) {
+                            val pc = conn.pcState
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .clickable(enabled = !showInlineVolume) { onExpand() }
+                                    .padding(start = 10.dp, end = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                val art = pc.art
-                                if (art != null) Image(art, null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
-                                else IconLaptop(accent, 20.dp)
-                            }
-                            Spacer(Modifier.width(12.dp))
-                            Column(Modifier.weight(1f)) {
-                                Text(
-                                    text = pc.title.ifBlank { "Resona Desktop" },
-                                    color = Color.White,
-                                    fontSize = 14.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Text(
-                                    text = "PC · ${pc.artist.ifBlank { pc.deviceName }}",
-                                    color = accent,
-                                    fontSize = 12.sp,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        }
-                    } else {
-                        HorizontalPager(
-                            state = pagerState,
-                            userScrollEnabled = !showInlineVolume,
-                            beyondViewportPageCount = 1,
-                            modifier = Modifier.fillMaxSize()
-                        ) { page ->
-                            val tr = st.queue.getOrNull(page) ?: st.current
-                            if (tr != null) {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .clickable(enabled = !showInlineVolume) { onExpand() }
-                                        .padding(start = 12.dp, end = 8.dp),
-                                    verticalAlignment = Alignment.CenterVertically
+                                Box(
+                                    Modifier.size(42.dp).clip(RoundedCornerShape(10.dp)).background(accent.copy(alpha = 0.16f)),
+                                    contentAlignment = Alignment.Center
                                 ) {
-                                    TrackThumb(tr, accent, 44.dp)
-                                    Spacer(Modifier.width(12.dp))
-                                    Column(Modifier.weight(1f)) {
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                        ) {
-                                            if (page == st.queueIndex && aiUi.isSpeaking) {
-                                                Box(Modifier.size(7.dp).clip(CircleShape).background(Color(0xFFEF4444)))
+                                    val art = pc.art
+                                    if (art != null) Image(art, null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                                    else IconLaptop(accent, 19.dp)
+                                }
+                                Spacer(Modifier.width(11.dp))
+                                Column(Modifier.weight(1f)) {
+                                    Text(
+                                        text = pc.title.ifBlank { "Resona Desktop" },
+                                        color = Color.White,
+                                        fontSize = 13.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = "PC · ${pc.artist.ifBlank { pc.deviceName }}",
+                                        color = accent,
+                                        fontSize = 11.5.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        } else {
+                            HorizontalPager(
+                                state = pagerState,
+                                userScrollEnabled = !showInlineVolume,
+                                beyondViewportPageCount = 1,
+                                modifier = Modifier.fillMaxSize()
+                            ) { page ->
+                                val tr = st.queue.getOrNull(page) ?: st.current
+                                if (tr != null) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .clickable(enabled = !showInlineVolume) { onExpand() }
+                                            .padding(start = 10.dp, end = 8.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        TrackThumb(tr, accent, 42.dp)
+                                        Spacer(Modifier.width(11.dp))
+                                        Column(Modifier.weight(1f)) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                            ) {
+                                                if (page == st.queueIndex && aiUi.isSpeaking) {
+                                                    Box(Modifier.size(7.dp).clip(CircleShape).background(Color(0xFFEF4444)))
+                                                }
+                                                Text(
+                                                    text = tr.title,
+                                                    color = Color.White,
+                                                    fontSize = 13.5.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
                                             }
                                             Text(
-                                                text = tr.title,
-                                                color = Color.White,
-                                                fontSize = 14.sp,
-                                                fontWeight = FontWeight.Bold,
+                                                text = if (page == st.queueIndex && st.isMixing) "MIX · ${tr.artist}" else tr.artist,
+                                                color = if (page == st.queueIndex && st.isMixing) accent else Color.White.copy(alpha = 0.64f),
+                                                fontSize = 11.5.sp,
                                                 maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis
                                             )
                                         }
-                                        Text(
-                                            text = if (page == st.queueIndex && st.isMixing) "MIX · ${tr.artist}" else tr.artist,
-                                            color = if (page == st.queueIndex && st.isMixing) accent else Color.White.copy(alpha = 0.64f),
-                                            fontSize = 12.sp,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
                                     }
                                 }
                             }
                         }
                     }
+
+                    AnimatedVisibility(
+                        visible = showInlineVolume,
+                        enter = fadeIn(tween(160, easing = FastOutSlowInEasing)) +
+                            slideInVertically(tween(190, easing = FastOutSlowInEasing)) { it / 3 },
+                        exit = fadeOut(tween(130)) +
+                            slideOutVertically(tween(160, easing = FastOutSlowInEasing)) { it / 3 },
+                        modifier = Modifier.fillMaxSize()
+                    ) {
+                        MiniPlayerInlineVolumeBar(
+                            hud = volumeHud,
+                            outState = outState,
+                            conn = conn,
+                            jam = jam,
+                            accent = accent,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
                 }
 
-                androidx.compose.animation.AnimatedVisibility(
-                    visible = showInlineVolume,
-                    enter = fadeIn(tween(160, easing = FastOutSlowInEasing)) +
-                        slideInVertically(tween(190, easing = FastOutSlowInEasing)) { it / 3 },
-                    exit = fadeOut(tween(130)) +
-                        slideOutVertically(tween(160, easing = FastOutSlowInEasing)) { it / 3 },
-                    modifier = Modifier.fillMaxSize()
+                Box(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .graphicsLayer {
+                            scaleX = playBtnScale
+                            scaleY = playBtnScale
+                        }
+                        .clip(CircleShape)
+                        .background(playBtnBg)
+                        .border(0.6.dp, playBtnBorder, CircleShape)
+                        .clickable(
+                            interactionSource = playBtnInteraction,
+                            indication = null
+                        ) {
+                            Haptics.tick(ctx, view)
+                            onToggle()
+                        },
+                    contentAlignment = Alignment.Center
                 ) {
-                    MiniPlayerInlineVolumeBar(
-                        hud = volumeHud,
-                        outState = outState,
-                        conn = conn,
-                        jam = jam,
-                        accent = accent,
-                        modifier = Modifier.fillMaxSize()
+                    MorphingPlayPauseIcon(
+                        isPlaying = playingNow,
+                        tint = if (playingNow) accent else Color.White,
+                        size = 18.dp
                     )
                 }
             }
 
-            val playingNow = if (isPc) conn.pcState.isPlaying else st.isPlaying
-            Box(
-                modifier = Modifier
-                    .size(44.dp)
-                    .clip(CircleShape)
-                    .clickable { onToggle() },
-                contentAlignment = Alignment.Center
-            ) {
-                MorphingPlayPauseIcon(isPlaying = playingNow, tint = Color.White, size = 22.dp)
-            }
+            MiniProgressLine(
+                trackId = if (isPc) conn.pcState.trackId else (st.current?.id ?: 0L),
+                durationMs = if (isPc) conn.pcState.durMs else st.durationMs,
+                isPlaying = playingNow,
+                externalPosMs = if (isPc) conn.pcState.posMs else null,
+                externalSyncedAtMs = if (isPc) conn.pcState.syncedAtMs else 0L,
+                accent = accent
+            )
         }
-
-        MiniProgressLine(
-            trackId = if (isPc) conn.pcState.trackId else (st.current?.id ?: 0L),
-            durationMs = if (isPc) conn.pcState.durMs else st.durationMs,
-            isPlaying = if (isPc) conn.pcState.isPlaying else st.isPlaying,
-            externalPosMs = if (isPc) conn.pcState.posMs else null,
-            externalSyncedAtMs = if (isPc) conn.pcState.syncedAtMs else 0L,
-            accent = accent
-        )
     }
 }
 
@@ -355,7 +441,7 @@ private fun MiniProgressLine(
         }
     }
 
-    Canvas(Modifier.fillMaxWidth().height(2.dp)) {
+    Canvas(Modifier.fillMaxWidth().height(2.5.dp)) {
         val frac = if (curDur > 0L) (smooth.longValue.toFloat() / curDur).coerceIn(0f, 1f) else 0f
         drawRect(Color.White.copy(alpha = 0.08f), Offset.Zero, size)
         if (frac > 0f) {

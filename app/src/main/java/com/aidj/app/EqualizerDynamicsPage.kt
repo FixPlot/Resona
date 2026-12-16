@@ -582,7 +582,7 @@ internal fun CompressorOutputPage(
             compCard()
             outputCard()
             audioEngineCard()
-            Spacer(Modifier.height(4.dp))
+            Spacer(Modifier.height(4.dp + LocalMiniPlayerBottomInset.current))
         }
     }
 }

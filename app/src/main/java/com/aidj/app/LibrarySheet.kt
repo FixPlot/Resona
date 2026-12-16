@@ -245,6 +245,7 @@ fun LibraryScreenContent(
     }
 
     val tracksWord = if (en) "tracks" else "треков"
+    val miniPad = LocalMiniPlayerBottomInset.current
     val activeCustomPlaylist = remember(drill, playlists) {
         (drill as? LibDrillDown.PlaylistView)?.let { pv -> playlists.firstOrNull { it.id == pv.id && it.isCustom } }
     }
@@ -390,7 +391,7 @@ fun LibraryScreenContent(
                 val isTop100 = curDrill is LibDrillDown.TracksHubView && curDrill.kind == TracksSmartKind.TOP_100
                 val drillListState = rememberSessionLazyListState("lib_drill_$curDrill")
                 Box(Modifier.fillMaxWidth().weight(1f)) {
-                    LazyColumn(Modifier.fillMaxSize().padding(end = 9.dp), state = drillListState, contentPadding = PaddingValues(bottom = 10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    LazyColumn(Modifier.fillMaxSize().padding(end = 9.dp), state = drillListState, contentPadding = PaddingValues(bottom = 10.dp + miniPad), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         itemsIndexed(list, key = { _, tr -> tr.id }, contentType = { _, _ -> "track" }) { idx, tr ->
                             val plays = if (isTop100) (drillStats[tr.id]?.playCount ?: 0) else 0
                             TrackListRow(tr, st.current?.id == tr.id, tr.id in favIds, accent, { openTrack(list, idx, tr, drillCtxLabel) }, { FavoritesStore.toggle(tr.id) }, { Haptics.tick(ctx, view); onOpenTrackMenu(tr, activeCustomPlaylist) }, playCount = plays)
@@ -400,6 +401,7 @@ fun LibraryScreenContent(
                         state = drillListState,
                         itemCount = list.size,
                         accent = accent,
+                        modifier = Modifier.padding(bottom = miniPad),
                         labelForIndex = { idx ->
                             val tr = list.getOrNull(idx)
                             if (tr == null) ""
@@ -468,7 +470,7 @@ fun LibraryScreenContent(
                             }
                         }
                     }
-                    LazyColumn(Modifier.fillMaxSize(), state = rememberSessionLazyListState("lib_tracks_hub"), contentPadding = PaddingValues(bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    LazyColumn(Modifier.fillMaxSize(), state = rememberSessionLazyListState("lib_tracks_hub"), contentPadding = PaddingValues(bottom = 12.dp + miniPad), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         if (hubLand) {
                             items(hubRows.chunked(2), key = { it.first().first.name }) { pair ->
                                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -607,7 +609,7 @@ fun LibraryScreenContent(
                     else {
                         val favListState = rememberSessionLazyListState("lib_favs")
                         Box(Modifier.fillMaxWidth().weight(1f)) {
-                            LazyColumn(Modifier.fillMaxSize().padding(end = 9.dp), state = favListState, contentPadding = PaddingValues(bottom = 10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            LazyColumn(Modifier.fillMaxSize().padding(end = 9.dp), state = favListState, contentPadding = PaddingValues(bottom = 10.dp + miniPad), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                 itemsIndexed(favList, key = { _, tr -> tr.id }, contentType = { _, _ -> "track" }) { idx, tr ->
                                     TrackListRow(tr, st.current?.id == tr.id, true, accent, { openTrack(favList, idx, tr, favCtx) }, { FavoritesStore.toggle(tr.id) }, { Haptics.tick(ctx, view); onOpenTrackMenu(tr, null) })
                                 }
@@ -616,6 +618,7 @@ fun LibraryScreenContent(
                                 state = favListState,
                                 itemCount = favList.size,
                                 accent = accent,
+                                modifier = Modifier.padding(bottom = miniPad),
                                 labelForIndex = { idx -> "#${idx + 1}" }
                             )
                         }
@@ -962,9 +965,10 @@ private fun GroupList(groups: List<GroupCardInfo>, accent: Color, stateKey: Stri
         }
     }
     val groupListState = rememberSessionLazyListState(stateKey)
+    val miniPad = LocalMiniPlayerBottomInset.current
     val rowCount = if (isLand) (groups.size + 1) / 2 else groups.size
     Box(Modifier.fillMaxSize()) {
-        LazyColumn(Modifier.fillMaxSize().padding(end = 9.dp), state = groupListState, contentPadding = PaddingValues(bottom = 10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        LazyColumn(Modifier.fillMaxSize().padding(end = 9.dp), state = groupListState, contentPadding = PaddingValues(bottom = 10.dp + miniPad), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             if (isLand) {
                 items(groups.chunked(2), key = { it.first().key }) { pair ->
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -983,6 +987,7 @@ private fun GroupList(groups: List<GroupCardInfo>, accent: Color, stateKey: Stri
             state = groupListState,
             itemCount = rowCount,
             accent = accent,
+            modifier = Modifier.padding(bottom = miniPad),
             labelForIndex = { rowIdx ->
                 val gIdx = if (isLand) (rowIdx * 2).coerceAtMost((groups.size - 1).coerceAtLeast(0)) else rowIdx
                 val g = groups.getOrNull(gIdx)
@@ -1136,6 +1141,7 @@ fun SearchScreenContent(
             }
         }
         val searchListState = rememberSessionLazyListState("search_list")
+        val miniPad = LocalMiniPlayerBottomInset.current
         val shownList = if (q.isBlank() && smartFilter == null) filteredTracks.take(80) else filteredTracks
         val searchHeaderCount = (if (matchedArtists.isNotEmpty()) 2 else 0) + (if (matchedAlbums.isNotEmpty()) 2 else 0) + 1
         Box(
@@ -1149,7 +1155,7 @@ fun SearchScreenContent(
         LazyColumn(
             modifier = Modifier.fillMaxSize().padding(end = 9.dp),
             state = searchListState,
-            contentPadding = PaddingValues(bottom = 10.dp + extraImePadDp),
+            contentPadding = PaddingValues(bottom = 10.dp + extraImePadDp + miniPad),
             verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
             if (matchedArtists.isNotEmpty()) {
@@ -1227,6 +1233,7 @@ fun SearchScreenContent(
             state = searchListState,
             itemCount = searchHeaderCount + shownList.size,
             accent = accent,
+            modifier = Modifier.padding(bottom = miniPad),
             labelForIndex = { idx ->
                 val ti = idx - searchHeaderCount
                 if (ti in shownList.indices) "#${ti + 1}" else ""

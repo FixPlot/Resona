@@ -845,6 +845,7 @@ private fun EqualizerMainPage(
             toneAndAutoSection()
             Spacer(Modifier.height(10.dp))
             footerActions()
+            Spacer(Modifier.height(LocalMiniPlayerBottomInset.current))
         }
     }
 

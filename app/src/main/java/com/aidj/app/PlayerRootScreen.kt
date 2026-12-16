@@ -60,7 +60,15 @@ import kotlin.math.roundToInt
 
 
 internal enum class ActiveScreen { PLAYER, LIBRARY, EQUALIZER, SEARCH, LYRICS, SETTINGS }
+private fun ActiveScreen.tabIndex(): Int = when (this) {
+    ActiveScreen.LIBRARY -> 0
+    ActiveScreen.EQUALIZER -> 1
+    ActiveScreen.SEARCH -> 2
+    ActiveScreen.SETTINGS -> 3
+    else -> -1
+}
 internal val LocalAppForeground = staticCompositionLocalOf { true }
+internal val LocalMiniPlayerBottomInset = compositionLocalOf { 0.dp }
 
 @Composable
 internal fun PlayerBackground(
@@ -416,7 +424,16 @@ internal fun DjScreen(
         jam.isActive
     val hudDensity = androidx.compose.ui.platform.LocalDensity.current
     val hudImeOpen = WindowInsets.ime.getBottom(hudDensity) > 0
+    val focusManager = androidx.compose.ui.platform.LocalFocusManager.current
+    val kbController = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
+    LaunchedEffect(activeScreen) {
+        if (activeScreen != ActiveScreen.SEARCH) {
+            kbController?.hide()
+            focusManager.clearFocus(force = true)
+        }
+    }
     val miniPlayerVisible = !isLand && activeScreen != ActiveScreen.PLAYER && (effPcRemote || st.current != null)
+    val miniPlayerBottomInset = if (!isLand && (effPcRemote || st.current != null)) 76.dp else 0.dp
     val inlineVolumeInPlayer = !isLand && activeScreen == ActiveScreen.PLAYER &&
         hasOutputPill && dialogHostCount == 0 && !showDeskMode && !isVisStageOpen && !showOnboarding && !showLyricsEditor
     val inlineVolumeInMiniPlayer = miniPlayerVisible && !hudImeOpen &&
@@ -480,7 +497,7 @@ internal fun DjScreen(
         tween(220), label = "dockbg"
     )
 
-    CompositionLocalProvider(LocalStrings provides s, LocalAppForeground provides isForeground) {
+    CompositionLocalProvider(LocalStrings provides s, LocalAppForeground provides isForeground, LocalMiniPlayerBottomInset provides miniPlayerBottomInset) {
         Box(Modifier.fillMaxSize().background(bgMid)) {
             if (!(activeScreen == ActiveScreen.LYRICS && theme.lyricsFluidBg)) {
                 PlayerBackground(visuals.trackId, visuals.bgBitmap, visuals.defaultBlurBg, theme, bgTop, bgMid, accent, activeScreen == ActiveScreen.PLAYER)
@@ -511,14 +528,45 @@ internal fun DjScreen(
                     AnimatedContent(
                         targetState = activeScreen,
                         transitionSpec = {
-                            if (targetState == ActiveScreen.LYRICS || initialState == ActiveScreen.LYRICS) {
-                                (fadeIn(tween(250, easing = FastOutSlowInEasing)) +
-                                    scaleIn(tween(250, easing = FastOutSlowInEasing), initialScale = 0.96f)) togetherWith
-                                    (fadeOut(tween(180, easing = FastOutSlowInEasing)) +
-                                        scaleOut(tween(180, easing = FastOutSlowInEasing), targetScale = 0.97f))
-                            } else {
-                                fadeIn(tween(200, easing = FastOutSlowInEasing)) togetherWith
-                                    fadeOut(tween(140, easing = FastOutSlowInEasing))
+                            val fromIdx = initialState.tabIndex()
+                            val toIdx = targetState.tabIndex()
+                            when {
+                                targetState == ActiveScreen.LYRICS -> {
+                                    (fadeIn(tween(230, easing = FastOutSlowInEasing)) +
+                                        slideInVertically(tween(250, easing = FastOutSlowInEasing)) { it / 20 } +
+                                        scaleIn(tween(250, easing = FastOutSlowInEasing), initialScale = 0.97f)) togetherWith
+                                        (fadeOut(tween(140, easing = FastOutSlowInEasing)) +
+                                            scaleOut(tween(180, easing = FastOutSlowInEasing), targetScale = 0.95f))
+                                }
+                                initialState == ActiveScreen.LYRICS -> {
+                                    (fadeIn(tween(220, delayMillis = 35, easing = FastOutSlowInEasing)) +
+                                        scaleIn(tween(240, easing = FastOutSlowInEasing), initialScale = 0.96f)) togetherWith
+                                        (fadeOut(tween(130, easing = FastOutSlowInEasing)) +
+                                            slideOutVertically(tween(180, easing = FastOutSlowInEasing)) { it / 20 })
+                                }
+                                initialState == ActiveScreen.PLAYER && toIdx >= 0 -> {
+                                    (fadeIn(tween(220, delayMillis = 35, easing = FastOutSlowInEasing)) +
+                                        slideInVertically(tween(250, easing = FastOutSlowInEasing)) { it / 16 }) togetherWith
+                                        (fadeOut(tween(115, easing = FastOutSlowInEasing)) +
+                                            scaleOut(tween(170, easing = FastOutSlowInEasing), targetScale = 0.94f))
+                                }
+                                targetState == ActiveScreen.PLAYER && fromIdx >= 0 -> {
+                                    (fadeIn(tween(220, delayMillis = 35, easing = FastOutSlowInEasing)) +
+                                        scaleIn(tween(250, easing = FastOutSlowInEasing), initialScale = 0.94f)) togetherWith
+                                        (fadeOut(tween(110, easing = FastOutSlowInEasing)) +
+                                            slideOutVertically(tween(160, easing = FastOutSlowInEasing)) { it / 16 })
+                                }
+                                fromIdx >= 0 && toIdx >= 0 -> {
+                                    val forward = toIdx > fromIdx
+                                    (fadeIn(tween(200, delayMillis = 25, easing = FastOutSlowInEasing)) +
+                                        slideInHorizontally(tween(230, easing = FastOutSlowInEasing)) { if (forward) it / 12 else -it / 12 }) togetherWith
+                                        (fadeOut(tween(105, easing = FastOutSlowInEasing)) +
+                                            slideOutHorizontally(tween(160, easing = FastOutSlowInEasing)) { if (forward) -it / 18 else it / 18 })
+                                }
+                                else -> {
+                                    fadeIn(tween(200, easing = FastOutSlowInEasing)) togetherWith
+                                        fadeOut(tween(120, easing = FastOutSlowInEasing))
+                                }
                             }
                         },
                         label = "mainScreen"
@@ -1173,25 +1221,60 @@ internal fun DjScreen(
                 Column(Modifier.fillMaxSize()) {
                     Box(Modifier.weight(1f).fillMaxWidth()) {
                         mainScreenContent()
-                    }
 
-                    // Persistent swipeable Mini-Player above the bottom bar on all non-player screens
-                    AnimatedVisibility(
-                        visible = activeScreen != ActiveScreen.PLAYER && (effPcRemote || st.current != null),
-                        enter = expandVertically(tween(220, easing = FastOutSlowInEasing)) + fadeIn(tween(180)),
-                        exit = shrinkVertically(tween(180, easing = FastOutSlowInEasing)) + fadeOut(tween(130))
-                    ) {
-                        MiniPlayerBar(
-                            st = st,
-                            conn = conn,
-                            jam = jam,
-                            outState = outState,
-                            volumeHud = volumeHud,
-                            showInlineVolume = volumeHud.visible && inlineVolumeInMiniPlayer,
-                            accent = accent,
-                            onToggle = { PlaybackRouter.togglePlay(ctx) },
-                            onExpand = { activeScreen = ActiveScreen.PLAYER }
-                        )
+                        AnimatedVisibility(
+                            visible = miniPlayerVisible,
+                            enter = fadeIn(tween(200)),
+                            exit = fadeOut(tween(140)),
+                            modifier = Modifier
+                                .align(Alignment.BottomCenter)
+                                .fillMaxWidth()
+                                .height(92.dp)
+                        ) {
+                            Box(
+                                Modifier.fillMaxSize().background(
+                                    Brush.verticalGradient(
+                                        0f to Color.Transparent,
+                                        0.52f to Color(0xFF0A0D14).copy(alpha = 0.56f),
+                                        1f to Color(0xFF0A0D14).copy(alpha = 0.90f)
+                                    )
+                                )
+                            )
+                        }
+
+                        // Floating frosted-glass Mini-Player overlaid cleanly without resizing Player
+                        AnimatedVisibility(
+                            visible = miniPlayerVisible,
+                            enter = slideInVertically(
+                                animationSpec = spring(dampingRatio = 0.78f, stiffness = 420f),
+                                initialOffsetY = { it + 32 }
+                            ) + fadeIn(tween(180)) + scaleIn(
+                                animationSpec = spring(dampingRatio = 0.80f, stiffness = 440f),
+                                initialScale = 0.95f
+                            ),
+                            exit = slideOutVertically(
+                                animationSpec = tween(160, easing = FastOutSlowInEasing),
+                                targetOffsetY = { it + 32 }
+                            ) + fadeOut(tween(115)) + scaleOut(
+                                animationSpec = tween(140),
+                                targetScale = 0.96f
+                            ),
+                            modifier = Modifier
+                                .align(Alignment.BottomCenter)
+                                .fillMaxWidth()
+                        ) {
+                            MiniPlayerBar(
+                                st = st,
+                                conn = conn,
+                                jam = jam,
+                                outState = outState,
+                                volumeHud = volumeHud,
+                                showInlineVolume = volumeHud.visible && inlineVolumeInMiniPlayer,
+                                accent = accent,
+                                onToggle = { PlaybackRouter.togglePlay(ctx) },
+                                onExpand = { activeScreen = ActiveScreen.PLAYER }
+                            )
+                        }
                     }
 
                     // Full-width permanent Poweramp-style Bottom Navigation Bar
@@ -1259,7 +1342,7 @@ internal fun DjScreen(
             val toastBottomPad by animateDpAsState(
                 targetValue = when {
                     isLand -> 16.dp
-                    activeScreen != ActiveScreen.PLAYER && (effPcRemote || st.current != null) -> 136.dp
+                    activeScreen != ActiveScreen.PLAYER && (effPcRemote || st.current != null) -> 144.dp
                     activeScreen == ActiveScreen.PLAYER && (hasOutputPill || volumeHud.visible) && !showDeskMode && !isVisStageOpen -> 118.dp
                     else -> 72.dp
                 },
@@ -1637,6 +1720,11 @@ internal fun BottomNavItem(
         if (selected) accent else Color.White.copy(alpha = 0.84f),
         tween(180), label = "navtint"
     )
+    val navScale by animateFloatAsState(
+        targetValue = if (selected) 1.07f else 1.0f,
+        animationSpec = spring(dampingRatio = 0.60f, stiffness = 460f),
+        label = "navscale"
+    )
     val clickMod = if (onLongClick != null) {
         Modifier.combinedClickable(onClick = onClick, onLongClick = onLongClick)
     } else {
@@ -1651,7 +1739,7 @@ internal fun BottomNavItem(
             .then(clickMod),
         contentAlignment = Alignment.Center
     ) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+        Column(Modifier.graphicsLayer { scaleX = navScale; scaleY = navScale }, horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
             icon(tint)
             if (showDot) {
                 Spacer(Modifier.height(3.dp))

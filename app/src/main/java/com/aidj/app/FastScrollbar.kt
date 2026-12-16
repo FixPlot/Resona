@@ -144,8 +144,9 @@ internal fun BoxScope.LazyListFastScrollbar(
     val curLabelFn by rememberUpdatedState(labelForIndex)
 
     Box(
-        modifier = modifier
+        modifier = Modifier
             .matchParentSize()
+            .then(modifier)
             .onGloballyPositioned { coords ->
                 if (coords.isAttached) {
                     trackTopInRoot = coords.positionInRoot().y
