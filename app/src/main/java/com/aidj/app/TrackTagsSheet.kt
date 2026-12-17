@@ -611,7 +611,7 @@ fun TrackTagEditorSheet(
                     OutlinedTextField(genre, { genre = it }, label = { Text(if (en) "Genre" else "Жанр", fontSize = 12.sp) }, singleLine = true, shape = RoundedCornerShape(12.dp), colors = fc, modifier = Modifier.fillMaxWidth())
 
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
-                        items(QUICK_GENRES) { g ->
+                        items(QUICK_GENRES, key = { it }) { g ->
                             val disp = GenreStore.displayGenre(g, en)
                             val sel = GenreStore.normalizeGenre(genre).equals(g, true)
                             Box(
@@ -674,7 +674,7 @@ fun TrackTagEditorSheet(
 
                                 Text(if (en) "Camelot Key" else "Тональность (Camelot)", color = Color.White.copy(alpha = 0.62f), fontSize = 11.sp)
                                 LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    items(CAMELOT_KEYS) { k ->
+                                    items(CAMELOT_KEYS, key = { it }) { k ->
                                         val sel = camelotKey.equals(k, true)
                                         Box(
                                             Modifier.clip(RoundedCornerShape(8.dp))

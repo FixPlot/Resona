@@ -225,20 +225,22 @@ private fun LbFullChartDialog(kind: LbChartModalKind, stats: LbPeriodStats, look
                 when (kind) {
                     LbChartModalKind.ARTISTS -> {
                         val m = stats.artists.firstOrNull()?.plays?.coerceAtLeast(1)?.toFloat() ?: 1f
-                        itemsIndexed(stats.artists) { i, a ->
-                            LbRankRow(i + 1, a.name, "$scrWord: ${a.plays}", a.plays / m, accent, { LbArtistSquareThumb(a.name, lookup.findArtist(a.name), accent, 40.dp) }, null)
+                        itemsIndexed(stats.artists, key = { i, a -> "lba_${i}_${a.name}" }, contentType = { _, _ -> "lb_rank" }) { i, a ->
+                            val tr = remember(a.name, lookup) { lookup.findArtist(a.name) }
+                            LbRankRow(i + 1, a.name, "$scrWord: ${a.plays}", a.plays / m, accent, { LbArtistSquareThumb(a.name, tr, accent, 40.dp) }, null)
                         }
                     }
                     LbChartModalKind.ALBUMS -> {
                         val m = stats.albums.firstOrNull()?.plays?.coerceAtLeast(1)?.toFloat() ?: 1f
-                        itemsIndexed(stats.albums) { i, al ->
-                            LbRankRow(i + 1, al.title, "${al.artist} · ${al.plays}", al.plays / m, accent, { LbMediaThumb(lookup.findAlbum(al.artist, al.title), al.caaMbid, accent, 40.dp, 0) }, null)
+                        itemsIndexed(stats.albums, key = { i, al -> "lbal_${i}_${al.artist}_${al.title}" }, contentType = { _, _ -> "lb_rank" }) { i, al ->
+                            val tr = remember(al.artist, al.title, lookup) { lookup.findAlbum(al.artist, al.title) }
+                            LbRankRow(i + 1, al.title, "${al.artist} · ${al.plays}", al.plays / m, accent, { LbMediaThumb(tr, al.caaMbid, accent, 40.dp, 0) }, null)
                         }
                     }
                     LbChartModalKind.TRACKS -> {
                         val m = stats.tracks.firstOrNull()?.plays?.coerceAtLeast(1)?.toFloat() ?: 1f
-                        itemsIndexed(stats.tracks) { i, t ->
-                            val tr = lookup.findTrack(t.artist, t.title)
+                        itemsIndexed(stats.tracks, key = { i, t -> "lbt_${i}_${t.artist}_${t.title}" }, contentType = { _, _ -> "lb_rank" }) { i, t ->
+                            val tr = remember(t.artist, t.title, lookup) { lookup.findTrack(t.artist, t.title) }
                             LbRankRow(i + 1, t.title, "${t.artist} · ${t.plays}", t.plays / m, accent, { LbMediaThumb(tr, t.caaMbid, accent, 40.dp, 1) },
                                 if (tr != null) ({ Haptics.tick(ctx, view); DjEngine.playTrackFromLibrary(tr); AppToast.show("▶ ${tr.title}"); onDismiss() }) else null)
                         }

@@ -143,7 +143,7 @@ internal fun AiDjSettingsTab(st: DjUiState, accent: Color) {
                 Column(Modifier.fillMaxWidth().padding(top = 8.dp)) {
                     SectionLabel(if (s.isEn) "Edge Neural voice" else "Голос Edge TTS")
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        items(voices) { ev ->
+                        items(voices, key = { it.name }) { ev ->
                             val sel = active == ev
                             Column(Modifier.clip(RoundedCornerShape(12.dp)).background(if (sel) accent else Color.White.copy(alpha = 0.07f)).clickable { AiDjStore.update { it.copy(edgeVoice = ev) } }.padding(horizontal = 13.dp, vertical = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                                 Text(ev.displayName, color = if (sel) Color(0xFF0A0B0F) else Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
@@ -164,7 +164,7 @@ internal fun AiDjSettingsTab(st: DjUiState, accent: Color) {
         Column(Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 6.dp)) {
             SectionLabel(s.geminiVoice)
             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(GeminiVoice.entries) { v ->
+                items(GeminiVoice.entries, key = { it.name }) { v ->
                     val sel = cfg.voice == v
                     Column(
                         modifier = Modifier.clip(RoundedCornerShape(12.dp))

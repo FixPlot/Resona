@@ -56,6 +56,7 @@ object DjEngine {
 
     internal val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     internal var appCtx: Context? = null
+    @Volatile private var bgStoresInitStarted = false
     private var deckA: ExoPlayer? = null
     private var deckB: ExoPlayer? = null
     private val procA = DeckFxBridge(0)
@@ -447,14 +448,19 @@ object DjEngine {
         PlaybackStatsStore.init(c)
         GenreStore.init(c)
         EqStore.init(c)
-        LastFmStore.init(c)
         AiDjStore.init(c)
-        LibraryAiStore.init(c)
-        LyricsTranslateStore.init(c)
         AiDjController.init(c)
-        RadioStore.init(c)
-        RadioEngine.init(c)
-        PluginManager.init(c)
+        if (!bgStoresInitStarted) {
+            bgStoresInitStarted = true
+            scope.launch(Dispatchers.IO) {
+                LastFmStore.init(c)
+                LibraryAiStore.init(c)
+                LyricsTranslateStore.init(c)
+                RadioStore.init(c)
+                RadioEngine.init(c)
+                PluginManager.init(c)
+            }
+        }
         if (!modeListenerRegistered) {
             modeListenerRegistered = true
             val am = (c.getSystemService(Context.AUDIO_SERVICE) as? AudioManager)?.also { audioManager = it }

@@ -195,7 +195,7 @@ fun DjRequestModalSheet(
                 Text(if (en) "Recent requests" else "Недавние запросы", color = Color.White.copy(alpha = 0.50f), fontSize = 11.sp, fontWeight = FontWeight.Medium)
                 Spacer(Modifier.height(6.dp))
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(7.dp), modifier = Modifier.fillMaxWidth()) {
-                    items(history) { item ->
+                    items(history, key = { it }) { item ->
                         Box(
                             Modifier.clip(RoundedCornerShape(10.dp)).background(Color.White.copy(alpha = 0.045f))
                                 .border(0.5.dp, Color.White.copy(alpha = 0.10f), RoundedCornerShape(10.dp))

@@ -418,7 +418,7 @@ private fun EqualizerMainPage(
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) { IconStar(tc, filled = true, size = 12.dp); Text(cp.name, color = tc, fontSize = 11.5.sp, fontWeight = FontWeight.Bold) }
                 }
             }
-            items(EqPreset.entries) { preset ->
+            items(EqPreset.entries, key = { it.name }) { preset ->
                 val sel = cfg.activeCustomPreset == null && cfg.preset == preset
                 val bg by animateColorAsState(if (sel) accent else Color.White.copy(alpha = 0.08f), tween(180), label = "pbg")
                 val tc by animateColorAsState(if (sel) Color(0xFF0A0B0F) else Color.White.copy(alpha = 0.84f), tween(180), label = "ptc")

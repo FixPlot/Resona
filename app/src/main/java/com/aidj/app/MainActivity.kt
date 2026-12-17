@@ -339,29 +339,24 @@ class MainActivity : ComponentActivity() {
             navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
         )
         ThemeStore.init(this)
-        LyricsForcedAligner.cleanupLegacyOnnxAsync(this)
         VisualizerStore.init(this)
-        AppIconManager.init(this)
-        FavoritesStore.init(this)
-        TrackMetaStore.init(this)
-        PlaylistStore.init(this)
-        PlaybackStatsStore.init(this)
-        LocalStatsStore.init(this)
-        GenreStore.init(this)
         EqStore.init(this)
-        LastFmStore.init(this)
         AiDjStore.init(this)
-        LibraryAiStore.init(this)
-        LyricsTranslateStore.init(this)
-        AiDjController.init(this)
-        RadioStore.init(this)
-        RadioEngine.init(this)
         DjEngine.init(this)
-        PhoneConnectManager.init(this)
-        JamManager.init(this)
-        JamManager.handleDeepLink(intent?.data)
-        AppUpdater.init(this)
-        AppUpdater.checkIfDue(this)
+        val launchData = intent?.data
+        lifecycleScope.launch(Dispatchers.IO) {
+            val app = applicationContext
+            AppIconManager.init(app)
+            PlaylistStore.init(app)
+            PhoneConnectManager.init(app)
+            JamManager.init(app)
+            AppUpdater.init(app)
+            LyricsForcedAligner.cleanupLegacyOnnxAsync(app)
+            withContext(Dispatchers.Main) {
+                if (launchData != null) JamManager.handleDeepLink(launchData)
+                AppUpdater.checkIfDue(app)
+            }
+        }
         val hasAudio = hasAudioPermissionNow()
         hasAudioPermState.value = hasAudio
         onboardingAtStart = OnboardingStore.shouldShowOnLaunch(this, hasAudio)

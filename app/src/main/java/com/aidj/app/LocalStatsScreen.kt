@@ -77,22 +77,26 @@ fun LocalStatsScreenContent(
             chronotypeRu = "—", chronotypeEn = "—", topKeys = emptyList()
         )
     }
-    val computed by produceState(
-        initialValue = emptySnap to (null as MonthlyRecap?),
+    val snap by produceState(
+        initialValue = emptySnap,
         keys = arrayOf(allEvents, range, st.allTracks, genreMap, en)
     ) {
         value = withContext(Dispatchers.Default) {
-            val s = LocalStatsStore.computeSnapshot(allEvents, range, st.allTracks, genreMap, en)
-            val r = LocalStatsStore.computeMonthlyRecap(allEvents, st.allTracks, genreMap, en)
-            s to r
+            LocalStatsStore.computeSnapshot(allEvents, range, st.allTracks, genreMap, en)
         }
     }
-    val snap = computed.first
-    val recap = computed.second
+    val recap by produceState<MonthlyRecap?>(
+        initialValue = null,
+        keys = arrayOf(allEvents, st.allTracks, genreMap, en)
+    ) {
+        value = withContext(Dispatchers.Default) {
+            LocalStatsStore.computeMonthlyRecap(allEvents, st.allTracks, genreMap, en)
+        }
+    }
 
     val containerMod = if (scrollable) {
         Modifier.fillMaxSize().verticalScroll(rememberSessionScrollState("local_stats"))
-            .padding(bottom = 16.dp)
+            .padding(bottom = 16.dp + LocalMiniPlayerBottomInset.current)
     } else {
         Modifier.fillMaxWidth()
     }
@@ -377,8 +381,9 @@ private fun LocalStatsOverview(
         )
         if (snap.topArtists.isNotEmpty()) {
             val maxA = snap.topArtists.first().plays.coerceAtLeast(1).toFloat()
+            val topArtists12 = remember(snap.topArtists) { snap.topArtists.take(12) }
             LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-                itemsIndexed(snap.topArtists.take(12), key = { i, a -> "la_${i}_${a.name}" }) { idx, a ->
+                itemsIndexed(topArtists12, key = { i, a -> "la_${i}_${a.name}" }, contentType = { _, _ -> "card" }) { idx, a ->
                     val fbTrack = remember(a.name, lookup) { lookup.findArtist(a.name) }
                     LocalChartCard(
                         rank = idx + 1,
@@ -403,8 +408,9 @@ private fun LocalStatsOverview(
                 { Haptics.tick(ctx, view); onOpenModal(LocalChartModal.ALBUMS) }
             )
             val maxAl = snap.topAlbums.first().plays.coerceAtLeast(1).toFloat()
+            val topAlbums12 = remember(snap.topAlbums) { snap.topAlbums.take(12) }
             LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-                itemsIndexed(snap.topAlbums.take(12), key = { i, al -> "lal_${i}_${al.artist}_${al.album}" }) { idx, al ->
+                itemsIndexed(topAlbums12, key = { i, al -> "lal_${i}_${al.artist}_${al.album}" }, contentType = { _, _ -> "card" }) { idx, al ->
                     val match = remember(al.artist, al.album, lookup) { lookup.findAlbum(al.artist, al.album) }
                     LocalChartCard(
                         rank = idx + 1,
@@ -430,8 +436,9 @@ private fun LocalStatsOverview(
                 { Haptics.tick(ctx, view); onOpenModal(LocalChartModal.TRACKS) }
             )
             val maxT = snap.topTracks.first().plays.coerceAtLeast(1).toFloat()
+            val topTracks12 = remember(snap.topTracks) { snap.topTracks.take(12) }
             LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-                itemsIndexed(snap.topTracks.take(12), key = { i, t -> "lt_${i}_${t.trackId}_${t.title}" }) { idx, t ->
+                itemsIndexed(topTracks12, key = { i, t -> "lt_${i}_${t.trackId}_${t.title}" }, contentType = { _, _ -> "card" }) { idx, t ->
                     val match = remember(t.trackId, t.artist, t.title, byId, lookup) {
                         byId[t.trackId] ?: lookup.findTrack(t.artist, t.title)
                     }
@@ -883,14 +890,15 @@ private fun LocalFullChartDialog(
                 when (kind) {
                     LocalChartModal.ARTISTS -> {
                         val m = snap.topArtists.firstOrNull()?.plays?.coerceAtLeast(1)?.toFloat() ?: 1f
-                        itemsIndexed(snap.topArtists) { i, a ->
-                            LocalRankRow(i + 1, a.name, "${a.plays} · ${formatHoursShort(a.listenedMs, en)}", a.plays / m, accent, { ArtistAvatarThumb(a.name, lookup.findArtist(a.name), accent, 40.dp) }, null)
+                        itemsIndexed(snap.topArtists, key = { i, a -> "fa_${i}_${a.name}" }, contentType = { _, _ -> "rank" }) { i, a ->
+                            val tr = remember(a.name, lookup) { lookup.findArtist(a.name) }
+                            LocalRankRow(i + 1, a.name, "${a.plays} · ${formatHoursShort(a.listenedMs, en)}", a.plays / m, accent, { ArtistAvatarThumb(a.name, tr, accent, 40.dp) }, null)
                         }
                     }
                     LocalChartModal.ALBUMS -> {
                         val m = snap.topAlbums.firstOrNull()?.plays?.coerceAtLeast(1)?.toFloat() ?: 1f
-                        itemsIndexed(snap.topAlbums) { i, al ->
-                            val tr = lookup.findAlbum(al.artist, al.album)
+                        itemsIndexed(snap.topAlbums, key = { i, al -> "fal_${i}_${al.artist}_${al.album}" }, contentType = { _, _ -> "rank" }) { i, al ->
+                            val tr = remember(al.artist, al.album, lookup) { lookup.findAlbum(al.artist, al.album) }
                             LocalRankRow(i + 1, al.album, "${al.artist} · ${al.plays}", al.plays / m, accent, {
                                 if (tr != null) TrackThumb(tr, accent, 40.dp)
                                 else Box(Modifier.size(40.dp).clip(RoundedCornerShape(9.dp)).background(Color.White.copy(alpha = 0.08f)), contentAlignment = Alignment.Center) { IconAlbum(accent, 18.dp) }
@@ -899,8 +907,8 @@ private fun LocalFullChartDialog(
                     }
                     LocalChartModal.TRACKS -> {
                         val m = snap.topTracks.firstOrNull()?.plays?.coerceAtLeast(1)?.toFloat() ?: 1f
-                        itemsIndexed(snap.topTracks) { i, t ->
-                            val tr = byId[t.trackId] ?: lookup.findTrack(t.artist, t.title)
+                        itemsIndexed(snap.topTracks, key = { i, t -> "ft_${i}_${t.trackId}_${t.title}" }, contentType = { _, _ -> "rank" }) { i, t ->
+                            val tr = remember(t.trackId, t.artist, t.title, byId, lookup) { byId[t.trackId] ?: lookup.findTrack(t.artist, t.title) }
                             LocalRankRow(i + 1, t.title, "${t.artist} · ${t.plays} · ${formatHoursShort(t.listenedMs, en)}", t.plays / m, accent, {
                                 if (tr != null) TrackThumb(tr, accent, 40.dp)
                                 else Box(Modifier.size(40.dp).clip(RoundedCornerShape(9.dp)).background(Color.White.copy(alpha = 0.08f)), contentAlignment = Alignment.Center) { IconMusicNote(accent, 18.dp) }

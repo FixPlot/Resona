@@ -243,73 +243,26 @@ private fun SettingsRootMenu(
 ) {
     val s = LocalStrings.current
     val en = s.isEn
-    val ctx = LocalContext.current
-    val eq by EqStore.config.collectAsState()
-    val ai by AiDjStore.config.collectAsState()
-    val libAi by LibraryAiStore.config.collectAsState()
-    val trCfg by LyricsTranslateStore.config.collectAsState()
-    val radio by RadioStore.config.collectAsState()
-    val lfm by LastFmStore.state.collectAsState()
-    val localHist by LocalStatsStore.events.collectAsState()
-    val conn by PhoneConnectManager.state.collectAsState()
-    val ana by TrackAnalyzer.state.collectAsState()
-    val upd by AppUpdater.state.collectAsState()
-    val appId by AppIconManager.state.collectAsState()
-    val plugSt by PluginManager.state.collectAsState()
-    val visCfg by VisualizerStore.config.collectAsState()
-    val visPresets by VisualizerStore.presets.collectAsState()
-    val activeVis = remember(visCfg.activePresetId, visPresets) { VisualizerStore.activePreset(visCfg, visPresets) }
-    val versionName = upd.currentVersion.ifBlank {
-        remember(ctx) { runCatching { ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName ?: "" }.getOrDefault("") }
-    }
 
-    val audioSub = buildString {
-        append(if (eq.driver == AudioDriver.AAUDIO) "AAudio 32-bit" else "AudioTrack")
-        if (eq.dvcEnabled) append(" · DVC")
-        if (eq.aaudioExclusive && eq.driver == AudioDriver.AAUDIO) append(" · Exclusive")
-    }
-    val mixerSub = buildString {
-        append(if (st.autoMix) "Auto-Mix" else "${st.crossfadeSec.toInt()}s Fade")
-        when (st.mixLengthMode) {
-            MixLengthMode.CLUB_MID -> append(if (en) " · Club Set" else " · Клубный")
-            MixLengthMode.DYNAMIC_AI -> append(if (en) " · AI Set" else " · AI Сет")
-            else -> {}
+    val mixerSub = remember(st.autoMix, st.crossfadeSec, st.mixLengthMode, st.lufsNorm, st.lufsTarget, en) {
+        buildString {
+            append(if (st.autoMix) "Auto-Mix" else "${st.crossfadeSec.toInt()}s Fade")
+            when (st.mixLengthMode) {
+                MixLengthMode.CLUB_MID -> append(if (en) " · Club Set" else " · Клубный")
+                MixLengthMode.DYNAMIC_AI -> append(if (en) " · AI Set" else " · AI Сет")
+                else -> {}
+            }
+            if (st.lufsNorm) append(" · LUFS ${st.lufsTarget.toInt()}")
         }
-        if (st.lufsNorm) append(" · LUFS ${st.lufsTarget.toInt()}")
     }
-    val libSub = when {
-        ana.isRunning && ana.isBatch -> if (en) "Analyzing ${ana.done}/${ana.total}..." else "Анализ ${ana.done}/${ana.total}..."
-        else -> (if (en) "${st.tracksCount} tracks · BPM: ${st.indexedCount}" else "${st.tracksCount} треков · BPM: ${st.indexedCount}") +
-            if (libAi.hasOwnKey) " · ${libAi.provider.shortLabel}" else ""
-    }
-    val lookSub = buildString {
-        append(when (theme.colorMode) { ThemeColorMode.COVER -> s.paletteCover; ThemeColorMode.MATERIAL_YOU -> "Material You"; ThemeColorMode.AMOLED -> "AMOLED" })
-        append(" · ")
-        append(when (theme.bgStyle) { BgStyle.BLUR_COVER -> s.bgBlur; BgStyle.GRADIENT -> s.bgGradient; BgStyle.SOLID -> s.bgSolid })
-        append(" · ")
-        append(if (theme.waveformStyle == WaveformStyle.TAPE) s.waveTape else s.waveStatic)
-    }
-    val lyricsSub = buildString {
-        append(if (theme.lyricsOnlineRich) "Spicy Lyrics" else if (en) "Local only" else "Только локальные")
-        append(" · " + trCfg.provider.shortLabel)
-        if (trCfg.autoTranslate) append(if (en) " · Auto-TR" else " · Авто-перевод")
-        if (theme.lyricsOffsetMs != 0) append(String.format(Locale.US, " · %+dms", theme.lyricsOffsetMs))
-    }
-    val aiSub = if (ai.enabled) {
-        (if (en) "On · " else "Вкл · ") + s.personaLabel(ai.persona)
-    } else (if (en) "Off · Optional AI voice host" else "Выкл · Голосовой ведущий (Deck C)")
-    val radioSub = when (radio.mode) {
-        RadioMode.MIX -> if (en) "Mix 1:${radio.mixEveryN}" else "Микс 1:${radio.mixEveryN}"
-        RadioMode.ONLY -> if (en) "Radio Only" else "Только радио"
-        RadioMode.OFF -> if (en) "Off · Similar tracks stream" else "Выкл · Поток похожих треков"
-    }
-    val lfmSub = if (lfm.profile != null) {
-        "@${lfm.profile!!.username}" + if (lfm.isScrobbleAuthorized && lfm.scrobbleEnabled) (if (en) " · Scrobbling" else " · Скробблинг") else ""
-    } else (if (en) "Not connected" else "Не подключено")
-    val pcSub = when {
-        conn.pcConnected -> conn.pcState.deviceName
-        conn.serverRunning -> "${conn.localIp}:${PhoneConnectManager.PHONE_HTTP_PORT}"
-        else -> if (en) "Off · Wi-Fi sync & remote" else "Выкл · Стриминг и пульт ПК"
+    val lookSub = remember(theme.colorMode, theme.bgStyle, theme.waveformStyle, s) {
+        buildString {
+            append(when (theme.colorMode) { ThemeColorMode.COVER -> s.paletteCover; ThemeColorMode.MATERIAL_YOU -> "Material You"; ThemeColorMode.AMOLED -> "AMOLED" })
+            append(" · ")
+            append(when (theme.bgStyle) { BgStyle.BLUR_COVER -> s.bgBlur; BgStyle.GRADIENT -> s.bgGradient; BgStyle.SOLID -> s.bgSolid })
+            append(" · ")
+            append(if (theme.waveformStyle == WaveformStyle.TAPE) s.waveTape else s.waveStatic)
+        }
     }
 
     Column(
@@ -321,138 +274,48 @@ private fun SettingsRootMenu(
     ) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
             Text(if (en) "Settings" else "Настройки", color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.Bold)
-            if (versionName.isNotBlank()) {
-                Row(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(50))
-                        .background(if (upd.hasUpdate) accent.copy(alpha = 0.22f) else Color.White.copy(alpha = 0.08f))
-                        .border(0.7.dp, if (upd.hasUpdate) accent.copy(alpha = 0.6f) else Color.Transparent, RoundedCornerShape(50))
-                        .clickable {
-                            if (upd.latest == null && !upd.isChecking) AppUpdater.checkNow(ctx, silent = false)
-                            onOpenUpdateSheet()
-                        }
-                        .padding(horizontal = 10.dp, vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp)
-                ) {
-                    if (upd.hasUpdate) Box(Modifier.size(6.dp).clip(CircleShape).background(accent))
-                    Text("v$versionName", color = accent, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                }
-            }
+            SettingsVersionBadgeSlot(accent = accent, onOpenUpdateSheet = onOpenUpdateSheet)
         }
 
-        if (upd.hasUpdate && upd.latest != null) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(accent.copy(alpha = 0.15f))
-                    .border(0.8.dp, accent.copy(alpha = 0.52f), RoundedCornerShape(14.dp))
-                    .clickable { onOpenUpdateSheet() }
-                    .padding(horizontal = 14.dp, vertical = 12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Column(Modifier.weight(1f).padding(end = 8.dp)) {
-                    Text(
-                        if (en) "Update available: ${upd.latest!!.tagName}" else "Доступна Resona ${upd.latest!!.tagName}",
-                        color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold
-                    )
-                    Text(
-                        if (en) "Tap to see changelog and install APK" else "Нажми, чтобы посмотреть изменения и скачать APK",
-                        color = accent, fontSize = 11.5.sp, fontWeight = FontWeight.Medium
-                    )
-                }
-                IconChevronRight(accent, 17.dp)
-            }
-        }
+        SettingsUpdateBannerSlot(en = en, accent = accent, onOpenUpdateSheet = onOpenUpdateSheet)
 
         SettingsGroupHeader(if (en) "GENERAL" else "ОСНОВНЫЕ")
         SettingsCategoryGroup {
-            SettingsMenuRow(sectionTitle(SettingsSection.AUDIO_OUTPUT, en), audioSub, accent, active = eq.dvcEnabled, selected = selectedSection == SettingsSection.AUDIO_OUTPUT, icon = { IconSpeaker(accent, 19.dp) }) { onOpen(SettingsSection.AUDIO_OUTPUT) }
+            SettingsAudioRowSlot(en, accent, selectedSection == SettingsSection.AUDIO_OUTPUT) { onOpen(SettingsSection.AUDIO_OUTPUT) }
             SettingsDivider()
             SettingsMenuRow(sectionTitle(SettingsSection.MIXER, en), mixerSub, accent, active = st.autoMix, selected = selectedSection == SettingsSection.MIXER, icon = { IconCrossfade(accent, 19.dp) }) { onOpen(SettingsSection.MIXER) }
             SettingsDivider()
-            SettingsMenuRow(sectionTitle(SettingsSection.LIBRARY, en), libSub, accent, active = ana.isRunning, selected = selectedSection == SettingsSection.LIBRARY, icon = { IconFolder(accent, 19.dp) }) { onOpen(SettingsSection.LIBRARY) }
+            SettingsLibraryRowSlot(st.tracksCount, st.indexedCount, en, accent, selectedSection == SettingsSection.LIBRARY) { onOpen(SettingsSection.LIBRARY) }
             SettingsDivider()
             SettingsMenuRow(sectionTitle(SettingsSection.APPEARANCE, en), lookSub, accent, selected = selectedSection == SettingsSection.APPEARANCE, icon = { IconPalette(accent, 19.dp) }) { onOpen(SettingsSection.APPEARANCE) }
             SettingsDivider()
-            val visSub = if (visCfg.isActive) {
-                val modeLbl = when (visCfg.placement) {
-                    VisualizerPlacement.BACKGROUND -> if (en) "Backdrop" else "Фон"
-                    VisualizerPlacement.COVER -> if (en) "Cover" else "Обложка"
-                    VisualizerPlacement.IMMERSIVE -> if (en) "Stage" else "Экран"
-                    VisualizerPlacement.OFF -> ""
-                }
-                "${activeVis.name} · $modeLbl"
-            } else (if (en) "Off · OpenGL scenes & .glsl shaders" else "Выкл · OpenGL сцены и .glsl шейдеры")
-            SettingsMenuRow(
-                title = if (en) "Visualizer" else "Визуализатор",
-                subtitle = visSub,
-                accent = accent,
-                active = visCfg.isActive,
-                icon = { IconVisualizer(accent, 19.dp) }
-            ) { onOpenVisualizer() }
+            SettingsVisualizerRowSlot(en, accent, onOpenVisualizer)
             SettingsDivider()
-            SettingsMenuRow(sectionTitle(SettingsSection.LYRICS, en), lyricsSub, accent, active = theme.lyricsOnlineRich, selected = selectedSection == SettingsSection.LYRICS, icon = { IconLyrics(accent, 18.dp) }) { onOpen(SettingsSection.LYRICS) }
+            SettingsLyricsRowSlot(theme, en, accent, selectedSection == SettingsSection.LYRICS) { onOpen(SettingsSection.LYRICS) }
         }
 
         Spacer(Modifier.height(2.dp))
         SettingsGroupHeader(if (en) "INTEGRATIONS & ONLINE" else "ИНТЕГРАЦИИ И ОНЛАЙН")
         SettingsCategoryGroup {
-            SettingsMenuRow(sectionTitle(SettingsSection.AI_DJ, en), aiSub, accent, active = ai.enabled, selected = selectedSection == SettingsSection.AI_DJ, icon = { IconSparkle(accent, 19.dp) }) { onOpen(SettingsSection.AI_DJ) }
+            SettingsAiDjRowSlot(s, en, accent, selectedSection == SettingsSection.AI_DJ) { onOpen(SettingsSection.AI_DJ) }
             SettingsDivider()
-            SettingsMenuRow(sectionTitle(SettingsSection.RADIO, en), radioSub, accent, active = radio.mode != RadioMode.OFF, selected = selectedSection == SettingsSection.RADIO, icon = { IconRadio(accent, 19.dp) }) { onOpen(SettingsSection.RADIO) }
+            SettingsRadioRowSlot(en, accent, selectedSection == SettingsSection.RADIO) { onOpen(SettingsSection.RADIO) }
             SettingsDivider()
-            val localStatsSub = if (localHist.isNotEmpty()) {
-                if (en) "${localHist.size} plays · charts & history" else "${localHist.size} просл. · графики и хронология"
-            } else (if (en) "Offline history, charts & BPM stats" else "Офлайн-история, графики и итоги месяца")
-            SettingsMenuRow(sectionTitle(SettingsSection.LOCAL_STATS, en), localStatsSub, accent, active = localHist.isNotEmpty(), selected = selectedSection == SettingsSection.LOCAL_STATS, icon = { IconEqBars(accent, 19.dp) }) { onOpen(SettingsSection.LOCAL_STATS) }
+            SettingsLocalStatsRowSlot(en, accent, selectedSection == SettingsSection.LOCAL_STATS) { onOpen(SettingsSection.LOCAL_STATS) }
             SettingsDivider()
-            SettingsMenuRow(sectionTitle(SettingsSection.LASTFM, en), lfmSub, accent, active = lfm.profile != null, selected = selectedSection == SettingsSection.LASTFM, icon = { IconMusicNote(accent, 19.dp) }) { onOpen(SettingsSection.LASTFM) }
+            SettingsLastFmRowSlot(en, accent, selectedSection == SettingsSection.LASTFM) { onOpen(SettingsSection.LASTFM) }
             SettingsDivider()
-            SettingsMenuRow(sectionTitle(SettingsSection.PC_CONNECT, en), pcSub, accent, active = conn.pcConnected || conn.serverRunning, selected = selectedSection == SettingsSection.PC_CONNECT, icon = { IconLaptop(accent, 19.dp) }) { onOpen(SettingsSection.PC_CONNECT) }
+            SettingsPcConnectRowSlot(en, accent, selectedSection == SettingsSection.PC_CONNECT) { onOpen(SettingsSection.PC_CONNECT) }
         }
 
         Spacer(Modifier.height(2.dp))
         SettingsGroupHeader(if (en) "APP & BACKUP" else "ПРИЛОЖЕНИЕ И БЭКАП")
         SettingsCategoryGroup {
-            val sysSub = when {
-                upd.hasUpdate && upd.latest != null -> if (en) "New version ${upd.latest!!.tagName} · Backup .json" else "Новое обновление ${upd.latest!!.tagName} · Бэкап"
-                else -> if (en) "Export/import .json & GitHub updates" else "Бэкап в один файл и обновления с GitHub"
-            }
-            SettingsMenuRow(
-                title = sectionTitle(SettingsSection.APP_SYSTEM, en),
-                subtitle = sysSub,
-                accent = accent,
-                active = upd.hasUpdate,
-                selected = selectedSection == SettingsSection.APP_SYSTEM,
-                icon = { IconRefresh(accent, 18.dp) }
-            ) { onOpen(SettingsSection.APP_SYSTEM) }
+            SettingsAppSystemRowSlot(en, accent, selectedSection == SettingsSection.APP_SYSTEM) { onOpen(SettingsSection.APP_SYSTEM) }
             SettingsDivider()
-            SettingsMenuRow(
-                title = sectionTitle(SettingsSection.APP_ICON, en),
-                subtitle = "${appId.name.label} · ${if (en) appId.icon.en else appId.icon.ru}",
-                accent = accent,
-                active = appId.icon != AppIconStyle.CLASSIC || appId.name != AppLauncherName.RESONA,
-                selected = selectedSection == SettingsSection.APP_ICON,
-                icon = { IconPhoneDevice(accent, 19.dp) }
-            ) { onOpen(SettingsSection.APP_ICON) }
+            SettingsAppIconRowSlot(en, accent, selectedSection == SettingsSection.APP_ICON) { onOpen(SettingsSection.APP_ICON) }
             SettingsDivider()
-            val plugSub = if (plugSt.installed.isNotEmpty()) {
-                val onCnt = plugSt.installed.count { it.enabled }
-                if (en) "$onCnt / ${plugSt.installed.size} active · companion APKs" else "Активно: $onCnt из ${plugSt.installed.size} · модули"
-            } else {
-                if (en) "Download AI modules & companion APKs" else "Скачать AI-модули и дополнения (.apk)"
-            }
-            SettingsMenuRow(
-                title = sectionTitle(SettingsSection.PLUGINS, en),
-                subtitle = plugSub,
-                accent = accent,
-                active = plugSt.installed.any { it.enabled },
-                selected = selectedSection == SettingsSection.PLUGINS,
-                icon = { IconPlugin(accent, 19.dp) }
-            ) { onOpen(SettingsSection.PLUGINS) }
+            SettingsPluginsRowSlot(en, accent, selectedSection == SettingsSection.PLUGINS) { onOpen(SettingsSection.PLUGINS) }
             SettingsDivider()
             SettingsMenuRow(
                 title = if (en) "Interactive Guide" else "Интерактивный гид",
@@ -479,6 +342,210 @@ private fun SettingsRootMenu(
         )
         Spacer(Modifier.height(8.dp + LocalMiniPlayerBottomInset.current))
     }
+}
+
+@Composable
+private fun SettingsVersionBadgeSlot(accent: Color, onOpenUpdateSheet: () -> Unit) {
+    val ctx = LocalContext.current
+    val upd by AppUpdater.state.collectAsState()
+    val pkgVer = remember(ctx) { runCatching { ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName ?: "" }.getOrDefault("") }
+    val versionName = upd.currentVersion.ifBlank { pkgVer }
+    if (versionName.isNotBlank()) {
+        Row(
+            modifier = Modifier
+                .clip(RoundedCornerShape(50))
+                .background(if (upd.hasUpdate) accent.copy(alpha = 0.22f) else Color.White.copy(alpha = 0.08f))
+                .border(0.7.dp, if (upd.hasUpdate) accent.copy(alpha = 0.6f) else Color.Transparent, RoundedCornerShape(50))
+                .clickable {
+                    if (upd.latest == null && !upd.isChecking) AppUpdater.checkNow(ctx, silent = false)
+                    onOpenUpdateSheet()
+                }
+                .padding(horizontal = 10.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp)
+        ) {
+            if (upd.hasUpdate) Box(Modifier.size(6.dp).clip(CircleShape).background(accent))
+            Text("v$versionName", color = accent, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+        }
+    }
+}
+
+@Composable
+private fun SettingsUpdateBannerSlot(en: Boolean, accent: Color, onOpenUpdateSheet: () -> Unit) {
+    val upd by AppUpdater.state.collectAsState()
+    if (upd.hasUpdate && upd.latest != null) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(14.dp))
+                .background(accent.copy(alpha = 0.15f))
+                .border(0.8.dp, accent.copy(alpha = 0.52f), RoundedCornerShape(14.dp))
+                .clickable { onOpenUpdateSheet() }
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Column(Modifier.weight(1f).padding(end = 8.dp)) {
+                Text(
+                    if (en) "Update available: ${upd.latest!!.tagName}" else "Доступна Resona ${upd.latest!!.tagName}",
+                    color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold
+                )
+                Text(
+                    if (en) "Tap to see changelog and install APK" else "Нажми, чтобы посмотреть изменения и скачать APK",
+                    color = accent, fontSize = 11.5.sp, fontWeight = FontWeight.Medium
+                )
+            }
+            IconChevronRight(accent, 17.dp)
+        }
+    }
+}
+
+@Composable
+private fun SettingsAudioRowSlot(en: Boolean, accent: Color, selected: Boolean, onClick: () -> Unit) {
+    val eq by EqStore.config.collectAsState()
+    val sub = remember(eq.driver, eq.dvcEnabled, eq.aaudioExclusive) {
+        buildString {
+            append(if (eq.driver == AudioDriver.AAUDIO) "AAudio 32-bit" else "AudioTrack")
+            if (eq.dvcEnabled) append(" · DVC")
+            if (eq.aaudioExclusive && eq.driver == AudioDriver.AAUDIO) append(" · Exclusive")
+        }
+    }
+    SettingsMenuRow(sectionTitle(SettingsSection.AUDIO_OUTPUT, en), sub, accent, active = eq.dvcEnabled, selected = selected, icon = { IconSpeaker(accent, 19.dp) }, onClick = onClick)
+}
+
+@Composable
+private fun SettingsLibraryRowSlot(tracksCount: Int, indexedCount: Int, en: Boolean, accent: Color, selected: Boolean, onClick: () -> Unit) {
+    val libAi by LibraryAiStore.config.collectAsState()
+    val ana by TrackAnalyzer.state.collectAsState()
+    val sub = when {
+        ana.isRunning && ana.isBatch -> if (en) "Analyzing ${ana.done}/${ana.total}..." else "Анализ ${ana.done}/${ana.total}..."
+        else -> (if (en) "$tracksCount tracks · BPM: $indexedCount" else "$tracksCount треков · BPM: $indexedCount") +
+            if (libAi.hasOwnKey) " · ${libAi.provider.shortLabel}" else ""
+    }
+    SettingsMenuRow(sectionTitle(SettingsSection.LIBRARY, en), sub, accent, active = ana.isRunning, selected = selected, icon = { IconFolder(accent, 19.dp) }, onClick = onClick)
+}
+
+@Composable
+private fun SettingsVisualizerRowSlot(en: Boolean, accent: Color, onClick: () -> Unit) {
+    val visCfg by VisualizerStore.config.collectAsState()
+    val visPresets by VisualizerStore.presets.collectAsState()
+    val activeVis = remember(visCfg.activePresetId, visPresets) { VisualizerStore.activePreset(visCfg, visPresets) }
+    val sub = if (visCfg.isActive) {
+        val modeLbl = when (visCfg.placement) {
+            VisualizerPlacement.BACKGROUND -> if (en) "Backdrop" else "Фон"
+            VisualizerPlacement.COVER -> if (en) "Cover" else "Обложка"
+            VisualizerPlacement.IMMERSIVE -> if (en) "Stage" else "Экран"
+            VisualizerPlacement.OFF -> ""
+        }
+        "${activeVis.name} · $modeLbl"
+    } else (if (en) "Off · OpenGL scenes & .glsl shaders" else "Выкл · OpenGL сцены и .glsl шейдеры")
+    SettingsMenuRow(if (en) "Visualizer" else "Визуализатор", sub, accent, active = visCfg.isActive, icon = { IconVisualizer(accent, 19.dp) }, onClick = onClick)
+}
+
+@Composable
+private fun SettingsLyricsRowSlot(theme: ThemeConfig, en: Boolean, accent: Color, selected: Boolean, onClick: () -> Unit) {
+    val trCfg by LyricsTranslateStore.config.collectAsState()
+    val sub = remember(theme.lyricsOnlineRich, theme.lyricsOffsetMs, trCfg.provider, trCfg.autoTranslate, en) {
+        buildString {
+            append(if (theme.lyricsOnlineRich) "Spicy Lyrics" else if (en) "Local only" else "Только локальные")
+            append(" · " + trCfg.provider.shortLabel)
+            if (trCfg.autoTranslate) append(if (en) " · Auto-TR" else " · Авто-перевод")
+            if (theme.lyricsOffsetMs != 0) append(String.format(Locale.US, " · %+dms", theme.lyricsOffsetMs))
+        }
+    }
+    SettingsMenuRow(sectionTitle(SettingsSection.LYRICS, en), sub, accent, active = theme.lyricsOnlineRich, selected = selected, icon = { IconLyrics(accent, 18.dp) }, onClick = onClick)
+}
+
+@Composable
+private fun SettingsAiDjRowSlot(s: Strings, en: Boolean, accent: Color, selected: Boolean, onClick: () -> Unit) {
+    val ai by AiDjStore.config.collectAsState()
+    val sub = if (ai.enabled) (if (en) "On · " else "Вкл · ") + s.personaLabel(ai.persona)
+    else (if (en) "Off · Optional AI voice host" else "Выкл · Голосовой ведущий (Deck C)")
+    SettingsMenuRow(sectionTitle(SettingsSection.AI_DJ, en), sub, accent, active = ai.enabled, selected = selected, icon = { IconSparkle(accent, 19.dp) }, onClick = onClick)
+}
+
+@Composable
+private fun SettingsRadioRowSlot(en: Boolean, accent: Color, selected: Boolean, onClick: () -> Unit) {
+    val radio by RadioStore.config.collectAsState()
+    val sub = when (radio.mode) {
+        RadioMode.MIX -> if (en) "Mix 1:${radio.mixEveryN}" else "Микс 1:${radio.mixEveryN}"
+        RadioMode.ONLY -> if (en) "Radio Only" else "Только радио"
+        RadioMode.OFF -> if (en) "Off · Similar tracks stream" else "Выкл · Поток похожих треков"
+    }
+    SettingsMenuRow(sectionTitle(SettingsSection.RADIO, en), sub, accent, active = radio.mode != RadioMode.OFF, selected = selected, icon = { IconRadio(accent, 19.dp) }, onClick = onClick)
+}
+
+@Composable
+private fun SettingsLocalStatsRowSlot(en: Boolean, accent: Color, selected: Boolean, onClick: () -> Unit) {
+    val localHist by LocalStatsStore.events.collectAsState()
+    val sub = if (localHist.isNotEmpty()) {
+        if (en) "${localHist.size} plays · charts & history" else "${localHist.size} просл. · графики и хронология"
+    } else (if (en) "Offline history, charts & BPM stats" else "Офлайн-история, графики и итоги месяца")
+    SettingsMenuRow(sectionTitle(SettingsSection.LOCAL_STATS, en), sub, accent, active = localHist.isNotEmpty(), selected = selected, icon = { IconEqBars(accent, 19.dp) }, onClick = onClick)
+}
+
+@Composable
+private fun SettingsLastFmRowSlot(en: Boolean, accent: Color, selected: Boolean, onClick: () -> Unit) {
+    val lfm by LastFmStore.state.collectAsState()
+    val sub = if (lfm.profile != null) {
+        "@${lfm.profile!!.username}" + if (lfm.isScrobbleAuthorized && lfm.scrobbleEnabled) (if (en) " · Scrobbling" else " · Скробблинг") else ""
+    } else (if (en) "Not connected" else "Не подключено")
+    SettingsMenuRow(sectionTitle(SettingsSection.LASTFM, en), sub, accent, active = lfm.profile != null, selected = selected, icon = { IconMusicNote(accent, 19.dp) }, onClick = onClick)
+}
+
+@Composable
+private fun SettingsPcConnectRowSlot(en: Boolean, accent: Color, selected: Boolean, onClick: () -> Unit) {
+    val conn by PhoneConnectManager.state.collectAsState()
+    val sub = when {
+        conn.pcConnected -> conn.pcState.deviceName
+        conn.serverRunning -> "${conn.localIp}:${PhoneConnectManager.PHONE_HTTP_PORT}"
+        else -> if (en) "Off · Wi-Fi sync & remote" else "Выкл · Стриминг и пульт ПК"
+    }
+    SettingsMenuRow(sectionTitle(SettingsSection.PC_CONNECT, en), sub, accent, active = conn.pcConnected || conn.serverRunning, selected = selected, icon = { IconLaptop(accent, 19.dp) }, onClick = onClick)
+}
+
+@Composable
+private fun SettingsAppSystemRowSlot(en: Boolean, accent: Color, selected: Boolean, onClick: () -> Unit) {
+    val upd by AppUpdater.state.collectAsState()
+    val sub = when {
+        upd.hasUpdate && upd.latest != null -> if (en) "New version ${upd.latest!!.tagName} · Backup .json" else "Новое обновление ${upd.latest!!.tagName} · Бэкап"
+        else -> if (en) "Export/import .json & GitHub updates" else "Бэкап в один файл и обновления с GitHub"
+    }
+    SettingsMenuRow(sectionTitle(SettingsSection.APP_SYSTEM, en), sub, accent, active = upd.hasUpdate, selected = selected, icon = { IconRefresh(accent, 18.dp) }, onClick = onClick)
+}
+
+@Composable
+private fun SettingsAppIconRowSlot(en: Boolean, accent: Color, selected: Boolean, onClick: () -> Unit) {
+    val appId by AppIconManager.state.collectAsState()
+    SettingsMenuRow(
+        title = sectionTitle(SettingsSection.APP_ICON, en),
+        subtitle = "${appId.name.label} · ${if (en) appId.icon.en else appId.icon.ru}",
+        accent = accent,
+        active = appId.icon != AppIconStyle.CLASSIC || appId.name != AppLauncherName.RESONA,
+        selected = selected,
+        icon = { IconPhoneDevice(accent, 19.dp) },
+        onClick = onClick
+    )
+}
+
+@Composable
+private fun SettingsPluginsRowSlot(en: Boolean, accent: Color, selected: Boolean, onClick: () -> Unit) {
+    val plugSt by PluginManager.state.collectAsState()
+    val sub = if (plugSt.installed.isNotEmpty()) {
+        val onCnt = plugSt.installed.count { it.enabled }
+        if (en) "$onCnt / ${plugSt.installed.size} active · companion APKs" else "Активно: $onCnt из ${plugSt.installed.size} · модули"
+    } else {
+        if (en) "Download AI modules & companion APKs" else "Скачать AI-модули и дополнения (.apk)"
+    }
+    SettingsMenuRow(
+        title = sectionTitle(SettingsSection.PLUGINS, en),
+        subtitle = sub,
+        accent = accent,
+        active = plugSt.installed.any { it.enabled },
+        selected = selected,
+        icon = { IconPlugin(accent, 19.dp) },
+        onClick = onClick
+    )
 }
 
 @Composable

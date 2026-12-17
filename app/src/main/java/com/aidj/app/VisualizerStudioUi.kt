@@ -14,6 +14,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -226,7 +227,7 @@ fun VisualizerStudioSheet(
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                             modifier = Modifier.weight(1f)
                         ) {
-                            items(VisualizerCategory.entries) { cat ->
+                            items(VisualizerCategory.entries, key = { it.name }) { cat ->
                                 val sel = selectedCat == cat
                                 Box(
                                     Modifier
@@ -309,7 +310,8 @@ fun VisualizerStudioSheet(
                             )
                         }
                     } else {
-                        filteredPresets.chunked(2).forEach { pair ->
+                        val chunkedPresets = remember(filteredPresets) { filteredPresets.chunked(2) }
+                        chunkedPresets.forEach { pair ->
                             Row(
                                 Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(9.dp)
@@ -403,7 +405,7 @@ fun VisualizerStudioSheet(
                     ) {
                         SectionLabel(if (en) "Color Palette" else "Цветовая палитра")
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                            items(VisualizerPalette.entries) { pal ->
+                            items(VisualizerPalette.entries, key = { it.name }) { pal ->
                                 val sel = cfg.palette == pal
                                 val c1 = if (pal == VisualizerPalette.COVER) accent else Color(pal.primaryArgb)
                                 val c2 = if (pal == VisualizerPalette.COVER) secondary else Color(pal.secondaryArgb)
@@ -703,148 +705,184 @@ private fun VisualizerPresetPreviewArt(
     secondary: Color,
     modifier: Modifier = Modifier
 ) {
-    Canvas(modifier) {
-        val w = size.width
-        val h = size.height
-        val cx = w * 0.5f
-        val cy = h * 0.5f
-        val c1 = accent
-        val c2 = Color(
-            red = (secondary.red * 1.4f + 0.14f).coerceIn(0f, 1f),
-            green = (secondary.green * 1.4f + 0.10f).coerceIn(0f, 1f),
-            blue = (secondary.blue * 1.4f + 0.22f).coerceIn(0f, 1f),
-            alpha = 1f
-        )
+    Spacer(
+        modifier.drawWithCache {
+            val w = size.width
+            val h = size.height
+            val cx = w * 0.5f
+            val cy = h * 0.5f
+            val c1 = accent
+            val c2 = Color(
+                red = (secondary.red * 1.4f + 0.14f).coerceIn(0f, 1f),
+                green = (secondary.green * 1.4f + 0.10f).coerceIn(0f, 1f),
+                blue = (secondary.blue * 1.4f + 0.22f).coerceIn(0f, 1f),
+                alpha = 1f
+            )
+            val bgBrush = Brush.radialGradient(listOf(c2.copy(alpha = 0.28f), Color(0xFF070910)), Offset(cx, cy), (w * 0.8f).coerceAtLeast(1f))
+            val paths = ArrayList<Pair<Path, Stroke>>(6)
+            var extraBrush1: Brush? = null
+            var extraBrush2: Brush? = null
+            val st1 = Stroke(1.6.dp.toPx())
+            val st15 = Stroke(1.5.dp.toPx())
+            val st2r = Stroke(2.dp.toPx(), cap = StrokeCap.Round)
+            val st22r = Stroke(2.2.dp.toPx(), cap = StrokeCap.Round)
+            val st18r = Stroke(1.8.dp.toPx(), cap = StrokeCap.Round)
 
-        drawRect(Brush.radialGradient(listOf(c2.copy(alpha = 0.28f), Color(0xFF070910)), Offset(cx, cy), w * 0.8f))
+            when {
+                isCustomGlsl -> {}
+                key == "prism_lasers" -> {
+                    for (k in 0..3) {
+                        val p = Path()
+                        for (i in 0..24) {
+                            val x = (i / 24f) * w
+                            val y = cy + sin(i * 0.45f + k * 1.4f) * h * (0.28f - k * 0.04f)
+                            if (i == 0) p.moveTo(x, y) else p.lineTo(x, y)
+                        }
+                        paths.add(p to Stroke((2.2f - k * 0.3f).dp.toPx(), cap = StrokeCap.Round))
+                    }
+                }
+                key == "nebula_ribbon" -> {
+                    extraBrush1 = Brush.horizontalGradient(listOf(c2, c1, Color.White.copy(alpha = 0.85f)))
+                    for (k in 0..3) {
+                        val p = Path()
+                        val yBase = h * (0.24f + k * 0.17f)
+                        for (i in 0..20) {
+                            val x = (i / 20f) * w
+                            val y = yBase + sin(i * 0.5f + k * 1.2f) * h * 0.11f
+                            if (i == 0) p.moveTo(x, y) else p.lineTo(x, y)
+                        }
+                        paths.add(p to st22r)
+                    }
+                }
+                key == "liquid_plasma" -> {
+                    extraBrush1 = Brush.radialGradient(listOf(c1.copy(alpha = 0.72f), Color.Transparent), Offset(w * 0.30f, h * 0.42f), (w * 0.45f).coerceAtLeast(1f))
+                    extraBrush2 = Brush.radialGradient(listOf(c2.copy(alpha = 0.78f), Color.Transparent), Offset(w * 0.72f, h * 0.58f), (w * 0.48f).coerceAtLeast(1f))
+                }
+                key == "cyber_horizon" -> {
+                    extraBrush1 = Brush.verticalGradient(listOf(c1, c2))
+                }
+                key == "kaleido_flux" -> {
+                    for (i in 0 until 6) {
+                        val a = i * (PI / 3.0)
+                        val p = Path().apply {
+                            moveTo(cx, cy)
+                            lineTo(cx + cos(a - 0.22).toFloat() * h * 0.42f, cy + sin(a - 0.22).toFloat() * h * 0.42f)
+                            lineTo(cx + cos(a + 0.22).toFloat() * h * 0.42f, cy + sin(a + 0.22).toFloat() * h * 0.42f)
+                            close()
+                        }
+                        paths.add(p to st15)
+                    }
+                }
+                key == "dual_scope" -> {
+                    val p1 = Path(); val p2 = Path()
+                    for (i in 0..32) {
+                        val x = (i / 32f) * w
+                        val y1 = cy + sin(i * 0.55f) * h * 0.28f
+                        val y2 = cy + cos(i * 0.42f) * h * 0.22f
+                        if (i == 0) { p1.moveTo(x, y1); p2.moveTo(x, y2) } else { p1.lineTo(x, y1); p2.lineTo(x, y2) }
+                    }
+                    paths.add(p2 to st18r)
+                    paths.add(p1 to st22r)
+                }
+                key != "hyper_tunnel" && key != "solar_halo" && key != "vortex_rings" -> {
+                    extraBrush1 = Brush.verticalGradient(listOf(c1, Color.White.copy(alpha = 0.9f), c2))
+                }
+            }
 
-        when {
-            isCustomGlsl -> {
-                val st = Stroke(2.dp.toPx(), cap = StrokeCap.Round)
-                drawArc(c1, -40f, 220f, false, Offset(cx - h * 0.34f, cy - h * 0.34f), Size(h * 0.68f, h * 0.68f), style = st)
-                drawArc(c2, 140f, 160f, false, Offset(cx - h * 0.20f, cy - h * 0.20f), Size(h * 0.40f, h * 0.40f), style = st)
-            }
-            key == "prism_lasers" -> {
-                for (k in 0..3) {
-                    val p = Path()
-                    for (i in 0..24) {
-                        val x = (i / 24f) * w
-                        val y = cy + sin(i * 0.45f + k * 1.4f) * h * (0.28f - k * 0.04f)
-                        if (i == 0) p.moveTo(x, y) else p.lineTo(x, y)
+            onDrawBehind {
+                drawRect(bgBrush)
+                when {
+                    isCustomGlsl -> {
+                        drawArc(c1, -40f, 220f, false, Offset(cx - h * 0.34f, cy - h * 0.34f), Size(h * 0.68f, h * 0.68f), style = st2r)
+                        drawArc(c2, 140f, 160f, false, Offset(cx - h * 0.20f, cy - h * 0.20f), Size(h * 0.40f, h * 0.40f), style = st2r)
                     }
-                    drawPath(p, if (k % 2 == 0) c1.copy(alpha = 0.9f) else c2.copy(alpha = 0.78f), style = Stroke((2.2f - k * 0.3f).dp.toPx(), cap = StrokeCap.Round))
-                }
-                drawCircle(c1.copy(alpha = 0.75f), h * 0.22f, Offset(cx, cy), style = Stroke(1.6.dp.toPx()))
-            }
-            key == "hyper_tunnel" -> {
-                for (i in 1..5) {
-                    val r = h * (0.09f * i)
-                    drawCircle(if (i % 2 == 0) c1.copy(alpha = 0.85f) else c2.copy(alpha = 0.72f), r, Offset(cx, cy), style = Stroke(1.6.dp.toPx()))
-                }
-                for (i in 0 until 8) {
-                    val a = i * (PI / 4.0)
-                    drawLine(c1.copy(alpha = 0.35f), Offset(cx, cy), Offset(cx + cos(a).toFloat() * w * 0.55f, cy + sin(a).toFloat() * h * 0.65f), 1.dp.toPx())
-                }
-            }
-            key == "nebula_ribbon" -> {
-                for (k in 0..3) {
-                    val p = Path()
-                    val yBase = h * (0.24f + k * 0.17f)
-                    for (i in 0..20) {
-                        val x = (i / 20f) * w
-                        val y = yBase + sin(i * 0.5f + k * 1.2f) * h * 0.11f
-                        if (i == 0) p.moveTo(x, y) else p.lineTo(x, y)
+                    key == "prism_lasers" -> {
+                        for (k in paths.indices) {
+                            val (p, st) = paths[k]
+                            drawPath(p, if (k % 2 == 0) c1.copy(alpha = 0.9f) else c2.copy(alpha = 0.78f), style = st)
+                        }
+                        drawCircle(c1.copy(alpha = 0.75f), h * 0.22f, Offset(cx, cy), style = st1)
                     }
-                    drawPath(p, Brush.horizontalGradient(listOf(c2, c1, Color.White.copy(alpha = 0.85f))), style = Stroke(2.2.dp.toPx(), cap = StrokeCap.Round))
-                }
-            }
-            key == "solar_halo" -> {
-                drawCircle(c1.copy(alpha = 0.22f), h * 0.26f, Offset(cx, cy))
-                drawCircle(c1, h * 0.24f, Offset(cx, cy), style = Stroke(2.dp.toPx()))
-                for (i in 0 until 20) {
-                    val a = i * (2.0 * PI / 20.0)
-                    val len = h * (0.29f + 0.14f * ((i * 7) % 4) / 3f)
-                    drawLine(
-                        if (i % 2 == 0) c1 else c2,
-                        Offset(cx + cos(a).toFloat() * h * 0.24f, cy + sin(a).toFloat() * h * 0.24f),
-                        Offset(cx + cos(a).toFloat() * len, cy + sin(a).toFloat() * len),
-                        1.8.dp.toPx(),
-                        StrokeCap.Round
-                    )
-                }
-            }
-            key == "liquid_plasma" -> {
-                drawCircle(Brush.radialGradient(listOf(c1.copy(alpha = 0.72f), Color.Transparent), Offset(w * 0.30f, h * 0.42f), w * 0.45f), w * 0.45f, Offset(w * 0.30f, h * 0.42f))
-                drawCircle(Brush.radialGradient(listOf(c2.copy(alpha = 0.78f), Color.Transparent), Offset(w * 0.72f, h * 0.58f), w * 0.48f), w * 0.48f, Offset(w * 0.72f, h * 0.58f))
-            }
-            key == "cyber_horizon" -> {
-                val hy = h * 0.54f
-                drawCircle(Brush.verticalGradient(listOf(c1, c2)), h * 0.22f, Offset(cx, hy - h * 0.10f))
-                drawRect(Color(0xFF090B14), Offset(0f, hy), Size(w, h - hy))
-                drawLine(c1, Offset(0f, hy), Offset(w, hy), 1.6.dp.toPx())
-                for (i in -3..3) {
-                    drawLine(c2.copy(alpha = 0.65f), Offset(cx + i * w * 0.08f, hy), Offset(cx + i * w * 0.26f, h), 1.1.dp.toPx())
-                }
-                for (row in 1..3) {
-                    val y = hy + (h - hy) * (row / 3.2f)
-                    drawLine(c1.copy(alpha = 0.45f), Offset(0f, y), Offset(w, y), 1.dp.toPx())
-                }
-            }
-            key == "kaleido_flux" -> {
-                for (i in 0 until 6) {
-                    val a = i * (PI / 3.0)
-                    val p = Path().apply {
-                        moveTo(cx, cy)
-                        lineTo(cx + cos(a - 0.22).toFloat() * h * 0.42f, cy + sin(a - 0.22).toFloat() * h * 0.42f)
-                        lineTo(cx + cos(a + 0.22).toFloat() * h * 0.42f, cy + sin(a + 0.22).toFloat() * h * 0.42f)
-                        close()
+                    key == "hyper_tunnel" -> {
+                        for (i in 1..5) {
+                            drawCircle(if (i % 2 == 0) c1.copy(alpha = 0.85f) else c2.copy(alpha = 0.72f), h * (0.09f * i), Offset(cx, cy), style = st1)
+                        }
+                        val lw = 1.dp.toPx()
+                        for (i in 0 until 8) {
+                            val a = i * (PI / 4.0)
+                            drawLine(c1.copy(alpha = 0.35f), Offset(cx, cy), Offset(cx + cos(a).toFloat() * w * 0.55f, cy + sin(a).toFloat() * h * 0.65f), lw)
+                        }
                     }
-                    drawPath(p, if (i % 2 == 0) c1.copy(alpha = 0.65f) else c2.copy(alpha = 0.55f), style = Stroke(1.5.dp.toPx()))
-                }
-            }
-            key == "vortex_rings" -> {
-                for (i in 1..4) {
-                    val r = h * (0.11f * i)
-                    drawArc(
-                        if (i % 2 == 0) c1 else c2,
-                        startAngle = i * 48f,
-                        sweepAngle = 250f,
-                        useCenter = false,
-                        topLeft = Offset(cx - r, cy - r),
-                        size = Size(r * 2f, r * 2f),
-                        style = Stroke(2.dp.toPx(), cap = StrokeCap.Round)
-                    )
-                }
-            }
-            key == "dual_scope" -> {
-                val p1 = Path(); val p2 = Path()
-                for (i in 0..32) {
-                    val x = (i / 32f) * w
-                    val y1 = cy + sin(i * 0.55f) * h * 0.28f
-                    val y2 = cy + cos(i * 0.42f) * h * 0.22f
-                    if (i == 0) { p1.moveTo(x, y1); p2.moveTo(x, y2) } else { p1.lineTo(x, y1); p2.lineTo(x, y2) }
-                }
-                drawPath(p2, c2.copy(alpha = 0.80f), style = Stroke(1.8.dp.toPx(), cap = StrokeCap.Round))
-                drawPath(p1, c1, style = Stroke(2.2.dp.toPx(), cap = StrokeCap.Round))
-            }
-            else -> { // silk_bars
-                val n = 14
-                val slot = w / n
-                val bw = slot * 0.55f
-                for (i in 0 until n) {
-                    val amp = 0.25f + 0.60f * sin((i + 1) * 0.65f).let { kotlin.math.abs(it) }
-                    val bh = h * 0.72f * amp
-                    val x = i * slot + (slot - bw) * 0.5f
-                    drawRoundRect(
-                        Brush.verticalGradient(listOf(c1, Color.White.copy(alpha = 0.9f), c2)),
-                        Offset(x, cy - bh * 0.5f),
-                        Size(bw, bh),
-                        CornerRadius(bw * 0.5f)
-                    )
+                    key == "nebula_ribbon" -> {
+                        val b = extraBrush1 ?: return@onDrawBehind
+                        for ((p, st) in paths) drawPath(p, b, style = st)
+                    }
+                    key == "solar_halo" -> {
+                        drawCircle(c1.copy(alpha = 0.22f), h * 0.26f, Offset(cx, cy))
+                        drawCircle(c1, h * 0.24f, Offset(cx, cy), style = st2r)
+                        val lw = 1.8.dp.toPx()
+                        for (i in 0 until 20) {
+                            val a = i * (2.0 * PI / 20.0)
+                            val len = h * (0.29f + 0.14f * ((i * 7) % 4) / 3f)
+                            drawLine(
+                                if (i % 2 == 0) c1 else c2,
+                                Offset(cx + cos(a).toFloat() * h * 0.24f, cy + sin(a).toFloat() * h * 0.24f),
+                                Offset(cx + cos(a).toFloat() * len, cy + sin(a).toFloat() * len),
+                                lw, StrokeCap.Round
+                            )
+                        }
+                    }
+                    key == "liquid_plasma" -> {
+                        extraBrush1?.let { drawCircle(it, w * 0.45f, Offset(w * 0.30f, h * 0.42f)) }
+                        extraBrush2?.let { drawCircle(it, w * 0.48f, Offset(w * 0.72f, h * 0.58f)) }
+                    }
+                    key == "cyber_horizon" -> {
+                        val hy = h * 0.54f
+                        extraBrush1?.let { drawCircle(it, h * 0.22f, Offset(cx, hy - h * 0.10f)) }
+                        drawRect(Color(0xFF090B14), Offset(0f, hy), Size(w, h - hy))
+                        drawLine(c1, Offset(0f, hy), Offset(w, hy), 1.6.dp.toPx())
+                        val lw1 = 1.1.dp.toPx(); val lw2 = 1.dp.toPx()
+                        for (i in -3..3) drawLine(c2.copy(alpha = 0.65f), Offset(cx + i * w * 0.08f, hy), Offset(cx + i * w * 0.26f, h), lw1)
+                        for (row in 1..3) {
+                            val y = hy + (h - hy) * (row / 3.2f)
+                            drawLine(c1.copy(alpha = 0.45f), Offset(0f, y), Offset(w, y), lw2)
+                        }
+                    }
+                    key == "kaleido_flux" -> {
+                        for (i in paths.indices) {
+                            val (p, st) = paths[i]
+                            drawPath(p, if (i % 2 == 0) c1.copy(alpha = 0.65f) else c2.copy(alpha = 0.55f), style = st)
+                        }
+                    }
+                    key == "vortex_rings" -> {
+                        for (i in 1..4) {
+                            val r = h * (0.11f * i)
+                            drawArc(if (i % 2 == 0) c1 else c2, startAngle = i * 48f, sweepAngle = 250f, useCenter = false, topLeft = Offset(cx - r, cy - r), size = Size(r * 2f, r * 2f), style = st2r)
+                        }
+                    }
+                    key == "dual_scope" -> {
+                        if (paths.size >= 2) {
+                            drawPath(paths[0].first, c2.copy(alpha = 0.80f), style = paths[0].second)
+                            drawPath(paths[1].first, c1, style = paths[1].second)
+                        }
+                    }
+                    else -> {
+                        val b = extraBrush1 ?: return@onDrawBehind
+                        val n = 14
+                        val slot = w / n
+                        val bw = slot * 0.55f
+                        val cr = CornerRadius(bw * 0.5f)
+                        for (i in 0 until n) {
+                            val amp = 0.25f + 0.60f * kotlin.math.abs(sin((i + 1) * 0.65f))
+                            val bh = h * 0.72f * amp
+                            val x = i * slot + (slot - bw) * 0.5f
+                            drawRoundRect(b, Offset(x, cy - bh * 0.5f), Size(bw, bh), cr)
+                        }
+                    }
                 }
             }
         }
-    }
+    )
 }
 
 @Composable
@@ -999,7 +1037,7 @@ fun VisualizerStageOverlay(
                     Modifier.size(42.dp).clip(CircleShape).background(accent).clickable { Haptics.snap(ctx, view); onTogglePlay() },
                     contentAlignment = Alignment.Center
                 ) {
-                    if (unified.isPlaying) IconPause(Color(0xFF0A0B0F), 20.dp) else IconPlay(Color(0xFF0A0B0F), 20.dp)
+                    MorphingPlayPauseIcon(isPlaying = unified.isPlaying, tint = Color(0xFF0A0B0F), size = 20.dp)
                 }
                 Box(
                     Modifier.size(36.dp).clip(CircleShape).clickable { Haptics.tick(ctx, view); onNext() },
