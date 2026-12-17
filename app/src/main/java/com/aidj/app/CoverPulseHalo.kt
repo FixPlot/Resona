@@ -1,22 +1,58 @@
 package com.aidj.app
 
+import android.graphics.Bitmap
+import android.graphics.BlurMaskFilter
+import android.graphics.Canvas as AndroidCanvas
+import android.graphics.Paint as AndroidPaint
+import android.graphics.RectF
 import android.os.SystemClock
+import android.util.LruCache
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.isActive
 import kotlin.math.abs
 import kotlin.math.exp
+import kotlin.math.roundToInt
 import kotlin.math.sin
+
+private object CoverGlowMaskCache {
+    private const val MASK_SIZE = 192
+    private const val PAD = 32f
+    private const val INNER = 128f
+    private val cache = LruCache<Int, ImageBitmap>(8)
+
+    fun getOrCreate(cornerDp: Float): ImageBitmap {
+        val key = cornerDp.roundToInt().coerceIn(6, 40)
+        cache.get(key)?.let { return it }
+        val bmp = Bitmap.createBitmap(MASK_SIZE, MASK_SIZE, Bitmap.Config.ARGB_8888)
+        val canvas = AndroidCanvas(bmp)
+        val r = (key / 320f) * INNER
+        val paint = AndroidPaint(AndroidPaint.ANTI_ALIAS_FLAG).apply {
+            color = android.graphics.Color.WHITE
+            style = AndroidPaint.Style.FILL
+            maskFilter = BlurMaskFilter(14f, BlurMaskFilter.Blur.NORMAL)
+        }
+        canvas.drawRoundRect(RectF(PAD, PAD, PAD + INNER, PAD + INNER), r, r, paint)
+        val img = bmp.asImageBitmap()
+        cache.put(key, img)
+        return img
+    }
+}
 
 @Composable
 internal fun CoverPulseHalo(
@@ -120,6 +156,7 @@ internal fun CoverPulseHalo(
         }
     }
 
+    val glowMask = remember(cornerDp.roundToInt()) { CoverGlowMaskCache.getOrCreate(cornerDp) }
     val accentState = rememberUpdatedState(accent)
     val secondaryState = rememberUpdatedState(secondary)
     val cornerState = rememberUpdatedState(cornerDp)
@@ -128,21 +165,17 @@ internal fun CoverPulseHalo(
     Spacer(
         modifier = modifier.drawWithCache {
             val acc = accentState.value
-            val glowMain = lerp(acc, Color.White, 0.14f)
-            val glowSub = lerp(secondaryState.value, acc, 0.62f)
+            val glowCol = lerp(lerp(secondaryState.value, acc, 0.78f), Color.White, 0.10f)
             val rimCol = lerp(acc, Color.White, 0.34f)
+            val glowFilter = ColorFilter.tint(glowCol)
             val ctr = Offset(size.width / 2f, size.height / 2f)
             val cornerPx = cornerState.value.dp.toPx()
             val cornerRad = CornerRadius(cornerPx, cornerPx)
-            val minSpreadPx = 9.dp.toPx()
-            val maxExtraPx = 17.dp.toPx()
-            val rimStrokePx = 2.8.dp.toPx()
-
-            val contourBrush = Brush.linearGradient(
-                colors = listOf(glowMain, glowSub, glowMain),
-                start = Offset.Zero,
-                end = Offset(size.width, size.height)
-            )
+            val rimStrokePx = 2.6.dp.toPx()
+            val padX = size.width * 0.25f
+            val padY = size.height * 0.25f
+            val dstOff = IntOffset((-padX).roundToInt(), (-padY).roundToInt())
+            val dstSz = IntSize((size.width + padX * 2f).roundToInt(), (size.height + padY * 2f).roundToInt())
 
             onDrawBehind {
                 @Suppress("UNUSED_VARIABLE")
@@ -157,33 +190,29 @@ internal fun CoverPulseHalo(
                 if (pres <= 0.004f && p <= 0.004f) return@onDrawBehind
 
                 val coverSc = scaleState.value
-                val spreadPx = minSpreadPx + maxExtraPx * p
-                val energyAlpha = ((pres * 0.34f + p * 0.78f).coerceIn(0f, 1.15f)) * vis
-                val rimAlpha = ((pres * 0.16f + p * 0.44f).coerceIn(0f, 0.60f)) * vis
+                val glowAlpha = ((pres * 0.26f + p * 0.56f).coerceIn(0f, 0.84f)) * vis
+                val rimAlpha = ((pres * 0.14f + p * 0.40f).coerceIn(0f, 0.54f)) * vis
+                val glowSc = coverSc * (0.975f + 0.060f * p)
 
-                withTransform({
-                    scale(scaleX = coverSc, scaleY = coverSc, pivot = ctr)
-                }) {
-                    val layers = 12
-                    val weightNorm = 5.4f
-                    for (k in layers - 1 downTo 0) {
-                        val u = (k + 1).toFloat() / layers.toFloat()
-                        val halfW = spreadPx * (0.28f * u + 0.72f * u * u)
-                        val wFactor = 1f - 0.78f * u
-                        val layerAlpha = (energyAlpha * wFactor / weightNorm).coerceIn(0f, 0.28f)
-                        if (layerAlpha > 0.002f) {
-                            drawRoundRect(
-                                brush = contourBrush,
-                                topLeft = Offset.Zero,
-                                size = size,
-                                cornerRadius = cornerRad,
-                                alpha = layerAlpha,
-                                style = Stroke(width = halfW * 2f)
-                            )
-                        }
+                if (glowAlpha > 0.004f) {
+                    withTransform({
+                        scale(scaleX = glowSc, scaleY = glowSc, pivot = ctr)
+                    }) {
+                        drawImage(
+                            image = glowMask,
+                            dstOffset = dstOff,
+                            dstSize = dstSz,
+                            alpha = glowAlpha,
+                            colorFilter = glowFilter,
+                            filterQuality = FilterQuality.Low
+                        )
                     }
+                }
 
-                    if (rimAlpha > 0.003f) {
+                if (rimAlpha > 0.003f) {
+                    withTransform({
+                        scale(scaleX = coverSc, scaleY = coverSc, pivot = ctr)
+                    }) {
                         drawRoundRect(
                             color = rimCol,
                             topLeft = Offset.Zero,

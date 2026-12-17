@@ -24,6 +24,8 @@ class ResonaAudioSink(
     private var inSampleRate = 48000
     private var inChannels = 2
     private var inEncoding = C.ENCODING_PCM_16BIT
+    private var cachedEncId = 0
+    private var cachedFrameBytes = 4
     private var currentVolume = 1.0f
     private var currentLufsGain = 1.0f
     private var playbackParams = PlaybackParameters.DEFAULT
@@ -107,6 +109,8 @@ class ResonaAudioSink(
             inSampleRate = inputFormat.sampleRate.coerceAtLeast(8000)
             inChannels = inputFormat.channelCount.coerceIn(1, 8)
             inEncoding = inputFormat.pcmEncoding
+            cachedEncId = encIdFor(inEncoding)
+            cachedFrameBytes = bytesPerSample(inEncoding) * inChannels
             val cfg = EqStore.config.value
             ResonaAudioEngine.pushMasterDsp(cfg)
             driverMode = if (cfg.driver == AudioDriver.AAUDIO) 0 else 1
@@ -238,8 +242,8 @@ class ResonaAudioSink(
         val rem = buffer.remaining()
         if (rem == 0) return true
 
-        val encId = encIdFor(inEncoding)
-        val frameBytes = bytesPerSample(inEncoding) * inChannels
+        val encId = cachedEncId
+        val frameBytes = cachedFrameBytes
         val inFrames = rem / frameBytes
         if (inFrames <= 0) {
             buffer.position(buffer.limit())
@@ -275,6 +279,8 @@ class ResonaAudioSink(
             NativeAudioEngine.writePcmBytes(h, stemScratch, 0, framesToWrite, encId)
         } else if (buffer.isDirect) {
             NativeAudioEngine.writePcmBuffer(h, buffer, buffer.position(), framesToWrite, encId)
+        } else if (buffer.hasArray()) {
+            NativeAudioEngine.writePcmBytes(h, buffer.array(), buffer.arrayOffset() + buffer.position(), framesToWrite, encId)
         } else {
             val needBytes = framesToWrite * frameBytes
             if (byteScratch.size < needBytes) byteScratch = ByteArray(needBytes)

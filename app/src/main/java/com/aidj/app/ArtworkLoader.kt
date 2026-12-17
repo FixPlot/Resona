@@ -11,6 +11,7 @@ import android.util.Size
 import androidx.compose.runtime.Immutable
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.ImageBitmapConfig
 import androidx.compose.ui.graphics.asImageBitmap
 import kotlinx.coroutines.*
 import kotlinx.coroutines.sync.Semaphore
@@ -53,10 +54,15 @@ object ArtworkLoader {
         override fun sizeOf(key: String, v: ImageBitmap): Int = ((v.width * v.height * 4) / 1024).coerceAtLeast(1)
     }
     private val thumbCache = object : LruCache<Long, ImageBitmap>((maxHeapKb / 18).coerceIn(4_096, 12_288)) {
-        override fun sizeOf(key: Long, v: ImageBitmap): Int = ((v.width * v.height * 4) / 1024).coerceAtLeast(1)
+        override fun sizeOf(key: Long, v: ImageBitmap): Int {
+            val bpp = if (v.config == ImageBitmapConfig.Rgb565) 2 else 4
+            return ((v.width * v.height * bpp) / 1024).coerceAtLeast(1)
+        }
     }
     private val noThumb = ConcurrentHashMap.newKeySet<Long>()
     private val thumbGate = Semaphore(4)
+    private val preloadGate = Semaphore(2)
+    private val thumbInFlight = ConcurrentHashMap<Long, Deferred<ImageBitmap?>>()
     private val inFlight = ConcurrentHashMap.newKeySet<Long>()
     private val preloadScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val jamLanClient by lazy { AppHttp.withTimeouts(4, 8, 8, noProxy = true) }
@@ -218,34 +224,42 @@ object ArtworkLoader {
     suspend fun loadThumb(ctx: Context, track: Track): ImageBitmap? {
         getCachedThumb(track.id)?.let { return it }
         if (noThumb.contains(track.id)) return null
-        return withContext(Dispatchers.IO) {
-            getCachedThumb(track.id)?.let { return@withContext it }
-            thumbGate.withPermit {
-                getCachedThumb(track.id)?.let { return@withPermit it }
-                if (TrackMetaStore.isCoverRemoved(track.id)) { noThumb.add(track.id); return@withPermit null }
-                var bmp: Bitmap? = null
-                val cf = TrackMetaStore.customCoverFile(ctx, track.id)
-                if (cf.exists() && cf.length() > 64L) bmp = runCatching { decodeSampled(cf.readBytes(), 144) }.getOrNull()
-                if (bmp == null && track.isRemoteJam) {
-                    fetchRemoteJamArtBytes(track.artworkUrl)?.let { bmp = decodeSampled(it, 144) }
+        val app = ctx.applicationContext
+        val def = thumbInFlight.computeIfAbsent(track.id) {
+            preloadScope.async {
+                try {
+                    getCachedThumb(track.id)?.let { return@async it }
+                    thumbGate.withPermit {
+                        getCachedThumb(track.id)?.let { return@withPermit it }
+                        if (TrackMetaStore.isCoverRemoved(track.id)) { noThumb.add(track.id); return@withPermit null }
+                        var bmp: Bitmap? = null
+                        val cf = TrackMetaStore.customCoverFile(app, track.id)
+                        if (cf.exists() && cf.length() > 64L) bmp = runCatching { decodeSampled(cf.readBytes(), 144, preferRgb565 = true) }.getOrNull()
+                        if (bmp == null && track.isRemoteJam) {
+                            fetchRemoteJamArtBytes(track.artworkUrl)?.let { bmp = decodeSampled(it, 144, preferRgb565 = true) }
+                        }
+                        if (bmp == null && track.isRadio) { val f = RadioEngine.artFileFor(app, track.id); if (f.exists() && f.length() > 64L) bmp = runCatching { decodeSampled(f.readBytes(), 144, preferRgb565 = true) }.getOrNull() }
+                        if (bmp == null && Build.VERSION.SDK_INT >= 29 && !track.isRadio && !track.isRemoteJam) {
+                            bmp = runCatching { app.contentResolver.loadThumbnail(track.uri, Size(144, 144), null) }.getOrNull()
+                        }
+                        if (bmp == null && !track.isRemoteJam) {
+                            val mmr = MediaMetadataRetriever()
+                            try {
+                                mmr.setDataSource(app, track.uri)
+                                mmr.embeddedPicture?.let { bmp = decodeSampled(it, 144, preferRgb565 = true) }
+                            } catch (_: Exception) {} finally { runCatching { mmr.release() } }
+                        }
+                        if (bmp == null && !track.isRemoteJam) readFlacPictureBytes(app, track)?.let { bmp = decodeSampled(it, 144, preferRgb565 = true) }
+                        val img = bmp?.asImageBitmap()
+                        if (img != null) thumbCache.put(track.id, img) else noThumb.add(track.id)
+                        img
+                    }
+                } finally {
+                    thumbInFlight.remove(track.id)
                 }
-                if (bmp == null && track.isRadio) { val f = RadioEngine.artFileFor(ctx, track.id); if (f.exists() && f.length() > 64L) bmp = runCatching { decodeSampled(f.readBytes(), 144) }.getOrNull() }
-                if (bmp == null && Build.VERSION.SDK_INT >= 29 && !track.isRadio && !track.isRemoteJam) {
-                    bmp = runCatching { ctx.contentResolver.loadThumbnail(track.uri, Size(144, 144), null) }.getOrNull()
-                }
-                if (bmp == null && !track.isRemoteJam) {
-                    val mmr = MediaMetadataRetriever()
-                    try {
-                        mmr.setDataSource(ctx, track.uri)
-                        mmr.embeddedPicture?.let { bmp = decodeSampled(it, 144) }
-                    } catch (_: Exception) {} finally { runCatching { mmr.release() } }
-                }
-                if (bmp == null && !track.isRemoteJam) readFlacPictureBytes(ctx, track)?.let { bmp = decodeSampled(it, 144) }
-                val img = bmp?.asImageBitmap()
-                if (img != null) thumbCache.put(track.id, img) else noThumb.add(track.id)
-                img
             }
         }
+        return def.await()
     }
 
     fun preload(ctx: Context, tracks: List<Track>) {
@@ -254,8 +268,10 @@ object ArtworkLoader {
             if (cache.get(t.id) == null && inFlight.add(t.id)) {
                 preloadScope.launch {
                     try {
-                        load(app, t)
-                        LyricsLoader.load(app, t)
+                        preloadGate.withPermit {
+                            load(app, t)
+                            LyricsLoader.load(app, t)
+                        }
                     } finally {
                         inFlight.remove(t.id)
                     }
@@ -278,17 +294,17 @@ object ArtworkLoader {
         var bmp: Bitmap? = null; var sr: Int? = null; var br: Int? = null
         val removed = TrackMetaStore.isCoverRemoved(track.id)
         if (track.isRemoteJam) {
-            fetchRemoteJamArtBytes(track.artworkUrl)?.let { bmp = decodeSampled(it, maxCoverDim) }
+            fetchRemoteJamArtBytes(track.artworkUrl)?.let { bmp = decodeSampled(it, maxCoverDim, preferRgb565 = true) }
         } else {
             if (!removed) {
                 val cf = TrackMetaStore.customCoverFile(ctx, track.id)
-                if (cf.exists() && cf.length() > 64L) bmp = runCatching { decodeSampled(cf.readBytes(), maxCoverDim) }.getOrNull()
-                if (bmp == null && track.isRadio) { val f = RadioEngine.artFileFor(ctx, track.id); if (f.exists() && f.length() > 64L) bmp = runCatching { decodeSampled(f.readBytes(), maxCoverDim) }.getOrNull() }
+                if (cf.exists() && cf.length() > 64L) bmp = runCatching { decodeSampled(cf.readBytes(), maxCoverDim, preferRgb565 = true) }.getOrNull()
+                if (bmp == null && track.isRadio) { val f = RadioEngine.artFileFor(ctx, track.id); if (f.exists() && f.length() > 64L) bmp = runCatching { decodeSampled(f.readBytes(), maxCoverDim, preferRgb565 = true) }.getOrNull() }
             }
             val mmr = MediaMetadataRetriever()
             try {
                 mmr.setDataSource(ctx, track.uri)
-                if (!removed && bmp == null) mmr.embeddedPicture?.let { bmp = decodeSampled(it, maxCoverDim) }
+                if (!removed && bmp == null) mmr.embeddedPicture?.let { bmp = decodeSampled(it, maxCoverDim, preferRgb565 = true) }
                 br = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_BITRATE)?.toIntOrNull()
                 if (Build.VERSION.SDK_INT >= 31) {
                     sr = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_SAMPLERATE)?.toIntOrNull()
@@ -296,7 +312,7 @@ object ArtworkLoader {
             } catch (_: Exception) {
             } finally { runCatching { mmr.release() } }
 
-            if (!removed && bmp == null) readFlacPictureBytes(ctx, track)?.let { bmp = decodeSampled(it, maxCoverDim) }
+            if (!removed && bmp == null) readFlacPictureBytes(ctx, track)?.let { bmp = decodeSampled(it, maxCoverDim, preferRgb565 = true) }
             if (!removed && bmp == null && Build.VERSION.SDK_INT >= 29) {
                 bmp = runCatching {
                     val th = ctx.contentResolver.loadThumbnail(track.uri, Size(maxCoverDim, maxCoverDim), null)
@@ -344,6 +360,11 @@ object ArtworkLoader {
         safeSrc.getPixels(pix, 0, w, 0, 0, w, h)
         if (safeSrc !== src) safeSrc.recycle()
         val div = r * 2 + 1; val half = div / 2
+        val divTab = IntArray(256 * div) { (it + half) / div }
+        val xMin = IntArray(w) { (it - r).coerceIn(0, w - 1) }
+        val xMax = IntArray(w) { (it + r + 1).coerceIn(0, w - 1) }
+        val yMin = IntArray(h) { (it - r).coerceIn(0, h - 1) * w }
+        val yMax = IntArray(h) { (it + r + 1).coerceIn(0, h - 1) * w }
         repeat(3) {
             for (y in 0 until h) {
                 val rowOff = y * w
@@ -353,9 +374,9 @@ object ArtworkLoader {
                     sr += (p ushr 16) and 0xFF; sg += (p ushr 8) and 0xFF; sb += p and 0xFF
                 }
                 for (x in 0 until w) {
-                    tmp[rowOff + x] = (0xFF shl 24) or (((sr + half) / div) shl 16) or (((sg + half) / div) shl 8) or ((sb + half) / div)
-                    val pOut = pix[rowOff + (x - r).coerceIn(0, w - 1)]
-                    val pIn = pix[rowOff + (x + r + 1).coerceIn(0, w - 1)]
+                    tmp[rowOff + x] = (0xFF shl 24) or (divTab[sr] shl 16) or (divTab[sg] shl 8) or divTab[sb]
+                    val pOut = pix[rowOff + xMin[x]]
+                    val pIn = pix[rowOff + xMax[x]]
                     sr += ((pIn ushr 16) and 0xFF) - ((pOut ushr 16) and 0xFF)
                     sg += ((pIn ushr 8) and 0xFF) - ((pOut ushr 8) and 0xFF)
                     sb += (pIn and 0xFF) - (pOut and 0xFF)
@@ -367,25 +388,30 @@ object ArtworkLoader {
                     val p = tmp[k.coerceIn(0, h - 1) * w + x]
                     sr += (p ushr 16) and 0xFF; sg += (p ushr 8) and 0xFF; sb += p and 0xFF
                 }
+                var idx = x
                 for (y in 0 until h) {
-                    pix[y * w + x] = (0xFF shl 24) or (((sr + half) / div) shl 16) or (((sg + half) / div) shl 8) or ((sb + half) / div)
-                    val pOut = tmp[(y - r).coerceIn(0, h - 1) * w + x]
-                    val pIn = tmp[(y + r + 1).coerceIn(0, h - 1) * w + x]
+                    pix[idx] = (0xFF shl 24) or (divTab[sr] shl 16) or (divTab[sg] shl 8) or divTab[sb]
+                    val pOut = tmp[yMin[y] + x]
+                    val pIn = tmp[yMax[y] + x]
                     sr += ((pIn ushr 16) and 0xFF) - ((pOut ushr 16) and 0xFF)
                     sg += ((pIn ushr 8) and 0xFF) - ((pOut ushr 8) and 0xFF)
                     sb += (pIn and 0xFF) - (pOut and 0xFF)
+                    idx += w
                 }
             }
         }
         return Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888).apply { setPixels(pix, 0, w, 0, 0, w, h) }
     }
 
-    private fun decodeSampled(bytes: ByteArray, req: Int): Bitmap? {
+    private fun decodeSampled(bytes: ByteArray, req: Int, preferRgb565: Boolean = false): Bitmap? {
         val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
         var s = 1; val m = max(opts.outWidth, opts.outHeight)
         while (m / (s * 2) >= req) s *= 2
-        val raw = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = s }) ?: return null
+        val raw = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply {
+            inSampleSize = s
+            if (preferRgb565) inPreferredConfig = Bitmap.Config.RGB_565
+        }) ?: return null
         val curMax = max(raw.width, raw.height)
         if (curMax > (req * 1.25f).toInt()) {
             val scale = req.toFloat() / curMax.toFloat()
@@ -404,8 +430,11 @@ object ArtworkLoader {
             rawSm.copy(Bitmap.Config.ARGB_8888, false).also { if (rawSm !== bmp) rawSm.recycle() }
         } else rawSm
         val hsv = FloatArray(3); var sSin = 0.0; var sCos = 0.0; var sSat = 0.0; var wSum = 0.0
-        for (y in 0 until sm.height) for (x in 0 until sm.width) {
-            AndroidColor.colorToHSV(sm.getPixel(x, y), hsv)
+        val smW = sm.width; val smH = sm.height
+        val px = IntArray(smW * smH)
+        sm.getPixels(px, 0, smW, 0, 0, smW, smH)
+        for (c in px) {
+            AndroidColor.colorToHSV(c, hsv)
             val s = hsv[1]; val v = hsv[2]
             if (v < 0.12f || (v > 0.98f && s < 0.1f)) continue
             val w = (s * s + 0.05f) * (if (v in 0.2f..0.92f) 1.0 else 0.3)

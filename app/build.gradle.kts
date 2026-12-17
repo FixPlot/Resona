@@ -10,8 +10,8 @@ android {
         applicationId = "com.aidj.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 175
-        versionName = "6.2.28"
+        versionCode = 176
+        versionName = "6.2.29"
         ndk {
             abiFilters += listOf("arm64-v8a", "armeabi-v7a")
         }
