@@ -229,6 +229,24 @@ fun LyricsOverlay(
         }
     }
 
+    fun triggerPcTranscribe() {
+        if (isAligning || track.isRemoteJam) return
+        val en = AppStrings.current().isEn
+        alignJob?.cancel()
+        isAligning = true
+        showQuickToast(if (en) "Transcribing on PC (Whisper)..." else "Распознаём текст на ПК (Whisper)...")
+        alignJob = scope.launch {
+            val res = LyricsForcedAligner.transcribeOnPc(ctx, track)
+            isAligning = false
+            res.onSuccess { data ->
+                val engLbl = LyricsForcedAligner.resultEngineLabel(data)
+                showQuickToast(if (en) "Transcribed · $engLbl" else "Текст готов · $engLbl")
+            }.onFailure { err ->
+                showQuickToast(err.message?.takeIf { it.isNotBlank() } ?: (if (en) "Transcription failed" else "Ошибка распознавания"), isError = true)
+            }
+        }
+    }
+
     fun triggerTranslate(forceRefresh: Boolean, autoTriggered: Boolean = false) {
         val lyr = lyrics ?: return
         if (!lyr.hasLyrics) return
@@ -305,11 +323,23 @@ fun LyricsOverlay(
             ) { sk ->
                 when (sk.kind) {
                     LyricsStageKind.LOADING -> SpicyLyricsSkeleton(onSwipeClose = curClose)
-                    LyricsStageKind.EMPTY -> LyricsEmptyState(
-                        title = track.title, artist = track.artist, accent = accent,
-                        onImportLrc = onImportLrc, onOpenEditor = onOpenEditor,
-                        onRefresh = { pendingRefreshToast = true; onRefresh() }, onSwipeClose = curClose
-                    )
+                    LyricsStageKind.EMPTY -> Column(Modifier.fillMaxSize()) {
+                        if (pcOffloadReady && !track.isRemoteJam) {
+                            PcWhisperTranscribeCard(
+                                isRunning = isAligning,
+                                accent = accent,
+                                horizontalPadding = 20.dp,
+                                onStart = { Haptics.snap(ctx, view); triggerPcTranscribe() }
+                            )
+                        }
+                        Box(Modifier.weight(1f).fillMaxWidth()) {
+                            LyricsEmptyState(
+                                title = track.title, artist = track.artist, accent = accent,
+                                onImportLrc = onImportLrc, onOpenEditor = onOpenEditor,
+                                onRefresh = { pendingRefreshToast = true; onRefresh() }, onSwipeClose = curClose
+                            )
+                        }
+                    }
                     LyricsStageKind.READY -> {
                         val readyLyr = displayLyrics
                         if (readyLyr != null && readyLyr.hasLyrics) {
@@ -986,6 +1016,52 @@ internal fun AlignProgressBanner(
                     trackColor = Color.White.copy(alpha = 0.14f)
                 )
             }
+        }
+    }
+}
+
+@Composable
+internal fun PcWhisperTranscribeCard(
+    isRunning: Boolean,
+    accent: Color,
+    horizontalPadding: Dp = 20.dp,
+    onStart: () -> Unit
+) {
+    val en = LocalStrings.current.isEn
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = horizontalPadding, vertical = 8.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .background(accent.copy(alpha = 0.16f))
+            .border(0.8.dp, accent.copy(alpha = 0.50f), RoundedCornerShape(14.dp))
+            .clickable(enabled = !isRunning) { onStart() }
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Box(
+            Modifier.size(34.dp).clip(CircleShape).background(accent.copy(alpha = 0.24f)),
+            contentAlignment = Alignment.Center
+        ) { IconSparkle(accent, 18.dp) }
+        Column(Modifier.weight(1f)) {
+            Text(
+                text = if (isRunning) (if (en) "Transcribing on PC..." else "Распознаём на ПК...")
+                else (if (en) "Transcribe on PC (Whisper AI)" else "Распознать текст на ПК (Whisper)"),
+                color = Color.White,
+                fontSize = 13.5.sp,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = if (en) "MDX-Net HQ vocals + Whisper v3 Turbo + syllable sync"
+                else "Вокал (HQ) + Whisper v3 Turbo + послоговый синк",
+                color = Color.White.copy(alpha = 0.72f),
+                fontSize = 11.5.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
         }
     }
 }

@@ -78,8 +78,9 @@ object LyricsForcedAligner {
             src.contains("Neural", ignoreCase = true) -> "Neural CTC"
             else -> "DSP"
         }
+        val wh = if (src.contains("Whisper", ignoreCase = true)) " + Whisper" else ""
         val bg = if (src.contains("+ BG", ignoreCase = true)) " + BG" else ""
-        return pref + core + bg
+        return pref + core + wh + bg
     }
 
     fun cleanupLegacyOnnxAsync(ctx: Context) {
@@ -177,6 +178,57 @@ object LyricsForcedAligner {
         }
     }
 
+    suspend fun transcribeOnPc(
+        ctx: Context,
+        track: Track
+    ): Result<TrackLyrics> = withContext(Dispatchers.IO) {
+        val app = ctx.applicationContext
+        if (!PhoneConnectManager.isPcOffloadAvailable()) {
+            val en = AppStrings.current().isEn
+            return@withContext Result.failure(IllegalStateException(if (en) "Resona PC is not connected" else "Resona на ПК не подключена"))
+        }
+        alignMutex.withLock {
+            _alignProgress.value = 0.04f
+            val en0 = AppStrings.current().isEn
+            _alignStatus.value = if (en0) "PC · Connecting..." else "ПК · Подключение..."
+            try {
+                val res = PhoneConnectManager.requestPcTranscribe(
+                    ctx = app,
+                    track = track,
+                    onStage = { stg ->
+                        val isEn = AppStrings.current().isEn
+                        _alignStatus.value = when (stg) {
+                            "connecting" -> if (isEn) "PC · Connecting..." else "ПК · Подключение..."
+                            "uploading" -> if (isEn) "PC · Uploading track..." else "ПК · Отправка трека..."
+                            "fetching_audio" -> if (isEn) "PC · Fetching audio..." else "ПК · Загрузка трека..."
+                            "downloading_models" -> if (isEn) "PC · Downloading AI models..." else "ПК · Скачивание моделей..."
+                            "downloading_whisper" -> if (isEn) "PC · Downloading Whisper (~580 MB)..." else "ПК · Скачивание Whisper (~580 МБ)..."
+                            "stems_hq" -> if (isEn) "PC · Isolating vocals (HQ)..." else "ПК · Вокал (HQ)..."
+                            "stems_fast", "stems" -> if (isEn) "PC · Isolating vocals..." else "ПК · Выделение вокала..."
+                            "whisper" -> if (isEn) "PC · Whisper transcription..." else "ПК · Распознавание (Whisper)..."
+                            "align" -> if (isEn) "PC · Aligning syllables..." else "ПК · Слоги (CTC)..."
+                            "duet_bg" -> if (isEn) "PC · Duet & BG vocals..." else "ПК · Дуэт и БВ..."
+                            else -> if (isEn) "PC · Processing..." else "ПК · Обработка..."
+                        }
+                    }
+                ) { p -> _alignProgress.value = p.coerceIn(0.04f, 0.98f) }
+                val lyr = res.getOrNull()
+                    ?: return@withLock Result.failure(res.exceptionOrNull() ?: IllegalStateException("Whisper failed"))
+                invalidate(app, track.id)
+                LyricsLoader.saveGeneratedLyrics(app, track.id, lyr)
+                _alignProgress.value = 1f
+                Result.success(lyr)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Result.failure(e)
+            } finally {
+                _alignProgress.value = 0f
+                _alignStatus.value = ""
+            }
+        }
+    }
+
     suspend fun align(
         ctx: Context,
         track: Track,
@@ -221,6 +273,9 @@ object LyricsForcedAligner {
                                 "stems_fast", "stems" -> if (isEn) "PC · Isolating vocals..." else "ПК · Выделение вокала..."
                                 "decoding" -> if (isEn) "PC · Decoding audio..." else "ПК · Декодирование..."
                                 "align" -> if (isEn) "PC · Aligning syllables..." else "ПК · Слоги (CTC)..."
+                                "downloading_whisper" -> if (isEn) "PC · Downloading Whisper (~580 MB)..." else "ПК · Скачивание Whisper (~580 МБ)..."
+                                "whisper" -> if (isEn) "PC · Whisper transcription..." else "ПК · Распознавание (Whisper)..."
+                                "whisper_gaps" -> if (isEn) "PC · Filling gaps (Whisper)..." else "ПК · Поиск пропусков (Whisper)..."
                                 "duet_bg" -> if (isEn) "PC · Duet & BG vocals..." else "ПК · Дуэт и БВ..."
                                 else -> if (isEn) "PC · Processing..." else "ПК · Обработка..."
                             }

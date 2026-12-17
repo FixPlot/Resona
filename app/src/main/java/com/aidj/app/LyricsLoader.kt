@@ -74,6 +74,17 @@ object LyricsLoader {
         true
     }
 
+    suspend fun saveGeneratedLyrics(ctx: Context, trackId: Long, lyrics: TrackLyrics): Boolean = withContext(Dispatchers.IO) {
+        if (!lyrics.hasLyrics) return@withContext false
+        val app = ctx.applicationContext
+        saveRichCache(app, trackId, lyrics)
+        prevBeforeRefresh.remove(trackId)
+        emptyIds.remove(trackId)
+        cache.put(trackId, lyrics)
+        _revision.value += 1
+        true
+    }
+
     fun resetCustomLyrics(ctx: Context, trackId: Long) {
         val app = ctx.applicationContext
         runCatching {

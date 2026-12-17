@@ -209,6 +209,24 @@ internal fun InlineLyricsPanel(
         }
     }
 
+    fun triggerPcTranscribe() {
+        if (isAligning || track.isRemoteJam) return
+        val en = AppStrings.current().isEn
+        alignJob?.cancel()
+        isAligning = true
+        showQuickToast(if (en) "Transcribing on PC (Whisper)..." else "Распознаём текст на ПК (Whisper)...")
+        alignJob = scope.launch {
+            val res = LyricsForcedAligner.transcribeOnPc(ctx, track)
+            isAligning = false
+            res.onSuccess { data ->
+                val engLbl = LyricsForcedAligner.resultEngineLabel(data)
+                showQuickToast(if (en) "Transcribed · $engLbl" else "Текст готов · $engLbl")
+            }.onFailure { err ->
+                showQuickToast(err.message?.takeIf { it.isNotBlank() } ?: (if (en) "Transcription failed" else "Ошибка распознавания"), isError = true)
+            }
+        }
+    }
+
     fun triggerTranslate(forceRefresh: Boolean, autoTriggered: Boolean = false) {
         val lyr = lyrics ?: return
         if (!lyr.hasLyrics) return
@@ -416,15 +434,27 @@ internal fun InlineLyricsPanel(
         ) { sk ->
             when (sk.kind) {
                 LyricsStageKind.LOADING -> SpicyLyricsSkeleton(onSwipeClose = onClose)
-                LyricsStageKind.EMPTY -> LyricsEmptyState(
-                    title = track.title,
-                    artist = track.artist,
-                    accent = accent,
-                    onImportLrc = onImportLrc,
-                    onOpenEditor = onOpenEditor,
-                    onRefresh = { pendingRefreshToast = true; onRefresh() },
-                    onSwipeClose = onClose
-                )
+                LyricsStageKind.EMPTY -> Column(Modifier.fillMaxSize()) {
+                    if (pcOffloadReady && !track.isRemoteJam) {
+                        PcWhisperTranscribeCard(
+                            isRunning = isAligning,
+                            accent = accent,
+                            horizontalPadding = 4.dp,
+                            onStart = { Haptics.snap(ctx, view); triggerPcTranscribe() }
+                        )
+                    }
+                    Box(Modifier.weight(1f).fillMaxWidth()) {
+                        LyricsEmptyState(
+                            title = track.title,
+                            artist = track.artist,
+                            accent = accent,
+                            onImportLrc = onImportLrc,
+                            onOpenEditor = onOpenEditor,
+                            onRefresh = { pendingRefreshToast = true; onRefresh() },
+                            onSwipeClose = onClose
+                        )
+                    }
+                }
                 LyricsStageKind.READY -> {
                     val readyLyr = displayLyrics
                     if (readyLyr != null && readyLyr.hasLyrics) {

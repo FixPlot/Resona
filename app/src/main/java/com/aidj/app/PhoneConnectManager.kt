@@ -61,6 +61,7 @@ data class PcRemoteState(
     val muted: Boolean = false,
     val autoMix: Boolean = true,
     val aiOffload: Boolean = false,
+    val aiWhisperReady: Boolean = false,
     val activeMood: String = "",
     val trackId: Long = 0L,
     val title: String = "",
@@ -361,6 +362,7 @@ object PhoneConnectManager {
                         muted = if (System.currentTimeMillis() - lastVolumeCmdAtMs < 900L) _state.value.pcState.muted else o.optBoolean("muted", false),
                         autoMix = o.optBoolean("autoMix", true),
                         aiOffload = o.optBoolean("aiOffload", false),
+                        aiWhisperReady = o.optBoolean("aiWhisperReady", false),
                         activeMood = o.optString("activeMood", ""),
                         trackId = tid,
                         title = tr?.optString("title", "") ?: "",
@@ -483,12 +485,29 @@ object PhoneConnectManager {
         return st.pcConnected && st.pcState.aiOffload && st.pcAddress.isNotBlank()
     }
 
+    suspend fun requestPcTranscribe(
+        ctx: Context,
+        track: Track,
+        onStage: (String) -> Unit = {},
+        onProgress: (Float) -> Unit
+    ): Result<TrackLyrics> = requestPcLyricsAlign(
+        ctx = ctx,
+        track = track,
+        baseLyrics = TrackLyrics(),
+        useStems = true,
+        stemModel = "hq",
+        mode = "transcribe",
+        onStage = onStage,
+        onProgress = onProgress
+    )
+
     suspend fun requestPcLyricsAlign(
         ctx: Context,
         track: Track,
         baseLyrics: TrackLyrics,
         useStems: Boolean,
         stemModel: String,
+        mode: String = "align",
         onStage: (String) -> Unit = {},
         onProgress: (Float) -> Unit
     ): Result<TrackLyrics> = withContext(Dispatchers.IO) {
@@ -498,11 +517,12 @@ object PhoneConnectManager {
             return@withContext Result.failure(IllegalStateException("PC offload unavailable"))
         }
         val matchKey = "${track.artist.trim().lowercase(Locale.ROOT)}::${track.title.trim().lowercase(Locale.ROOT)}"
-        val lyricsStr = baseLyrics.toJson().toString()
+        val lyricsStr = if (mode == "transcribe") "" else baseLyrics.toJson().toString()
         val jsonMedia = "application/json; charset=utf-8".toMediaType()
         val binMedia = "application/octet-stream".toMediaType()
 
         fun buildAlignPayload(uploadId: String = ""): String = JSONObject()
+            .put("mode", mode)
             .put("trackId", track.id)
             .put("fileName", track.fileName)
             .put("matchKey", matchKey)
@@ -580,7 +600,7 @@ object PhoneConnectManager {
             jobId = obj.optString("jobId", "")
             if (jobId.isBlank()) error("Missing PC jobId")
 
-            val deadline = System.currentTimeMillis() + 300_000L
+            val deadline = System.currentTimeMillis() + (if (mode == "transcribe") 480_000L else 360_000L)
             var lastStage = ""
             while (System.currentTimeMillis() < deadline) {
                 currentCoroutineContext().ensureActive()
