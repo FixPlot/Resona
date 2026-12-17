@@ -564,7 +564,7 @@ internal fun LandscapePlayerView(
     ) {
         val coverSize = maxHeight.coerceAtMost(maxWidth * 0.46f).coerceAtLeast(150.dp)
         val compactH = maxHeight < 325.dp
-        val coverPlayScale by animateFloatAsState(
+        val coverPlayScaleState = animateFloatAsState(
             targetValue = if (unified.isPlaying) 1.0f else 0.955f,
             animationSpec = spring(
                 dampingRatio = if (unified.isPlaying) 0.60f else 0.80f,
@@ -572,7 +572,7 @@ internal fun LandscapePlayerView(
             ),
             label = "landCoverScale"
         )
-        val coverShadowDp by animateDpAsState(
+        val coverShadowDpState = animateDpAsState(
             targetValue = if (unified.isPlaying) 15.dp else 9.dp,
             animationSpec = spring(dampingRatio = 0.78f, stiffness = 360f),
             label = "landCoverShadow"
@@ -596,7 +596,7 @@ internal fun LandscapePlayerView(
                     accent = accent,
                     secondary = bgTop,
                     cornerDp = theme.coverCornerDp,
-                    coverScale = coverPlayScale,
+                    coverScaleProvider = { coverPlayScaleState.value },
                     isScrollingProvider = { !unified.isPcRemote && pagerState.isScrollInProgress },
                     pageOffsetProvider = { if (unified.isPcRemote) 0f else pagerState.currentPageOffsetFraction.absoluteValue },
                     modifier = Modifier.fillMaxSize().padding(5.dp)
@@ -625,8 +625,9 @@ internal fun LandscapePlayerView(
                             .padding(5.dp)
                             .graphicsLayer {
                                 translationX = pcShift
-                                scaleX = coverPlayScale
-                                scaleY = coverPlayScale
+                                val psc = coverPlayScaleState.value
+                                scaleX = psc
+                                scaleY = psc
                             }
                             .pointerInput(Unit) {
                                 detectHorizontalDragGestures(
@@ -640,8 +641,13 @@ internal fun LandscapePlayerView(
                                     onDragCancel = { pcDragX = 0f }
                                 )
                             }
-                            .shadow(coverShadowDp, shape, ambientColor = Color.Black, spotColor = Color.Black)
-                            .clip(shape)
+                            .graphicsLayer {
+                                shadowElevation = coverShadowDpState.value.toPx()
+                                this.shape = shape
+                                clip = true
+                                ambientShadowColor = Color.Black
+                                spotShadowColor = Color.Black
+                            }
                             .border(
                                 if (unified.isMixing) 2.dp else 0.6.dp,
                                 if (unified.isMixing) accent else Color.White.copy(alpha = 0.14f),
@@ -698,12 +704,15 @@ internal fun LandscapePlayerView(
                                 .padding(5.dp)
                                 .graphicsLayer {
                                     val off = ((pagerState.currentPage - page) + pagerState.currentPageOffsetFraction).absoluteValue.coerceIn(0f, 1f)
-                                    val playSc = 1f - (1f - coverPlayScale) * (1f - off)
+                                    val playSc = 1f - (1f - coverPlayScaleState.value) * (1f - off)
                                     val sc = (1f - 0.05f * off) * playSc
                                     scaleX = sc; scaleY = sc; alpha = 1f - 0.22f * off
+                                    shadowElevation = (if (page == pagerState.currentPage) coverShadowDpState.value else 10.dp).toPx()
+                                    this.shape = shape
+                                    clip = true
+                                    ambientShadowColor = Color.Black
+                                    spotShadowColor = Color.Black
                                 }
-                                .shadow(if (page == pagerState.currentPage) coverShadowDp else 10.dp, shape, ambientColor = Color.Black, spotColor = Color.Black)
-                                .clip(shape)
                                 .border(
                                     if (st.isMixing && page == st.queueIndex) 2.dp else 0.5.dp,
                                     if (st.isMixing && page == st.queueIndex) accent else Color.White.copy(alpha = 0.14f),

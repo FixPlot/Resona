@@ -338,6 +338,33 @@ fun PowerampTapeWaveform(
             contentAlignment = Alignment.Center
         ) { IconNext(Color.White, 19.dp) }
 
+        // Seamless Play <-> Pause pill morph isolated in its own recomposition scope
+        TapePlayPauseMorphPill(
+            isPlaying = isPlaying,
+            isScrubbing = isScrubbing,
+            ovAlpha = ovAlpha,
+            ovScale = ovScale,
+            smoothPosState = smoothPosState,
+            dragState = dragState,
+            durationMs = durationMs,
+            showRemaining = showRemaining,
+            onToggle = onToggle
+        )
+    }
+}
+
+@Composable
+private fun TapePlayPauseMorphPill(
+    isPlaying: Boolean,
+    isScrubbing: Boolean,
+    ovAlpha: Float,
+    ovScale: Float,
+    smoothPosState: LongState,
+    dragState: State<Long?>,
+    durationMs: Long,
+    showRemaining: Boolean,
+    onToggle: () -> Unit
+) {
         // Seamless Play <-> Pause pill morph (zero flicker, single fused backdrop)
         val morphT by animateFloatAsState(
             targetValue = if (isPlaying) 1f else 0f,
@@ -501,7 +528,6 @@ fun PowerampTapeWaveform(
                 }
             }
         }
-    }
 }
 
 @Composable

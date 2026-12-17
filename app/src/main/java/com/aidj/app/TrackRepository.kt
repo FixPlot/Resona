@@ -345,23 +345,31 @@ object TrackRepository {
         return list
     }
 
-    private fun parseCamelot(k: String): Pair<Int, Char>? {
-        if (k.length < 2) return null
-        val letter = k.last().uppercaseChar()
-        if (letter != 'A' && letter != 'B') return null
-        val num = k.dropLast(1).toIntOrNull() ?: return null
-        return if (num in 1..12) num to letter else null
+    private fun parseCamelotPacked(k: String): Int {
+        val len = k.length
+        if (len !in 2..3) return -1
+        val last = k[len - 1]
+        val mode = when (last) { 'A', 'a' -> 0; 'B', 'b' -> 1; else -> return -1 }
+        var num = 0
+        for (i in 0 until len - 1) {
+            val d = k[i] - '0'
+            if (d !in 0..9) return -1
+            num = num * 10 + d
+        }
+        return if (num in 1..12) (num shl 1) or mode else -1
     }
 
     private fun camelotScore(k1: String, k2: String): Float {
-        val c1 = parseCamelot(k1) ?: return 0f
-        val c2 = parseCamelot(k2) ?: return 0f
-        val step = (c2.first - c1.first + 12) % 12
+        val c1 = parseCamelotPacked(k1); if (c1 < 0) return 0f
+        val c2 = parseCamelotPacked(k2); if (c2 < 0) return 0f
+        val n1 = c1 ushr 1; val m1 = c1 and 1
+        val n2 = c2 ushr 1; val m2 = c2 and 1
+        val step = (n2 - n1 + 12) % 12
         return when {
-            c1.first == c2.first && c1.second == c2.second -> 24f
-            (step == 1 || step == 11) && c1.second == c2.second -> 20f
-            c1.first == c2.first && c1.second != c2.second -> 17f
-            step == 2 && c1.second == c2.second -> 9f
+            n1 == n2 && m1 == m2 -> 24f
+            (step == 1 || step == 11) && m1 == m2 -> 20f
+            n1 == n2 && m1 != m2 -> 17f
+            step == 2 && m1 == m2 -> 9f
             else -> 0f
         }
     }
@@ -428,7 +436,7 @@ object TrackRepository {
             }
             counts.maxByOrNull { it.value }?.key ?: curGenre
         }
-        val anchorEnergy = anchorList.map { it.energy }.average().toFloat()
+        var ancE = 0f; for (tr in anchorList) ancE += tr.energy; val anchorEnergy = ancE / anchorList.size
         val curScript = detectScript(current)
 
         val topT = arrayOfNulls<Track>(8)

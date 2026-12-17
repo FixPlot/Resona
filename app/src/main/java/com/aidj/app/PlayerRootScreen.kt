@@ -416,7 +416,8 @@ internal fun DjScreen(
     val conn by PhoneConnectManager.state.collectAsState()
     val jam by JamManager.state.collectAsState()
     val effPcRemote = pcRemoteActive && !jam.isActive
-    val volumeHud by VolumeHudController.state.collectAsState()
+    val volumeHudVisible by remember { VolumeHudController.state.map { it.visible }.distinctUntilChanged() }
+        .collectAsState(initial = VolumeHudController.state.value.visible)
     val dialogHostCount by VolumeHudController.dialogHostCount.collectAsState()
     val hasOutputPill = outState.hasExternalDevices ||
         outState.activeRoute != AudioOutputRoute.SPEAKER ||
@@ -616,7 +617,7 @@ internal fun DjScreen(
                                 ) {
                                     val coverSize = (maxWidth - 24.dp).coerceAtMost(maxHeight * 0.54f)
                                     val horizPad = ((maxWidth - coverSize) / 2f).coerceAtLeast(12.dp)
-                                    val coverPlayScale by animateFloatAsState(
+                                    val coverPlayScaleState = animateFloatAsState(
                                         targetValue = if (unified.isPlaying) 1.0f else 0.955f,
                                         animationSpec = spring(
                                             dampingRatio = if (unified.isPlaying) 0.60f else 0.80f,
@@ -624,7 +625,7 @@ internal fun DjScreen(
                                         ),
                                         label = "portCoverScale"
                                     )
-                                    val coverShadowDp by animateDpAsState(
+                                    val coverShadowDpState = animateDpAsState(
                                         targetValue = if (unified.isPlaying) 16.dp else 9.dp,
                                         animationSpec = spring(dampingRatio = 0.78f, stiffness = 360f),
                                         label = "portCoverShadow"
@@ -643,7 +644,7 @@ internal fun DjScreen(
                                                 accent = accent,
                                                 secondary = bgTop,
                                                 cornerDp = theme.coverCornerDp,
-                                                coverScale = coverPlayScale,
+                                                coverScaleProvider = { coverPlayScaleState.value },
                                                 isScrollingProvider = { !unified.isPcRemote && pagerState.isScrollInProgress },
                                                 pageOffsetProvider = { if (unified.isPcRemote) 0f else pagerState.currentPageOffsetFraction.absoluteValue },
                                                 modifier = Modifier.size(coverSize)
@@ -690,12 +691,18 @@ internal fun DjScreen(
                                                         .padding(vertical = 6.dp)
                                                         .graphicsLayer {
                                                             translationX = pcShift
-                                                            scaleX = coverPlayScale
-                                                            scaleY = coverPlayScale
+                                                            val psc = coverPlayScaleState.value
+                                                            scaleX = psc
+                                                            scaleY = psc
                                                         }
                                                         .tourTarget("cover")
-                                                        .shadow(coverShadowDp, shape, ambientColor = Color.Black, spotColor = Color.Black)
-                                                        .clip(shape)
+                                                        .graphicsLayer {
+                                                            shadowElevation = coverShadowDpState.value.toPx()
+                                                            this.shape = shape
+                                                            clip = true
+                                                            ambientShadowColor = Color.Black
+                                                            spotShadowColor = Color.Black
+                                                        }
                                                         .border(
                                                             if (unified.isMixing) 2.dp else 0.5.dp,
                                                             if (unified.isMixing) accent else Color.White.copy(alpha = 0.14f),
@@ -764,7 +771,7 @@ internal fun DjScreen(
                                                 Box(
                                                     Modifier.fillMaxSize().padding(vertical = 6.dp).graphicsLayer {
                                                         val off = ((pagerState.currentPage - page) + pagerState.currentPageOffsetFraction).absoluteValue.coerceIn(0f, 1f)
-                                                        val playSc = 1f - (1f - coverPlayScale) * (1f - off)
+                                                        val playSc = 1f - (1f - coverPlayScaleState.value) * (1f - off)
                                                         val sc = (1f - 0.05f * off) * playSc
                                                         scaleX = sc; scaleY = sc; alpha = 1f - 0.22f * off
                                                     },
@@ -773,7 +780,13 @@ internal fun DjScreen(
                                                     Box(
                                                         modifier = Modifier.fillMaxSize()
                                                             .then(if (page == pagerState.currentPage) Modifier.tourTarget("cover") else Modifier)
-                                                            .shadow(if (page == pagerState.currentPage) coverShadowDp else 10.dp, shape, ambientColor = Color.Black, spotColor = Color.Black).clip(shape)
+                                                                                                                        .graphicsLayer {
+                                                                shadowElevation = (if (page == pagerState.currentPage) coverShadowDpState.value else 10.dp).toPx()
+                                                                this.shape = shape
+                                                                clip = true
+                                                                ambientShadowColor = Color.Black
+                                                                spotShadowColor = Color.Black
+                                                            }
                                                             .border(
                                                                 if (st.isMixing && page == st.queueIndex) 2.dp else 0.5.dp,
                                                                 if (st.isMixing && page == st.queueIndex) accent else Color.White.copy(alpha = 0.14f),
@@ -1066,8 +1079,8 @@ internal fun DjScreen(
                                                     .padding(horizontal = 18.dp),
                                                 contentAlignment = Alignment.CenterStart
                                             ) {
-                                                MorphingOutputVolumePill(
-                                                    hud = if (dialogHostCount > 0) volumeHud.copy(visible = false) else volumeHud,
+                                                PlayerOutputVolumeSlot(
+                                                    dialogHostCount = dialogHostCount,
                                                     outState = outState,
                                                     conn = conn,
                                                     jam = jam,
@@ -1282,13 +1295,12 @@ internal fun DjScreen(
                                 .align(Alignment.BottomCenter)
                                 .fillMaxWidth()
                         ) {
-                            MiniPlayerBar(
+                            MiniPlayerOverlaySlot(
                                 st = st,
                                 conn = conn,
                                 jam = jam,
                                 outState = outState,
-                                volumeHud = volumeHud,
-                                showInlineVolume = volumeHud.visible && inlineVolumeInMiniPlayer,
+                                allowInlineVolume = inlineVolumeInMiniPlayer,
                                 accent = accent,
                                 onToggle = { PlaybackRouter.togglePlay(ctx) },
                                 onExpand = { activeScreen = ActiveScreen.PLAYER }
@@ -1362,7 +1374,7 @@ internal fun DjScreen(
                 targetValue = when {
                     isLand -> 16.dp
                     activeScreen != ActiveScreen.PLAYER && (effPcRemote || st.current != null) -> 144.dp
-                    activeScreen == ActiveScreen.PLAYER && (hasOutputPill || volumeHud.visible) && !showDeskMode && !isVisStageOpen -> 118.dp
+                    activeScreen == ActiveScreen.PLAYER && (hasOutputPill || volumeHudVisible) && !showDeskMode && !isVisStageOpen -> 118.dp
                     else -> 72.dp
                 },
                 animationSpec = tween(220, easing = FastOutSlowInEasing),
@@ -1464,10 +1476,9 @@ internal fun DjScreen(
                 activeScreen != ActiveScreen.PLAYER -> 63.dp
                 else -> 62.dp
             }
-            FloatingVolumeHudOverlay(
-                visible = volumeHud.visible && !inlineVolumeInPlayer && !inlineVolumeInMiniPlayer && dialogHostCount == 0 && !showOnboarding && !showLyricsEditor,
+            FloatingVolumeHudSlot(
+                canShow = !inlineVolumeInPlayer && !inlineVolumeInMiniPlayer && dialogHostCount == 0 && !showOnboarding && !showLyricsEditor,
                 placeAtBottom = floatingVolumeAtBottom,
-                hud = volumeHud,
                 outState = outState,
                 conn = conn,
                 jam = jam,
@@ -1780,4 +1791,72 @@ internal fun openEqualizer(ctx: Context) {
     }
     val sysOk = sys.resolveActivity(pm) != null && runCatching { ctx.startActivity(sys); true }.getOrDefault(false)
     if (!sysOk) AppToast.show(AppStrings.current().eqNotFound, isError = true)
+}
+
+@Composable
+private fun PlayerOutputVolumeSlot(
+    dialogHostCount: Int,
+    outState: AudioOutputUiState,
+    conn: PhoneConnectUiState,
+    jam: JamUiState,
+    accent: Color,
+    onOpenOutputSheet: () -> Unit
+) {
+    val volumeHud by VolumeHudController.state.collectAsState()
+    MorphingOutputVolumePill(
+        hud = if (dialogHostCount > 0) volumeHud.copy(visible = false) else volumeHud,
+        outState = outState,
+        conn = conn,
+        jam = jam,
+        accent = accent,
+        onOpenOutputSheet = onOpenOutputSheet
+    )
+}
+
+@Composable
+private fun MiniPlayerOverlaySlot(
+    st: DjUiState,
+    conn: PhoneConnectUiState,
+    jam: JamUiState,
+    outState: AudioOutputUiState,
+    allowInlineVolume: Boolean,
+    accent: Color,
+    onToggle: () -> Unit,
+    onExpand: () -> Unit
+) {
+    val volumeHud by VolumeHudController.state.collectAsState()
+    MiniPlayerBar(
+        st = st,
+        conn = conn,
+        jam = jam,
+        outState = outState,
+        volumeHud = volumeHud,
+        showInlineVolume = volumeHud.visible && allowInlineVolume,
+        accent = accent,
+        onToggle = onToggle,
+        onExpand = onExpand
+    )
+}
+
+@Composable
+private fun FloatingVolumeHudSlot(
+    canShow: Boolean,
+    placeAtBottom: Boolean,
+    outState: AudioOutputUiState,
+    conn: PhoneConnectUiState,
+    jam: JamUiState,
+    accent: Color,
+    modifier: Modifier = Modifier
+) {
+    val volumeHud by VolumeHudController.state.collectAsState()
+    FloatingVolumeHudOverlay(
+        visible = volumeHud.visible && canShow,
+        placeAtBottom = placeAtBottom,
+        hud = volumeHud,
+        outState = outState,
+        conn = conn,
+        jam = jam,
+        accent = accent,
+        modifier = modifier
+    )
 }

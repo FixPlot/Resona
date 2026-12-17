@@ -52,6 +52,8 @@ import androidx.core.view.ViewCompat
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -388,16 +390,12 @@ fun BindWindowVolumeKeys(
             onDispose { VolumeHudController.unregisterDialogHost() }
         }
 
-        val hud by VolumeHudController.state.collectAsState()
-        val outState by AudioProfileManager.state.collectAsState()
-        val conn by PhoneConnectManager.state.collectAsState()
-        val jam by JamManager.state.collectAsState()
-        val density = LocalDensity.current
-        val navBottomDp = with(density) { WindowInsets.navigationBars.getBottom(this).toDp() }
+        val hudVisible by remember { VolumeHudController.state.map { it.visible }.distinctUntilChanged() }
+            .collectAsState(initial = VolumeHudController.state.value.visible)
 
-        var keepPopup by remember { mutableStateOf(hud.visible) }
-        LaunchedEffect(hud.visible) {
-            if (hud.visible) {
+        var keepPopup by remember { mutableStateOf(hudVisible) }
+        LaunchedEffect(hudVisible) {
+            if (hudVisible) {
                 keepPopup = true
             } else {
                 delay(220L)
@@ -406,26 +404,37 @@ fun BindWindowVolumeKeys(
         }
 
         if (keepPopup) {
+            val density = LocalDensity.current
+            val navBottomDp = with(density) { WindowInsets.navigationBars.getBottom(this).toDp() }
             Popup(
                 alignment = Alignment.BottomCenter,
                 properties = PopupProperties(focusable = false, clippingEnabled = false)
             ) {
-                FloatingVolumeHudOverlay(
-                    visible = hud.visible,
-                    placeAtBottom = true,
-                    hud = hud,
-                    outState = outState,
-                    conn = conn,
-                    jam = jam,
-                    accent = accent,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .widthIn(max = 420.dp)
-                        .padding(bottom = navBottomDp + 14.dp, start = 18.dp, end = 18.dp)
-                )
+                WindowVolumeHudPopupContent(accent = accent, navBottomDp = navBottomDp)
             }
         }
     }
+}
+
+@Composable
+private fun WindowVolumeHudPopupContent(accent: Color, navBottomDp: Dp) {
+    val hud by VolumeHudController.state.collectAsState()
+    val outState by AudioProfileManager.state.collectAsState()
+    val conn by PhoneConnectManager.state.collectAsState()
+    val jam by JamManager.state.collectAsState()
+    FloatingVolumeHudOverlay(
+        visible = hud.visible,
+        placeAtBottom = true,
+        hud = hud,
+        outState = outState,
+        conn = conn,
+        jam = jam,
+        accent = accent,
+        modifier = Modifier
+            .fillMaxWidth()
+            .widthIn(max = 420.dp)
+            .padding(bottom = navBottomDp + 14.dp, start = 18.dp, end = 18.dp)
+    )
 }
 
 @Composable

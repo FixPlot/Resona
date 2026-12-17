@@ -63,7 +63,7 @@ internal fun CoverPulseHalo(
     accent: Color,
     secondary: Color,
     cornerDp: Float = 22f,
-    coverScale: Float = 1f,
+    coverScaleProvider: () -> Float = { 1f },
     isScrollingProvider: () -> Boolean = { false },
     pageOffsetProvider: () -> Float = { 0f },
     modifier: Modifier = Modifier
@@ -160,7 +160,7 @@ internal fun CoverPulseHalo(
     val accentState = rememberUpdatedState(accent)
     val secondaryState = rememberUpdatedState(secondary)
     val cornerState = rememberUpdatedState(cornerDp)
-    val scaleState = rememberUpdatedState(coverScale)
+    val scaleState = rememberUpdatedState(coverScaleProvider)
 
     Spacer(
         modifier = modifier.drawWithCache {
@@ -189,7 +189,7 @@ internal fun CoverPulseHalo(
                 val p = pulseRef[0]
                 if (pres <= 0.004f && p <= 0.004f) return@onDrawBehind
 
-                val coverSc = scaleState.value
+                val coverSc = scaleState.value()
                 val glowAlpha = ((pres * 0.26f + p * 0.56f).coerceIn(0f, 0.84f)) * vis
                 val rimAlpha = ((pres * 0.14f + p * 0.40f).coerceIn(0f, 0.54f)) * vis
                 val glowSc = coverSc * (0.975f + 0.060f * p)

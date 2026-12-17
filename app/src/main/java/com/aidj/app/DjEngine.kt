@@ -974,26 +974,35 @@ object DjEngine {
     fun applyAnalyzedTracks(entries: Map<String, org.json.JSONObject>) {
         if (entries.isEmpty()) return
         scope.launch {
-            var changed = false
-            tracks = tracks.map { t ->
-                val m = entries[TrackRepository.indexKey(t)] ?: entries[t.fileName]
-                if (m != null) { changed = true; TrackRepository.applyMeta(t, m) } else t
+            val snapTracks = tracks
+            val (updatedById, mappedTracks, idxCnt) = withContext(Dispatchers.Default) {
+                val byId = HashMap<Long, Track>(entries.size * 2)
+                var anyCh = false
+                var indexed = 0
+                val nt = ArrayList<Track>(snapTracks.size)
+                for (t in snapTracks) {
+                    val m = entries[TrackRepository.indexKey(t)] ?: entries[t.fileName]
+                    val u = if (m != null) { anyCh = true; TrackRepository.applyMeta(t, m).also { byId[it.id] = it } } else t
+                    nt.add(u)
+                    if (u.bpm > 0f && u.beatMs >= 0L && u.peak > 0f && u.wfVer >= TrackAnalyzer.WAVE_VER && u.structVer >= TrackAnalyzer.STRUCT_VER) indexed++
+                }
+                Triple(byId, if (anyCh) nt else null, indexed)
             }
-            contextSource = contextSource?.map { t ->
-                val m = entries[TrackRepository.indexKey(t)] ?: entries[t.fileName]
-                if (m != null) TrackRepository.applyMeta(t, m) else t
+            var changed = mappedTracks != null
+            if (mappedTracks != null) {
+                tracks = if (tracks === snapTracks) mappedTracks else tracks.map { updatedById[it.id] ?: it }
+                contextSource = contextSource?.map { updatedById[it.id] ?: it }
             }
             for (i in queue.indices) {
                 val qt = queue[i]
-                val m = entries[TrackRepository.indexKey(qt)] ?: entries[qt.fileName]
-                if (m != null) { queue[i] = TrackRepository.applyMeta(qt, m); changed = true }
+                val u = updatedById[qt.id] ?: (entries[TrackRepository.indexKey(qt)] ?: entries[qt.fileName])?.let { TrackRepository.applyMeta(qt, it) }
+                if (u != null) { queue[i] = u; changed = true }
             }
             if (changed) {
                 val cur = queue.getOrNull(queueIndex)
-                if (cur != null && (entries.containsKey(TrackRepository.indexKey(cur)) || entries.containsKey(cur.fileName)) && !_state.value.isMixing) {
+                if (cur != null && (updatedById.containsKey(cur.id) || entries.containsKey(TrackRepository.indexKey(cur)) || entries.containsKey(cur.fileName)) && !_state.value.isMixing) {
                     setActiveLufsGain(lufsGain(cur))
                 }
-                val idxCnt = tracks.count { it.bpm > 0f && it.beatMs >= 0L && it.peak > 0f && it.wfVer >= TrackAnalyzer.WAVE_VER && it.structVer >= TrackAnalyzer.STRUCT_VER }
                 if (queueBuiltWithoutBpm && idxCnt >= minOf(24, tracks.size)) {
                     queueBuiltWithoutBpm = false
                     rebuildQueueTailForSmartDj()
@@ -1161,21 +1170,41 @@ object DjEngine {
 
     fun syncLibrarySilently(ctx: Context) {
         scope.launch {
-            val list = withContext(Dispatchers.IO) { TrackRepository.scanTracks(ctx) }
-            val oldIds = tracks.mapTo(HashSet()) { it.id }
-            val newIds = list.mapTo(HashSet()) { it.id }
-            val oldSig = tracks.associate { it.id to "${it.title}|${it.artist}|${it.album}|${it.durationMs}|${it.folderPath}" }
-            val newSig = list.associate { it.id to "${it.title}|${it.artist}|${it.album}|${it.durationMs}|${it.folderPath}" }
-            if (oldSig == newSig) return@launch
+            val prevTracks = tracks
+            val diffRes = withContext(Dispatchers.IO) {
+                val list = TrackRepository.scanTracks(ctx)
+                val oldById = HashMap<Long, Track>(prevTracks.size * 2)
+                for (t in prevTracks) oldById[t.id] = t
+                var same = prevTracks.size == list.size
+                if (same) {
+                    for (t in list) {
+                        val o = oldById[t.id]
+                        if (o == null || o.title != t.title || o.artist != t.artist || o.album != t.album || o.durationMs != t.durationMs || o.folderPath != t.folderPath) {
+                            same = false; break
+                        }
+                    }
+                }
+                if (same) return@withContext null
+                val newIds = HashSet<Long>(list.size * 2)
+                val merged = ArrayList<Track>(list.size)
+                val added = ArrayList<Track>()
+                var indexed = 0
+                for (t in list) {
+                    newIds.add(t.id)
+                    val prev = oldById[t.id]
+                    val m = if (prev != null && !TrackAnalyzer.needsAnalysis(prev) && TrackAnalyzer.needsAnalysis(t))
+                        t.copy(bpm = prev.bpm, key = prev.key, energy = prev.energy, lufs = prev.lufs, cueInMs = prev.cueInMs, cueOutMs = prev.cueOutMs, waveform = prev.waveform, beatMs = prev.beatMs, introBass = prev.introBass, outroBass = prev.outroBass, peak = prev.peak, wfVer = prev.wfVer, midOutMs = prev.midOutMs, earlyInMs = prev.earlyInMs, structVer = prev.structVer)
+                    else t
+                    merged.add(m)
+                    if (prev == null) added.add(m)
+                    if (m.bpm > 0f && m.beatMs >= 0L && m.peak > 0f && m.wfVer >= TrackAnalyzer.WAVE_VER && m.structVer >= TrackAnalyzer.STRUCT_VER) indexed++
+                }
+                Pair(Triple(merged, added, newIds), indexed)
+            } ?: return@launch
 
-            val oldById = tracks.associateBy { it.id }
-            val merged = list.map { t ->
-                val prev = oldById[t.id]
-                if (prev != null && !TrackAnalyzer.needsAnalysis(prev) && TrackAnalyzer.needsAnalysis(t))
-                    t.copy(bpm = prev.bpm, key = prev.key, energy = prev.energy, lufs = prev.lufs, cueInMs = prev.cueInMs, cueOutMs = prev.cueOutMs, waveform = prev.waveform, beatMs = prev.beatMs, introBass = prev.introBass, outroBass = prev.outroBass, peak = prev.peak, wfVer = prev.wfVer, midOutMs = prev.midOutMs, earlyInMs = prev.earlyInMs, structVer = prev.structVer)
-                else t
-            }
-            val added = merged.filter { it.id !in oldIds }
+            val (triple, idxCnt) = diffRes
+            val (merged, added, newIds) = triple
+            val list = merged
             tracks = merged
             contextSource?.let { prevCtx ->
                 val mergedById = merged.associateBy { it.id }
@@ -1183,7 +1212,6 @@ object DjEngine {
                 if (updatedCtx.isNotEmpty()) contextSource = updatedCtx
                 else { contextSource = null; contextLabel = "" }
             }
-            val idxCnt = merged.count { it.bpm > 0f && it.beatMs >= 0L && it.peak > 0f && it.wfVer >= TrackAnalyzer.WAVE_VER && it.structVer >= TrackAnalyzer.STRUCT_VER }
             if (queue.isNotEmpty()) {
                 val curTrack = queue.getOrNull(queueIndex)
                 if (curTrack != null && !curTrack.isRadio && !curTrack.isRemoteJam && curTrack.id !in newIds) {

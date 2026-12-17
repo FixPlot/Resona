@@ -32,6 +32,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.*
@@ -59,6 +60,8 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 import java.net.URLEncoder
 import kotlin.math.PI
@@ -258,9 +261,10 @@ internal fun SpicyLyricsLinesView(
     val density = LocalDensity.current
     val listState = rememberLazyListState()
     val textMeasurer = rememberTextMeasurer(cacheSize = 256)
-    val eqCfg by EqStore.config.collectAsState()
+    val spectrumDelayMs by remember { EqStore.config.map { it.spectrumDelayMs }.distinctUntilChanged() }
+        .collectAsState(initial = EqStore.config.value.spectrumDelayMs)
     val trCfg by LyricsTranslateStore.config.collectAsState()
-    val totalOffsetMs = eqCfg.spectrumDelayMs.toLong().coerceIn(-400L, 600L) + theme.lyricsOffsetMs.toLong()
+    val totalOffsetMs = spectrumDelayMs.toLong().coerceIn(-400L, 600L) + theme.lyricsOffsetMs.toLong()
     val clock = rememberLyricsClock(trackId, isPlaying, lyrics.isSynced, lyrics.isRichSynced, totalOffsetMs)
     val smoothPos = clock.posMs
     val waveState = remember(trackId) { CascadeWaveState() }
@@ -394,20 +398,20 @@ internal fun SpicyLyricsLinesView(
         modifier = Modifier
             .fillMaxSize()
             .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
-            .drawWithContent {
-                drawContent()
-                drawRect(
-                    brush = Brush.verticalGradient(
-                        0f to Color.Transparent,
-                        0.09f to Color.Black,
-                        0.84f to Color.Black,
-                        1f to Color.Transparent
-                    ),
-                    blendMode = BlendMode.DstIn
+            .drawWithCache {
+                val fadeBrush = Brush.verticalGradient(
+                    0f to Color.Transparent,
+                    0.09f to Color.Black,
+                    0.84f to Color.Black,
+                    1f to Color.Transparent
                 )
+                onDrawWithContent {
+                    drawContent()
+                    drawRect(brush = fadeBrush, blendMode = BlendMode.DstIn)
+                }
             }
     ) {
-        itemsIndexed(lyrics.lines, key = { idx, ln -> "${idx}_${ln.startMs}_${ln.isInterlude}" }) { idx, line ->
+        itemsIndexed(lyrics.lines, key = { idx, ln -> "${idx}_${ln.startMs}_${ln.isInterlude}" }, contentType = { _, ln -> if (ln.isInterlude) "interlude" else "line" }) { idx, line ->
             val isActive = lyrics.isSynced && (idx == activeIndex || (activeIndex >= 0 && !line.isInterlude && !activeIsInterlude && line.startMs >= 0L && line.startMs == activeStartMs && abs(idx - activeIndex) <= 2))
             val isPreStart = lyrics.isSynced && activeIndex < 0
             val dist = when {
@@ -533,25 +537,26 @@ private fun SpicyLyricRow(
 
     val leadPhase by remember(line, isSynced, isActive, isPast, leadEndMs) {
         derivedStateOf {
-            if (!isSynced) VocalPhase.SUNG
-            else {
-                val p = posState.longValue
-                when {
-                    isActive -> {
-                        if (line.syllables.isEmpty() || p <= leadEndMs + 320L) VocalPhase.ACTIVE
-                        else VocalPhase.SUNG
-                    }
-                    isPast && line.syllables.isNotEmpty() && p in line.startMs..(leadEndMs + 280L) -> VocalPhase.ACTIVE
-                    isPast -> VocalPhase.SUNG
-                    else -> VocalPhase.NOT_SUNG
+            when {
+                !isSynced -> VocalPhase.SUNG
+                isActive -> {
+                    if (line.syllables.isEmpty()) VocalPhase.ACTIVE
+                    else if (posState.longValue <= leadEndMs + 320L) VocalPhase.ACTIVE
+                    else VocalPhase.SUNG
                 }
+                isPast -> {
+                    if (line.syllables.isEmpty()) VocalPhase.SUNG
+                    else if (posState.longValue in line.startMs..(leadEndMs + 280L)) VocalPhase.ACTIVE
+                    else VocalPhase.SUNG
+                }
+                else -> VocalPhase.NOT_SUNG
             }
         }
     }
 
-    val anyBgActive by remember(line, isSynced) {
+    val anyBgActive by remember(line, isSynced, distance) {
         derivedStateOf {
-            if (!isSynced || line.bgVocals.isEmpty()) false
+            if (!isSynced || line.bgVocals.isEmpty() || distance > 2) false
             else {
                 val p = posState.longValue
                 line.bgVocals.any { bg ->
@@ -600,9 +605,9 @@ private fun SpicyLyricRow(
         else -> 1.0f
     }
 
-    val animAlpha by animateFloatAsState(targetAlpha, tween(300, easing = FastOutSlowInEasing), label = "rowA")
-    val animScale by animateFloatAsState(targetScale, spring(dampingRatio = 0.82f, stiffness = 280f), label = "rowS")
-    val animBlurDp by animateFloatAsState(targetBlurDp, tween(200, easing = FastOutSlowInEasing), label = "rowB")
+    val animAlphaState = animateFloatAsState(targetAlpha, tween(300, easing = FastOutSlowInEasing), label = "rowA")
+    val animScaleState = animateFloatAsState(targetScale, spring(dampingRatio = 0.82f, stiffness = 280f), label = "rowS")
+    val animBlurDpState = animateFloatAsState(targetBlurDp, tween(200, easing = FastOutSlowInEasing), label = "rowB")
     val animLeadAlpha by animateFloatAsState(targetLeadAlpha, tween(280, easing = FastOutSlowInEasing), label = "leadA")
 
     Column(
@@ -610,13 +615,14 @@ private fun SpicyLyricRow(
         modifier = Modifier
             .fillMaxWidth()
             .graphicsLayer {
-                alpha = animAlpha
-                scaleX = animScale
-                scaleY = animScale
+                alpha = animAlphaState.value
+                val sc = animScaleState.value
+                scaleX = sc
+                scaleY = sc
                 translationY = cascadeWave.offsetForRow(rowIndex, maxCascadePx)
                 transformOrigin = TransformOrigin(if (isRight) 1f else 0f, 0.5f)
                 if (Build.VERSION.SDK_INT >= 31) {
-                    val rawPx = animBlurDp * density
+                    val rawPx = animBlurDpState.value * density
                     val bucket = when {
                         rawPx < 1.0f -> 0
                         rawPx < 3.5f -> 1

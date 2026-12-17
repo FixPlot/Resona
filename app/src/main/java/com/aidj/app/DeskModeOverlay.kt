@@ -302,7 +302,7 @@ internal fun DeskModeOverlay(
             val coverBlock: @Composable () -> Unit = {
                 val shape = RoundedCornerShape((theme.coverCornerDp + 2f).dp)
                 var dragSum by remember { mutableFloatStateOf(0f) }
-                val deskScale by animateFloatAsState(
+                val deskScaleState = animateFloatAsState(
                     targetValue = if (effPlaying) 1.0f else 0.955f,
                     animationSpec = spring(
                         dampingRatio = if (effPlaying) 0.60f else 0.80f,
@@ -310,7 +310,7 @@ internal fun DeskModeOverlay(
                     ),
                     label = "deskCoverScale"
                 )
-                val deskShadow by animateDpAsState(
+                val deskShadowState = animateDpAsState(
                     targetValue = if (effPlaying) 18.dp else 10.dp,
                     animationSpec = spring(dampingRatio = 0.78f, stiffness = 360f),
                     label = "deskCoverShadow"
@@ -318,9 +318,15 @@ internal fun DeskModeOverlay(
                 Box(
                     modifier = Modifier
                         .size(coverSide)
-                        .graphicsLayer { scaleX = deskScale; scaleY = deskScale }
-                        .shadow(deskShadow, shape, ambientColor = Color.Black, spotColor = Color.Black)
-                        .clip(shape)
+                        .graphicsLayer {
+                            val sc = deskScaleState.value
+                            scaleX = sc; scaleY = sc
+                            shadowElevation = deskShadowState.value.toPx()
+                            this.shape = shape
+                            clip = true
+                            ambientShadowColor = Color.Black
+                            spotShadowColor = Color.Black
+                        }
                         .border(1.dp, if (effMixing) accent else Color.White.copy(alpha = 0.16f), shape)
                         .background(Color(0xFF141824))
                         .pointerInput(Unit) {

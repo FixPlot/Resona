@@ -338,8 +338,9 @@ class DjService : Service() {
 
     private fun applyLocalMetadataAndNotify(st: DjUiState, t: Track?, art: Bitmap?) {
         val safeArt = art?.takeUnless { it.isRecycled }
+        var metaChanged = false
         if (t != null) {
-            val metaChanged = lastMetaIsRemote != false ||
+            metaChanged = lastMetaIsRemote != false ||
                 t.id != lastMetaTrackId ||
                 t.title != lastMetaTitle ||
                 t.artist != lastMetaArtist ||
@@ -363,23 +364,31 @@ class DjService : Service() {
                 session.setMetadata(mb.build())
             }
         }
-        val pbState = if (st.isPlaying) PlaybackState.STATE_PLAYING else PlaybackState.STATE_PAUSED
-        val speed = if (st.isPlaying) 1f else 0f
+        val now = System.currentTimeMillis()
         val curPos = DjEngine.currentPositionMs()
-        lastPbRemote = false
-        lastPbPlaying = st.isPlaying
-        lastPbPosMs = curPos
-        lastPbAtMs = System.currentTimeMillis()
-        session.setPlaybackState(
-            PlaybackState.Builder()
-                .setActions(
-                    PlaybackState.ACTION_PLAY_PAUSE or PlaybackState.ACTION_PLAY or PlaybackState.ACTION_PAUSE or
-                        PlaybackState.ACTION_STOP or PlaybackState.ACTION_SKIP_TO_NEXT or
-                        PlaybackState.ACTION_SKIP_TO_PREVIOUS or PlaybackState.ACTION_SEEK_TO
-                )
-                .setState(pbState, curPos, speed)
-                .build()
-        )
+        val expectedPos = if (lastPbPlaying == true) lastPbPosMs + (now - lastPbAtMs) else lastPbPosMs
+        val pbChanged = lastPbRemote != false ||
+            lastPbPlaying != st.isPlaying ||
+            metaChanged ||
+            abs(curPos - expectedPos) > 1200L
+        if (pbChanged) {
+            lastPbRemote = false
+            lastPbPlaying = st.isPlaying
+            lastPbPosMs = curPos
+            lastPbAtMs = now
+            val pbState = if (st.isPlaying) PlaybackState.STATE_PLAYING else PlaybackState.STATE_PAUSED
+            val speed = if (st.isPlaying) 1f else 0f
+            session.setPlaybackState(
+                PlaybackState.Builder()
+                    .setActions(
+                        PlaybackState.ACTION_PLAY_PAUSE or PlaybackState.ACTION_PLAY or PlaybackState.ACTION_PAUSE or
+                            PlaybackState.ACTION_STOP or PlaybackState.ACTION_SKIP_TO_NEXT or
+                            PlaybackState.ACTION_SKIP_TO_PREVIOUS or PlaybackState.ACTION_SEEK_TO
+                    )
+                    .setState(pbState, curPos, speed)
+                    .build()
+            )
+        }
         val conn = PhoneConnectManager.state.value
         val jam = JamManager.state.value
         val title = t?.title ?: "Resona"

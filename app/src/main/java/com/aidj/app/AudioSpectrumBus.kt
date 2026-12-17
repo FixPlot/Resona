@@ -125,10 +125,16 @@ object AudioSpectrumBus {
             filled = 0
             lastStamped = -1.0
             sampleBuf.fill(0f)
+            var metaTick = 0
+            var cachedHwLeadMs = 45.0
             while (isActive && observers.get() > 0) {
                 if (NativeAudioEngine.loaded) {
-                    val srNow = NativeAudioEngine.getActualSampleRate()
-                    if (srNow > 0) sampleRate = srNow
+                    val refreshMeta = (metaTick++ and 7) == 0
+                    if (refreshMeta) {
+                        val srNow = NativeAudioEngine.getActualSampleRate()
+                        if (srNow > 0) sampleRate = srNow
+                        cachedHwLeadMs = NativeAudioEngine.getHwLatencyMs().coerceIn(0, 600).toDouble()
+                    }
                     NativeAudioEngine.getTelemetry(telBuf)
                     compGrDb = telBuf[0]
                     limGrDb = telBuf[1]
@@ -138,8 +144,7 @@ object AudioSpectrumBus {
                     val n = NativeAudioEngine.readSpectrumSamples(pullBuf, pullBuf.size)
                     if (n > 0) {
                         val fs = sampleRate.coerceAtLeast(8000).toDouble()
-                        val hwLeadMs = NativeAudioEngine.getHwLatencyMs().coerceIn(0, 600).toDouble()
-                        val endPlayAt = SystemClock.elapsedRealtime().toDouble() + hwLeadMs
+                        val endPlayAt = SystemClock.elapsedRealtime().toDouble() + cachedHwLeadMs
                         val hopMs = (HOP_SIZE * 1000.0) / fs
                         var consumed = 0
                         while (consumed < n) {
@@ -165,7 +170,7 @@ object AudioSpectrumBus {
                         continue
                     }
                 }
-                delay(if (NativeAudioEngine.loaded && NativeAudioEngine.hasActivePlayingLane()) 12L else 120L)
+                delay(if (NativeAudioEngine.loaded && NativeAudioEngine.hasActivePlayingLane()) 18L else 140L)
             }
         }
     }
