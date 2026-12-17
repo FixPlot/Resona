@@ -18,7 +18,9 @@ import kotlinx.coroutines.flow.update
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.RequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
+import okio.BufferedSink
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.BufferedInputStream
@@ -58,6 +60,7 @@ data class PcRemoteState(
     val volume: Float = 0.85f,
     val muted: Boolean = false,
     val autoMix: Boolean = true,
+    val aiOffload: Boolean = false,
     val activeMood: String = "",
     val trackId: Long = 0L,
     val title: String = "",
@@ -145,6 +148,7 @@ object PhoneConnectManager {
     }
 
     internal val lanClient: OkHttpClient by lazy { AppHttp.withTimeouts(4, 12, 8, noProxy = true) }
+    private val offloadClient: OkHttpClient by lazy { AppHttp.withTimeouts(6, 30, 90, noProxy = true) }
 
     fun init(ctx: Context) {
         val c = ctx.applicationContext
@@ -356,6 +360,7 @@ object PhoneConnectManager {
                         volume = if (System.currentTimeMillis() - lastVolumeCmdAtMs < 900L) _state.value.pcState.volume else o.optDouble("volume", 0.85).toFloat().coerceIn(0f, 1f),
                         muted = if (System.currentTimeMillis() - lastVolumeCmdAtMs < 900L) _state.value.pcState.muted else o.optBoolean("muted", false),
                         autoMix = o.optBoolean("autoMix", true),
+                        aiOffload = o.optBoolean("aiOffload", false),
                         activeMood = o.optString("activeMood", ""),
                         trackId = tid,
                         title = tr?.optString("title", "") ?: "",
@@ -470,6 +475,157 @@ object PhoneConnectManager {
             }
             delay(120L)
             pollWake.trySend(Unit)
+        }
+    }
+
+    fun isPcOffloadAvailable(): Boolean {
+        val st = _state.value
+        return st.pcConnected && st.pcState.aiOffload && st.pcAddress.isNotBlank()
+    }
+
+    suspend fun requestPcLyricsAlign(
+        ctx: Context,
+        track: Track,
+        baseLyrics: TrackLyrics,
+        useStems: Boolean,
+        stemModel: String,
+        onStage: (String) -> Unit = {},
+        onProgress: (Float) -> Unit
+    ): Result<TrackLyrics> = withContext(Dispatchers.IO) {
+        val st = _state.value
+        val addr = st.pcAddress.trim()
+        if (!st.pcConnected || !st.pcState.aiOffload || addr.isBlank()) {
+            return@withContext Result.failure(IllegalStateException("PC offload unavailable"))
+        }
+        val matchKey = "${track.artist.trim().lowercase(Locale.ROOT)}::${track.title.trim().lowercase(Locale.ROOT)}"
+        val lyricsStr = baseLyrics.toJson().toString()
+        val jsonMedia = "application/json; charset=utf-8".toMediaType()
+        val binMedia = "application/octet-stream".toMediaType()
+
+        fun buildAlignPayload(uploadId: String = ""): String = JSONObject()
+            .put("trackId", track.id)
+            .put("fileName", track.fileName)
+            .put("matchKey", matchKey)
+            .put("title", track.title)
+            .put("artist", track.artist)
+            .put("durationMs", track.durationMs)
+            .put("lyricsJson", lyricsStr)
+            .put("useStems", useStems)
+            .put("stemModel", stemModel)
+            .put("uploadId", uploadId)
+            .put("phonePort", if (serverRunning.get()) PHONE_HTTP_PORT else 0)
+            .put("phonePin", if (serverRunning.get() && st.requireLanPin) st.lanPin else "")
+            .toString()
+
+        fun postAlign(uploadId: String = ""): Pair<Int, JSONObject?> {
+            val req = Request.Builder()
+                .url("http://$addr/api/offload/align")
+                .post(buildAlignPayload(uploadId).toRequestBody(jsonMedia))
+                .build()
+            return offloadClient.newCall(req).execute().use { r ->
+                r.code to runCatching { JSONObject(r.body?.string().orEmpty()) }.getOrNull()
+            }
+        }
+
+        var jobId = ""
+        try {
+            var (code, obj) = postAlign("")
+            if (code == 409 || obj?.optBoolean("needUpload", false) == true) {
+                onStage("uploading")
+                onProgress(0.04f)
+                val ext = track.fileName.substringAfterLast('.', "bin").filter { it.isLetterOrDigit() }.ifBlank { "bin" }
+                val contentLen = runCatching {
+                    ctx.contentResolver.openAssetFileDescriptor(track.uri, "r")?.use { it.length } ?: -1L
+                }.getOrDefault(-1L)
+                val streamBody = object : RequestBody() {
+                    override fun contentType() = binMedia
+                    override fun contentLength(): Long = contentLen
+                    override fun writeTo(sink: BufferedSink) {
+                        val ins = ctx.contentResolver.openInputStream(track.uri) ?: error("Cannot open audio stream")
+                        ins.use { stream ->
+                            val buf = ByteArray(65536)
+                            var sent = 0L
+                            while (true) {
+                                val n = stream.read(buf)
+                                if (n <= 0) break
+                                sink.write(buf, 0, n)
+                                sent += n
+                                if (contentLen > 0L) onProgress((0.04f + 0.06f * (sent.toFloat() / contentLen)).coerceIn(0.04f, 0.10f))
+                            }
+                        }
+                    }
+                }
+                val upReq = Request.Builder()
+                    .url("http://$addr/api/offload/upload")
+                    .header("X-Resona-Ext", ext)
+                    .post(streamBody)
+                    .build()
+                val uploadId = offloadClient.newCall(upReq).execute().use { r ->
+                    val b = runCatching { JSONObject(r.body?.string().orEmpty()) }.getOrNull()
+                    if (!r.isSuccessful || b?.optBoolean("ok") != true) {
+                        error(b?.optString("error")?.takeIf { it.isNotBlank() } ?: "Upload HTTP ${r.code}")
+                    }
+                    b.optString("uploadId", "")
+                }
+                if (uploadId.isBlank()) error("Empty uploadId")
+                val pair = postAlign(uploadId)
+                code = pair.first; obj = pair.second
+            }
+
+            if (code !in 200..299 || obj?.optBoolean("ok") != true) {
+                error(obj?.optString("error")?.takeIf { it.isNotBlank() } ?: "PC offload HTTP $code")
+            }
+            jobId = obj.optString("jobId", "")
+            if (jobId.isBlank()) error("Missing PC jobId")
+
+            val deadline = System.currentTimeMillis() + 300_000L
+            var lastStage = ""
+            while (System.currentTimeMillis() < deadline) {
+                currentCoroutineContext().ensureActive()
+                delay(240L)
+                val sReq = Request.Builder().url("http://$addr/api/offload/status?job=$jobId").get().build()
+                val sObj = offloadClient.newCall(sReq).execute().use { r ->
+                    val raw = r.body?.string().orEmpty()
+                    val jo = runCatching { JSONObject(raw) }.getOrNull()
+                    if (!r.isSuccessful && jo == null) error("Status HTTP ${r.code}")
+                    jo ?: error("Invalid status JSON")
+                }
+                val stateStr = sObj.optString("state", "running")
+                val stageStr = sObj.optString("stage", "")
+                if (stageStr.isNotBlank() && stageStr != lastStage) {
+                    lastStage = stageStr
+                    onStage(stageStr)
+                }
+                val prog = sObj.optDouble("progress", 0.0).toFloat().coerceIn(0f, 1f)
+                onProgress((0.10f + prog * 0.88f).coerceIn(0.10f, 0.98f))
+                when (stateStr) {
+                    "done" -> {
+                        val alignedRaw = sObj.optString("alignedJson", "")
+                        val parsed = TrackLyrics.fromJson(alignedRaw)?.takeIf { it.hasLyrics && it.isRichSynced }
+                            ?: error("Invalid aligned lyrics from PC")
+                        return@withContext Result.success(parsed)
+                    }
+                    "error", "cancelled" -> {
+                        error(sObj.optString("error", "PC offload failed"))
+                    }
+                }
+            }
+            error("PC offload timeout")
+        } catch (e: CancellationException) {
+            if (jobId.isNotBlank()) {
+                scope.launch {
+                    runCatching {
+                        val cReq = Request.Builder()
+                            .url("http://$addr/api/offload/cancel?job=$jobId")
+                            .post(ByteArray(0).toRequestBody(null))
+                            .build()
+                        lanClient.newCall(cReq).execute().close()
+                    }
+                }
+            }
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
         }
     }
 

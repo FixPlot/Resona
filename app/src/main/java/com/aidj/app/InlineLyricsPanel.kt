@@ -59,6 +59,8 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 import java.net.URLEncoder
 import kotlin.math.PI
@@ -123,8 +125,11 @@ internal fun InlineLyricsPanel(
     var trJob by remember { mutableStateOf<Job?>(null) }
     var pendingRefreshToast by remember(track.id) { mutableStateOf(false) }
     val plugSt by PluginManager.state.collectAsState()
-    val hasNeuralAlign = remember(plugSt.installed) {
-        PluginManager.findActivePlugin(ResonaPluginContract.CAP_LYRICS_ALIGN) != null
+    val pcOffloadReady by remember {
+        PhoneConnectManager.state.map { it.pcConnected && it.pcState.aiOffload }.distinctUntilChanged()
+    }.collectAsState(initial = PhoneConnectManager.isPcOffloadAvailable())
+    val hasNeuralAlign = remember(plugSt.installed, pcOffloadReady) {
+        pcOffloadReady || PluginManager.findActivePlugin(ResonaPluginContract.CAP_LYRICS_ALIGN) != null
     }
     val canAlign =
         lyrics != null && lyrics.hasLyrics && !track.isRemoteJam &&
@@ -184,7 +189,11 @@ internal fun InlineLyricsPanel(
         alignJob?.cancel()
         isAligning = true; alignedOn = true
         val activePl = PluginManager.findActivePlugin(ResonaPluginContract.CAP_LYRICS_ALIGN)
-        showQuickToast(if (activePl != null) (if (en) "Aligning via ${activePl.name}..." else "Анализ: ${activePl.name}...") else (if (en) "Aligning lyrics · DSP..." else "Синхронизация · DSP..."))
+        showQuickToast(when {
+            PhoneConnectManager.isPcOffloadAvailable() -> if (en) "Aligning on PC..." else "Анализ на ПК..."
+            activePl != null -> if (en) "Aligning via ${activePl.name}..." else "Анализ: ${activePl.name}..."
+            else -> if (en) "Aligning lyrics · DSP..." else "Синхронизация · DSP..."
+        })
         alignJob = scope.launch {
             val res = LyricsForcedAligner.align(ctx, track, lyr, forceRefresh = forceRefresh)
             isAligning = false

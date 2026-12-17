@@ -50,6 +50,7 @@ object LyricsForcedAligner {
     private val cosTab = DoubleArray(FFT_N / 2) { i -> cos(-2.0 * PI * i / FFT_N) }
     private val sinTab = DoubleArray(FFT_N / 2) { i -> sin(-2.0 * PI * i / FFT_N) }
     private val ENGINE_TAG = "v$CACHE_VER"
+    private val PC_ENGINE_TAG = "v${CACHE_VER}_pc"
 
     fun activeEngineTag(): String {
         val pl = PluginManager.findActivePlugin(ResonaPluginContract.CAP_LYRICS_ALIGN) ?: return ENGINE_TAG
@@ -65,7 +66,8 @@ object LyricsForcedAligner {
 
     fun resultEngineLabel(lyrics: TrackLyrics): String {
         val src = lyrics.source
-        return when {
+        val pref = if (src.contains("PC ·", ignoreCase = true) || src.contains("· PC", ignoreCase = true)) "PC · " else ""
+        val core = when {
             src.contains("Neural Stem + Duet", ignoreCase = true) -> "Neural Stem + Duet"
             src.contains("Neural Stem", ignoreCase = true) -> "Neural Stem"
             src.contains("Neural Hybrid + Duet", ignoreCase = true) -> "Neural Hybrid + Duet"
@@ -74,6 +76,7 @@ object LyricsForcedAligner {
             src.contains("Neural", ignoreCase = true) -> "Neural CTC"
             else -> "DSP"
         }
+        return pref + core
     }
 
     fun cleanupLegacyOnnxAsync(ctx: Context) {
@@ -97,7 +100,8 @@ object LyricsForcedAligner {
     fun getMemCached(trackId: Long, expectedHash: String): TrackLyrics? {
         val eng = activeEngineTag()
         val memKey = "$eng:$expectedHash"
-        return memCache.get(trackId)?.takeIf { it.first == memKey }?.second
+        val pcKey = "$PC_ENGINE_TAG:$expectedHash"
+        return memCache.get(trackId)?.takeIf { it.first == pcKey || it.first == memKey }?.second
     }
 
     private fun getCachedForEngine(ctx: Context, trackId: Long, expectedHash: String, eng: String): TrackLyrics? {
@@ -117,16 +121,15 @@ object LyricsForcedAligner {
     fun getCached(ctx: Context, trackId: Long, expectedHash: String): TrackLyrics? {
         val eng = activeEngineTag()
         val memKey = "$eng:$expectedHash"
-        memCache.get(trackId)?.let { (h, lyr) -> if (h == memKey) return lyr }
-        val f = alignFile(ctx, trackId, eng)
-        if (!f.exists() || f.length() < 16L) return null
-        return runCatching {
-            val raw = f.readText(Charsets.UTF_8)
-            val o = JSONObject(raw)
-            if (o.optString("eng", "") != eng) return null
-            if (o.optString("hash", "") != expectedHash) return null
-            TrackLyrics.fromJson(raw)?.takeIf { it.hasLyrics && it.isRichSynced }
-        }.getOrNull()?.also { memCache.put(trackId, memKey to it) }
+        val pcKey = "$PC_ENGINE_TAG:$expectedHash"
+        memCache.get(trackId)?.let { (h, lyr) -> if (h == pcKey || h == memKey) return lyr }
+        getCachedForEngine(ctx, trackId, expectedHash, PC_ENGINE_TAG)?.let {
+            memCache.put(trackId, pcKey to it)
+            return it
+        }
+        return getCachedForEngine(ctx, trackId, expectedHash, eng)?.also {
+            memCache.put(trackId, memKey to it)
+        }
     }
 
     fun invalidate(ctx: Context, trackId: Long) {
@@ -194,6 +197,45 @@ object LyricsForcedAligner {
             }
             _alignProgress.value = 0.06f
             try {
+                if (PhoneConnectManager.isPcOffloadAvailable()) {
+                    val hasLocalStem = PluginManager.findActivePlugin(ResonaPluginContract.CAP_STEM_SPLIT) != null
+                    val wantStemsOnPc = if (hasLocalStem) PluginManager.isUseStemsForLyrics() else true
+                    val stemModel = PluginManager.getStemModel()
+                    var dlToastShown = false
+                    val pcRes = PhoneConnectManager.requestPcLyricsAlign(
+                        ctx = app,
+                        track = track,
+                        baseLyrics = baseLyrics,
+                        useStems = wantStemsOnPc,
+                        stemModel = stemModel,
+                        onStage = { stg ->
+                            if (stg == "downloading_models" && !dlToastShown) {
+                                dlToastShown = true
+                                val en = AppStrings.current().isEn
+                                AppToast.show(
+                                    if (en) "PC is downloading AI models (first time)..."
+                                    else "ПК скачивает нейросети (один раз)...",
+                                    durationMs = 3500L
+                                )
+                            }
+                        }
+                    ) { p -> _alignProgress.value = p.coerceIn(0.06f, 0.98f) }
+                    val pcAligned = pcRes.getOrNull()
+                    if (pcAligned != null) {
+                        saveCache(app, track.id, hash, pcAligned, PC_ENGINE_TAG)
+                        memCache.put(track.id, "$PC_ENGINE_TAG:$hash" to pcAligned)
+                        _alignProgress.value = 1f
+                        return@withLock Result.success(pcAligned)
+                    } else {
+                        val reason = pcRes.exceptionOrNull()?.message?.take(60).orEmpty()
+                        val en = AppStrings.current().isEn
+                        AppToast.show(
+                            if (en) "PC Offload failed ($reason) · running on phone"
+                            else "Сбой ПК-оффлоада ($reason) · считаю на телефоне",
+                            isError = true
+                        )
+                    }
+                }
                 val hasPlugin = PluginManager.findActivePlugin(ResonaPluginContract.CAP_LYRICS_ALIGN) != null
                 if (hasPlugin) {
                     val isUnsynced = baseLyrics.syncType == LyricSyncType.UNSYNCED
