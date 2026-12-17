@@ -138,6 +138,7 @@ internal fun InlineLyricsPanel(
     var alignedOn by remember(track.id, lyricsHash, alignEngineKey) { mutableStateOf(true) }
     var isAligning by remember(track.id) { mutableStateOf(false) }
     val alignProg by LyricsForcedAligner.alignProgress.collectAsState()
+    val alignStatus by LyricsForcedAligner.alignStatus.collectAsState()
     var alignedLyrics by remember(track.id, lyricsHash, alignEngineKey) {
         mutableStateOf(if (canAlign && lyricsHash != null) LyricsForcedAligner.getMemCached(track.id, lyricsHash) else null)
     }
@@ -391,6 +392,15 @@ internal fun InlineLyricsPanel(
                 contentAlignment = Alignment.Center
             ) { IconClose(Color.White.copy(alpha = 0.88f), 13.dp) }
         }
+
+        AlignProgressBanner(
+            visible = isAligning,
+            status = alignStatus,
+            progress = alignProg,
+            accent = accent,
+            horizontalPadding = 4.dp,
+            onCancel = { Haptics.tick(ctx, view); alignJob?.cancel(); alignJob = null; isAligning = false }
+        )
 
         AnimatedContent(
             targetState = stageKey,

@@ -512,6 +512,7 @@ object PhoneConnectManager {
             .put("lyricsJson", lyricsStr)
             .put("useStems", useStems)
             .put("stemModel", stemModel)
+            .put("preferHq", stemModel.equals("hq", true))
             .put("uploadId", uploadId)
             .put("phonePort", if (serverRunning.get()) PHONE_HTTP_PORT else 0)
             .put("phonePin", if (serverRunning.get() && st.requireLanPin) st.lanPin else "")
@@ -529,6 +530,7 @@ object PhoneConnectManager {
 
         var jobId = ""
         try {
+            onStage("connecting")
             var (code, obj) = postAlign("")
             if (code == 409 || obj?.optBoolean("needUpload", false) == true) {
                 onStage("uploading")

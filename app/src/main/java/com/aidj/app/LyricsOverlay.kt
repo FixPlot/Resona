@@ -62,6 +62,8 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 import java.net.URLEncoder
 import kotlin.math.PI
@@ -137,8 +139,11 @@ fun LyricsOverlay(
     var trJob by remember { mutableStateOf<Job?>(null) }
     var pendingRefreshToast by remember(track.id) { mutableStateOf(false) }
     val plugSt by PluginManager.state.collectAsState()
-    val hasNeuralAlign = remember(plugSt.installed) {
-        PluginManager.findActivePlugin(ResonaPluginContract.CAP_LYRICS_ALIGN) != null
+    val pcOffloadReady by remember {
+        PhoneConnectManager.state.map { it.pcConnected && it.pcState.aiOffload }.distinctUntilChanged()
+    }.collectAsState(initial = PhoneConnectManager.isPcOffloadAvailable())
+    val hasNeuralAlign = remember(plugSt.installed, pcOffloadReady) {
+        pcOffloadReady || PluginManager.findActivePlugin(ResonaPluginContract.CAP_LYRICS_ALIGN) != null
     }
     val hasStemPlugin = remember(plugSt.installed) {
         PluginManager.findActivePlugin(ResonaPluginContract.CAP_STEM_SPLIT) != null
@@ -151,6 +156,7 @@ fun LyricsOverlay(
     var alignedOn by remember(track.id, lyricsHash, alignEngineKey) { mutableStateOf(true) }
     var isAligning by remember(track.id) { mutableStateOf(false) }
     val alignProg by LyricsForcedAligner.alignProgress.collectAsState()
+    val alignStatus by LyricsForcedAligner.alignStatus.collectAsState()
     var alignedLyrics by remember(track.id, lyricsHash, alignEngineKey) {
         mutableStateOf(if (canAlign && lyricsHash != null) LyricsForcedAligner.getMemCached(track.id, lyricsHash) else null)
     }
@@ -204,7 +210,11 @@ fun LyricsOverlay(
         alignJob?.cancel()
         isAligning = true; alignedOn = true
         val activePl = PluginManager.findActivePlugin(ResonaPluginContract.CAP_LYRICS_ALIGN)
-        showQuickToast(if (activePl != null) (if (en) "Aligning via ${activePl.name}..." else "Анализ: ${activePl.name}...") else (if (en) "Aligning lyrics · DSP..." else "Синхронизация · DSP..."))
+        showQuickToast(when {
+            PhoneConnectManager.isPcOffloadAvailable() -> if (en) "Aligning on PC..." else "Анализ на ПК..."
+            activePl != null -> if (en) "Aligning via ${activePl.name}..." else "Анализ: ${activePl.name}..."
+            else -> if (en) "Aligning lyrics · DSP..." else "Синхронизация · DSP..."
+        })
         alignJob = scope.launch {
             val res = LyricsForcedAligner.align(ctx, track, lyr, forceRefresh = forceRefresh)
             isAligning = false
@@ -340,10 +350,15 @@ fun LyricsOverlay(
                     if (hasStemPlugin && !track.isRemoteJam) {
                         KaraokeControlBar(track = track, st = karaokeSt, accent = accent)
                     }
-                    if (hasStemPlugin && !track.isRemoteJam) {
-                    KaraokeControlBar(track = track, st = karaokeSt, accent = accent)
-                }
-                lyricsStage(Modifier.weight(1f).fillMaxWidth())
+                    AlignProgressBanner(
+                        visible = isAligning,
+                        status = alignStatus,
+                        progress = alignProg,
+                        accent = accent,
+                        horizontalPadding = 20.dp,
+                        onCancel = { Haptics.tick(ctx, view); alignJob?.cancel(); alignJob = null; isAligning = false }
+                    )
+                    lyricsStage(Modifier.weight(1f).fillMaxWidth())
                 }
             }
         } else {
@@ -360,6 +375,14 @@ fun LyricsOverlay(
                     onRefresh = { doRefresh(false) },
                     onHardRefresh = { doRefresh(true) },
                     onClose = { Haptics.tick(ctx, view); curClose() }
+                )
+                AlignProgressBanner(
+                    visible = isAligning,
+                    status = alignStatus,
+                    progress = alignProg,
+                    accent = accent,
+                    horizontalPadding = 20.dp,
+                    onCancel = { Haptics.tick(ctx, view); alignJob?.cancel(); alignJob = null; isAligning = false }
                 )
                 lyricsStage(Modifier.weight(1f).fillMaxWidth())
             }
@@ -883,3 +906,86 @@ private fun KaraokeControlBar(
     }
 }
 
+
+@Composable
+internal fun AlignProgressBanner(
+    visible: Boolean,
+    status: String,
+    progress: Float,
+    accent: Color,
+    horizontalPadding: Dp = 20.dp,
+    onCancel: () -> Unit
+) {
+    val en = LocalStrings.current.isEn
+    val animProg by animateFloatAsState(
+        targetValue = progress.coerceIn(0f, 1f),
+        animationSpec = tween(220, easing = FastOutSlowInEasing),
+        label = "alignBannerProg"
+    )
+    val pct = (animProg * 100f).roundToInt().coerceIn(0, 100)
+    val label = status.ifBlank { if (en) "Aligning lyrics..." else "Синхронизация текста..." }
+
+    AnimatedVisibility(
+        visible = visible,
+        enter = expandVertically(tween(200, easing = FastOutSlowInEasing)) + fadeIn(tween(180)),
+        exit = shrinkVertically(tween(180, easing = FastOutSlowInEasing)) + fadeOut(tween(140))
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = horizontalPadding, vertical = 4.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .background(accent.copy(alpha = 0.12f))
+                .border(0.7.dp, accent.copy(alpha = 0.38f), RoundedCornerShape(12.dp))
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                IconSparkle(accent, 14.dp)
+                Text(
+                    text = label,
+                    color = Color.White.copy(alpha = 0.94f),
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                Text(
+                    text = "$pct%",
+                    color = accent,
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.ExtraBold
+                )
+                Box(
+                    modifier = Modifier
+                        .size(22.dp)
+                        .clip(CircleShape)
+                        .background(Color.White.copy(alpha = 0.10f))
+                        .clickable { onCancel() },
+                    contentAlignment = Alignment.Center
+                ) {
+                    IconClose(Color.White.copy(alpha = 0.80f), 10.dp)
+                }
+            }
+            if (animProg > 0.02f) {
+                LinearProgressIndicator(
+                    progress = { animProg },
+                    modifier = Modifier.fillMaxWidth().height(3.dp).clip(RoundedCornerShape(50)),
+                    color = accent,
+                    trackColor = Color.White.copy(alpha = 0.14f)
+                )
+            } else {
+                LinearProgressIndicator(
+                    modifier = Modifier.fillMaxWidth().height(3.dp).clip(RoundedCornerShape(50)),
+                    color = accent,
+                    trackColor = Color.White.copy(alpha = 0.14f)
+                )
+            }
+        }
+    }
+}

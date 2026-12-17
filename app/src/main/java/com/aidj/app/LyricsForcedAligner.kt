@@ -38,6 +38,8 @@ object LyricsForcedAligner {
     private val alignMutex = Mutex()
     private val _alignProgress = MutableStateFlow(0f)
     val alignProgress = _alignProgress.asStateFlow()
+    private val _alignStatus = MutableStateFlow("")
+    val alignStatus = _alignStatus.asStateFlow()
     private val memCache = LruCache<Long, Pair<String, TrackLyrics>>(12)
     private val hannWin = DoubleArray(FFT_N) { i -> 0.5 * (1.0 - cos(2.0 * PI * i / (FFT_N - 1))) }
     private val bitRev = IntArray(FFT_N).apply {
@@ -76,7 +78,8 @@ object LyricsForcedAligner {
             src.contains("Neural", ignoreCase = true) -> "Neural CTC"
             else -> "DSP"
         }
-        return pref + core
+        val bg = if (src.contains("+ BG", ignoreCase = true)) " + BG" else ""
+        return pref + core + bg
     }
 
     fun cleanupLegacyOnnxAsync(ctx: Context) {
@@ -198,22 +201,33 @@ object LyricsForcedAligner {
             _alignProgress.value = 0.06f
             try {
                 if (PhoneConnectManager.isPcOffloadAvailable()) {
-                    val hasLocalStem = PluginManager.findActivePlugin(ResonaPluginContract.CAP_STEM_SPLIT) != null
-                    val wantStemsOnPc = if (hasLocalStem) PluginManager.isUseStemsForLyrics() else true
-                    val stemModel = PluginManager.getStemModel()
+                    val en = AppStrings.current().isEn
+                    _alignStatus.value = if (en) "PC · Connecting..." else "ПК · Подключение..."
                     var dlToastShown = false
                     val pcRes = PhoneConnectManager.requestPcLyricsAlign(
                         ctx = app,
                         track = track,
                         baseLyrics = baseLyrics,
-                        useStems = wantStemsOnPc,
-                        stemModel = stemModel,
+                        useStems = true,
+                        stemModel = "hq",
                         onStage = { stg ->
+                            val isEn = AppStrings.current().isEn
+                            _alignStatus.value = when (stg) {
+                                "connecting" -> if (isEn) "PC · Connecting..." else "ПК · Подключение..."
+                                "uploading" -> if (isEn) "PC · Uploading track..." else "ПК · Отправка трека..."
+                                "fetching_audio" -> if (isEn) "PC · Fetching audio..." else "ПК · Загрузка трека..."
+                                "downloading_models" -> if (isEn) "PC · Downloading AI models..." else "ПК · Скачивание моделей..."
+                                "stems_hq" -> if (isEn) "PC · Isolating vocals (HQ)..." else "ПК · Вокал (HQ)..."
+                                "stems_fast", "stems" -> if (isEn) "PC · Isolating vocals..." else "ПК · Выделение вокала..."
+                                "decoding" -> if (isEn) "PC · Decoding audio..." else "ПК · Декодирование..."
+                                "align" -> if (isEn) "PC · Aligning syllables..." else "ПК · Слоги (CTC)..."
+                                "duet_bg" -> if (isEn) "PC · Duet & BG vocals..." else "ПК · Дуэт и БВ..."
+                                else -> if (isEn) "PC · Processing..." else "ПК · Обработка..."
+                            }
                             if (stg == "downloading_models" && !dlToastShown) {
                                 dlToastShown = true
-                                val en = AppStrings.current().isEn
                                 AppToast.show(
-                                    if (en) "PC is downloading AI models (first time)..."
+                                    if (isEn) "PC is downloading AI models (first time)..."
                                     else "ПК скачивает нейросети (один раз)...",
                                     durationMs = 3500L
                                 )
@@ -243,6 +257,7 @@ object LyricsForcedAligner {
                         PluginManager.isUseStemsForLyrics()
                     var isolatedVocalUri: android.net.Uri? = null
                     if (hasStemPlugin) {
+                        _alignStatus.value = if (AppStrings.current().isEn) "Phone · Isolating vocals..." else "Телефон · Вокал..."
                         val stRes = PluginManager.requestStemSeparation(
                             ctx = app, track = track,
                             wantVocals = true, wantInst = true, vocalsOnly16k = false
@@ -277,6 +292,7 @@ object LyricsForcedAligner {
                         else -> 0.25f
                     }
                     val pEnd = if (isUnsynced) 0.84f else 0.96f
+                    _alignStatus.value = if (AppStrings.current().isEn) "Phone · Neural syllables..." else "Телефон · Слоги (CTC)..."
                     val pluginInput = dspGuide ?: baseLyrics
                     val pluginRes = PluginManager.requestLyricsAlignment(
                         ctx = app, track = track, baseLyrics = pluginInput,
@@ -326,6 +342,7 @@ object LyricsForcedAligner {
                         else "Для обычного текста нужен активный нейро-плагин"
                     ))
                 }
+                _alignStatus.value = if (AppStrings.current().isEn) "DSP alignment..." else "DSP-синхронизация..."
                 val feats = extractVocalFeatures(app, track)
                     ?: return@withLock Result.failure(IllegalStateException("Could not decode audio"))
                 _alignProgress.value = 0.78f
@@ -340,6 +357,7 @@ object LyricsForcedAligner {
                 Result.failure(e)
             } finally {
                 _alignProgress.value = 0f
+                _alignStatus.value = ""
             }
         }
     }
