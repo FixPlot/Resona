@@ -46,6 +46,7 @@ import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
@@ -535,6 +536,8 @@ private fun SpicyLyricRow(
     val txtAlign = when { isRight -> TextAlign.End; isCenter -> TextAlign.Center; else -> TextAlign.Start }
     val fontSpec = theme.lyricsFontSize
     val fontFam = theme.lyricsFontFamily
+    val customFont by CustomLyricsFontStore.fontFamily.collectAsState()
+    val resolvedFontFam = if (fontFam == LyricsFontFamily.CUSTOM) (customFont ?: FontFamily.Default) else fontFam.composeFamily
     val leadEndMs = remember(line) {
         val raw = maxOf(line.endMs, line.syllables.lastOrNull()?.endMs ?: line.endMs)
         if (line.startMs >= 0L) raw.coerceIn(line.startMs, line.startMs + 15_000L) else raw
@@ -660,7 +663,7 @@ private fun SpicyLyricRow(
             val activeStyle = remember(isLeadLive, animLeadAlpha, fontSpec, fontFam, mainCol, glow) {
                 TextStyle(
                     fontSize = fontSpec.mainSp.sp, lineHeight = fontSpec.lineSp.sp,
-                    fontFamily = fontFam.composeFamily, fontWeight = fontFam.weight, letterSpacing = fontFam.letterSpacingSp.sp,
+                    fontFamily = resolvedFontFam, fontWeight = fontFam.weight, letterSpacing = fontFam.letterSpacingSp.sp,
                     color = mainCol,
                     shadow = if (isLeadLive && glow != LyricsGlowLevel.OFF) Shadow(mainCol.copy(alpha = glow.alphaMult * animLeadAlpha), Offset.Zero, glow.blurRadius) else null
                 )
@@ -671,7 +674,7 @@ private fun SpicyLyricRow(
                 syllables = line.syllables, textMeasurer = textMeasurer, phase = leadPhase,
                 isParentHighlighted = rowFocused, isRight = isRight, isCenter = isCenter,
                 fontSize = fontSpec.mainSp.sp, lineHeight = fontSpec.lineSp.sp,
-                fontFamily = fontFam.composeFamily, fontWeight = fontFam.weight, letterSpacing = fontFam.letterSpacingSp.sp,
+                fontFamily = resolvedFontFam, fontWeight = fontFam.weight, letterSpacing = fontFam.letterSpacingSp.sp,
                 highlightStyle = theme.lyricsHighlightStyle, accent = accent, glowLevel = glow, bounce = theme.lyricsSyllableBounce,
                 contentAlpha = animLeadAlpha, posState = posState
             )
@@ -680,7 +683,7 @@ private fun SpicyLyricRow(
             val activeStyle = remember(isLeadLive, animLeadAlpha, fontSpec, fontFam, lineCol, glow) {
                 TextStyle(
                     fontSize = fontSpec.mainSp.sp, lineHeight = fontSpec.lineSp.sp,
-                    fontFamily = fontFam.composeFamily, fontWeight = fontFam.weight, letterSpacing = fontFam.letterSpacingSp.sp,
+                    fontFamily = resolvedFontFam, fontWeight = fontFam.weight, letterSpacing = fontFam.letterSpacingSp.sp,
                     color = lineCol,
                     shadow = if (isLeadLive && glow != LyricsGlowLevel.OFF) Shadow(lineCol.copy(alpha = glow.alphaMult * animLeadAlpha), Offset.Zero, glow.blurRadius) else null
                 )
@@ -715,7 +718,7 @@ private fun SpicyLyricRow(
                         syllables = bg.syllables, textMeasurer = textMeasurer, phase = bgPhase,
                         isParentHighlighted = rowFocused, isRight = isRight, isCenter = isCenter,
                         fontSize = fontSpec.bgSp.sp, lineHeight = (fontSpec.bgSp + 6f).sp,
-                        fontFamily = fontFam.composeFamily, fontWeight = fontFam.weight, letterSpacing = fontFam.letterSpacingSp.sp,
+                        fontFamily = resolvedFontFam, fontWeight = fontFam.weight, letterSpacing = fontFam.letterSpacingSp.sp,
                         highlightStyle = theme.lyricsHighlightStyle, accent = accent, glowLevel = glow, bounce = theme.lyricsSyllableBounce,
                         baseDimAlpha = bgDim, brightAlpha = bgBright, posState = posState
                     )

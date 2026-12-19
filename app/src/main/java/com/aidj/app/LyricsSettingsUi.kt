@@ -2,6 +2,8 @@ package com.aidj.app
 
 import android.content.Intent
 import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
@@ -1082,6 +1084,19 @@ private fun LyricsInterfaceTab(theme: ThemeConfig, trCfg: LyricsTranslateConfig,
     val ctx = LocalContext.current
     val view = LocalView.current
     var showSpicyKey by remember { mutableStateOf(false) }
+    val customFontName by CustomLyricsFontStore.fontName.collectAsState()
+    val fontPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            CustomLyricsFontStore.installFromUri(ctx, uri)
+                .onSuccess { name ->
+                    ThemeStore.update { it.copy(lyricsFontFamily = LyricsFontFamily.CUSTOM) }
+                    AppToast.show(if (en) "Font installed: $name" else "Шрифт установлен: $name")
+                }
+                .onFailure { err ->
+                    AppToast.show(err.message ?: (if (en) "Invalid font file" else "Неверный файл шрифта"), isError = true)
+                }
+        }
+    }
 
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         LyrCard(if (en) "Lyrics Display & Sync" else "Отображение и синхронизация") {
@@ -1152,10 +1167,48 @@ private fun LyricsInterfaceTab(theme: ThemeConfig, trCfg: LyricsTranslateConfig,
                     LyricsFontFamily.SYSTEM to (if (en) "Bold" else "Стандарт"),
                     LyricsFontFamily.AIRY to (if (en) "Light" else "Лёгкий"),
                     LyricsFontFamily.SERIF to "Serif",
-                    LyricsFontFamily.MONO to (if (en) "Mono" else "Моно")
+                    LyricsFontFamily.MONO to (if (en) "Mono" else "Моно"),
+                    LyricsFontFamily.CUSTOM to (if (en) "Custom" else "Свой")
                 ),
                 theme.lyricsFontFamily, accent
-            ) { ff -> ThemeStore.update { it.copy(lyricsFontFamily = ff) } }
+            ) { ff ->
+                ThemeStore.update { it.copy(lyricsFontFamily = ff) }
+                if (ff == LyricsFontFamily.CUSTOM && customFontName.isBlank()) fontPicker.launch(arrayOf("*/*"))
+            }
+            AnimatedVisibility(visible = theme.lyricsFontFamily == LyricsFontFamily.CUSTOM) {
+                Row(
+                    Modifier.fillMaxWidth().padding(top = 6.dp).clip(RoundedCornerShape(12.dp))
+                        .background(Color.White.copy(alpha = 0.06f))
+                        .border(0.6.dp, accent.copy(alpha = 0.35f), RoundedCornerShape(12.dp))
+                        .clickable { Haptics.tick(ctx, view); fontPicker.launch(arrayOf("*/*")) }
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(Modifier.weight(1f).padding(end = 8.dp)) {
+                        Text(
+                            customFontName.ifBlank { if (en) "No font selected" else "Шрифт не выбран" },
+                            color = Color.White, fontSize = 12.5.sp, fontWeight = FontWeight.Bold,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            if (en) "Tap to pick .ttf or .otf file" else "Нажми, чтобы выбрать .ttf или .otf",
+                            color = accent, fontSize = 11.sp
+                        )
+                    }
+                    if (customFontName.isNotBlank()) {
+                        Box(
+                            Modifier.size(28.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.09f))
+                                .clickable {
+                                    Haptics.tick(ctx, view)
+                                    CustomLyricsFontStore.clear(ctx)
+                                    ThemeStore.update { it.copy(lyricsFontFamily = LyricsFontFamily.SYSTEM) }
+                                },
+                            contentAlignment = Alignment.Center
+                        ) { IconClose(Color(0xFFF87171), 12.dp) }
+                    }
+                }
+            }
 
             SectionLabel(if (en) "Syllable fill color" else "Цвет заливки слогов")
             SegmentedChoice(
@@ -1179,7 +1232,7 @@ private fun LyricsInterfaceTab(theme: ThemeConfig, trCfg: LyricsTranslateConfig,
 
             ToggleRow(
                 if (en) "Syllable lift bounce" else "Подскок активного слога",
-                if (en) "Gentle upward bounce while each word is sung" else "Плавное приподнимание слов во время пения",
+                if (en) "Gentle upward bounce on each active syllable" else "Плавное приподнимание каждого активного слога",
                 theme.lyricsSyllableBounce, accent
             ) { v -> ThemeStore.update { it.copy(lyricsSyllableBounce = v) } }
         }

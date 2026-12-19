@@ -78,7 +78,9 @@ private data class PositionedSyl(
     val x: Float,
     val y: Float,
     val width: Float,
-    val height: Float
+    val height: Float,
+    val rowStartX: Float,
+    val rowWidth: Float
 )
 
 @Immutable
@@ -242,7 +244,13 @@ internal fun SyllableCanvasLine(
             val positionedWords = ArrayList<PositionedWord>(rawWords.size)
             rows.forEachIndexed { rIdx, (rWidth, rWords) ->
                 val y = rIdx * lineStepPx
-                var cx = when { isRight -> (maxWidthPx - rWidth).coerceAtLeast(0f); isCenter -> ((maxWidthPx - rWidth) * 0.5f).coerceAtLeast(0f); else -> 0f }
+                val rowStart = when {
+                    isRight -> (maxWidthPx - rWidth).coerceAtLeast(0f)
+                    isCenter -> ((maxWidthPx - rWidth) * 0.5f).coerceAtLeast(0f)
+                    else -> 0f
+                }
+                val safeRowW = rWidth.coerceAtLeast(1f)
+                var cx = rowStart
                 for (tw in rWords) {
                     val wordStartX = cx
                     val items = ArrayList<PositionedSyl>(tw.syls.size)
@@ -251,12 +259,10 @@ internal fun SyllableCanvasLine(
                         val w = layout.size.width.toFloat()
                         val h = layout.size.height.toFloat()
                         if (h > maxH) maxH = h
-                        items.add(PositionedSyl(syl, layout, cx, y, w, h))
+                        items.add(PositionedSyl(syl, layout, cx, y, w, h, rowStart, safeRowW))
                         cx += w
                     }
-                    val wordCenterX = wordStartX + tw.width * 0.5f
-                    val wordCenterY = y + maxH * 0.72f
-                    positionedWords.add(PositionedWord(tw.startMs, tw.endMs, wordCenterX, wordCenterY, items))
+                    positionedWords.add(PositionedWord(tw.startMs, tw.endMs, wordStartX + tw.width * 0.5f, y + maxH * 0.72f, items))
                     cx += spaceW
                 }
             }
@@ -266,21 +272,22 @@ internal fun SyllableCanvasLine(
         }
 
         val heightDp = with(density) { block.totalHeightPx.toDp() }
-        val liftMaxPx = with(density) { 2.2.dp.toPx() }
+        val liftMaxPx = with(density) { 2.7.dp.toPx() }
         val aBright = (brightAlpha * contentAlpha).coerceIn(0f, 1f)
         val dimCol = Color.White.copy(alpha = (baseDimAlpha * contentAlpha).coerceIn(0f, 1f))
         val whiteBright = Color.White.copy(alpha = aBright)
-        val brightAcc = remember(accent) { lerp(accent, Color.White, 0.18f) }
-        val activeStartCol = if (highlightStyle == LyricsHighlightStyle.ACCENT) brightAcc.copy(alpha = aBright) else whiteBright
-        val activeEndCol = when (highlightStyle) {
-            LyricsHighlightStyle.WHITE -> whiteBright
-            LyricsHighlightStyle.ACCENT -> brightAcc.copy(alpha = aBright)
-            LyricsHighlightStyle.GRADIENT -> lerp(accent, Color.White, 0.12f).copy(alpha = aBright)
+        val vividAcc = remember(accent) {
+            val hsv = FloatArray(3)
+            android.graphics.Color.colorToHSV(accent.toArgb(), hsv)
+            if (hsv[1] > 0.06f) hsv[1] = maxOf(hsv[1], 0.58f).coerceAtMost(0.95f)
+            hsv[2] = hsv[2].coerceIn(0.84f, 1.0f)
+            Color(android.graphics.Color.HSVToColor(hsv))
         }
+        val accBright = vividAcc.copy(alpha = aBright)
         val glowBase = when (highlightStyle) {
             LyricsHighlightStyle.WHITE -> Color.White
-            LyricsHighlightStyle.ACCENT -> brightAcc
-            LyricsHighlightStyle.GRADIENT -> lerp(Color.White, accent, 0.55f)
+            LyricsHighlightStyle.ACCENT -> vividAcc
+            LyricsHighlightStyle.GRADIENT -> lerp(Color.White, vividAcc, 0.55f)
         }
         val glowShadows = remember(glowBase, glowLevel) {
             if (glowLevel == LyricsGlowLevel.OFF) null
@@ -289,62 +296,94 @@ internal fun SyllableCanvasLine(
 
         Canvas(modifier = Modifier.fillMaxWidth().height(heightDp)) {
             if (phase != VocalPhase.ACTIVE) {
+                val keepGrad = isParentHighlighted && phase == VocalPhase.SUNG && highlightStyle == LyricsHighlightStyle.GRADIENT
                 val staticCol = when {
                     !isParentHighlighted -> whiteBright
                     phase == VocalPhase.NOT_SUNG -> dimCol
-                    else -> activeStartCol
+                    highlightStyle == LyricsHighlightStyle.ACCENT -> accBright
+                    else -> whiteBright
                 }
-                for (w in block.words) for (it in w.items) drawText(it.layout, color = staticCol, topLeft = Offset(it.x, it.y))
+                for (w in block.words) for (it in w.items) {
+                    if (keepGrad) {
+                        val u0 = ((it.x - it.rowStartX) / it.rowWidth).coerceIn(0f, 1f)
+                        val u1 = ((it.x + it.width - it.rowStartX) / it.rowWidth).coerceIn(u0, 1f)
+                        val c0 = lerp(whiteBright, accBright, u0)
+                        val c1 = lerp(whiteBright, accBright, u1)
+                        withTransform({ translate(left = it.x, top = it.y) }) {
+                            drawText(it.layout, brush = Brush.horizontalGradient(0f to c0, 1f to c1, startX = 0f, endX = it.width.coerceAtLeast(1f)), topLeft = Offset.Zero)
+                        }
+                    } else {
+                        drawText(it.layout, color = staticCol, topLeft = Offset(it.x, it.y))
+                    }
+                }
                 return@Canvas
             }
 
             val now = posState.longValue
             for (word in block.words) {
-                val wDur = (word.endMs - word.startMs).coerceAtLeast(120L).toFloat()
-                val rawEnv = syllableLiftEnv(now, word.startMs, word.endMs, wDur)
-                val liftEnv = if (bounce) rawEnv else 0f
-                val liftY = -liftEnv * liftMaxPx
-                val sc = 1f + liftEnv * (if (wDur >= 750f) 0.034f else 0.018f)
+                for (item in word.items) {
+                    val sDur = (item.syl.endMs - item.syl.startMs).coerceAtLeast(70L).toFloat()
+                    val p = ((now - item.syl.startMs).toFloat() / sDur).coerceIn(0f, 1f)
+                    val sRawEnv = syllableLiftEnv(now, item.syl.startMs, item.syl.endMs, sDur)
+                    val liftEnv = if (bounce) sRawEnv else 0f
+                    val liftY = -liftEnv * liftMaxPx
+                    val sc = 1f + liftEnv * (if (sDur >= 420f) 0.052f else 0.032f)
 
-                fun paintWordSyllables() {
-                    for (item in word.items) {
-                        val sDur = (item.syl.endMs - item.syl.startMs).coerceAtLeast(70L).toFloat()
-                        val p = ((now - item.syl.startMs).toFloat() / sDur).coerceIn(0f, 1f)
-                        val edge = 0.20f
-                        val lead = -edge + p * (1f + edge * 2f)
-                        val s0 = (lead - edge).coerceIn(0f, 1f)
-                        val s1 = (lead + edge).coerceIn(0f, 1f)
-                        val sh = if (glowShadows != null && rawEnv > 0.06f && p > 0.12f && contentAlpha > 0.65f) {
-                            glowShadows[((rawEnv * p) * 7.99f).toInt().coerceIn(0, 7)]
-                        } else null
+                    val edge = 0.18f
+                    val lead = -edge + p * (1f + edge * 2f)
+                    val s0 = (lead - edge).coerceIn(0f, 1f)
+                    val s1 = (lead + edge).coerceIn(0f, 1f)
+                    val sh = if (glowShadows != null && sRawEnv > 0.05f && p > 0.08f && contentAlpha > 0.65f) {
+                        glowShadows[((sRawEnv * p) * 7.99f).toInt().coerceIn(0, 7)]
+                    } else null
 
+                    val u0 = ((item.x - item.rowStartX) / item.rowWidth).coerceIn(0f, 1f)
+                    val u1 = ((item.x + item.width - item.rowStartX) / item.rowWidth).coerceIn(u0, 1f)
+                    val cLeft = when (highlightStyle) {
+                        LyricsHighlightStyle.WHITE -> whiteBright
+                        LyricsHighlightStyle.ACCENT -> accBright
+                        LyricsHighlightStyle.GRADIENT -> lerp(whiteBright, accBright, u0)
+                    }
+                    val cRight = when (highlightStyle) {
+                        LyricsHighlightStyle.WHITE -> whiteBright
+                        LyricsHighlightStyle.ACCENT -> accBright
+                        LyricsHighlightStyle.GRADIENT -> lerp(whiteBright, accBright, u1)
+                    }
+
+                    fun paintSyl() {
                         when {
-                            s1 <= 0.001f -> drawText(item.layout, color = dimCol, topLeft = Offset(item.x, item.y))
-                            s0 >= 0.999f -> if (highlightStyle == LyricsHighlightStyle.GRADIENT) {
+                            s1 <= 0.002f -> drawText(item.layout, color = dimCol, topLeft = Offset(item.x, item.y))
+                            s0 >= 0.998f -> if (highlightStyle == LyricsHighlightStyle.GRADIENT) {
                                 withTransform({ translate(left = item.x, top = item.y) }) {
-                                    drawText(item.layout, brush = Brush.horizontalGradient(0f to activeStartCol, 1f to activeEndCol, startX = 0f, endX = item.width.coerceAtLeast(1f)), topLeft = Offset.Zero, shadow = sh)
+                                    drawText(item.layout, brush = Brush.horizontalGradient(0f to cLeft, 1f to cRight, startX = 0f, endX = item.width.coerceAtLeast(1f)), topLeft = Offset.Zero, shadow = sh)
                                 }
                             } else {
-                                drawText(item.layout, color = activeStartCol, topLeft = Offset(item.x, item.y), shadow = sh)
+                                drawText(item.layout, color = cLeft, topLeft = Offset(item.x, item.y), shadow = sh)
                             }
                             else -> withTransform({ translate(left = item.x, top = item.y) }) {
-                                drawText(
-                                    textLayoutResult = item.layout,
-                                    brush = Brush.horizontalGradient(0f to activeStartCol, s0 to activeEndCol, s1 to dimCol, 1f to dimCol, startX = 0f, endX = item.width.coerceAtLeast(1f)),
-                                    topLeft = Offset.Zero, shadow = sh
-                                )
+                                val wPx = item.width.coerceAtLeast(1f)
+                                val brush = if (s0 <= 0.002f) {
+                                    val st1 = s1.coerceIn(0.003f, 0.999f)
+                                    val leadCol = lerp(dimCol, cLeft, (s1 / (edge * 2f)).coerceIn(0f, 1f))
+                                    Brush.horizontalGradient(0f to leadCol, st1 to dimCol, 1f to dimCol, startX = 0f, endX = wPx)
+                                } else {
+                                    val st0 = s0.coerceIn(0.002f, 0.995f)
+                                    val st1 = s1.coerceIn(st0 + 0.002f, 0.999f)
+                                    Brush.horizontalGradient(0f to cLeft, st0 to lerp(cLeft, cRight, st0), st1 to dimCol, 1f to dimCol, startX = 0f, endX = wPx)
+                                }
+                                drawText(item.layout, brush = brush, topLeft = Offset.Zero, shadow = sh)
                             }
                         }
                     }
-                }
 
-                if (liftEnv > 0.004f) {
-                    withTransform({
-                        translate(top = liftY)
-                        scale(sc, sc, pivot = Offset(word.centerX, word.centerY))
-                    }) { paintWordSyllables() }
-                } else {
-                    paintWordSyllables()
+                    if (liftEnv > 0.004f) {
+                        withTransform({
+                            translate(top = liftY)
+                            scale(sc, sc, pivot = Offset(item.x + item.width * 0.5f, item.y + item.height * 0.72f))
+                        }) { paintSyl() }
+                    } else {
+                        paintSyl()
+                    }
                 }
             }
         }

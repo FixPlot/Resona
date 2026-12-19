@@ -51,7 +51,8 @@ enum class LyricsFontFamily(val composeFamily: FontFamily, val weight: FontWeigh
     SYSTEM(FontFamily.Default, FontWeight.ExtraBold, 0f),
     AIRY(FontFamily.SansSerif, FontWeight.SemiBold, 0.35f),
     SERIF(FontFamily.Serif, FontWeight.Bold, 0.1f),
-    MONO(FontFamily.Monospace, FontWeight.Bold, -0.35f)
+    MONO(FontFamily.Monospace, FontWeight.Bold, -0.35f),
+    CUSTOM(FontFamily.Default, FontWeight.Bold, 0f)
 }
 enum class LyricsTranslateLang { AUTO, RU, EN }
 
@@ -109,6 +110,7 @@ object ThemeStore {
         if (prefs != null) return
         val p = ctx.applicationContext.getSharedPreferences("ai_dj_theme", Context.MODE_PRIVATE)
         prefs = p
+        CustomLyricsFontStore.init(ctx)
         val blurBool = p.getBoolean("lyricsBlurInactive", true)
         val blurLvl = p.getString("lyricsBlurLevel", null)?.let { runCatching { LyricsBlurLevel.valueOf(it) }.getOrNull() }
             ?: if (blurBool) LyricsBlurLevel.SOFT else LyricsBlurLevel.OFF
