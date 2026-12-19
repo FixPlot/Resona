@@ -2,6 +2,7 @@ package com.aidj.app
 
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -38,6 +39,8 @@ import androidx.compose.ui.graphics.Paint
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.graphicsLayer
@@ -52,6 +55,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlin.math.abs
+import kotlin.math.PI
 import kotlin.math.sin
 
 internal fun fmtTime(ms: Long): String {
@@ -676,6 +680,174 @@ fun StaticWaveformControls(
                 if (isPlaying) IconPause(Color(0xFF0A0B0F), 28.dp) else IconPlay(Color(0xFF0A0B0F), 28.dp)
             }
             IconButton(onClick = onNext, modifier = Modifier.size(48.dp)) { IconNext(Color.White, 26.dp) }
+        }
+    }
+}
+
+@Composable
+fun PlayerWaveformSlot(
+    style: WaveformStyle, trackId: Long, peaks: String = "", durationMs: Long, isPlaying: Boolean,
+    isMixing: Boolean, accent: Color, showRemaining: Boolean, mixMarkerMs: Long = 0L, heightDp: Dp = 138.dp,
+    isUiActive: Boolean = true, externalPosMs: Long? = null, externalSyncedAtMs: Long = 0L,
+    onToggle: () -> Unit, onPrev: () -> Unit, onNext: () -> Unit, onSeek: (Long) -> Unit
+) {
+    when (style) {
+        WaveformStyle.TAPE -> PowerampTapeWaveform(trackId, peaks, durationMs, isPlaying, isMixing, accent, showRemaining, mixMarkerMs, heightDp, isUiActive, externalPosMs, externalSyncedAtMs, onToggle, onPrev, onNext, onSeek)
+        WaveformStyle.STATIC -> StaticWaveformControls(trackId, peaks, durationMs, isPlaying, isMixing, accent, showRemaining, mixMarkerMs, isUiActive, externalPosMs, externalSyncedAtMs, onToggle, onPrev, onNext, onSeek)
+        WaveformStyle.SQUIGGLY -> SquigglySeekbarControls(trackId, durationMs, isPlaying, isMixing, accent, showRemaining, mixMarkerMs, isUiActive, externalPosMs, externalSyncedAtMs, onToggle, onPrev, onNext, onSeek)
+        WaveformStyle.MINIMAL -> MinimalSeekbarControls(trackId, durationMs, isPlaying, isMixing, accent, showRemaining, mixMarkerMs, isUiActive, externalPosMs, externalSyncedAtMs, onToggle, onPrev, onNext, onSeek)
+    }
+}
+
+@Composable
+fun SquigglySeekbarControls(
+    trackId: Long, durationMs: Long, isPlaying: Boolean, isMixing: Boolean, accent: Color,
+    showRemaining: Boolean, mixMarkerMs: Long = 0L, isUiActive: Boolean = true,
+    externalPosMs: Long? = null, externalSyncedAtMs: Long = 0L,
+    onToggle: () -> Unit, onPrev: () -> Unit, onNext: () -> Unit, onSeek: (Long) -> Unit
+) {
+    var widthPx by remember { mutableFloatStateOf(1f) }
+    val dragMsState = remember { mutableStateOf<Long?>(null) }
+    LaunchedEffect(trackId) { dragMsState.value = null }
+    val isScrubbing = dragMsState.value != null
+    val smoothPosState = rememberSmoothPosMs(trackId, durationMs, isPlaying, isScrubbing, true, isUiActive, externalPosMs, externalSyncedAtMs)
+    val curDur by rememberUpdatedState(durationMs); val curSeek by rememberUpdatedState(onSeek)
+    val curMixing by rememberUpdatedState(isMixing); val curMarker by rememberUpdatedState(mixMarkerMs)
+    val ampFactor by animateFloatAsState(if (isPlaying && !isScrubbing) 1f else 0f, tween(320), label = "sqAmp")
+    val phaseState = remember { mutableFloatStateOf(0f) }
+    LaunchedEffect(isPlaying, isUiActive, isScrubbing) {
+        if (!isPlaying || !isUiActive || isScrubbing) return@LaunchedEffect
+        var lastNs = 0L
+        while (isActive) withFrameNanos { now ->
+            if (lastNs != 0L) phaseState.floatValue = (phaseState.floatValue + ((now - lastNs) / 1_000_000_000f).coerceIn(0f, 0.05f) * 4.8f) % (2f * PI.toFloat())
+            lastNs = now
+        }
+    }
+    val wavePath = remember { Path() }
+    Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp)) {
+        Canvas(
+            Modifier.fillMaxWidth().height(42.dp).onSizeChanged { widthPx = it.width.toFloat().coerceAtLeast(1f) }
+                .pointerInput(Unit) {
+                    detectTapGestures { off ->
+                        if (!curMixing && curDur > 0L) {
+                            val pad = 8.dp.toPx(); val target = (((off.x - pad) / (widthPx - pad * 2f).coerceAtLeast(1f)).coerceIn(0f, 1f) * curDur).toLong()
+                            smoothPosState.longValue = target; curSeek(target)
+                        }
+                    }
+                }
+                .pointerInput(Unit) {
+                    detectHorizontalDragGestures(
+                        onDragStart = { off -> if (!curMixing && curDur > 0L) { val pad = 8.dp.toPx(); dragMsState.value = (((off.x - pad) / (widthPx - pad * 2f).coerceAtLeast(1f)).coerceIn(0f, 1f) * curDur).toLong() } },
+                        onHorizontalDrag = { ch, _ -> ch.consume(); if (!curMixing && curDur > 0L) { val pad = 8.dp.toPx(); dragMsState.value = (((ch.position.x - pad) / (widthPx - pad * 2f).coerceAtLeast(1f)).coerceIn(0f, 1f) * curDur).toLong() } },
+                        onDragEnd = { dragMsState.value?.let { smoothPosState.longValue = it; curSeek(it) }; dragMsState.value = null },
+                        onDragCancel = { dragMsState.value = null }
+                    )
+                }
+        ) {
+            val pos = dragMsState.value ?: smoothPosState.longValue
+            val frac = if (curDur > 0L) (pos.toFloat() / curDur).coerceIn(0f, 1f) else 0f
+            val padX = 8.dp.toPx(); val usableW = (size.width - padX * 2f).coerceAtLeast(1f)
+            val cy = size.height / 2f; val activeEnd = padX + usableW * frac
+            val actCol = if (isMixing) accent else Color.White; val strokeW = 3.0.dp.toPx()
+            val inactStart = (activeEnd + 5.dp.toPx()).coerceAtMost(padX + usableW)
+            if (inactStart < padX + usableW) drawLine(Color.White.copy(alpha = 0.26f), Offset(inactStart, cy), Offset(padX + usableW, cy), 2.6.dp.toPx(), StrokeCap.Round)
+            if (activeEnd - padX > 1f) {
+                val amp = 3.3.dp.toPx() * ampFactor
+                if (amp < 0.15f) drawLine(actCol, Offset(padX, cy), Offset(activeEnd, cy), strokeW, StrokeCap.Round)
+                else {
+                    val k = (2.0 * PI / 24.dp.toPx()).toFloat(); val ph = phaseState.floatValue; val taperSpan = 14.dp.toPx()
+                    wavePath.reset(); wavePath.moveTo(padX, cy)
+                    var x = padX + 2.5f
+                    while (x < activeEnd) {
+                        val taper = minOf((x - padX) / taperSpan, (activeEnd - x) / taperSpan).coerceIn(0f, 1f)
+                        wavePath.lineTo(x, cy + sin((x - padX) * k - ph) * amp * taper); x += 2.5f
+                    }
+                    wavePath.lineTo(activeEnd, cy)
+                    drawPath(wavePath, actCol, style = Stroke(strokeW, cap = StrokeCap.Round, join = StrokeJoin.Round))
+                }
+            }
+            if (curMarker in 1L until curDur) drawCircle(accent, 3.0.dp.toPx(), Offset(padX + (curMarker.toFloat() / curDur).coerceIn(0f, 1f) * usableW, cy))
+            val tw = (if (isScrubbing) 5.0f else 3.8f).dp.toPx(); val th = (if (isScrubbing) 20f else 15.5f).dp.toPx()
+            if (isScrubbing) drawCircle(actCol.copy(alpha = 0.22f), 14.dp.toPx(), Offset(activeEnd, cy))
+            drawRoundRect(actCol, Offset(activeEnd - tw / 2f, cy - th / 2f), Size(tw, th), CornerRadius(tw / 2f, tw / 2f))
+        }
+        Spacer(Modifier.height(4.dp))
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            LiveTimeText(smoothPosState, dragMsState, durationMs, false, false, Color.White.copy(alpha = 0.78f), FontWeight.Medium)
+            LiveTimeText(smoothPosState, dragMsState, durationMs, true, showRemaining, Color.White.copy(alpha = 0.65f), FontWeight.Medium)
+        }
+        Spacer(Modifier.height(10.dp))
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceEvenly) {
+            IconButton(onClick = onPrev, modifier = Modifier.size(48.dp)) { IconPrev(Color.White, 26.dp) }
+            Box(Modifier.size(64.dp).shadow(12.dp, CircleShape).clip(CircleShape).background(Color.White).clickable { onToggle() }, contentAlignment = Alignment.Center) {
+                MorphingPlayPauseIcon(isPlaying = isPlaying, tint = Color(0xFF0A0B0F), size = 28.dp)
+            }
+            IconButton(onClick = onNext, modifier = Modifier.size(48.dp)) { IconNext(Color.White, 26.dp) }
+        }
+    }
+}
+
+@Composable
+fun MinimalSeekbarControls(
+    trackId: Long, durationMs: Long, isPlaying: Boolean, isMixing: Boolean, accent: Color,
+    showRemaining: Boolean, mixMarkerMs: Long = 0L, isUiActive: Boolean = true,
+    externalPosMs: Long? = null, externalSyncedAtMs: Long = 0L,
+    onToggle: () -> Unit, onPrev: () -> Unit, onNext: () -> Unit, onSeek: (Long) -> Unit
+) {
+    var widthPx by remember { mutableFloatStateOf(1f) }
+    val dragMsState = remember { mutableStateOf<Long?>(null) }
+    LaunchedEffect(trackId) { dragMsState.value = null }
+    val isScrubbing = dragMsState.value != null
+    val smoothPosState = rememberSmoothPosMs(trackId, durationMs, isPlaying, isScrubbing, false, isUiActive, externalPosMs, externalSyncedAtMs)
+    val curDur by rememberUpdatedState(durationMs); val curSeek by rememberUpdatedState(onSeek)
+    val curMixing by rememberUpdatedState(isMixing); val curMarker by rememberUpdatedState(mixMarkerMs)
+    val trackH by animateDpAsState(if (isScrubbing) 6.dp else 3.2.dp, tween(150), label = "minTrH")
+    val thumbR by animateDpAsState(if (isScrubbing) 7.5.dp else 4.5.dp, tween(150), label = "minThR")
+    Column(Modifier.fillMaxWidth().padding(horizontal = 22.dp)) {
+        Canvas(
+            Modifier.fillMaxWidth().height(36.dp).onSizeChanged { widthPx = it.width.toFloat().coerceAtLeast(1f) }
+                .pointerInput(Unit) {
+                    detectTapGestures { off ->
+                        if (!curMixing && curDur > 0L) {
+                            val pad = 7.dp.toPx(); val target = (((off.x - pad) / (widthPx - pad * 2f).coerceAtLeast(1f)).coerceIn(0f, 1f) * curDur).toLong()
+                            smoothPosState.longValue = target; curSeek(target)
+                        }
+                    }
+                }
+                .pointerInput(Unit) {
+                    detectHorizontalDragGestures(
+                        onDragStart = { off -> if (!curMixing && curDur > 0L) { val pad = 7.dp.toPx(); dragMsState.value = (((off.x - pad) / (widthPx - pad * 2f).coerceAtLeast(1f)).coerceIn(0f, 1f) * curDur).toLong() } },
+                        onHorizontalDrag = { ch, _ -> ch.consume(); if (!curMixing && curDur > 0L) { val pad = 7.dp.toPx(); dragMsState.value = (((ch.position.x - pad) / (widthPx - pad * 2f).coerceAtLeast(1f)).coerceIn(0f, 1f) * curDur).toLong() } },
+                        onDragEnd = { dragMsState.value?.let { smoothPosState.longValue = it; curSeek(it) }; dragMsState.value = null },
+                        onDragCancel = { dragMsState.value = null }
+                    )
+                }
+        ) {
+            val pos = dragMsState.value ?: smoothPosState.longValue
+            val frac = if (curDur > 0L) (pos.toFloat() / curDur).coerceIn(0f, 1f) else 0f
+            val padX = 7.dp.toPx(); val usableW = (size.width - padX * 2f).coerceAtLeast(1f)
+            val cy = size.height / 2f; val th = trackH.toPx(); val rad = CornerRadius(th / 2f, th / 2f)
+            val actCol = if (isMixing) accent else Color.White
+            drawRoundRect(Color.White.copy(alpha = if (isScrubbing) 0.28f else 0.20f), Offset(padX, cy - th / 2f), Size(usableW, th), rad)
+            val fillW = usableW * frac
+            if (fillW > 0.5f) drawRoundRect(actCol, Offset(padX, cy - th / 2f), Size(fillW, th), rad)
+            if (curMarker in 1L until curDur) drawCircle(accent, 2.8.dp.toPx(), Offset(padX + (curMarker.toFloat() / curDur).coerceIn(0f, 1f) * usableW, cy))
+            val tx = padX + fillW; val tr = thumbR.toPx()
+            if (isScrubbing) drawCircle(actCol.copy(alpha = 0.24f), tr * 1.8f, Offset(tx, cy))
+            drawCircle(actCol, tr, Offset(tx, cy))
+        }
+        Spacer(Modifier.height(4.dp))
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            LiveTimeText(smoothPosState, dragMsState, durationMs, false, false, Color.White.copy(alpha = 0.72f), FontWeight.Medium)
+            LiveTimeText(smoothPosState, dragMsState, durationMs, true, showRemaining, Color.White.copy(alpha = 0.58f), FontWeight.Medium)
+        }
+        Spacer(Modifier.height(12.dp))
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceEvenly) {
+            IconButton(onClick = onPrev, modifier = Modifier.size(48.dp)) { IconPrev(Color.White, 25.dp) }
+            Box(Modifier.size(62.dp).shadow(10.dp, CircleShape).clip(CircleShape).background(Color.White).clickable { onToggle() }, contentAlignment = Alignment.Center) {
+                MorphingPlayPauseIcon(isPlaying = isPlaying, tint = Color(0xFF0A0B0F), size = 27.dp)
+            }
+            IconButton(onClick = onNext, modifier = Modifier.size(48.dp)) { IconNext(Color.White, 25.dp) }
         }
     }
 }

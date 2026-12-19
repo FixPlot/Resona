@@ -37,6 +37,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.*
@@ -295,7 +296,6 @@ internal fun DjScreen(
     var showFolders by remember { mutableStateOf(false) }
     var showDjRequest by remember { mutableStateOf(false) }
     var showQueueSheet by remember { mutableStateOf(false) }
-    var showOrderMenu by remember { mutableStateOf(false) }
     var showSleepTimer by remember { mutableStateOf(false) }
     var showOutputSheet by remember { mutableStateOf(false) }
     var showOnboarding by remember { mutableStateOf(initialOnboarding) }
@@ -607,37 +607,46 @@ internal fun DjScreen(
                                     onOpenQueue = { showQueueSheet = true },
                                     onOpenSleepTimer = { showSleepTimer = true },
                                     onOpenDeskMode = { showDeskMode = true },
+                                    eqActive = eqActive,
+                                    pcConnected = pcConnected,
+                                    onOpenEqualizer = { activeScreen = ActiveScreen.EQUALIZER },
+                                    onOpenPcSettings = { openSettings(SettingsSection.PC_CONNECT) },
                                     visCfg = visCfg,
                                     visPreset = activeVisPreset,
                                     visKeepAlive = showVisualizerSheet
                                 )
                             } else {
+                                val isFullBleed = theme.coverStyle == CoverStyle.FULL_BLEED
+                                val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
                                 BoxWithConstraints(
-                                    Modifier.fillMaxSize().statusBarsPadding().padding(top = 0.dp, bottom = 6.dp)
+                                    Modifier.fillMaxSize().then(if (isFullBleed) Modifier else Modifier.statusBarsPadding()).padding(top = 0.dp, bottom = 6.dp)
                                 ) {
-                                    val coverSize = (maxWidth - 24.dp).coerceAtMost(maxHeight * 0.54f)
-                                    val horizPad = ((maxWidth - coverSize) / 2f).coerceAtLeast(12.dp)
+                                    val cardCoverSize = (maxWidth - 24.dp).coerceAtMost(maxHeight * 0.54f)
+                                    val coverSize = if (isFullBleed) (maxWidth + statusTop * 0.45f).coerceAtMost(maxHeight * 0.57f).coerceAtLeast(cardCoverSize) else cardCoverSize
+                                    val horizPad = if (isFullBleed) 0.dp else ((maxWidth - coverSize) / 2f).coerceAtLeast(12.dp)
+                                    val coverBoxH = if (isFullBleed) coverSize else coverSize + 12.dp
                                     val coverPlayScaleState = animateFloatAsState(
-                                        targetValue = if (unified.isPlaying) 1.0f else 0.955f,
-                                        animationSpec = spring(
-                                            dampingRatio = if (unified.isPlaying) 0.60f else 0.80f,
-                                            stiffness = if (unified.isPlaying) 340f else 380f
-                                        ),
+                                        targetValue = if (unified.isPlaying || isFullBleed) 1.0f else 0.955f,
+                                        animationSpec = spring(if (unified.isPlaying) 0.60f else 0.80f, if (unified.isPlaying) 340f else 380f),
                                         label = "portCoverScale"
                                     )
                                     val coverShadowDpState = animateDpAsState(
-                                        targetValue = if (unified.isPlaying) 16.dp else 9.dp,
+                                        targetValue = if (isFullBleed) 0.dp else if (unified.isPlaying) 16.dp else 9.dp,
                                         animationSpec = spring(dampingRatio = 0.78f, stiffness = 360f),
                                         label = "portCoverShadow"
                                     )
+                                    val fullBleedArtMod = if (isFullBleed) Modifier.graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen).drawWithContent {
+                                        drawContent()
+                                        drawRect(Brush.verticalGradient(0f to Color.Black, 0.66f to Color.Black, 0.86f to Color.Black.copy(alpha = 0.42f), 1f to Color.Transparent), blendMode = BlendMode.DstIn)
+                                    } else Modifier
 
                                     Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
                                         Box(
-                                            modifier = Modifier.fillMaxWidth().height(coverSize + 12.dp),
+                                            modifier = Modifier.fillMaxWidth().height(coverBoxH),
                                             contentAlignment = Alignment.Center
                                         ) {
                                             CoverPulseHalo(
-                                                enabled = theme.coverPulseHalo,
+                                                enabled = theme.coverPulseHalo && !isFullBleed,
                                                 isPlaying = unified.isPlaying,
                                                 isUiActive = playerUiActive && activeScreen == ActiveScreen.PLAYER,
                                                 isPcRemote = unified.isPcRemote,
@@ -650,13 +659,13 @@ internal fun DjScreen(
                                                 modifier = Modifier.size(coverSize)
                                             )
                                         if (unified.isPcRemote) {
-                                            val shape = RoundedCornerShape(theme.coverCornerDp.dp)
+                                            val shape = if (isFullBleed) RectangleShape else RoundedCornerShape(theme.coverCornerDp.dp)
                                             var pcDragX by remember { mutableFloatStateOf(0f) }
                                             val pcShift by animateFloatAsState((pcDragX * 0.35f).coerceIn(-90f, 90f), tween(80), label = "pcPortDrag")
                                             Box(
                                                 modifier = Modifier
                                                     .fillMaxWidth()
-                                                    .height(coverSize + 12.dp)
+                                                    .height(coverBoxH)
                                                     .padding(horizontal = horizPad)
                                                     .pointerInput(Unit) {
                                                         var dy = 0f
@@ -688,7 +697,7 @@ internal fun DjScreen(
                                                 Box(
                                                     modifier = Modifier
                                                         .fillMaxSize()
-                                                        .padding(vertical = 6.dp)
+                                                        .padding(vertical = if (isFullBleed) 0.dp else 6.dp)
                                                         .graphicsLayer {
                                                             translationX = pcShift
                                                             val psc = coverPlayScaleState.value
@@ -704,20 +713,23 @@ internal fun DjScreen(
                                                             spotShadowColor = Color.Black
                                                         }
                                                         .border(
-                                                            if (unified.isMixing) 2.dp else 0.5.dp,
+                                                            if (isFullBleed) 0.dp else if (unified.isMixing) 2.dp else 0.5.dp,
                                                             if (unified.isMixing) accent else Color.White.copy(alpha = 0.14f),
                                                             shape
                                                         )
-                                                        .background(Color(0xFF161A25))
+                                                        .background(if (isFullBleed) Color.Transparent else Color(0xFF161A25))
                                                 ) {
-                                                    val img = unified.remoteArt
-                                                    if (img != null) Image(img, "Cover", contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
-                                                    else Box(Modifier.fillMaxSize().background(Brush.linearGradient(listOf(bgTop, Color(0xFF10131C)))), contentAlignment = Alignment.Center) {
-                                                        Text("RESONA PC", color = Color.White.copy(alpha = 0.28f), fontSize = 28.sp, fontWeight = FontWeight.Black, letterSpacing = 4.sp)
+                                                    Box(Modifier.fillMaxSize().then(fullBleedArtMod)) {
+                                                        val img = unified.remoteArt
+                                                        if (img != null) Image(img, "Cover", contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                                                        else Box(Modifier.fillMaxSize().background(Brush.linearGradient(listOf(bgTop, Color(0xFF10131C)))), contentAlignment = Alignment.Center) {
+                                                            Text("RESONA PC", color = Color.White.copy(alpha = 0.28f), fontSize = 28.sp, fontWeight = FontWeight.Black, letterSpacing = 4.sp)
+                                                        }
+                                                        if (isFullBleed) Box(Modifier.fillMaxWidth().height(92.dp).background(Brush.verticalGradient(0f to Color.Black.copy(alpha = 0.45f), 1f to Color.Transparent)))
                                                     }
 
                                                     Row(
-                                                        Modifier.align(Alignment.TopEnd).padding(12.dp).clip(RoundedCornerShape(50))
+                                                        Modifier.align(Alignment.TopEnd).then(if (isFullBleed) Modifier.statusBarsPadding() else Modifier).padding(12.dp).clip(RoundedCornerShape(50))
                                                             .background(Color.Black.copy(alpha = 0.68f))
                                                             .border(0.7.dp, accent.copy(alpha = 0.65f), RoundedCornerShape(50))
                                                             .clickable { Haptics.tick(ctx, view); showOutputSheet = true }
@@ -748,9 +760,9 @@ internal fun DjScreen(
                                             HorizontalPager(
                                                 state = pagerState,
                                                 contentPadding = PaddingValues(horizontal = horizPad),
-                                                pageSpacing = 12.dp,
+                                                pageSpacing = if (isFullBleed) 0.dp else 12.dp,
                                                 beyondViewportPageCount = 1,
-                                                modifier = Modifier.fillMaxWidth().height(coverSize + 12.dp).pointerInput(Unit) {
+                                                modifier = Modifier.fillMaxWidth().height(coverBoxH).pointerInput(Unit) {
                                                     var dy = 0f
                                                     detectVerticalDragGestures(
                                                         onDragStart = { dy = 0f },
@@ -767,13 +779,11 @@ internal fun DjScreen(
                                                 val pageTrack = st.queue.getOrNull(page)
                                                 var pageVis by remember(pageTrack?.id, artRev) { mutableStateOf(pageTrack?.let { ArtworkLoader.getCached(it.id) } ?: TrackVisuals()) }
                                                 LaunchedEffect(pageTrack?.id, artRev) { if (pageTrack != null) pageVis = ArtworkLoader.load(ctx, pageTrack) }
-                                                val shape = RoundedCornerShape(theme.coverCornerDp.dp)
+                                                val shape = if (isFullBleed) RectangleShape else RoundedCornerShape(theme.coverCornerDp.dp)
                                                 Box(
-                                                    Modifier.fillMaxSize().padding(vertical = 6.dp).graphicsLayer {
+                                                    Modifier.fillMaxSize().padding(vertical = if (isFullBleed) 0.dp else 6.dp).graphicsLayer {
                                                         val off = ((pagerState.currentPage - page) + pagerState.currentPageOffsetFraction).absoluteValue.coerceIn(0f, 1f)
-                                                        val playSc = 1f - (1f - coverPlayScaleState.value) * (1f - off)
-                                                        val sc = (1f - 0.05f * off) * playSc
-                                                        scaleX = sc; scaleY = sc; alpha = 1f - 0.22f * off
+                                                        if (isFullBleed) { alpha = 1f - 0.14f * off } else { val playSc = 1f - (1f - coverPlayScaleState.value) * (1f - off); val sc = (1f - 0.05f * off) * playSc; scaleX = sc; scaleY = sc; alpha = 1f - 0.22f * off }
                                                     },
                                                     contentAlignment = Alignment.Center
                                                 ) {
@@ -781,42 +791,36 @@ internal fun DjScreen(
                                                         modifier = Modifier.fillMaxSize()
                                                             .then(if (page == pagerState.currentPage) Modifier.tourTarget("cover") else Modifier)
                                                                                                                         .graphicsLayer {
-                                                                shadowElevation = (if (page == pagerState.currentPage) coverShadowDpState.value else 10.dp).toPx()
+                                                                shadowElevation = (if (isFullBleed) 0.dp else if (page == pagerState.currentPage) coverShadowDpState.value else 10.dp).toPx()
                                                                 this.shape = shape
                                                                 clip = true
                                                                 ambientShadowColor = Color.Black
                                                                 spotShadowColor = Color.Black
                                                             }
                                                             .border(
-                                                                if (st.isMixing && page == st.queueIndex) 2.dp else 0.5.dp,
+                                                                if (isFullBleed) 0.dp else if (st.isMixing && page == st.queueIndex) 2.dp else 0.5.dp,
                                                                 if (st.isMixing && page == st.queueIndex) accent else Color.White.copy(alpha = 0.14f),
                                                                 shape
                                                             )
-                                                            .background(Color(0xFF161A25))
+                                                            .background(if (isFullBleed) Color.Transparent else Color(0xFF161A25))
                                                     ) {
-                                                        val img = pageVis.imageBitmap
-                                                        if (img != null) Image(img, "Cover", contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
-                                                        else Box(Modifier.fillMaxSize().background(Brush.linearGradient(listOf(bgTop, Color(0xFF10131C)))), contentAlignment = Alignment.Center) {
-                                                            Text("RESONA", color = Color.White.copy(alpha = 0.25f), fontSize = 34.sp, fontWeight = FontWeight.Black, letterSpacing = 5.sp)
-                                                        }
-                                                        if (page == pagerState.currentPage && visCfg.placement == VisualizerPlacement.COVER) {
-                                                            VisualizerSurfaceView(
-                                                                preset = activeVisPreset,
-                                                                config = visCfg,
-                                                                accent = accent,
-                                                                secondary = bgTop,
-                                                                isPlaying = unified.isPlaying,
-                                                                isUiActive = playerUiActive,
-                                                                keepAliveWhenPaused = showVisualizerSheet,
-                                                                modifier = Modifier.fillMaxSize().graphicsLayer { alpha = visCfg.opacity.coerceIn(0.35f, 1f) }
-                                                            )
+                                                        Box(Modifier.fillMaxSize().then(fullBleedArtMod)) {
+                                                            val img = pageVis.imageBitmap
+                                                            if (img != null) Image(img, "Cover", contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                                                            else Box(Modifier.fillMaxSize().background(Brush.linearGradient(listOf(bgTop, Color(0xFF10131C)))), contentAlignment = Alignment.Center) {
+                                                                Text("RESONA", color = Color.White.copy(alpha = 0.25f), fontSize = 34.sp, fontWeight = FontWeight.Black, letterSpacing = 5.sp)
+                                                            }
+                                                            if (page == pagerState.currentPage && visCfg.placement == VisualizerPlacement.COVER) {
+                                                                VisualizerSurfaceView(activeVisPreset, visCfg, accent, bgTop, unified.isPlaying, playerUiActive, showVisualizerSheet, Modifier.fillMaxSize().graphicsLayer { alpha = visCfg.opacity.coerceIn(0.35f, 1f) })
+                                                            }
+                                                            if (isFullBleed) Box(Modifier.fillMaxWidth().height(92.dp).background(Brush.verticalGradient(0f to Color.Black.copy(alpha = 0.45f), 1f to Color.Transparent)))
                                                         }
 
                                                         if (page == st.queueIndex) {
-                                                            OnAirCoverOverlay(accent, st.isRequestBusy, Modifier.align(Alignment.TopStart))
+                                                            OnAirCoverOverlay(accent, st.isRequestBusy, Modifier.align(Alignment.TopStart).then(if (isFullBleed) Modifier.statusBarsPadding() else Modifier))
                                                         }
                                                         if (pageTrack?.isRadio == true || pageTrack?.isRemoteJam == true) {
-                                                            Row(Modifier.align(Alignment.TopEnd).padding(12.dp).clip(RoundedCornerShape(50)).background(Color.Black.copy(alpha = 0.68f)).border(0.7.dp, accent.copy(alpha = 0.65f), RoundedCornerShape(50)).padding(horizontal = 10.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                                                            Row(Modifier.align(Alignment.TopEnd).then(if (isFullBleed) Modifier.statusBarsPadding() else Modifier).padding(12.dp).clip(RoundedCornerShape(50)).background(Color.Black.copy(alpha = 0.68f)).border(0.7.dp, accent.copy(alpha = 0.65f), RoundedCornerShape(50)).padding(horizontal = 10.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                                                                 IconRadio(accent, 12.dp)
                                                                 Text(
                                                                     if (pageTrack.isRemoteJam) "JAM · ${pageTrack.jamOwnerName.take(12)}" else "RADIO",
@@ -859,7 +863,7 @@ internal fun DjScreen(
 
                                         }
 
-                                        Spacer(Modifier.height(8.dp))
+                                        Spacer(Modifier.height(if (isFullBleed) 2.dp else 8.dp))
 
                                         Row(Modifier.fillMaxWidth().padding(horizontal = 22.dp), verticalAlignment = Alignment.CenterVertically) {
                                             Column(Modifier.weight(1f)) {
@@ -885,189 +889,31 @@ internal fun DjScreen(
 
                                         Spacer(Modifier.height(10.dp))
 
-                                        Row(
-                                            Modifier.fillMaxWidth().padding(horizontal = 18.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.SpaceBetween
-                                        ) {
-                                            val moodActive = unified.activeMoodLabel.isNotEmpty() || (!unified.isPcRemote && radioCfg.mode != RadioMode.OFF)
-                                            Box(
-                                                modifier = Modifier.size(44.dp).tourTarget("vibe").clip(CircleShape)
-                                                    .then(if (moodActive) Modifier.background(accent.copy(alpha = 0.18f)).border(0.8.dp, accent.copy(alpha = 0.52f), CircleShape) else Modifier)
-                                                    .combinedClickable(
-                                                        onClick = { PlaybackRouter.vibe(ctx) },
-                                                        onLongClick = { if (!unified.isPcRemote) { Haptics.snap(ctx, view); showDjRequest = true } }
-                                                    ),
-                                                contentAlignment = Alignment.Center
-                                            ) { IconSparkle(accent, 22.dp) }
-                                            val likeTarget = unified.matchedLocalTrack
-                                            val isFavNow = when {
-                                                likeTarget == null -> false
-                                                likeTarget.isRadio -> RadioStore.normKey(likeTarget.artist, likeTarget.title) in radioLikedKeys
-                                                else -> likeTarget.id in favIds
-                                            }
-                                            val heartScale by animateFloatAsState(
-                                                targetValue = if (isFavNow) 1.12f else 1.0f,
-                                                animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium),
-                                                label = "favScale"
-                                            )
-                                            Box(
-                                                modifier = Modifier.size(44.dp).tourTarget("fav").clip(CircleShape).combinedClickable(
-                                                    enabled = likeTarget != null,
-                                                    onClick = {
-                                                        val tr = likeTarget ?: return@combinedClickable
-                                                        Haptics.snap(ctx, view)
-                                                        when {
-                                                            tr.isRemoteJam -> JamManager.saveRemoteTrackToDevice(ctx, tr)
-                                                            tr.isRadio -> RadioEngine.likeTrack(ctx, tr)
-                                                            else -> {
-                                                                val added = FavoritesStore.toggle(tr.id)
-                                                                AppToast.show(
-                                                                    if (added) (if (s.isEn) "Added to Favorites" else "Добавлено в избранное")
-                                                                    else (if (s.isEn) "Removed from Favorites" else "Убрано из избранного")
-                                                                )
-                                                            }
-                                                        }
-                                                    },
-                                                    onLongClick = {
-                                                        val tr = likeTarget ?: return@combinedClickable
-                                                        if (!tr.isRadio && !tr.isRemoteJam) {
-                                                            Haptics.snap(ctx, view)
-                                                            addToPlaylistTrack = tr
-                                                        }
-                                                    }
-                                                ),
-                                                contentAlignment = Alignment.Center
-                                            ) {
-                                                Box(Modifier.graphicsLayer { scaleX = heartScale; scaleY = heartScale }) {
-                                                    IconHeart(
-                                                        tint = when {
-                                                            likeTarget == null -> Color.White.copy(alpha = 0.28f)
-                                                            isFavNow -> Color(0xFFF43F5E)
-                                                            else -> Color.White.copy(alpha = 0.68f)
-                                                        },
-                                                        filled = isFavNow,
-                                                        size = 21.dp
-                                                    )
-                                                }
-                                            }
-                                            Box(Modifier.tourTarget("queue").clip(RoundedCornerShape(50)).clickable { showQueueSheet = true }.padding(horizontal = 10.dp, vertical = 4.dp)) {
-                                                val cntText = when {
-                                                    unified.isPcRemote ->
-                                                        "${(unified.pcQueueIndex + 1).coerceAtMost(unified.pcQueue.size.coerceAtLeast(1))} / ${unified.pcQueue.size.coerceAtLeast(1)}"
-                                                    unified.isJamGuest -> {
-                                                        val tot = unified.jamQueueTotal.coerceAtLeast(st.queue.size).coerceAtLeast(1)
-                                                        val idx = if (unified.jamQueueTotal > 0) unified.jamQueueIndex else st.queueIndex
-                                                        "${(idx + 1).coerceIn(1, tot)} / $tot"
-                                                    }
-                                                    else -> {
-                                                        val ctxCnt = st.activeContextCount
-                                                        if (ctxCnt > 0) "${(st.queueIndex % ctxCnt) + 1} / $ctxCnt" else "${st.queueIndex + 1} / ${st.tracksCount}"
-                                                    }
-                                                }
-                                                Text(cntText, color = Color.White.copy(alpha = 0.9f), fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                                            }
-                                            SleepTimerActionButton(
-                                                accent = accent,
-                                                btnSize = 44.dp,
-                                                iconSize = 21.dp,
-                                                modifier = Modifier.tourTarget("sleep"),
-                                                onOpenSleepTimer = {
-                                                    if (unified.isPcRemote) AppToast.show(if (s.isEn) "Sleep timer works on phone" else "Таймер сна работает на телефоне")
-                                                    else showSleepTimer = true
-                                                }
-                                            )
-                                            Box {
-                                                Box(
-                                                    modifier = Modifier.size(44.dp).tourTarget("shuffle").clip(CircleShape).combinedClickable(
-                                                        onClick = {
-                                                            Haptics.tick(ctx, view)
-                                                            if (unified.isPcRemote) {
-                                                                PlaybackRouter.toggleAutoMix(s.isEn)
-                                                            } else {
-                                                                val m = DjEngine.cycleOrderMode()
-                                                                val lbl = when (m) {
-                                                                    DjOrderMode.SEQUENTIAL -> if (s.isEn) "Play in order" else "По порядку"
-                                                                    DjOrderMode.SHUFFLE -> if (s.isEn) "Standard Shuffle" else "Обычный шафл"
-                                                                    DjOrderMode.SMART_SHUFFLE -> if (s.isEn) "Smart Shuffle" else "Умный шафл"
-                                                                }
-                                                                AppToast.show(lbl)
-                                                            }
-                                                        },
-                                                        onLongClick = { if (!unified.isPcRemote) { Haptics.snap(ctx, view); showOrderMenu = true } }
-                                                    ),
-                                                    contentAlignment = Alignment.Center
-                                                ) {
-                                                    if (unified.isPcRemote) {
-                                                        IconCrossfade(if (unified.autoMix || unified.isMixing) accent else Color.White.copy(alpha = 0.50f), 21.dp)
-                                                    } else {
-                                                        when (st.orderMode) {
-                                                            DjOrderMode.SEQUENTIAL -> IconShuffle(Color.White.copy(alpha = 0.42f), 21.dp)
-                                                            DjOrderMode.SHUFFLE -> IconShuffle(accent, 21.dp)
-                                                            DjOrderMode.SMART_SHUFFLE -> IconSmartShuffle(accent, 22.dp)
-                                                        }
-                                                        if (st.repeatMode == DjRepeatMode.ONE) {
-                                                            Box(
-                                                                Modifier
-                                                                    .align(Alignment.BottomEnd)
-                                                                    .padding(7.dp)
-                                                                    .size(7.dp)
-                                                                    .clip(CircleShape)
-                                                                    .background(accent)
-                                                            )
-                                                        }
-                                                    }
-                                                }
-                                                OrderOptionsDropdownMenu(
-                                                    expanded = showOrderMenu,
-                                                    st = st,
-                                                    accent = accent,
-                                                    onDismiss = { showOrderMenu = false },
-                                                    onMix = { PlaybackRouter.mixNow(ctx) },
-                                                    onOpenDeskMode = { showDeskMode = true }
-                                                )
-                                            }
-                                        }
+                                        PlayerActionRow(
+                                            actions = theme.playerActions, st = st, unified = unified, lyrics = lyrics,
+                                            favIds = favIds, radioCfg = radioCfg, radioLikedKeys = radioLikedKeys,
+                                            eqActive = eqActive, pcConnected = pcConnected, accent = accent,
+                                            btnSize = 44.dp, iconSize = 21.dp, enableTourTargets = true,
+                                            onVibe = { PlaybackRouter.vibe(ctx) }, onOpenDjRequest = { showDjRequest = true },
+                                            onOpenAddToPlaylist = { addToPlaylistTrack = it }, onOpenQueue = { showQueueSheet = true },
+                                            onOpenSleepTimer = { showSleepTimer = true }, onMix = { PlaybackRouter.mixNow(ctx) },
+                                            onOpenDeskMode = { showDeskMode = true }, onOpenLyrics = { activeScreen = ActiveScreen.LYRICS },
+                                            onOpenEqualizer = { activeScreen = ActiveScreen.EQUALIZER },
+                                            onOpenOutputSheet = { showOutputSheet = true }, onOpenPcSettings = { openSettings(SettingsSection.PC_CONNECT) },
+                                            modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp)
+                                        )
 
                                         Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
                                             Box(Modifier.fillMaxWidth().tourTarget("wave")) {
-                                                if (theme.waveformStyle == WaveformStyle.TAPE) {
-                                                    PowerampTapeWaveform(
-                                                        trackId = unified.trackId,
-                                                        peaks = unified.waveform,
-                                                        durationMs = unified.durMs,
-                                                        isPlaying = unified.isPlaying,
-                                                        isMixing = unified.isMixing,
-                                                        accent = accent,
-                                                        showRemaining = theme.showRemaining,
-                                                        mixMarkerMs = unified.mixMarkerMs,
-                                                        isUiActive = playerUiActive,
-                                                        externalPosMs = if (unified.isPcRemote) unified.posMs else null,
-                                                        externalSyncedAtMs = if (unified.isPcRemote) unified.syncedAtMs else 0L,
-                                                        onToggle = { PlaybackRouter.togglePlay(ctx) },
-                                                        onPrev = { PlaybackRouter.prev(ctx) },
-                                                        onNext = { PlaybackRouter.next(ctx) },
-                                                        onSeek = { PlaybackRouter.seekTo(it) }
-                                                    )
-                                                } else {
-                                                    StaticWaveformControls(
-                                                        trackId = unified.trackId,
-                                                        peaks = unified.waveform,
-                                                        durationMs = unified.durMs,
-                                                        isPlaying = unified.isPlaying,
-                                                        isMixing = unified.isMixing,
-                                                        accent = accent,
-                                                        showRemaining = theme.showRemaining,
-                                                        mixMarkerMs = unified.mixMarkerMs,
-                                                        isUiActive = playerUiActive,
-                                                        externalPosMs = if (unified.isPcRemote) unified.posMs else null,
-                                                        externalSyncedAtMs = if (unified.isPcRemote) unified.syncedAtMs else 0L,
-                                                        onToggle = { PlaybackRouter.togglePlay(ctx) },
-                                                        onPrev = { PlaybackRouter.prev(ctx) },
-                                                        onNext = { PlaybackRouter.next(ctx) },
-                                                        onSeek = { PlaybackRouter.seekTo(it) }
-                                                    )
-                                                }
+                                                PlayerWaveformSlot(
+                                                    style = theme.waveformStyle, trackId = unified.trackId, peaks = unified.waveform,
+                                                    durationMs = unified.durMs, isPlaying = unified.isPlaying, isMixing = unified.isMixing,
+                                                    accent = accent, showRemaining = theme.showRemaining, mixMarkerMs = unified.mixMarkerMs,
+                                                    isUiActive = playerUiActive, externalPosMs = if (unified.isPcRemote) unified.posMs else null,
+                                                    externalSyncedAtMs = if (unified.isPcRemote) unified.syncedAtMs else 0L,
+                                                    onToggle = { PlaybackRouter.togglePlay(ctx) }, onPrev = { PlaybackRouter.prev(ctx) },
+                                                    onNext = { PlaybackRouter.next(ctx) }, onSeek = { PlaybackRouter.seekTo(it) }
+                                                )
                                             }
                                         }
 

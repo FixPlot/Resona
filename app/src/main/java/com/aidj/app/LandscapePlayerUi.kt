@@ -547,6 +547,10 @@ internal fun LandscapePlayerView(
     onOpenQueue: () -> Unit,
     onOpenSleepTimer: () -> Unit,
     onOpenDeskMode: () -> Unit,
+    eqActive: Boolean = false,
+    pcConnected: Boolean = false,
+    onOpenEqualizer: () -> Unit = {},
+    onOpenPcSettings: () -> Unit = {},
     visCfg: VisualizerConfig = VisualizerConfig(),
     visPreset: VisualizerPreset? = null,
     visKeepAlive: Boolean = false
@@ -554,7 +558,6 @@ internal fun LandscapePlayerView(
     val s = LocalStrings.current
     val ctx = LocalContext.current
     val view = LocalView.current
-    var showOrderMenu by remember { mutableStateOf(false) }
 
     BoxWithConstraints(
         modifier = Modifier
@@ -869,160 +872,29 @@ internal fun LandscapePlayerView(
                         }
 
                         // Action Row
-                        Row(
-                            Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            val moodActive = unified.activeMoodLabel.isNotEmpty() || (!unified.isPcRemote && radioCfg.mode != RadioMode.OFF)
-                            Box(
-                                modifier = Modifier.size(42.dp).clip(CircleShape)
-                                    .then(if (moodActive) Modifier.background(accent.copy(alpha = 0.18f)).border(0.8.dp, accent.copy(alpha = 0.52f), CircleShape) else Modifier)
-                                    .combinedClickable(
-                                        onClick = onVibe,
-                                        onLongClick = { if (!unified.isPcRemote) { Haptics.snap(ctx, view); onOpenDjRequest() } }
-                                    ),
-                                contentAlignment = Alignment.Center
-                            ) { IconSparkle(accent, 21.dp) }
-
-                            val likeTarget = unified.matchedLocalTrack
-                            val isFavNow = when {
-                                likeTarget == null -> false
-                                likeTarget.isRadio -> RadioStore.normKey(likeTarget.artist, likeTarget.title) in radioLikedKeys
-                                else -> likeTarget.id in favIds
-                            }
-                            Box(
-                                modifier = Modifier.size(42.dp).clip(CircleShape).combinedClickable(
-                                    enabled = likeTarget != null,
-                                    onClick = {
-                                        val tr = likeTarget ?: return@combinedClickable
-                                        Haptics.snap(ctx, view)
-                                        when {
-                                            tr.isRemoteJam -> JamManager.saveRemoteTrackToDevice(ctx, tr)
-                                            tr.isRadio -> RadioEngine.likeTrack(ctx, tr)
-                                            else -> {
-                                                val added = FavoritesStore.toggle(tr.id)
-                                                AppToast.show(if (added) (if (s.isEn) "Added to Favorites" else "Добавлено в избранное") else (if (s.isEn) "Removed from Favorites" else "Убрано из избранного"))
-                                            }
-                                        }
-                                    },
-                                    onLongClick = { val tr = likeTarget ?: return@combinedClickable; if (!tr.isRadio && !tr.isRemoteJam) { Haptics.snap(ctx, view); onOpenAddToPlaylist(tr) } }
-                                ),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                IconHeart(
-                                    tint = when { likeTarget == null -> Color.White.copy(alpha = 0.28f); isFavNow -> Color(0xFFF43F5E); else -> Color.White.copy(alpha = 0.70f) },
-                                    filled = isFavNow,
-                                    size = 20.dp
-                                )
-                            }
-
-                            Box(Modifier.clip(RoundedCornerShape(50)).clickable { onOpenQueue() }.padding(horizontal = 10.dp, vertical = 4.dp)) {
-                                val cntText = when {
-                                    unified.isPcRemote ->
-                                        "${(unified.pcQueueIndex + 1).coerceAtMost(unified.pcQueue.size.coerceAtLeast(1))} / ${unified.pcQueue.size.coerceAtLeast(1)}"
-                                    unified.isJamGuest -> {
-                                        val tot = unified.jamQueueTotal.coerceAtLeast(st.queue.size).coerceAtLeast(1)
-                                        val idx = if (unified.jamQueueTotal > 0) unified.jamQueueIndex else st.queueIndex
-                                        "${(idx + 1).coerceIn(1, tot)} / $tot"
-                                    }
-                                    else -> {
-                                        val ctxCnt = st.activeContextCount
-                                        if (ctxCnt > 0) "${(st.queueIndex % ctxCnt) + 1} / $ctxCnt" else "${st.queueIndex + 1} / ${st.tracksCount}"
-                                    }
-                                }
-                                Text(cntText, color = Color.White.copy(alpha = 0.9f), fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                            }
-
-                            SleepTimerActionButton(
-                                accent = accent,
-                                btnSize = 42.dp,
-                                iconSize = 20.dp,
-                                onOpenSleepTimer = {
-                                    if (unified.isPcRemote) AppToast.show(if (s.isEn) "Sleep timer works on phone" else "Таймер сна работает на телефоне")
-                                    else onOpenSleepTimer()
-                                }
-                            )
-
-                            Box {
-                                Box(
-                                    modifier = Modifier.size(42.dp).clip(CircleShape).combinedClickable(
-                                        onClick = {
-                                            Haptics.tick(ctx, view)
-                                            if (unified.isPcRemote) {
-                                                PlaybackRouter.toggleAutoMix(s.isEn)
-                                            } else {
-                                                val m = DjEngine.cycleOrderMode()
-                                                val lbl = when (m) {
-                                                    DjOrderMode.SEQUENTIAL -> if (s.isEn) "Play in order" else "По порядку"
-                                                    DjOrderMode.SHUFFLE -> if (s.isEn) "Standard Shuffle" else "Обычный шафл"
-                                                    DjOrderMode.SMART_SHUFFLE -> if (s.isEn) "Smart Shuffle" else "Умный шафл"
-                                                }
-                                                AppToast.show(lbl)
-                                            }
-                                        },
-                                        onLongClick = { if (!unified.isPcRemote) { Haptics.snap(ctx, view); showOrderMenu = true } }
-                                    ),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    if (unified.isPcRemote) {
-                                        IconCrossfade(if (unified.autoMix || unified.isMixing) accent else Color.White.copy(alpha = 0.50f), 20.dp)
-                                    } else {
-                                        when (st.orderMode) {
-                                            DjOrderMode.SEQUENTIAL -> IconShuffle(Color.White.copy(alpha = 0.42f), 20.dp)
-                                            DjOrderMode.SHUFFLE -> IconShuffle(accent, 20.dp)
-                                            DjOrderMode.SMART_SHUFFLE -> IconSmartShuffle(accent, 21.dp)
-                                        }
-                                        if (st.repeatMode == DjRepeatMode.ONE) {
-                                            Box(Modifier.align(Alignment.BottomEnd).padding(6.dp).size(7.dp).clip(CircleShape).background(accent))
-                                        }
-                                    }
-                                }
-                                OrderOptionsDropdownMenu(
-                                    expanded = showOrderMenu,
-                                    st = st,
-                                    accent = accent,
-                                    onDismiss = { showOrderMenu = false },
-                                    onMix = onMix,
-                                    onOpenDeskMode = onOpenDeskMode
-                                )
-                            }
-                        }
+                        PlayerActionRow(
+                            actions = theme.playerActions, st = st, unified = unified, lyrics = lyrics,
+                            favIds = favIds, radioCfg = radioCfg, radioLikedKeys = radioLikedKeys,
+                            eqActive = eqActive, pcConnected = pcConnected, accent = accent,
+                            btnSize = 42.dp, iconSize = 20.dp, showInlineLyrics = showInlineLyrics,
+                            onVibe = onVibe, onOpenDjRequest = onOpenDjRequest, onOpenAddToPlaylist = onOpenAddToPlaylist,
+                            onOpenQueue = onOpenQueue, onOpenSleepTimer = onOpenSleepTimer, onMix = onMix,
+                            onOpenDeskMode = onOpenDeskMode, onOpenLyrics = onToggleInlineLyrics,
+                            onOpenEqualizer = onOpenEqualizer, onOpenOutputSheet = onOpenOutputSheet,
+                            onOpenPcSettings = onOpenPcSettings, modifier = Modifier.fillMaxWidth()
+                        )
 
                         // Wide Waveform
                         Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                            if (theme.waveformStyle == WaveformStyle.TAPE) {
-                                PowerampTapeWaveform(
-                                    trackId = unified.trackId,
-                                    peaks = unified.waveform,
-                                    durationMs = unified.durMs,
-                                    isPlaying = unified.isPlaying,
-                                    isMixing = unified.isMixing,
-                                    accent = accent,
-                                    showRemaining = theme.showRemaining,
-                                    mixMarkerMs = unified.mixMarkerMs,
-                                    heightDp = if (compactH) 118.dp else 138.dp,
-                                    isUiActive = isUiActive,
-                                    externalPosMs = if (unified.isPcRemote) unified.posMs else null,
-                                    externalSyncedAtMs = if (unified.isPcRemote) unified.syncedAtMs else 0L,
-                                    onToggle = onToggle, onPrev = onPrev, onNext = onNextQuick, onSeek = onSeek
-                                )
-                            } else {
-                                StaticWaveformControls(
-                                    trackId = unified.trackId,
-                                    peaks = unified.waveform,
-                                    durationMs = unified.durMs,
-                                    isPlaying = unified.isPlaying,
-                                    isMixing = unified.isMixing,
-                                    accent = accent,
-                                    showRemaining = theme.showRemaining,
-                                    mixMarkerMs = unified.mixMarkerMs,
-                                    isUiActive = isUiActive,
-                                    externalPosMs = if (unified.isPcRemote) unified.posMs else null,
-                                    externalSyncedAtMs = if (unified.isPcRemote) unified.syncedAtMs else 0L,
-                                    onToggle = onToggle, onPrev = onPrev, onNext = onNextQuick, onSeek = onSeek
-                                )
-                            }
+                            PlayerWaveformSlot(
+                                style = theme.waveformStyle, trackId = unified.trackId, peaks = unified.waveform,
+                                durationMs = unified.durMs, isPlaying = unified.isPlaying, isMixing = unified.isMixing,
+                                accent = accent, showRemaining = theme.showRemaining, mixMarkerMs = unified.mixMarkerMs,
+                                heightDp = if (compactH) 118.dp else 138.dp, isUiActive = isUiActive,
+                                externalPosMs = if (unified.isPcRemote) unified.posMs else null,
+                                externalSyncedAtMs = if (unified.isPcRemote) unified.syncedAtMs else 0L,
+                                onToggle = onToggle, onPrev = onPrev, onNext = onNextQuick, onSeek = onSeek
+                            )
                         }
                     }
                 }

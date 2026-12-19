@@ -8,7 +8,31 @@ import kotlinx.coroutines.flow.asStateFlow
 
 enum class ThemeColorMode { COVER, MATERIAL_YOU, AMOLED }
 enum class BgStyle { BLUR_COVER, GRADIENT, SOLID }
-enum class WaveformStyle { TAPE, STATIC }
+enum class CoverStyle { CARD, FULL_BLEED }
+enum class WaveformStyle { TAPE, STATIC, SQUIGGLY, MINIMAL }
+
+enum class PlayerActionSlot(val ru: String, val en: String) {
+    VIBE("Vibe / AI", "Vibe / AI"),
+    FAVORITE("Избранное", "Favorite"),
+    QUEUE("Очередь", "Queue"),
+    SLEEP("Таймер сна", "Sleep Timer"),
+    SHUFFLE("Порядок", "Order / Mix"),
+    LYRICS("Тексты", "Lyrics"),
+    EQUALIZER("Эквалайзер", "Equalizer"),
+    DESK_MODE("Desk Mode", "Desk Mode"),
+    PC_CONNECT("Вывод / ПК", "Output / PC")
+}
+
+val DEFAULT_PLAYER_ACTIONS: List<PlayerActionSlot> = listOf(
+    PlayerActionSlot.VIBE, PlayerActionSlot.FAVORITE,
+    PlayerActionSlot.QUEUE, PlayerActionSlot.SLEEP, PlayerActionSlot.SHUFFLE
+)
+
+internal fun parsePlayerActions(raw: String?): List<PlayerActionSlot> {
+    if (raw.isNullOrBlank()) return DEFAULT_PLAYER_ACTIONS
+    val parsed = raw.split(',').mapNotNull { runCatching { PlayerActionSlot.valueOf(it.trim()) }.getOrNull() }.distinct().take(5)
+    return if (parsed.size >= 3) parsed else DEFAULT_PLAYER_ACTIONS
+}
 
 enum class LyricsFontSize(val mainSp: Float, val lineSp: Float, val bgSp: Float, val trSp: Float) {
     COMPACT(21f, 28f, 14f, 13.5f),
@@ -26,6 +50,7 @@ data class ThemeConfig(
     val appLanguage: AppLanguage = defaultAppLanguage(),
     val colorMode: ThemeColorMode = ThemeColorMode.COVER,
     val bgStyle: BgStyle = BgStyle.BLUR_COVER,
+    val coverStyle: CoverStyle = CoverStyle.CARD,
     val gradientTint: Float = 0.42f,
     val scrimDarkness: Float = 0.46f,
     val gradientAngled: Boolean = false,
@@ -39,7 +64,6 @@ data class ThemeConfig(
     val bgDetails: Int = 7,
     val bgIntensity: Float = 1.0f,
     val bgSaturation: Float = 1.50f,
-    // Spicy Lyrics settings
     val lyricsOnlineRich: Boolean = true,
     val lyricsForcedAlign: Boolean = false,
     val lyricsBlurInactive: Boolean = true,
@@ -52,6 +76,7 @@ data class ThemeConfig(
     val spicyLyricsKey: String = "",
     val customVolumeHud: Boolean = true,
     val coverPulseHalo: Boolean = true,
+    val playerActions: List<PlayerActionSlot> = DEFAULT_PLAYER_ACTIONS,
 )
 
 object ThemeStore {
@@ -67,6 +92,7 @@ object ThemeStore {
             appLanguage = runCatching { AppLanguage.valueOf(p.getString("appLanguage", defaultAppLanguage().name)!!) }.getOrDefault(defaultAppLanguage()),
             colorMode = runCatching { ThemeColorMode.valueOf(p.getString("colorMode", "COVER")!!) }.getOrDefault(ThemeColorMode.COVER),
             bgStyle = runCatching { BgStyle.valueOf(p.getString("bgStyle", "BLUR_COVER")!!) }.getOrDefault(BgStyle.BLUR_COVER),
+            coverStyle = runCatching { CoverStyle.valueOf(p.getString("coverStyle", "CARD")!!) }.getOrDefault(CoverStyle.CARD),
             gradientTint = p.getFloat("gradientTint", 0.42f).coerceIn(0f, 1f),
             scrimDarkness = p.getFloat("scrimDarkness", 0.46f).coerceIn(0.15f, 0.85f),
             gradientAngled = p.getBoolean("gradientAngled", false),
@@ -92,16 +118,20 @@ object ThemeStore {
             spicyLyricsKey = p.getString("spicyLyricsKey", "") ?: "",
             customVolumeHud = p.getBoolean("customVolumeHud", true),
             coverPulseHalo = p.getBoolean("coverPulseHalo", true),
+            playerActions = parsePlayerActions(p.getString("playerActions", null)),
         )
     }
 
     fun update(block: (ThemeConfig) -> ThemeConfig) {
-        val next = block(_config.value)
+        val raw = block(_config.value)
+        val safeActions = raw.playerActions.distinct().take(5).let { if (it.size >= 3) it else DEFAULT_PLAYER_ACTIONS }
+        val next = if (safeActions == raw.playerActions) raw else raw.copy(playerActions = safeActions)
         _config.value = next
         prefs?.edit()
             ?.putString("appLanguage", next.appLanguage.name)
             ?.putString("colorMode", next.colorMode.name)
             ?.putString("bgStyle", next.bgStyle.name)
+            ?.putString("coverStyle", next.coverStyle.name)
             ?.putFloat("gradientTint", next.gradientTint)
             ?.putFloat("scrimDarkness", next.scrimDarkness)
             ?.putBoolean("gradientAngled", next.gradientAngled)
@@ -127,6 +157,7 @@ object ThemeStore {
             ?.putString("spicyLyricsKey", next.spicyLyricsKey.trim())
             ?.putBoolean("customVolumeHud", next.customVolumeHud)
             ?.putBoolean("coverPulseHalo", next.coverPulseHalo)
+            ?.putString("playerActions", next.playerActions.joinToString(",") { it.name })
             ?.apply()
     }
 

@@ -261,7 +261,7 @@ private fun SettingsRootMenu(
             append(" · ")
             append(when (theme.bgStyle) { BgStyle.BLUR_COVER -> s.bgBlur; BgStyle.GRADIENT -> s.bgGradient; BgStyle.SOLID -> s.bgSolid })
             append(" · ")
-            append(if (theme.waveformStyle == WaveformStyle.TAPE) s.waveTape else s.waveStatic)
+            append(when (theme.waveformStyle) { WaveformStyle.TAPE -> s.waveTape; WaveformStyle.STATIC -> s.waveStatic; WaveformStyle.SQUIGGLY -> if (en) "Squiggly" else "Змейка"; WaveformStyle.MINIMAL -> if (en) "Line" else "Линия" })
         }
     }
 
@@ -662,17 +662,19 @@ private fun AppearanceSettingsContent(theme: ThemeConfig, accent: Color, onOpenC
                     ToggleRow(if (s.isEn) "Gradient for lists & EQ" else "Градиент в списках и EQ", if (s.isEn) "Apply to library, search & equalizer" else "Применять в библиотеке, поиске и EQ", theme.bottomGradForLists, accent) { v -> ThemeStore.update { it.copy(bottomGradForLists = v) } }
                 }
             }
-            SliderRow(s.coverCorners, "${theme.coverCornerDp.toInt()} dp", theme.coverCornerDp, 8f..34f, accent) { v -> ThemeStore.update { it.copy(coverCornerDp = v) } }
+            SectionLabel(if (s.isEn) "Cover style" else "Стиль обложки")
+            SegmentedChoice(listOf(CoverStyle.CARD to (if (s.isEn) "Card" else "Карточка"), CoverStyle.FULL_BLEED to (if (s.isEn) "Full-Bleed" else "На весь экран")), theme.coverStyle, accent) { cs -> ThemeStore.update { it.copy(coverStyle = cs) } }
+            AnimatedVisibility(visible = theme.coverStyle == CoverStyle.CARD) {
+                Column(Modifier.fillMaxWidth().padding(top = 4.dp)) {
+                    SliderRow(s.coverCorners, "${theme.coverCornerDp.toInt()} dp", theme.coverCornerDp, 8f..34f, accent) { v -> ThemeStore.update { it.copy(coverCornerDp = v) } }
+                    ToggleRow(if (s.isEn) "Cover beat halo" else "Пульсирующий ореол обложки", if (s.isEn) "Soft glowing aura behind cover art pulsing to the bass" else "Мягкое свечение за обложкой, дышащее в такт басу и ритму", theme.coverPulseHalo, accent) { v -> ThemeStore.update { it.copy(coverPulseHalo = v) } }
+                }
+            }
+            Spacer(Modifier.height(8.dp))
             SectionLabel(s.waveformStyle)
-            SegmentedChoice(listOf(WaveformStyle.TAPE to s.waveTape, WaveformStyle.STATIC to s.waveStatic), theme.waveformStyle, accent) { w -> ThemeStore.update { it.copy(waveformStyle = w) } }
+            SegmentedChoice(listOf(WaveformStyle.TAPE to s.waveTape, WaveformStyle.STATIC to (if (s.isEn) "Bars" else "Шкала"), WaveformStyle.SQUIGGLY to (if (s.isEn) "Squiggly" else "Змейка"), WaveformStyle.MINIMAL to (if (s.isEn) "Line" else "Линия")), theme.waveformStyle, accent) { w -> ThemeStore.update { it.copy(waveformStyle = w) } }
             Spacer(Modifier.height(6.dp))
             ToggleRow(s.showRemTitle, s.showRemSub, theme.showRemaining, accent) { v -> ThemeStore.update { it.copy(showRemaining = v) } }
-            ToggleRow(
-                if (s.isEn) "Cover beat halo" else "Пульсирующий ореол обложки",
-                if (s.isEn) "Soft glowing aura behind cover art pulsing to the bass" else "Мягкое свечение за обложкой, дышащее в такт басу и ритму",
-                theme.coverPulseHalo,
-                accent
-            ) { v -> ThemeStore.update { it.copy(coverPulseHalo = v) } }
             ToggleRow(
                 if (s.isEn) "Custom volume bar" else "Кастомная панель громкости",
                 if (s.isEn) "Replaces system volume popup inside Resona" else "Заменяет системную полоску внутри плеера на раскрывающуюся пилюлю",
@@ -683,6 +685,8 @@ private fun AppearanceSettingsContent(theme: ThemeConfig, accent: Color, onOpenC
                 if (!v) VolumeHudController.dismiss()
             }
         }
+
+        PlayerActionsCustomizerCard(theme = theme, accent = accent)
 
         Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
             TextButton(onClick = { ThemeStore.reset() }) { Text(s.resetTheme, color = Color.White.copy(alpha = 0.65f)) }

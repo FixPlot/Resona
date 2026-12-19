@@ -138,6 +138,9 @@ object BackupManager {
             .put("lyricsWordBreakdown", th.lyricsWordBreakdown)
             .put("lyricsTranslateLang", th.lyricsTranslateLang.name)
             .put("customVolumeHud", th.customVolumeHud)
+            .put("coverPulseHalo", th.coverPulseHalo)
+            .put("coverStyle", th.coverStyle.name)
+            .put("playerActions", th.playerActions.joinToString(",") { it.name })
 
         val foldersObj = JSONObject()
             .put("mode", TrackRepository.getFolderMode(app).name)
@@ -331,7 +334,10 @@ object BackupManager {
                         lyricsFontSize = runCatching { LyricsFontSize.valueOf(t.optString("lyricsFontSize", cur.lyricsFontSize.name)) }.getOrDefault(cur.lyricsFontSize),
                         lyricsWordBreakdown = t.optBoolean("lyricsWordBreakdown", cur.lyricsWordBreakdown),
                         lyricsTranslateLang = runCatching { LyricsTranslateLang.valueOf(t.optString("lyricsTranslateLang", cur.lyricsTranslateLang.name)) }.getOrDefault(cur.lyricsTranslateLang),
-                        customVolumeHud = t.optBoolean("customVolumeHud", cur.customVolumeHud)
+                        customVolumeHud = t.optBoolean("customVolumeHud", cur.customVolumeHud),
+                        coverPulseHalo = t.optBoolean("coverPulseHalo", cur.coverPulseHalo),
+                        coverStyle = runCatching { CoverStyle.valueOf(t.optString("coverStyle", cur.coverStyle.name)) }.getOrDefault(cur.coverStyle),
+                        playerActions = if (t.has("playerActions")) parsePlayerActions(t.optString("playerActions")) else cur.playerActions
                     )
                 }
                 applied++
