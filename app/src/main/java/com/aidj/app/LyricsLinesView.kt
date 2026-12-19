@@ -161,7 +161,7 @@ private class CascadeWaveState {
     }
 }
 
-private val blurLevelsPx = intArrayOf(0, 2, 5, 8, 11)
+private val blurLevelsPx = intArrayOf(0, 2, 5, 8, 12, 16)
 private val blurEffectPool: Array<RenderEffect?> by lazy {
     if (Build.VERSION.SDK_INT >= 31) {
         Array(blurLevelsPx.size) { i ->
@@ -340,7 +340,7 @@ internal fun SpicyLyricsLinesView(
     val activeStartMs = if (activeIndex in lyrics.lines.indices) lyrics.lines[activeIndex].startMs else -1L
     val clearAllBlur = userBrowsing
 
-    LaunchedEffect(activeIndex, lyrics.isSynced, userBrowsing) {
+    LaunchedEffect(activeIndex, lyrics.isSynced, userBrowsing, theme.lyricsFocusPos) {
         if (!lyrics.isSynced || activeIndex < 0) return@LaunchedEffect
         if (isUserDragging || userBrowsing) return@LaunchedEffect
         var viewportH = listState.layoutInfo.viewportSize.height
@@ -350,7 +350,8 @@ internal fun SpicyLyricsLinesView(
         }
         if (viewportH <= 0) return@LaunchedEffect
 
-        val targetY = (viewportH * activeViewportFraction).toInt()
+        val effFrac = if (theme.lyricsFocusPos == LyricsFocusPos.CENTER) 0.45f else activeViewportFraction
+        val targetY = (viewportH * effFrac).toInt()
         if (!didInitialScroll) {
             didInitialScroll = true
             listState.scrollToItem(activeIndex, -targetY)
@@ -425,7 +426,7 @@ internal fun SpicyLyricsLinesView(
                     enter = expandVertically(tween(260, easing = FastOutSlowInEasing)) + fadeIn(tween(240)),
                     exit = shrinkVertically(tween(280, easing = FastOutSlowInEasing)) + fadeOut(tween(200))
                 ) {
-                    InterludeDotsRow(line = line, posState = smoothPos)
+                    InterludeDotsRow(line = line, posState = smoothPos, theme = theme)
                 }
             } else {
                 SpicyLyricRow(
@@ -528,8 +529,12 @@ private fun SpicyLyricRow(
     posState: LongState,
     onClick: () -> Unit
 ) {
-    val isRight = line.alignment == LyricAlign.RIGHT
+    val isRight = theme.lyricsDuetSplit && line.alignment == LyricAlign.RIGHT
+    val isCenter = !isRight && theme.lyricsAlignMode == LyricsAlignMode.CENTER
+    val colAlign = when { isRight -> Alignment.End; isCenter -> Alignment.CenterHorizontally; else -> Alignment.Start }
+    val txtAlign = when { isRight -> TextAlign.End; isCenter -> TextAlign.Center; else -> TextAlign.Start }
     val fontSpec = theme.lyricsFontSize
+    val fontFam = theme.lyricsFontFamily
     val leadEndMs = remember(line) {
         val raw = maxOf(line.endMs, line.syllables.lastOrNull()?.endMs ?: line.endMs)
         if (line.startMs >= 0L) raw.coerceIn(line.startMs, line.startMs + 15_000L) else raw
@@ -588,13 +593,14 @@ private fun SpicyLyricRow(
         isPreStart && distance == 0 -> 0.98f
         else -> 0.95f
     }
+    val blurMult = theme.lyricsBlurLevel.mult
     val targetBlurDp = when {
-        !theme.lyricsBlurInactive || !isSynced || rowFocused || clearBlur -> 0f
+        blurMult <= 0f || !isSynced || rowFocused || clearBlur -> 0f
         isPreStart && distance == 0 -> 0f
-        isUpcomingAfterInterlude -> 0.45f
-        distance == 1 -> 0.95f
-        distance == 2 -> 1.65f
-        else -> 2.20f
+        isUpcomingAfterInterlude -> 0.45f * blurMult
+        distance == 1 -> 1.05f * blurMult
+        distance == 2 -> 1.85f * blurMult
+        else -> 2.55f * blurMult
     }
     val targetLeadAlpha = when {
         !isSynced -> 1.0f
@@ -611,7 +617,7 @@ private fun SpicyLyricRow(
     val animLeadAlpha by animateFloatAsState(targetLeadAlpha, tween(280, easing = FastOutSlowInEasing), label = "leadA")
 
     Column(
-        horizontalAlignment = if (isRight) Alignment.End else Alignment.Start,
+        horizontalAlignment = colAlign,
         modifier = Modifier
             .fillMaxWidth()
             .graphicsLayer {
@@ -620,15 +626,16 @@ private fun SpicyLyricRow(
                 scaleX = sc
                 scaleY = sc
                 translationY = cascadeWave.offsetForRow(rowIndex, maxCascadePx)
-                transformOrigin = TransformOrigin(if (isRight) 1f else 0f, 0.5f)
+                transformOrigin = TransformOrigin(if (isRight) 1f else if (isCenter) 0.5f else 0f, 0.5f)
                 if (Build.VERSION.SDK_INT >= 31) {
                     val rawPx = animBlurDpState.value * density
                     val bucket = when {
                         rawPx < 1.0f -> 0
                         rawPx < 3.5f -> 1
                         rawPx < 6.5f -> 2
-                        rawPx < 9.5f -> 3
-                        else -> 4
+                        rawPx < 10.0f -> 3
+                        rawPx < 14.0f -> 4
+                        else -> 5
                     }
                     renderEffect = blurEffectPool[bucket]
                 }
@@ -641,52 +648,44 @@ private fun SpicyLyricRow(
             )
             .padding(vertical = 12.dp)
     ) {
+        val plainActiveCol = when (theme.lyricsHighlightStyle) {
+            LyricsHighlightStyle.WHITE -> Color.White
+            LyricsHighlightStyle.ACCENT -> lerp(accent, Color.White, 0.18f)
+            LyricsHighlightStyle.GRADIENT -> lerp(Color.White, accent, 0.45f)
+        }
+        val glow = theme.lyricsGlowLevel
         val replaceWithTr = translated != null && translated.translation.isNotBlank() && trCfg.displayMode == TranslateDisplayMode.REPLACE
         if (replaceWithTr) {
-            val mainCol = (if (trCfg.accentTint) accent else Color.White).copy(alpha = animLeadAlpha)
-            val activeStyle = remember(isLeadLive, animLeadAlpha, fontSpec, trCfg.accentTint, accent) {
+            val mainCol = (if (trCfg.accentTint) accent else if (isLeadLive) plainActiveCol else Color.White).copy(alpha = animLeadAlpha)
+            val activeStyle = remember(isLeadLive, animLeadAlpha, fontSpec, fontFam, mainCol, glow) {
                 TextStyle(
-                    fontSize = fontSpec.mainSp.sp,
-                    lineHeight = fontSpec.lineSp.sp,
-                    fontWeight = FontWeight.ExtraBold,
+                    fontSize = fontSpec.mainSp.sp, lineHeight = fontSpec.lineSp.sp,
+                    fontFamily = fontFam.composeFamily, fontWeight = fontFam.weight, letterSpacing = fontFam.letterSpacingSp.sp,
                     color = mainCol,
-                    shadow = if (isLeadLive) Shadow(mainCol.copy(alpha = 0.36f * animLeadAlpha), Offset.Zero, 16f) else null
+                    shadow = if (isLeadLive && glow != LyricsGlowLevel.OFF) Shadow(mainCol.copy(alpha = glow.alphaMult * animLeadAlpha), Offset.Zero, glow.blurRadius) else null
                 )
             }
-            Text(
-                text = translated!!.translation,
-                style = activeStyle,
-                textAlign = if (isRight) TextAlign.End else TextAlign.Start,
-                modifier = Modifier.fillMaxWidth()
-            )
+            Text(translated!!.translation, style = activeStyle, textAlign = txtAlign, modifier = Modifier.fillMaxWidth())
         } else if (line.syllables.isNotEmpty()) {
             SyllableCanvasLine(
-                syllables = line.syllables,
-                textMeasurer = textMeasurer,
-                phase = leadPhase,
-                isParentHighlighted = rowFocused,
-                isRight = isRight,
-                fontSize = fontSpec.mainSp.sp,
-                lineHeight = fontSpec.lineSp.sp,
-                contentAlpha = animLeadAlpha,
-                posState = posState
+                syllables = line.syllables, textMeasurer = textMeasurer, phase = leadPhase,
+                isParentHighlighted = rowFocused, isRight = isRight, isCenter = isCenter,
+                fontSize = fontSpec.mainSp.sp, lineHeight = fontSpec.lineSp.sp,
+                fontFamily = fontFam.composeFamily, fontWeight = fontFam.weight, letterSpacing = fontFam.letterSpacingSp.sp,
+                highlightStyle = theme.lyricsHighlightStyle, accent = accent, glowLevel = glow, bounce = theme.lyricsSyllableBounce,
+                contentAlpha = animLeadAlpha, posState = posState
             )
         } else {
-            val activeStyle = remember(isLeadLive, animLeadAlpha, fontSpec) {
+            val lineCol = (if (isLeadLive) plainActiveCol else Color.White).copy(alpha = animLeadAlpha)
+            val activeStyle = remember(isLeadLive, animLeadAlpha, fontSpec, fontFam, lineCol, glow) {
                 TextStyle(
-                    fontSize = fontSpec.mainSp.sp,
-                    lineHeight = fontSpec.lineSp.sp,
-                    fontWeight = FontWeight.ExtraBold,
-                    color = Color.White.copy(alpha = animLeadAlpha),
-                    shadow = if (isLeadLive) Shadow(Color.White.copy(alpha = 0.36f * animLeadAlpha), Offset.Zero, 16f) else null
+                    fontSize = fontSpec.mainSp.sp, lineHeight = fontSpec.lineSp.sp,
+                    fontFamily = fontFam.composeFamily, fontWeight = fontFam.weight, letterSpacing = fontFam.letterSpacingSp.sp,
+                    color = lineCol,
+                    shadow = if (isLeadLive && glow != LyricsGlowLevel.OFF) Shadow(lineCol.copy(alpha = glow.alphaMult * animLeadAlpha), Offset.Zero, glow.blurRadius) else null
                 )
             }
-            Text(
-                text = line.text,
-                style = activeStyle,
-                textAlign = if (isRight) TextAlign.End else TextAlign.Start,
-                modifier = Modifier.fillMaxWidth()
-            )
+            Text(line.text, style = activeStyle, textAlign = txtAlign, modifier = Modifier.fillMaxWidth())
         }
 
         // Background vocals (independent Spicy-style timing & overlap)
@@ -713,16 +712,12 @@ private fun SpicyLyricRow(
                     val bgDim = if (bgPhase == VocalPhase.ACTIVE) 0.36f else 0.32f
                     val bgBright = if (bgPhase == VocalPhase.ACTIVE) 0.92f else 0.68f
                     SyllableCanvasLine(
-                        syllables = bg.syllables,
-                        textMeasurer = textMeasurer,
-                        phase = bgPhase,
-                        isParentHighlighted = rowFocused,
-                        isRight = isRight,
-                        fontSize = fontSpec.bgSp.sp,
-                        lineHeight = (fontSpec.bgSp + 6f).sp,
-                        baseDimAlpha = bgDim,
-                        brightAlpha = bgBright,
-                        posState = posState
+                        syllables = bg.syllables, textMeasurer = textMeasurer, phase = bgPhase,
+                        isParentHighlighted = rowFocused, isRight = isRight, isCenter = isCenter,
+                        fontSize = fontSpec.bgSp.sp, lineHeight = (fontSpec.bgSp + 6f).sp,
+                        fontFamily = fontFam.composeFamily, fontWeight = fontFam.weight, letterSpacing = fontFam.letterSpacingSp.sp,
+                        highlightStyle = theme.lyricsHighlightStyle, accent = accent, glowLevel = glow, bounce = theme.lyricsSyllableBounce,
+                        baseDimAlpha = bgDim, brightAlpha = bgBright, posState = posState
                     )
                 } else {
                     val bgLive = bgPhase == VocalPhase.ACTIVE
@@ -744,7 +739,7 @@ private fun SpicyLyricRow(
                             fontWeight = FontWeight.Bold,
                             shadow = if (bgLive) Shadow(Color.White.copy(alpha = 0.28f), Offset.Zero, 12f) else null
                         ),
-                        textAlign = if (isRight) TextAlign.End else TextAlign.Start,
+                        textAlign = txtAlign,
                         modifier = Modifier.fillMaxWidth()
                     )
                 }
@@ -757,7 +752,7 @@ private fun SpicyLyricRow(
             enter = expandVertically(tween(200)) + fadeIn(tween(180)),
             exit = shrinkVertically(tween(180)) + fadeOut(tween(140))
         ) {
-            TranslationLineShimmer(isRight = isRight)
+            TranslationLineShimmer(isRight = isRight, isCenter = isCenter)
         }
 
         // Translated line + Spicy word-by-word gloss chips on active line
@@ -768,7 +763,7 @@ private fun SpicyLyricRow(
         ) {
             val tr = translated ?: return@AnimatedVisibility
             Column(
-                horizontalAlignment = if (isRight) Alignment.End else Alignment.Start,
+                horizontalAlignment = colAlign,
                 modifier = Modifier.fillMaxWidth().padding(top = 6.dp)
             ) {
                 if (trCfg.displayMode != TranslateDisplayMode.REPLACE) {
@@ -781,7 +776,7 @@ private fun SpicyLyricRow(
                         fontSize = trSp.sp,
                         lineHeight = (trSp + 5.5f).sp,
                         fontWeight = FontWeight.Medium,
-                        textAlign = if (isRight) TextAlign.End else TextAlign.Start,
+                        textAlign = txtAlign,
                         modifier = Modifier.fillMaxWidth()
                     )
                 }
@@ -794,7 +789,7 @@ private fun SpicyLyricRow(
                 ) {
                     FlowRow(
                         modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp, if (isRight) Alignment.End else Alignment.Start),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp, colAlign),
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         tr.words.forEach { wg ->
@@ -830,7 +825,7 @@ private fun SpicyLyricRow(
 }
 
 @Composable
-private fun TranslationLineShimmer(isRight: Boolean) {
+private fun TranslationLineShimmer(isRight: Boolean, isCenter: Boolean = false) {
     val inf = rememberInfiniteTransition(label = "trShim")
     val shift by inf.animateFloat(
         initialValue = -0.3f, targetValue = 1.3f,
@@ -846,20 +841,21 @@ private fun TranslationLineShimmer(isRight: Boolean) {
     )
     Row(
         modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
-        horizontalArrangement = if (isRight) Arrangement.End else Arrangement.Start
+        horizontalArrangement = if (isRight) Arrangement.End else if (isCenter) Arrangement.Center else Arrangement.Start
     ) {
         Box(Modifier.fillMaxWidth(0.62f).height(14.dp).clip(RoundedCornerShape(6.dp)).background(brush))
     }
 }
 
 @Composable
-private fun InterludeDotsRow(line: LyricLine, posState: LongState) {
-    val isRight = line.alignment == LyricAlign.RIGHT
+private fun InterludeDotsRow(line: LyricLine, posState: LongState, theme: ThemeConfig = ThemeConfig()) {
+    val isRight = theme.lyricsDuetSplit && line.alignment == LyricAlign.RIGHT
+    val isCenter = !isRight && theme.lyricsAlignMode == LyricsAlignMode.CENTER
     val totalDur = (line.endMs - line.startMs).coerceAtLeast(600L).toFloat()
 
     Row(
         modifier = Modifier.fillMaxWidth().padding(vertical = 10.dp),
-        horizontalArrangement = if (isRight) Arrangement.End else Arrangement.Start
+        horizontalArrangement = if (isRight) Arrangement.End else if (isCenter) Arrangement.Center else Arrangement.Start
     ) {
         Canvas(modifier = Modifier.width(66.dp).height(20.dp)) {
             val now = posState.longValue

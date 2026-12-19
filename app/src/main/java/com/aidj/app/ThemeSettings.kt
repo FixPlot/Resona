@@ -3,6 +3,8 @@ package com.aidj.app
 import android.content.Context
 import android.content.SharedPreferences
 import androidx.compose.runtime.Immutable
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
@@ -40,6 +42,17 @@ enum class LyricsFontSize(val mainSp: Float, val lineSp: Float, val bgSp: Float,
     LARGE(30f, 39f, 18f, 16.5f)
 }
 
+enum class LyricsAlignMode { LEFT, CENTER }
+enum class LyricsFocusPos(val fraction: Float) { TOP(0.27f), CENTER(0.45f) }
+enum class LyricsHighlightStyle { WHITE, ACCENT, GRADIENT }
+enum class LyricsGlowLevel(val alphaMult: Float, val blurRadius: Float) { OFF(0f, 0f), SOFT(0.30f, 14f), BRIGHT(0.56f, 22f) }
+enum class LyricsBlurLevel(val mult: Float) { OFF(0f), SOFT(0.80f), CINEMATIC(1.45f) }
+enum class LyricsFontFamily(val composeFamily: FontFamily, val weight: FontWeight, val letterSpacingSp: Float) {
+    SYSTEM(FontFamily.Default, FontWeight.ExtraBold, 0f),
+    AIRY(FontFamily.SansSerif, FontWeight.SemiBold, 0.35f),
+    SERIF(FontFamily.Serif, FontWeight.Bold, 0.1f),
+    MONO(FontFamily.Monospace, FontWeight.Bold, -0.35f)
+}
 enum class LyricsTranslateLang { AUTO, RU, EN }
 
 internal fun defaultAppLanguage(): AppLanguage =
@@ -67,6 +80,14 @@ data class ThemeConfig(
     val lyricsOnlineRich: Boolean = true,
     val lyricsForcedAlign: Boolean = false,
     val lyricsBlurInactive: Boolean = true,
+    val lyricsBlurLevel: LyricsBlurLevel = LyricsBlurLevel.SOFT,
+    val lyricsAlignMode: LyricsAlignMode = LyricsAlignMode.LEFT,
+    val lyricsDuetSplit: Boolean = true,
+    val lyricsFocusPos: LyricsFocusPos = LyricsFocusPos.TOP,
+    val lyricsHighlightStyle: LyricsHighlightStyle = LyricsHighlightStyle.WHITE,
+    val lyricsGlowLevel: LyricsGlowLevel = LyricsGlowLevel.SOFT,
+    val lyricsSyllableBounce: Boolean = true,
+    val lyricsFontFamily: LyricsFontFamily = LyricsFontFamily.SYSTEM,
     val lyricsCascadeScroll: Boolean = true,
     val lyricsFluidBg: Boolean = true,
     val lyricsOffsetMs: Int = 0,
@@ -88,6 +109,9 @@ object ThemeStore {
         if (prefs != null) return
         val p = ctx.applicationContext.getSharedPreferences("ai_dj_theme", Context.MODE_PRIVATE)
         prefs = p
+        val blurBool = p.getBoolean("lyricsBlurInactive", true)
+        val blurLvl = p.getString("lyricsBlurLevel", null)?.let { runCatching { LyricsBlurLevel.valueOf(it) }.getOrNull() }
+            ?: if (blurBool) LyricsBlurLevel.SOFT else LyricsBlurLevel.OFF
         _config.value = ThemeConfig(
             appLanguage = runCatching { AppLanguage.valueOf(p.getString("appLanguage", defaultAppLanguage().name)!!) }.getOrDefault(defaultAppLanguage()),
             colorMode = runCatching { ThemeColorMode.valueOf(p.getString("colorMode", "COVER")!!) }.getOrDefault(ThemeColorMode.COVER),
@@ -108,7 +132,15 @@ object ThemeStore {
             bgSaturation = p.getFloat("bgSaturation", 1.50f).coerceIn(0f, 2.0f),
             lyricsOnlineRich = p.getBoolean("lyricsOnlineRich", true),
             lyricsForcedAlign = p.getBoolean("lyricsForcedAlign", false),
-            lyricsBlurInactive = p.getBoolean("lyricsBlurInactive", true),
+            lyricsBlurInactive = blurLvl != LyricsBlurLevel.OFF,
+            lyricsBlurLevel = blurLvl,
+            lyricsAlignMode = runCatching { LyricsAlignMode.valueOf(p.getString("lyricsAlignMode", "LEFT")!!) }.getOrDefault(LyricsAlignMode.LEFT),
+            lyricsDuetSplit = p.getBoolean("lyricsDuetSplit", true),
+            lyricsFocusPos = runCatching { LyricsFocusPos.valueOf(p.getString("lyricsFocusPos", "TOP")!!) }.getOrDefault(LyricsFocusPos.TOP),
+            lyricsHighlightStyle = runCatching { LyricsHighlightStyle.valueOf(p.getString("lyricsHighlightStyle", "WHITE")!!) }.getOrDefault(LyricsHighlightStyle.WHITE),
+            lyricsGlowLevel = runCatching { LyricsGlowLevel.valueOf(p.getString("lyricsGlowLevel", "SOFT")!!) }.getOrDefault(LyricsGlowLevel.SOFT),
+            lyricsSyllableBounce = p.getBoolean("lyricsSyllableBounce", true),
+            lyricsFontFamily = runCatching { LyricsFontFamily.valueOf(p.getString("lyricsFontFamily", "SYSTEM")!!) }.getOrDefault(LyricsFontFamily.SYSTEM),
             lyricsCascadeScroll = p.getBoolean("lyricsCascadeScroll", true),
             lyricsFluidBg = p.getBoolean("lyricsFluidBg", true),
             lyricsOffsetMs = p.getInt("lyricsOffsetMs", 0).coerceIn(-400, 400),
@@ -123,9 +155,15 @@ object ThemeStore {
     }
 
     fun update(block: (ThemeConfig) -> ThemeConfig) {
-        val raw = block(_config.value)
+        val prev = _config.value
+        val raw = block(prev)
+        val blur = when {
+            raw.lyricsBlurLevel != prev.lyricsBlurLevel -> raw.lyricsBlurLevel
+            raw.lyricsBlurInactive != prev.lyricsBlurInactive -> if (raw.lyricsBlurInactive) LyricsBlurLevel.SOFT else LyricsBlurLevel.OFF
+            else -> raw.lyricsBlurLevel
+        }
         val safeActions = raw.playerActions.distinct().take(5).let { if (it.size >= 3) it else DEFAULT_PLAYER_ACTIONS }
-        val next = if (safeActions == raw.playerActions) raw else raw.copy(playerActions = safeActions)
+        val next = raw.copy(playerActions = safeActions, lyricsBlurLevel = blur, lyricsBlurInactive = blur != LyricsBlurLevel.OFF)
         _config.value = next
         prefs?.edit()
             ?.putString("appLanguage", next.appLanguage.name)
@@ -148,6 +186,14 @@ object ThemeStore {
             ?.putBoolean("lyricsOnlineRich", next.lyricsOnlineRich)
             ?.putBoolean("lyricsForcedAlign", next.lyricsForcedAlign)
             ?.putBoolean("lyricsBlurInactive", next.lyricsBlurInactive)
+            ?.putString("lyricsBlurLevel", next.lyricsBlurLevel.name)
+            ?.putString("lyricsAlignMode", next.lyricsAlignMode.name)
+            ?.putBoolean("lyricsDuetSplit", next.lyricsDuetSplit)
+            ?.putString("lyricsFocusPos", next.lyricsFocusPos.name)
+            ?.putString("lyricsHighlightStyle", next.lyricsHighlightStyle.name)
+            ?.putString("lyricsGlowLevel", next.lyricsGlowLevel.name)
+            ?.putBoolean("lyricsSyllableBounce", next.lyricsSyllableBounce)
+            ?.putString("lyricsFontFamily", next.lyricsFontFamily.name)
             ?.putBoolean("lyricsCascadeScroll", next.lyricsCascadeScroll)
             ?.putBoolean("lyricsFluidBg", next.lyricsFluidBg)
             ?.putInt("lyricsOffsetMs", next.lyricsOffsetMs.coerceIn(-400, 400))

@@ -141,6 +141,14 @@ object BackupManager {
             .put("coverPulseHalo", th.coverPulseHalo)
             .put("coverStyle", th.coverStyle.name)
             .put("playerActions", th.playerActions.joinToString(",") { it.name })
+            .put("lyricsBlurLevel", th.lyricsBlurLevel.name)
+            .put("lyricsAlignMode", th.lyricsAlignMode.name)
+            .put("lyricsDuetSplit", th.lyricsDuetSplit)
+            .put("lyricsFocusPos", th.lyricsFocusPos.name)
+            .put("lyricsHighlightStyle", th.lyricsHighlightStyle.name)
+            .put("lyricsGlowLevel", th.lyricsGlowLevel.name)
+            .put("lyricsSyllableBounce", th.lyricsSyllableBounce)
+            .put("lyricsFontFamily", th.lyricsFontFamily.name)
 
         val foldersObj = JSONObject()
             .put("mode", TrackRepository.getFolderMode(app).name)
@@ -337,7 +345,15 @@ object BackupManager {
                         customVolumeHud = t.optBoolean("customVolumeHud", cur.customVolumeHud),
                         coverPulseHalo = t.optBoolean("coverPulseHalo", cur.coverPulseHalo),
                         coverStyle = runCatching { CoverStyle.valueOf(t.optString("coverStyle", cur.coverStyle.name)) }.getOrDefault(cur.coverStyle),
-                        playerActions = if (t.has("playerActions")) parsePlayerActions(t.optString("playerActions")) else cur.playerActions
+                        playerActions = if (t.has("playerActions")) parsePlayerActions(t.optString("playerActions")) else cur.playerActions,
+                        lyricsBlurLevel = if (t.has("lyricsBlurLevel")) runCatching { LyricsBlurLevel.valueOf(t.optString("lyricsBlurLevel")) }.getOrDefault(cur.lyricsBlurLevel) else if (t.optBoolean("lyricsBlurInactive", true)) LyricsBlurLevel.SOFT else LyricsBlurLevel.OFF,
+                        lyricsAlignMode = runCatching { LyricsAlignMode.valueOf(t.optString("lyricsAlignMode", cur.lyricsAlignMode.name)) }.getOrDefault(cur.lyricsAlignMode),
+                        lyricsDuetSplit = t.optBoolean("lyricsDuetSplit", cur.lyricsDuetSplit),
+                        lyricsFocusPos = runCatching { LyricsFocusPos.valueOf(t.optString("lyricsFocusPos", cur.lyricsFocusPos.name)) }.getOrDefault(cur.lyricsFocusPos),
+                        lyricsHighlightStyle = runCatching { LyricsHighlightStyle.valueOf(t.optString("lyricsHighlightStyle", cur.lyricsHighlightStyle.name)) }.getOrDefault(cur.lyricsHighlightStyle),
+                        lyricsGlowLevel = runCatching { LyricsGlowLevel.valueOf(t.optString("lyricsGlowLevel", cur.lyricsGlowLevel.name)) }.getOrDefault(cur.lyricsGlowLevel),
+                        lyricsSyllableBounce = t.optBoolean("lyricsSyllableBounce", cur.lyricsSyllableBounce),
+                        lyricsFontFamily = runCatching { LyricsFontFamily.valueOf(t.optString("lyricsFontFamily", cur.lyricsFontFamily.name)) }.getOrDefault(cur.lyricsFontFamily)
                     )
                 }
                 applied++

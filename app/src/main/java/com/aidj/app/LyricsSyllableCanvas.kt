@@ -45,6 +45,7 @@ import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
@@ -114,7 +115,15 @@ internal fun SyllableCanvasLine(
     baseDimAlpha: Float = 0.36f,
     brightAlpha: Float = 1.0f,
     contentAlpha: Float = 1.0f,
-    posState: LongState
+    posState: LongState,
+    isCenter: Boolean = false,
+    fontFamily: FontFamily = FontFamily.Default,
+    fontWeight: FontWeight = FontWeight.ExtraBold,
+    letterSpacing: TextUnit = 0.sp,
+    highlightStyle: LyricsHighlightStyle = LyricsHighlightStyle.WHITE,
+    accent: Color = Color.White,
+    glowLevel: LyricsGlowLevel = LyricsGlowLevel.SOFT,
+    bounce: Boolean = true
 ) {
     val density = LocalDensity.current
     BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
@@ -122,11 +131,13 @@ internal fun SyllableCanvasLine(
         val lineStepPx = with(density) { maxOf(lineHeight.toPx(), fontSize.toPx() * 1.24f) }
         val minSpacePx = with(density) { fontSize.toPx() * 0.25f }
 
-        val block = remember(syllables, maxWidthPx.roundToInt(), fontSize, lineHeight, isRight) {
+        val block = remember(syllables, maxWidthPx.roundToInt(), fontSize, lineHeight, isRight, isCenter, fontFamily, fontWeight, letterSpacing) {
             val style = TextStyle(
                 fontSize = fontSize,
                 lineHeight = lineHeight,
-                fontWeight = FontWeight.ExtraBold,
+                fontWeight = fontWeight,
+                fontFamily = fontFamily,
+                letterSpacing = letterSpacing,
                 color = Color.White
             )
             val unbounded = Constraints()
@@ -231,7 +242,7 @@ internal fun SyllableCanvasLine(
             val positionedWords = ArrayList<PositionedWord>(rawWords.size)
             rows.forEachIndexed { rIdx, (rWidth, rWords) ->
                 val y = rIdx * lineStepPx
-                var cx = if (isRight) (maxWidthPx - rWidth).coerceAtLeast(0f) else 0f
+                var cx = when { isRight -> (maxWidthPx - rWidth).coerceAtLeast(0f); isCenter -> ((maxWidthPx - rWidth) * 0.5f).coerceAtLeast(0f); else -> 0f }
                 for (tw in rWords) {
                     val wordStartX = cx
                     val items = ArrayList<PositionedSyl>(tw.syls.size)
@@ -256,31 +267,42 @@ internal fun SyllableCanvasLine(
 
         val heightDp = with(density) { block.totalHeightPx.toDp() }
         val liftMaxPx = with(density) { 2.2.dp.toPx() }
+        val aBright = (brightAlpha * contentAlpha).coerceIn(0f, 1f)
         val dimCol = Color.White.copy(alpha = (baseDimAlpha * contentAlpha).coerceIn(0f, 1f))
-        val brightCol = Color.White.copy(alpha = (brightAlpha * contentAlpha).coerceIn(0f, 1f))
-        val glowShadows = remember {
-            Array(8) { i -> Shadow(Color.White.copy(alpha = 0.30f * ((i + 1) / 8f)), Offset.Zero, 14f) }
+        val whiteBright = Color.White.copy(alpha = aBright)
+        val brightAcc = remember(accent) { lerp(accent, Color.White, 0.18f) }
+        val activeStartCol = if (highlightStyle == LyricsHighlightStyle.ACCENT) brightAcc.copy(alpha = aBright) else whiteBright
+        val activeEndCol = when (highlightStyle) {
+            LyricsHighlightStyle.WHITE -> whiteBright
+            LyricsHighlightStyle.ACCENT -> brightAcc.copy(alpha = aBright)
+            LyricsHighlightStyle.GRADIENT -> lerp(accent, Color.White, 0.12f).copy(alpha = aBright)
+        }
+        val glowBase = when (highlightStyle) {
+            LyricsHighlightStyle.WHITE -> Color.White
+            LyricsHighlightStyle.ACCENT -> brightAcc
+            LyricsHighlightStyle.GRADIENT -> lerp(Color.White, accent, 0.55f)
+        }
+        val glowShadows = remember(glowBase, glowLevel) {
+            if (glowLevel == LyricsGlowLevel.OFF) null
+            else Array(8) { i -> Shadow(glowBase.copy(alpha = glowLevel.alphaMult * ((i + 1) / 8f)), Offset.Zero, glowLevel.blurRadius) }
         }
 
         Canvas(modifier = Modifier.fillMaxWidth().height(heightDp)) {
             if (phase != VocalPhase.ACTIVE) {
                 val staticCol = when {
-                    !isParentHighlighted -> brightCol
+                    !isParentHighlighted -> whiteBright
                     phase == VocalPhase.NOT_SUNG -> dimCol
-                    else -> brightCol
+                    else -> activeStartCol
                 }
-                for (w in block.words) {
-                    for (it in w.items) {
-                        drawText(it.layout, color = staticCol, topLeft = Offset(it.x, it.y))
-                    }
-                }
+                for (w in block.words) for (it in w.items) drawText(it.layout, color = staticCol, topLeft = Offset(it.x, it.y))
                 return@Canvas
             }
 
             val now = posState.longValue
             for (word in block.words) {
                 val wDur = (word.endMs - word.startMs).coerceAtLeast(120L).toFloat()
-                val liftEnv = syllableLiftEnv(now, word.startMs, word.endMs, wDur)
+                val rawEnv = syllableLiftEnv(now, word.startMs, word.endMs, wDur)
+                val liftEnv = if (bounce) rawEnv else 0f
                 val liftY = -liftEnv * liftMaxPx
                 val sc = 1f + liftEnv * (if (wDur >= 750f) 0.034f else 0.018f)
 
@@ -292,33 +314,25 @@ internal fun SyllableCanvasLine(
                         val lead = -edge + p * (1f + edge * 2f)
                         val s0 = (lead - edge).coerceIn(0f, 1f)
                         val s1 = (lead + edge).coerceIn(0f, 1f)
-                        val sh = if (liftEnv > 0.06f && p > 0.12f && contentAlpha > 0.65f) {
-                            glowShadows[((liftEnv * p) * 7.99f).toInt().coerceIn(0, 7)]
+                        val sh = if (glowShadows != null && rawEnv > 0.06f && p > 0.12f && contentAlpha > 0.65f) {
+                            glowShadows[((rawEnv * p) * 7.99f).toInt().coerceIn(0, 7)]
                         } else null
 
                         when {
-                            s1 <= 0.001f -> {
-                                drawText(item.layout, color = dimCol, topLeft = Offset(item.x, item.y))
-                            }
-                            s0 >= 0.999f -> {
-                                drawText(item.layout, color = brightCol, topLeft = Offset(item.x, item.y), shadow = sh)
-                            }
-                            else -> {
+                            s1 <= 0.001f -> drawText(item.layout, color = dimCol, topLeft = Offset(item.x, item.y))
+                            s0 >= 0.999f -> if (highlightStyle == LyricsHighlightStyle.GRADIENT) {
                                 withTransform({ translate(left = item.x, top = item.y) }) {
-                                    drawText(
-                                        textLayoutResult = item.layout,
-                                        brush = Brush.horizontalGradient(
-                                            0f to brightCol,
-                                            s0 to brightCol,
-                                            s1 to dimCol,
-                                            1f to dimCol,
-                                            startX = 0f,
-                                            endX = item.width.coerceAtLeast(1f)
-                                        ),
-                                        topLeft = Offset.Zero,
-                                        shadow = sh
-                                    )
+                                    drawText(item.layout, brush = Brush.horizontalGradient(0f to activeStartCol, 1f to activeEndCol, startX = 0f, endX = item.width.coerceAtLeast(1f)), topLeft = Offset.Zero, shadow = sh)
                                 }
+                            } else {
+                                drawText(item.layout, color = activeStartCol, topLeft = Offset(item.x, item.y), shadow = sh)
+                            }
+                            else -> withTransform({ translate(left = item.x, top = item.y) }) {
+                                drawText(
+                                    textLayoutResult = item.layout,
+                                    brush = Brush.horizontalGradient(0f to activeStartCol, s0 to activeEndCol, s1 to dimCol, 1f to dimCol, startX = 0f, endX = item.width.coerceAtLeast(1f)),
+                                    topLeft = Offset.Zero, shadow = sh
+                                )
                             }
                         }
                     }

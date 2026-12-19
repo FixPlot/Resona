@@ -1086,7 +1086,15 @@ private fun LyricsInterfaceTab(theme: ThemeConfig, trCfg: LyricsTranslateConfig,
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         LyrCard(if (en) "Lyrics Display & Sync" else "Отображение и синхронизация") {
             ToggleRow(if (en) "Online syllable sync" else "Авто-поиск послоговых текстов", if (en) "Auto-fetch syllable timings & cache offline" else "Подтягивает послоговый синк и кэширует офлайн", theme.lyricsOnlineRich, accent) { v -> ThemeStore.update { it.copy(lyricsOnlineRich = v) } }
-            ToggleRow(if (en) "Blur inactive lines" else "Размытие неактивных строк", if (en) "Depth-of-field blur (clears when scrolling)" else "Глубина резкости (снимается при скролле)", theme.lyricsBlurInactive, accent) { v -> ThemeStore.update { it.copy(lyricsBlurInactive = v) } }
+            SectionLabel(if (en) "Inactive lines blur" else "Размытие неактивных строк")
+            SegmentedChoice(
+                listOf(
+                    LyricsBlurLevel.OFF to (if (en) "Off" else "Выкл"),
+                    LyricsBlurLevel.SOFT to (if (en) "Soft" else "Лёгкий"),
+                    LyricsBlurLevel.CINEMATIC to (if (en) "Cinematic" else "Киношный")
+                ),
+                theme.lyricsBlurLevel, accent
+            ) { lvl -> ThemeStore.update { it.copy(lyricsBlurLevel = lvl) } }
             ToggleRow(if (en) "Cascade scroll wave" else "Каскадная прокрутка (лесенкой)", if (en) "Poweramp-style elastic wave on transitions" else "Плавная волна строк как в Poweramp", theme.lyricsCascadeScroll, accent) { v -> ThemeStore.update { it.copy(lyricsCascadeScroll = v) } }
             ToggleRow(if (en) "Dynamic fluid background" else "Динамический фон текста", if (en) "Slowly rotating blurred artwork behind lyrics" else "Живой переливающийся фон из обложки", theme.lyricsFluidBg, accent) { v -> ThemeStore.update { it.copy(lyricsFluidBg = v) } }
 
@@ -1111,6 +1119,69 @@ private fun LyricsInterfaceTab(theme: ThemeConfig, trCfg: LyricsTranslateConfig,
                 val snapped = if (abs(v) < 16f) 0 else (v / 10f).roundToInt() * 10
                 ThemeStore.update { it.copy(lyricsOffsetMs = snapped.coerceIn(-400, 400)) }
             }
+        }
+
+        LyrCard(if (en) "Lyrics Style & Karaoke" else "Стиль текста и караоке") {
+            SectionLabel(if (en) "Text alignment" else "Выравнивание текста")
+            SegmentedChoice(
+                listOf(
+                    LyricsAlignMode.LEFT to (if (en) "Left (Apple)" else "Слева (Apple)"),
+                    LyricsAlignMode.CENTER to (if (en) "Center" else "По центру")
+                ),
+                theme.lyricsAlignMode, accent
+            ) { m -> ThemeStore.update { it.copy(lyricsAlignMode = m) } }
+
+            ToggleRow(
+                if (en) "Split duets left / right" else "Разводить дуэты по краям",
+                if (en) "Aligns second vocalist to the right side when detected" else "Выносит второго вокалиста вправо в дуэтах",
+                theme.lyricsDuetSplit, accent
+            ) { v -> ThemeStore.update { it.copy(lyricsDuetSplit = v) } }
+
+            SectionLabel(if (en) "Active line focus" else "Позиция активной строки")
+            SegmentedChoice(
+                listOf(
+                    LyricsFocusPos.TOP to (if (en) "Upper third" else "Верхняя треть"),
+                    LyricsFocusPos.CENTER to (if (en) "Center" else "По центру")
+                ),
+                theme.lyricsFocusPos, accent
+            ) { fp -> ThemeStore.update { it.copy(lyricsFocusPos = fp) } }
+
+            SectionLabel(if (en) "Lyrics font" else "Шрифт текста")
+            SegmentedChoice(
+                listOf(
+                    LyricsFontFamily.SYSTEM to (if (en) "Bold" else "Стандарт"),
+                    LyricsFontFamily.AIRY to (if (en) "Light" else "Лёгкий"),
+                    LyricsFontFamily.SERIF to "Serif",
+                    LyricsFontFamily.MONO to (if (en) "Mono" else "Моно")
+                ),
+                theme.lyricsFontFamily, accent
+            ) { ff -> ThemeStore.update { it.copy(lyricsFontFamily = ff) } }
+
+            SectionLabel(if (en) "Syllable fill color" else "Цвет заливки слогов")
+            SegmentedChoice(
+                listOf(
+                    LyricsHighlightStyle.WHITE to (if (en) "White" else "Белый"),
+                    LyricsHighlightStyle.ACCENT to (if (en) "Accent" else "Акцент"),
+                    LyricsHighlightStyle.GRADIENT to (if (en) "Gradient" else "Градиент")
+                ),
+                theme.lyricsHighlightStyle, accent
+            ) { hs -> ThemeStore.update { it.copy(lyricsHighlightStyle = hs) } }
+
+            SectionLabel(if (en) "Active syllable glow" else "Свечение активного слога")
+            SegmentedChoice(
+                listOf(
+                    LyricsGlowLevel.OFF to (if (en) "Off" else "Выкл"),
+                    LyricsGlowLevel.SOFT to (if (en) "Soft" else "Мягкое"),
+                    LyricsGlowLevel.BRIGHT to (if (en) "Bright" else "Яркое")
+                ),
+                theme.lyricsGlowLevel, accent
+            ) { gl -> ThemeStore.update { it.copy(lyricsGlowLevel = gl) } }
+
+            ToggleRow(
+                if (en) "Syllable lift bounce" else "Подскок активного слога",
+                if (en) "Gentle upward bounce while each word is sung" else "Плавное приподнимание слов во время пения",
+                theme.lyricsSyllableBounce, accent
+            ) { v -> ThemeStore.update { it.copy(lyricsSyllableBounce = v) } }
         }
 
         LyrCard(if (en) "Translation Appearance" else "Вид перевода") {
