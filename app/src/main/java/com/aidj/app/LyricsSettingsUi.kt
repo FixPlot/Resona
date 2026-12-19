@@ -13,6 +13,7 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
@@ -41,6 +42,7 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 
 private enum class LyricsSettingsTab { TRANSLATION, PROVIDERS, INTERFACE, CACHE }
+private val savedLyricsSettingsTab = mutableStateOf(LyricsSettingsTab.INTERFACE)
 
 @Composable
 internal fun LyricsSettingsPanel(st: DjUiState, theme: ThemeConfig, accent: Color) {
@@ -50,73 +52,9 @@ internal fun LyricsSettingsPanel(st: DjUiState, theme: ThemeConfig, accent: Colo
     val view = LocalView.current
     val trCfg by LyricsTranslateStore.config.collectAsState()
     val resolvedSlot = remember(trCfg) { LyricsTranslateStore.resolveSlot(trCfg.provider) }
-    var activeTab by remember { mutableStateOf(LyricsSettingsTab.PROVIDERS) }
+    var activeTab by savedLyricsSettingsTab
 
-    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        // Master Translation banner (like Spicy Lyric Translator sidebar switch)
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(14.dp))
-                .background(if (trCfg.autoTranslate) accent.copy(alpha = 0.12f) else Color.White.copy(alpha = 0.045f))
-                .border(
-                    0.7.dp,
-                    if (trCfg.autoTranslate) accent.copy(alpha = 0.45f) else Color.White.copy(alpha = 0.09f),
-                    RoundedCornerShape(14.dp)
-                )
-                .padding(horizontal = 14.dp, vertical = 11.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                modifier = Modifier.weight(1f).padding(end = 8.dp)
-            ) {
-                Box(
-                    Modifier
-                        .size(34.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(accent.copy(alpha = if (trCfg.autoTranslate) 0.22f else 0.12f)),
-                    contentAlignment = Alignment.Center
-                ) { IconTranslate(accent, 18.dp) }
-                Column(Modifier.weight(1f)) {
-                    Text(
-                        if (trCfg.autoTranslate) (if (en) "Auto-translation on" else "Автоперевод включён")
-                        else (if (en) "Auto-translation off" else "Автоперевод выключен"),
-                        color = Color.White,
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    val langOpt = TranslateLangCatalog.byCode(trCfg.targetLang)
-                    val sub = buildString {
-                        append(trCfg.provider.title)
-                        if (trCfg.provider.isAi) append(" · " + FetchedModelItem.formatModelId(resolvedSlot.model))
-                        append(" · " + (if (en) langOpt.labelEn else langOpt.labelRu))
-                    }
-                    Text(
-                        sub,
-                        color = if (trCfg.autoTranslate) accent else Color.White.copy(alpha = 0.56f),
-                        fontSize = 11.sp,
-                        fontWeight = if (trCfg.autoTranslate) FontWeight.SemiBold else FontWeight.Normal,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-            }
-            Switch(
-                checked = trCfg.autoTranslate,
-                onCheckedChange = { on ->
-                    Haptics.tick(ctx, view)
-                    LyricsTranslateStore.update { it.copy(autoTranslate = on) }
-                },
-                colors = SwitchDefaults.colors(checkedTrackColor = accent, checkedThumbColor = Color(0xFF0A0B0F))
-            )
-        }
-
-        // 4 Tabs matching Spicy Lyric Translator
+    Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         SegmentedChoice(
             options = listOf(
                 LyricsSettingsTab.TRANSLATION to (if (en) "Translation" else "Перевод"),
@@ -126,21 +64,80 @@ internal fun LyricsSettingsPanel(st: DjUiState, theme: ThemeConfig, accent: Colo
             ),
             selected = activeTab,
             accent = accent
-        ) { t ->
+        ) { tab ->
             Haptics.tick(ctx, view)
-            activeTab = t
+            activeTab = tab
         }
 
         AnimatedContent(
             targetState = activeTab,
             transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(110)) },
+            modifier = Modifier.weight(1f).fillMaxWidth(),
             label = "lyricsSettingsTab"
         ) { tab ->
-            when (tab) {
-                LyricsSettingsTab.TRANSLATION -> LyricsTranslationTab(trCfg, accent)
-                LyricsSettingsTab.PROVIDERS -> LyricsProvidersTab(trCfg, accent)
-                LyricsSettingsTab.INTERFACE -> LyricsInterfaceTab(theme, trCfg, accent)
-                LyricsSettingsTab.CACHE -> LyricsCacheTab(st, accent)
+            Column(
+                Modifier
+                    .fillMaxSize()
+                    .verticalScroll(rememberSessionScrollState("settings_lyrics_${tab.name}"))
+                    .imePadding(),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                if (tab == LyricsSettingsTab.TRANSLATION || tab == LyricsSettingsTab.PROVIDERS) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(if (trCfg.autoTranslate) accent.copy(alpha = 0.12f) else Color.White.copy(alpha = 0.045f))
+                            .border(0.7.dp, if (trCfg.autoTranslate) accent.copy(alpha = 0.45f) else Color.White.copy(alpha = 0.09f), RoundedCornerShape(14.dp))
+                            .padding(horizontal = 14.dp, vertical = 11.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.weight(1f).padding(end = 8.dp)
+                        ) {
+                            Box(
+                                Modifier.size(34.dp).clip(RoundedCornerShape(10.dp))
+                                    .background(accent.copy(alpha = if (trCfg.autoTranslate) 0.22f else 0.12f)),
+                                contentAlignment = Alignment.Center
+                            ) { IconTranslate(accent, 18.dp) }
+                            Column(Modifier.weight(1f)) {
+                                Text(
+                                    if (trCfg.autoTranslate) (if (en) "Auto-translation on" else "Автоперевод включён")
+                                    else (if (en) "Auto-translation off" else "Автоперевод выключен"),
+                                    color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold,
+                                    maxLines = 1, overflow = TextOverflow.Ellipsis
+                                )
+                                val langOpt = TranslateLangCatalog.byCode(trCfg.targetLang)
+                                val sub = buildString {
+                                    append(trCfg.provider.title)
+                                    if (trCfg.provider.isAi) append(" · " + FetchedModelItem.formatModelId(resolvedSlot.model))
+                                    append(" · " + (if (en) langOpt.labelEn else langOpt.labelRu))
+                                }
+                                Text(
+                                    sub,
+                                    color = if (trCfg.autoTranslate) accent else Color.White.copy(alpha = 0.56f),
+                                    fontSize = 11.sp, fontWeight = if (trCfg.autoTranslate) FontWeight.SemiBold else FontWeight.Normal,
+                                    maxLines = 1, overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                        Switch(
+                            checked = trCfg.autoTranslate,
+                            onCheckedChange = { on -> Haptics.tick(ctx, view); LyricsTranslateStore.update { it.copy(autoTranslate = on) } },
+                            colors = SwitchDefaults.colors(checkedTrackColor = accent, checkedThumbColor = Color(0xFF0A0B0F))
+                        )
+                    }
+                }
+                when (tab) {
+                    LyricsSettingsTab.TRANSLATION -> LyricsTranslationTab(trCfg, accent)
+                    LyricsSettingsTab.PROVIDERS -> LyricsProvidersTab(trCfg, accent)
+                    LyricsSettingsTab.INTERFACE -> LyricsInterfaceTab(theme, trCfg, accent)
+                    LyricsSettingsTab.CACHE -> LyricsCacheTab(st, accent)
+                }
+                Spacer(Modifier.height(14.dp + LocalMiniPlayerBottomInset.current))
             }
         }
     }

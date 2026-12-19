@@ -448,10 +448,10 @@ fun LibraryScreenContent(
                 val isTop100 = curDrill is LibDrillDown.TracksHubView && curDrill.kind == TracksSmartKind.TOP_100
                 val drillListState = rememberSessionLazyListState("lib_drill_$curDrill")
                 Box(Modifier.fillMaxWidth().weight(1f)) {
-                    LazyColumn(Modifier.fillMaxSize().padding(end = 9.dp), state = drillListState, contentPadding = PaddingValues(bottom = 10.dp + miniPad), verticalArrangement = Arrangement.spacedBy(th.libraryDensity.rowGap.dp)) {
+                    LazyColumn(Modifier.fillMaxSize().padding(end = 9.dp), state = drillListState, contentPadding = PaddingValues(bottom = 10.dp + miniPad), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         itemsIndexed(list, key = { _, tr -> tr.id }, contentType = { _, _ -> "track" }) { idx, tr ->
                             val plays = if (isTop100) (drillStats[tr.id]?.playCount ?: 0) else 0
-                            TrackListRow(tr, st.current?.id == tr.id, tr.id in favIds, accent, { openTrack(list, idx, tr, drillCtxLabel) }, { FavoritesStore.toggle(tr.id) }, { Haptics.tick(ctx, view); onOpenTrackMenu(tr, activeCustomPlaylist) }, playCount = plays, density = th.libraryDensity)
+                            TrackListRow(tr, st.current?.id == tr.id, tr.id in favIds, accent, { openTrack(list, idx, tr, drillCtxLabel) }, { FavoritesStore.toggle(tr.id) }, { Haptics.tick(ctx, view); onOpenTrackMenu(tr, activeCustomPlaylist) }, playCount = plays)
                         }
                     }
                     LazyListFastScrollbar(
@@ -652,9 +652,9 @@ fun LibraryScreenContent(
                     else {
                         val favListState = rememberSessionLazyListState("lib_favs")
                         Box(Modifier.fillMaxWidth().weight(1f)) {
-                            LazyColumn(Modifier.fillMaxSize().padding(end = 9.dp), state = favListState, contentPadding = PaddingValues(bottom = 10.dp + miniPad), verticalArrangement = Arrangement.spacedBy(th.libraryDensity.rowGap.dp)) {
+                            LazyColumn(Modifier.fillMaxSize().padding(end = 9.dp), state = favListState, contentPadding = PaddingValues(bottom = 10.dp + miniPad), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                 itemsIndexed(favList, key = { _, tr -> tr.id }, contentType = { _, _ -> "track" }) { idx, tr ->
-                                    TrackListRow(tr, st.current?.id == tr.id, true, accent, { openTrack(favList, idx, tr, favCtx) }, { FavoritesStore.toggle(tr.id) }, { Haptics.tick(ctx, view); onOpenTrackMenu(tr, null) }, density = th.libraryDensity)
+                                    TrackListRow(tr, st.current?.id == tr.id, true, accent, { openTrack(favList, idx, tr, favCtx) }, { FavoritesStore.toggle(tr.id) }, { Haptics.tick(ctx, view); onOpenTrackMenu(tr, null) })
                                 }
                             }
                             LazyListFastScrollbar(
@@ -1041,17 +1041,16 @@ private fun TracksHubCard(
 }
 
 @Composable
-private fun LibraryGroupRowCard(g: GroupCardInfo, isArtist: Boolean, accent: Color, modifier: Modifier, density: LibraryDensity = LibraryDensity.STANDARD, onClick: (GroupCardInfo) -> Unit) {
+private fun LibraryGroupRowCard(g: GroupCardInfo, isArtist: Boolean, accent: Color, modifier: Modifier, onClick: (GroupCardInfo) -> Unit) {
     val first = g.tracks.firstOrNull()
-    val ts = density.thumbDp.dp
-    Row(modifier.clip(RoundedCornerShape(density.cornerDp.dp)).background(Color.White.copy(alpha = 0.045f)).clickable { onClick(g) }.padding(horizontal = 10.dp, vertical = density.padV.dp), verticalAlignment = Alignment.CenterVertically) {
-        if (isArtist) ArtistAvatarThumb(g.title, first, accent, ts)
-        else if (first != null) TrackThumb(first, accent, ts)
-        else Box(Modifier.size(ts).clip(RoundedCornerShape(10.dp)).background(accent.copy(alpha = 0.16f)), contentAlignment = Alignment.Center) { IconMusicNote(accent, 18.dp) }
+    Row(modifier.clip(RoundedCornerShape(12.dp)).background(Color.White.copy(alpha = 0.045f)).clickable { onClick(g) }.padding(horizontal = 10.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        if (isArtist) ArtistAvatarThumb(g.title, first, accent, 44.dp)
+        else if (first != null) TrackThumb(first, accent, 44.dp)
+        else Box(Modifier.size(44.dp).clip(RoundedCornerShape(10.dp)).background(accent.copy(alpha = 0.16f)), contentAlignment = Alignment.Center) { IconMusicNote(accent, 18.dp) }
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
-            Text(g.title, color = Color.White, fontSize = density.titleSp.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(g.subtitle, color = Color.White.copy(alpha = 0.56f), fontSize = (density.subSp + 0.5f).sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(g.title, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(g.subtitle, color = Color.White.copy(alpha = 0.56f), fontSize = 11.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         IconChevronRight(Color.White.copy(alpha = 0.45f), 16.dp)
     }
@@ -1060,24 +1059,23 @@ private fun LibraryGroupRowCard(g: GroupCardInfo, isArtist: Boolean, accent: Col
 @Composable
 private fun GroupList(groups: List<GroupCardInfo>, accent: Color, stateKey: String, isArtist: Boolean = false, onClick: (GroupCardInfo) -> Unit) {
     val isLand = isLandscapeLayout()
-    val density = ThemeStore.config.collectAsState().value.libraryDensity
     val groupListState = rememberSessionLazyListState(stateKey)
     val miniPad = LocalMiniPlayerBottomInset.current
     val rowCount = if (isLand) (groups.size + 1) / 2 else groups.size
     val chunkedGroups = remember(groups) { groups.chunked(2) }
     Box(Modifier.fillMaxSize()) {
-        LazyColumn(Modifier.fillMaxSize().padding(end = 9.dp), state = groupListState, contentPadding = PaddingValues(bottom = 10.dp + miniPad), verticalArrangement = Arrangement.spacedBy((density.rowGap + 2f).dp)) {
+        LazyColumn(Modifier.fillMaxSize().padding(end = 9.dp), state = groupListState, contentPadding = PaddingValues(bottom = 10.dp + miniPad), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             if (isLand) {
                 items(chunkedGroups, key = { it.first().key }, contentType = { "group_pair" }) { pair ->
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        LibraryGroupRowCard(pair[0], isArtist, accent, Modifier.weight(1f), density, onClick)
-                        if (pair.size > 1) LibraryGroupRowCard(pair[1], isArtist, accent, Modifier.weight(1f), density, onClick)
+                        LibraryGroupRowCard(pair[0], isArtist, accent, Modifier.weight(1f), onClick)
+                        if (pair.size > 1) LibraryGroupRowCard(pair[1], isArtist, accent, Modifier.weight(1f), onClick)
                         else Spacer(Modifier.weight(1f))
                     }
                 }
             } else {
                 items(groups, key = { it.key }, contentType = { "group" }) { g ->
-                    LibraryGroupRowCard(g, isArtist, accent, Modifier.fillMaxWidth(), density, onClick)
+                    LibraryGroupRowCard(g, isArtist, accent, Modifier.fillMaxWidth(), onClick)
                 }
             }
         }
@@ -1099,14 +1097,14 @@ private fun GroupList(groups: List<GroupCardInfo>, accent: Color, stateKey: Stri
 }
 
 @Composable
-private fun TrackListRow(tr: Track, isCur: Boolean, isFav: Boolean, accent: Color, onPlay: () -> Unit, onToggleFav: () -> Unit, onMore: () -> Unit, playCount: Int = 0, density: LibraryDensity = LibraryDensity.STANDARD) {
-    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(density.cornerDp.dp)).background(if (isCur) accent.copy(alpha = 0.18f) else Color.White.copy(alpha = 0.04f)).clickable { onPlay() }.padding(start = 10.dp, end = 4.dp, top = density.padV.dp, bottom = density.padV.dp), verticalAlignment = Alignment.CenterVertically) {
-        TrackThumb(tr, accent, density.thumbDp.dp)
+private fun TrackListRow(tr: Track, isCur: Boolean, isFav: Boolean, accent: Color, onPlay: () -> Unit, onToggleFav: () -> Unit, onMore: () -> Unit, playCount: Int = 0) {
+    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(if (isCur) accent.copy(alpha = 0.18f) else Color.White.copy(alpha = 0.04f)).clickable { onPlay() }.padding(start = 10.dp, end = 4.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        TrackThumb(tr, accent, 44.dp)
         Spacer(Modifier.width(10.dp))
         Column(Modifier.weight(1f).padding(end = 4.dp)) {
-            Text(tr.title, color = if (isCur) accent else Color.White, fontSize = density.titleSp.sp, fontWeight = if (isCur) FontWeight.Bold else FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(tr.title, color = if (isCur) accent else Color.White, fontSize = 14.sp, fontWeight = if (isCur) FontWeight.Bold else FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
             val subLine = remember(tr.artist, tr.durationMs, tr.bpm, tr.key) { trackSubLine(tr) }
-            Text(subLine, color = Color.White.copy(alpha = 0.58f), fontSize = density.subSp.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(subLine, color = Color.White.copy(alpha = 0.58f), fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         if (playCount > 0) {
             Row(
@@ -1255,7 +1253,7 @@ fun SearchScreenContent(
             modifier = Modifier.fillMaxSize().padding(end = 9.dp),
             state = searchListState,
             contentPadding = PaddingValues(bottom = 10.dp + extraImePadDp + miniPad),
-            verticalArrangement = Arrangement.spacedBy(th.libraryDensity.rowGap.dp)
+            verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
             if (matchedArtists.isNotEmpty()) {
                 item(key = "hdr_art") { Text(if (en) "Artists" else "Артисты", color = Color.White.copy(alpha = 0.55f), fontSize = 11.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(vertical = 4.dp)) }
@@ -1324,8 +1322,7 @@ fun SearchScreenContent(
                     tr, isCur, tr.id in favIds, accent,
                     { keyboard?.hide(); if (isCur) onOpenPlayer() else onPlayTrack(tr) },
                     { FavoritesStore.toggle(tr.id) },
-                    { Haptics.tick(ctx, view); keyboard?.hide(); onOpenTrackMenu(tr) },
-                    density = th.libraryDensity
+                    { Haptics.tick(ctx, view); keyboard?.hide(); onOpenTrackMenu(tr) }
                 )
             }
         }

@@ -84,7 +84,11 @@ fun SettingsScreenContent(
 
     val isLand = isLandscapeLayout()
     val sectionBody: @Composable (SettingsSection) -> Unit = { cur ->
-        Column(
+        if (cur == SettingsSection.LYRICS) {
+            Box(Modifier.fillMaxSize().padding(horizontal = 18.dp, vertical = 12.dp)) {
+                LyricsSettingsPanel(st, theme, accent)
+            }
+        } else Column(
             Modifier
                 .fillMaxSize()
                 .verticalScroll(rememberSessionScrollState("settings_${cur.name}"))
@@ -687,50 +691,6 @@ private fun AppearanceSettingsContent(theme: ThemeConfig, accent: Color, onOpenC
         }
 
         PlayerActionsCustomizerCard(theme = theme, accent = accent)
-
-        SettingsCard(if (s.isEn) "Mini-Player & Library" else "Мини-плеер и библиотека") {
-            SectionLabel(if (s.isEn) "Mini-player style" else "Стиль мини-плеера")
-            SegmentedChoice(
-                listOf(
-                    MiniPlayerStyle.FLOATING to (if (s.isEn) "Card" else "Карточка"),
-                    MiniPlayerStyle.PILL to (if (s.isEn) "Capsule" else "Капсула"),
-                    MiniPlayerStyle.DOCKED to (if (s.isEn) "Full width" else "Во всю ширину")
-                ),
-                theme.miniPlayerStyle, accent
-            ) { ms -> ThemeStore.update { it.copy(miniPlayerStyle = ms) } }
-
-            Spacer(Modifier.height(10.dp))
-            SectionLabel(if (s.isEn) "Mini-player progress bar" else "Линия прогресса мини-плеера")
-            SegmentedChoice(
-                listOf(
-                    MiniProgressPos.BOTTOM to (if (s.isEn) "Bottom" else "Снизу"),
-                    MiniProgressPos.TOP to (if (s.isEn) "Top" else "Сверху"),
-                    MiniProgressPos.OFF to (if (s.isEn) "Hidden" else "Скрыть")
-                ),
-                theme.miniProgressPos, accent
-            ) { mp -> ThemeStore.update { it.copy(miniProgressPos = mp) } }
-
-            Spacer(Modifier.height(10.dp))
-            SectionLabel(if (s.isEn) "Library list density" else "Плотность списков библиотеки")
-            SegmentedChoice(
-                listOf(
-                    LibraryDensity.COMPACT to (if (s.isEn) "Compact" else "Компакт"),
-                    LibraryDensity.STANDARD to (if (s.isEn) "Standard" else "Стандарт"),
-                    LibraryDensity.LARGE to (if (s.isEn) "Large" else "Крупный")
-                ),
-                theme.libraryDensity, accent
-            ) { d -> ThemeStore.update { it.copy(libraryDensity = d) } }
-
-            Spacer(Modifier.height(10.dp))
-            SectionLabel(if (s.isEn) "Start screen on launch" else "Стартовый экран при запуске")
-            SegmentedChoice(
-                listOf(
-                    StartupScreen.PLAYER to (if (s.isEn) "Player" else "Плеер"),
-                    StartupScreen.LIBRARY to (if (s.isEn) "Library" else "Библиотека")
-                ),
-                theme.startupScreen, accent
-            ) { st -> ThemeStore.update { it.copy(startupScreen = st) } }
-        }
 
         SettingsCard("Desk Mode") {
             SectionLabel(if (s.isEn) "Clock style" else "Стиль часов")

@@ -149,10 +149,6 @@ object BackupManager {
             .put("lyricsGlowLevel", th.lyricsGlowLevel.name)
             .put("lyricsSyllableBounce", th.lyricsSyllableBounce)
             .put("lyricsFontFamily", th.lyricsFontFamily.name)
-            .put("miniPlayerStyle", th.miniPlayerStyle.name)
-            .put("miniProgressPos", th.miniProgressPos.name)
-            .put("libraryDensity", th.libraryDensity.name)
-            .put("startupScreen", th.startupScreen.name)
             .put("deskClockStyle", th.deskClockStyle.name)
             .put("deskShowSeconds", th.deskShowSeconds)
             .put("deskShowDate", th.deskShowDate)
@@ -361,10 +357,6 @@ object BackupManager {
                         lyricsGlowLevel = runCatching { LyricsGlowLevel.valueOf(t.optString("lyricsGlowLevel", cur.lyricsGlowLevel.name)) }.getOrDefault(cur.lyricsGlowLevel),
                         lyricsSyllableBounce = t.optBoolean("lyricsSyllableBounce", cur.lyricsSyllableBounce),
                         lyricsFontFamily = runCatching { LyricsFontFamily.valueOf(t.optString("lyricsFontFamily", cur.lyricsFontFamily.name)) }.getOrDefault(cur.lyricsFontFamily),
-                        miniPlayerStyle = runCatching { MiniPlayerStyle.valueOf(t.optString("miniPlayerStyle", cur.miniPlayerStyle.name)) }.getOrDefault(cur.miniPlayerStyle),
-                        miniProgressPos = runCatching { MiniProgressPos.valueOf(t.optString("miniProgressPos", cur.miniProgressPos.name)) }.getOrDefault(cur.miniProgressPos),
-                        libraryDensity = runCatching { LibraryDensity.valueOf(t.optString("libraryDensity", cur.libraryDensity.name)) }.getOrDefault(cur.libraryDensity),
-                        startupScreen = runCatching { StartupScreen.valueOf(t.optString("startupScreen", cur.startupScreen.name)) }.getOrDefault(cur.startupScreen),
                         deskClockStyle = runCatching { DeskClockStyle.valueOf(t.optString("deskClockStyle", cur.deskClockStyle.name)) }.getOrDefault(cur.deskClockStyle),
                         deskShowSeconds = t.optBoolean("deskShowSeconds", cur.deskShowSeconds),
                         deskShowDate = t.optBoolean("deskShowDate", cur.deskShowDate)

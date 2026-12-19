@@ -55,14 +55,6 @@ enum class LyricsFontFamily(val composeFamily: FontFamily, val weight: FontWeigh
     CUSTOM(FontFamily.Default, FontWeight.Bold, 0f)
 }
 enum class LyricsTranslateLang { AUTO, RU, EN }
-enum class MiniPlayerStyle { FLOATING, PILL, DOCKED }
-enum class MiniProgressPos { BOTTOM, TOP, OFF }
-enum class LibraryDensity(val thumbDp: Float, val padV: Float, val titleSp: Float, val subSp: Float, val rowGap: Float, val cornerDp: Float) {
-    COMPACT(36f, 5f, 13f, 10.5f, 2f, 9f),
-    STANDARD(44f, 8f, 14f, 11f, 4f, 12f),
-    LARGE(56f, 10f, 15f, 12f, 6f, 14f)
-}
-enum class StartupScreen { PLAYER, LIBRARY }
 enum class DeskClockStyle { CLASSIC, STACKED, MINIMAL }
 
 internal fun defaultAppLanguage(): AppLanguage =
@@ -108,10 +100,6 @@ data class ThemeConfig(
     val customVolumeHud: Boolean = true,
     val coverPulseHalo: Boolean = true,
     val playerActions: List<PlayerActionSlot> = DEFAULT_PLAYER_ACTIONS,
-    val miniPlayerStyle: MiniPlayerStyle = MiniPlayerStyle.FLOATING,
-    val miniProgressPos: MiniProgressPos = MiniProgressPos.BOTTOM,
-    val libraryDensity: LibraryDensity = LibraryDensity.STANDARD,
-    val startupScreen: StartupScreen = StartupScreen.PLAYER,
     val deskClockStyle: DeskClockStyle = DeskClockStyle.CLASSIC,
     val deskShowSeconds: Boolean = true,
     val deskShowDate: Boolean = true,
@@ -169,10 +157,6 @@ object ThemeStore {
             customVolumeHud = p.getBoolean("customVolumeHud", true),
             coverPulseHalo = p.getBoolean("coverPulseHalo", true),
             playerActions = parsePlayerActions(p.getString("playerActions", null)),
-            miniPlayerStyle = runCatching { MiniPlayerStyle.valueOf(p.getString("miniPlayerStyle", "FLOATING")!!) }.getOrDefault(MiniPlayerStyle.FLOATING),
-            miniProgressPos = runCatching { MiniProgressPos.valueOf(p.getString("miniProgressPos", "BOTTOM")!!) }.getOrDefault(MiniProgressPos.BOTTOM),
-            libraryDensity = runCatching { LibraryDensity.valueOf(p.getString("libraryDensity", "STANDARD")!!) }.getOrDefault(LibraryDensity.STANDARD),
-            startupScreen = runCatching { StartupScreen.valueOf(p.getString("startupScreen", "PLAYER")!!) }.getOrDefault(StartupScreen.PLAYER),
             deskClockStyle = runCatching { DeskClockStyle.valueOf(p.getString("deskClockStyle", "CLASSIC")!!) }.getOrDefault(DeskClockStyle.CLASSIC),
             deskShowSeconds = p.getBoolean("deskShowSeconds", true),
             deskShowDate = p.getBoolean("deskShowDate", true),
@@ -229,10 +213,6 @@ object ThemeStore {
             ?.putBoolean("customVolumeHud", next.customVolumeHud)
             ?.putBoolean("coverPulseHalo", next.coverPulseHalo)
             ?.putString("playerActions", next.playerActions.joinToString(",") { it.name })
-            ?.putString("miniPlayerStyle", next.miniPlayerStyle.name)
-            ?.putString("miniProgressPos", next.miniProgressPos.name)
-            ?.putString("libraryDensity", next.libraryDensity.name)
-            ?.putString("startupScreen", next.startupScreen.name)
             ?.putString("deskClockStyle", next.deskClockStyle.name)
             ?.putBoolean("deskShowSeconds", next.deskShowSeconds)
             ?.putBoolean("deskShowDate", next.deskShowDate)
