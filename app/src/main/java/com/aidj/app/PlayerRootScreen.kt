@@ -288,7 +288,7 @@ internal fun DjScreen(
     val view = LocalView.current
     val scope = rememberCoroutineScope()
 
-    var activeScreen by remember { mutableStateOf(ActiveScreen.PLAYER) }
+    var activeScreen by remember { mutableStateOf(if (ThemeStore.config.value.startupScreen == StartupScreen.LIBRARY) ActiveScreen.LIBRARY else ActiveScreen.PLAYER) }
     var libraryTab by remember { mutableIntStateOf(1) }
     var settingsSection by UiSessionState.settingsSectionState
     var trackModal by remember { mutableStateOf<Triple<Track, TrackModalKind, UserPlaylist?>?>(null) }
@@ -434,7 +434,7 @@ internal fun DjScreen(
         }
     }
     val miniPlayerVisible = !isLand && activeScreen != ActiveScreen.PLAYER && (effPcRemote || st.current != null)
-    val miniPlayerBottomInset = if (!isLand && (effPcRemote || st.current != null)) 76.dp else 0.dp
+    val miniPlayerBottomInset = if (!isLand && (effPcRemote || st.current != null)) (if (theme.miniPlayerStyle == MiniPlayerStyle.DOCKED) 66.dp else 76.dp) else 0.dp
     val inlineVolumeInPlayer = !isLand && activeScreen == ActiveScreen.PLAYER &&
         hasOutputPill && dialogHostCount == 0 && !showDeskMode && !isVisStageOpen && !showOnboarding && !showLyricsEditor
     val inlineVolumeInMiniPlayer = miniPlayerVisible && !hudImeOpen &&
@@ -1101,7 +1101,7 @@ internal fun DjScreen(
                         mainScreenContent()
 
                         androidx.compose.animation.AnimatedVisibility(
-                            visible = miniPlayerVisible,
+                            visible = miniPlayerVisible && theme.miniPlayerStyle != MiniPlayerStyle.DOCKED,
                             enter = fadeIn(tween(200)),
                             exit = fadeOut(tween(140)),
                             modifier = Modifier

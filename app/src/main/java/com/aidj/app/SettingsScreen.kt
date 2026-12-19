@@ -688,6 +688,74 @@ private fun AppearanceSettingsContent(theme: ThemeConfig, accent: Color, onOpenC
 
         PlayerActionsCustomizerCard(theme = theme, accent = accent)
 
+        SettingsCard(if (s.isEn) "Mini-Player & Library" else "Мини-плеер и библиотека") {
+            SectionLabel(if (s.isEn) "Mini-player style" else "Стиль мини-плеера")
+            SegmentedChoice(
+                listOf(
+                    MiniPlayerStyle.FLOATING to (if (s.isEn) "Card" else "Карточка"),
+                    MiniPlayerStyle.PILL to (if (s.isEn) "Capsule" else "Капсула"),
+                    MiniPlayerStyle.DOCKED to (if (s.isEn) "Full width" else "Во всю ширину")
+                ),
+                theme.miniPlayerStyle, accent
+            ) { ms -> ThemeStore.update { it.copy(miniPlayerStyle = ms) } }
+
+            Spacer(Modifier.height(10.dp))
+            SectionLabel(if (s.isEn) "Mini-player progress bar" else "Линия прогресса мини-плеера")
+            SegmentedChoice(
+                listOf(
+                    MiniProgressPos.BOTTOM to (if (s.isEn) "Bottom" else "Снизу"),
+                    MiniProgressPos.TOP to (if (s.isEn) "Top" else "Сверху"),
+                    MiniProgressPos.OFF to (if (s.isEn) "Hidden" else "Скрыть")
+                ),
+                theme.miniProgressPos, accent
+            ) { mp -> ThemeStore.update { it.copy(miniProgressPos = mp) } }
+
+            Spacer(Modifier.height(10.dp))
+            SectionLabel(if (s.isEn) "Library list density" else "Плотность списков библиотеки")
+            SegmentedChoice(
+                listOf(
+                    LibraryDensity.COMPACT to (if (s.isEn) "Compact" else "Компакт"),
+                    LibraryDensity.STANDARD to (if (s.isEn) "Standard" else "Стандарт"),
+                    LibraryDensity.LARGE to (if (s.isEn) "Large" else "Крупный")
+                ),
+                theme.libraryDensity, accent
+            ) { d -> ThemeStore.update { it.copy(libraryDensity = d) } }
+
+            Spacer(Modifier.height(10.dp))
+            SectionLabel(if (s.isEn) "Start screen on launch" else "Стартовый экран при запуске")
+            SegmentedChoice(
+                listOf(
+                    StartupScreen.PLAYER to (if (s.isEn) "Player" else "Плеер"),
+                    StartupScreen.LIBRARY to (if (s.isEn) "Library" else "Библиотека")
+                ),
+                theme.startupScreen, accent
+            ) { st -> ThemeStore.update { it.copy(startupScreen = st) } }
+        }
+
+        SettingsCard("Desk Mode") {
+            SectionLabel(if (s.isEn) "Clock style" else "Стиль часов")
+            SegmentedChoice(
+                listOf(
+                    DeskClockStyle.CLASSIC to (if (s.isEn) "Classic" else "Классика"),
+                    DeskClockStyle.STACKED to (if (s.isEn) "Stacked" else "Двухстрочные"),
+                    DeskClockStyle.MINIMAL to (if (s.isEn) "Minimal" else "Минимал")
+                ),
+                theme.deskClockStyle, accent
+            ) { cs -> ThemeStore.update { it.copy(deskClockStyle = cs) } }
+
+            Spacer(Modifier.height(6.dp))
+            ToggleRow(
+                if (s.isEn) "Show seconds" else "Показывать секунды",
+                if (s.isEn) "Displays live seconds next to the clock" else "Показывает секунды рядом с часами",
+                theme.deskShowSeconds, accent
+            ) { v -> ThemeStore.update { it.copy(deskShowSeconds = v) } }
+            ToggleRow(
+                if (s.isEn) "Show date" else "Показывать дату",
+                if (s.isEn) "Shows weekday and date in Desk Mode" else "Показывает день недели и дату в Desk Mode",
+                theme.deskShowDate, accent
+            ) { v -> ThemeStore.update { it.copy(deskShowDate = v) } }
+        }
+
         Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
             TextButton(onClick = { ThemeStore.reset() }) { Text(s.resetTheme, color = Color.White.copy(alpha = 0.65f)) }
         }

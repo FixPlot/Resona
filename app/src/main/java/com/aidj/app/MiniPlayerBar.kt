@@ -34,6 +34,7 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
@@ -134,9 +135,15 @@ fun MiniPlayerBar(
 
     val playingNow = if (isPc) conn.pcState.isPlaying else st.isPlaying
     val isMixingNow = if (isPc) conn.pcState.isMixing else st.isMixing
-    val cardShape = RoundedCornerShape(16.dp)
+    val isDocked = th.miniPlayerStyle == MiniPlayerStyle.DOCKED
+    val isPill = th.miniPlayerStyle == MiniPlayerStyle.PILL
+    val cardShape = when (th.miniPlayerStyle) {
+        MiniPlayerStyle.FLOATING -> RoundedCornerShape(16.dp)
+        MiniPlayerStyle.PILL -> RoundedCornerShape(50)
+        MiniPlayerStyle.DOCKED -> RectangleShape
+    }
     val cardBg = Color(0xFF121622).copy(
-        alpha = if (th.bottomGradStrength > 0 && th.bottomGradForLists) 0.86f else 0.94f
+        alpha = if (isDocked) 0.95f else if (th.bottomGradStrength > 0 && th.bottomGradForLists) 0.86f else 0.94f
     )
     val borderCol by animateColorAsState(
         targetValue = when {
@@ -158,8 +165,8 @@ fun MiniPlayerBar(
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 10.dp)
-            .padding(top = 4.dp, bottom = 8.dp)
+            .padding(horizontal = when (th.miniPlayerStyle) { MiniPlayerStyle.DOCKED -> 0.dp; MiniPlayerStyle.PILL -> 14.dp; MiniPlayerStyle.FLOATING -> 10.dp })
+            .padding(top = if (isDocked) 0.dp else 4.dp, bottom = if (isDocked) 0.dp else 8.dp)
             .graphicsLayer {
                 translationY = animDragY
                 val sc = 1f + 0.018f * liftFrac
@@ -184,19 +191,30 @@ fun MiniPlayerBar(
                 )
             }
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .shadow(14.dp, cardShape, ambientColor = Color.Black, spotColor = Color.Black)
-                .clip(cardShape)
-                .background(cardBg)
-                .border(0.75.dp, borderCol, cardShape)
-        ) {
+        val progressBar: @Composable () -> Unit = {
+            MiniProgressLine(
+                trackId = if (isPc) conn.pcState.trackId else (st.current?.id ?: 0L),
+                durationMs = if (isPc) conn.pcState.durMs else st.durationMs,
+                isPlaying = playingNow,
+                externalPosMs = if (isPc) conn.pcState.posMs else null,
+                externalSyncedAtMs = if (isPc) conn.pcState.syncedAtMs else 0L,
+                accent = accent,
+                modifier = if (isPill) Modifier.padding(horizontal = 24.dp) else Modifier
+            )
+        }
+        val cardMod = if (isDocked) Modifier.fillMaxWidth().background(cardBg)
+        else Modifier.fillMaxWidth().shadow(14.dp, cardShape, ambientColor = Color.Black, spotColor = Color.Black).clip(cardShape).background(cardBg).border(0.75.dp, borderCol, cardShape)
+
+        Column(modifier = cardMod) {
+            if (isDocked && th.miniProgressPos != MiniProgressPos.TOP) {
+                Box(Modifier.fillMaxWidth().height(0.6.dp).background(borderCol))
+            }
+            if (th.miniProgressPos == MiniProgressPos.TOP) progressBar()
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(58.dp)
-                    .padding(end = 10.dp),
+                    .height(if (isDocked) 56.dp else 58.dp)
+                    .padding(end = if (isPill) 12.dp else 10.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Box(
@@ -341,14 +359,7 @@ fun MiniPlayerBar(
                 }
             }
 
-            MiniProgressLine(
-                trackId = if (isPc) conn.pcState.trackId else (st.current?.id ?: 0L),
-                durationMs = if (isPc) conn.pcState.durMs else st.durationMs,
-                isPlaying = playingNow,
-                externalPosMs = if (isPc) conn.pcState.posMs else null,
-                externalSyncedAtMs = if (isPc) conn.pcState.syncedAtMs else 0L,
-                accent = accent
-            )
+            if (th.miniProgressPos == MiniProgressPos.BOTTOM) progressBar()
         }
     }
 }
@@ -360,7 +371,8 @@ private fun MiniProgressLine(
     isPlaying: Boolean,
     externalPosMs: Long? = null,
     externalSyncedAtMs: Long = 0L,
-    accent: Color
+    accent: Color,
+    modifier: Modifier = Modifier
 ) {
     val initPos = externalPosMs ?: DjEngine.currentPositionMs()
     val smooth = remember { mutableLongStateOf(initPos) }
@@ -429,7 +441,7 @@ private fun MiniProgressLine(
         }
     }
 
-    Canvas(Modifier.fillMaxWidth().height(2.5.dp)) {
+    Canvas(modifier.fillMaxWidth().height(2.5.dp)) {
         val frac = if (curDur > 0L) (smooth.longValue.toFloat() / curDur).coerceIn(0f, 1f) else 0f
         drawRect(Color.White.copy(alpha = 0.08f), Offset.Zero, size)
         if (frac > 0f) {

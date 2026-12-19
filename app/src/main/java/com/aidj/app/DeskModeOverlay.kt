@@ -434,40 +434,58 @@ internal fun DeskModeOverlay(
                             when (mode) {
                                 DeskPanelMode.CLOCK -> {
                                     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                            Text(
-                                                timeStr,
-                                                color = Color.White,
-                                                fontSize = if (isLand) 58.sp else 50.sp,
-                                                fontWeight = FontWeight.Black,
-                                                letterSpacing = (-1.5).sp,
-                                                lineHeight = if (isLand) 60.sp else 52.sp
-                                            )
-                                            Text(
-                                                secStr,
-                                                color = accent,
-                                                fontSize = 20.sp,
-                                                fontWeight = FontWeight.Bold,
-                                                fontFamily = FontFamily.Monospace,
-                                                modifier = Modifier.padding(bottom = 10.dp)
-                                            )
-                                            Spacer(Modifier.weight(1f))
-                                            Text(
-                                                dateStr,
-                                                color = Color.White.copy(alpha = 0.62f),
-                                                fontSize = 13.sp,
-                                                fontWeight = FontWeight.SemiBold,
-                                                modifier = Modifier.padding(bottom = 12.dp)
-                                            )
+                                        when (theme.deskClockStyle) {
+                                            DeskClockStyle.CLASSIC -> {
+                                                Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                    Text(timeStr, color = Color.White, fontSize = if (isLand) 58.sp else 50.sp, fontWeight = FontWeight.Black, letterSpacing = (-1.5).sp, lineHeight = if (isLand) 60.sp else 52.sp)
+                                                    if (theme.deskShowSeconds) {
+                                                        Text(secStr, color = accent, fontSize = 20.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace, modifier = Modifier.padding(bottom = 10.dp))
+                                                    }
+                                                    Spacer(Modifier.weight(1f))
+                                                    if (theme.deskShowDate) {
+                                                        Text(dateStr, color = Color.White.copy(alpha = 0.62f), fontSize = 13.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(bottom = 12.dp))
+                                                    }
+                                                }
+                                            }
+                                            DeskClockStyle.STACKED -> {
+                                                val hh = timeStr.substringBefore(':')
+                                                val mm = timeStr.substringAfter(':', "00")
+                                                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                                                    Column {
+                                                        Text(hh, color = Color.White, fontSize = if (isLand) 54.sp else 48.sp, fontWeight = FontWeight.Black, letterSpacing = (-2).sp, lineHeight = if (isLand) 50.sp else 44.sp)
+                                                        Text(mm, color = accent, fontSize = if (isLand) 54.sp else 48.sp, fontWeight = FontWeight.Black, letterSpacing = (-2).sp, lineHeight = if (isLand) 50.sp else 44.sp)
+                                                    }
+                                                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                                                        if (theme.deskShowSeconds) {
+                                                            Box(Modifier.clip(RoundedCornerShape(8.dp)).background(accent.copy(alpha = 0.16f)).padding(horizontal = 8.dp, vertical = 3.dp)) {
+                                                                Text(":$secStr", color = accent, fontSize = 15.sp, fontWeight = FontWeight.ExtraBold, fontFamily = FontFamily.Monospace)
+                                                            }
+                                                        }
+                                                        if (theme.deskShowDate) {
+                                                            Text(dateStr, color = Color.White.copy(alpha = 0.70f), fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                            DeskClockStyle.MINIMAL -> {
+                                                Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                                    Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                                        Text(timeStr, color = Color.White, fontSize = if (isLand) 56.sp else 48.sp, fontWeight = FontWeight.Light, letterSpacing = 2.sp, lineHeight = if (isLand) 58.sp else 50.sp)
+                                                        if (theme.deskShowSeconds) {
+                                                            Text(secStr, color = accent.copy(alpha = 0.85f), fontSize = 16.sp, fontWeight = FontWeight.Normal, fontFamily = FontFamily.Monospace, modifier = Modifier.padding(bottom = 10.dp))
+                                                        }
+                                                    }
+                                                    if (theme.deskShowDate) {
+                                                        Text(dateStr, color = Color.White.copy(alpha = 0.56f), fontSize = 12.5.sp, fontWeight = FontWeight.Medium, letterSpacing = 0.4.sp)
+                                                    }
+                                                }
+                                            }
                                         }
-                                        DeskSpectrumCanvas(
-                                            bars = displayBars,
-                                            peaks = peakBars,
-                                            frameTickState = specFrame,
-                                            accent = accent,
-                                            mirrored = true,
-                                            modifier = Modifier.fillMaxWidth().height(if (isLand) 68.dp else 76.dp)
-                                        )
+                                        val specH = when {
+                                            theme.deskClockStyle == DeskClockStyle.STACKED -> if (isLand) 46.dp else 54.dp
+                                            else -> if (isLand) 68.dp else 76.dp
+                                        }
+                                        DeskSpectrumCanvas(bars = displayBars, peaks = peakBars, frameTickState = specFrame, accent = accent, mirrored = true, modifier = Modifier.fillMaxWidth().height(specH))
                                         Column {
                                             Text(effTitle, color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                             Text(effArtist, color = Color.White.copy(alpha = 0.68f), fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
