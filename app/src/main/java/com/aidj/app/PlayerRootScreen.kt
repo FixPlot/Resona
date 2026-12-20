@@ -302,6 +302,7 @@ internal fun DjScreen(
     var showOnboarding by remember { mutableStateOf(initialOnboarding) }
     var showSpotlightTour by remember { mutableStateOf(false) }
     var showUpdateSheet by remember { mutableStateOf(false) }
+    var showDeskMode by remember { mutableStateOf(false) }
     var autoUpdatePromptTag by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(updState.hasUpdate, updState.latest?.tagName, showOnboarding, showDeskMode, showLyricsEditor, showUpdateSheet) {
         val tag = updState.latest?.tagName?.trim().orEmpty()
@@ -316,7 +317,6 @@ internal fun DjScreen(
             autoUpdatePromptTag = tag
         }
     }
-    var showDeskMode by remember { mutableStateOf(false) }
     var showInlineLyrics by remember { mutableStateOf(false) }
     var showVisualizerSheet by remember { mutableStateOf(false) }
     var addToPlaylistTrack by remember { mutableStateOf<Track?>(null) }
