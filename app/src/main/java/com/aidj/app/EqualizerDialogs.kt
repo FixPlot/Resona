@@ -135,6 +135,7 @@ internal fun NumericValueDialog(
     accent: Color,
     onDismiss: () -> Unit
 ) {
+    val rc = LocalResonaColors.current
     val en = LocalStrings.current.isEn
     val ctx = LocalContext.current
     val view = LocalView.current
@@ -155,13 +156,13 @@ internal fun NumericValueDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = Color(0xFF141824),
-        titleContentColor = Color.White,
-        textContentColor = Color.White,
+        containerColor = rc.dialogBg,
+        titleContentColor = rc.ink,
+        textContentColor = rc.ink,
         title = {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
                 Text(req.title, fontSize = 16.sp, fontWeight = FontWeight.Bold)
-                Text(rangeHint, color = Color.White.copy(alpha = 0.45f), fontSize = 11.sp)
+                Text(rangeHint, color = rc.ink.copy(alpha = 0.45f), fontSize = 11.sp)
             }
         },
         text = {
@@ -180,8 +181,8 @@ internal fun NumericValueDialog(
                 keyboardActions = KeyboardActions(onDone = { submit() }),
                 shape = RoundedCornerShape(12.dp),
                 colors = OutlinedTextFieldDefaults.colors(
-                    focusedBorderColor = accent, unfocusedBorderColor = Color.White.copy(alpha = 0.22f),
-                    focusedTextColor = Color.White, unfocusedTextColor = Color.White, cursorColor = accent
+                    focusedBorderColor = accent, unfocusedBorderColor = rc.ink.copy(alpha = 0.22f),
+                    focusedTextColor = rc.ink, unfocusedTextColor = rc.ink, cursorColor = accent
                 ),
                 modifier = Modifier.fillMaxWidth().focusRequester(focusReq)
             )
@@ -190,7 +191,7 @@ internal fun NumericValueDialog(
             Button(
                 onClick = { submit() },
                 colors = ButtonDefaults.buttonColors(containerColor = accent)
-            ) { Text("OK", color = Color(0xFF0A0B0F), fontWeight = FontWeight.Bold) }
+            ) { Text("OK", color = onAccentColor(accent), fontWeight = FontWeight.Bold) }
         },
         dismissButton = {
             Row {
@@ -200,7 +201,7 @@ internal fun NumericValueDialog(
                     onDismiss()
                 }) { Text(if (en) "Reset" else "Сброс", color = accent, fontWeight = FontWeight.SemiBold) }
                 TextButton(onClick = onDismiss) {
-                    Text(if (en) "Cancel" else "Отмена", color = Color.White.copy(alpha = 0.65f))
+                    Text(if (en) "Cancel" else "Отмена", color = rc.ink.copy(alpha = 0.65f))
                 }
             }
         }
@@ -214,6 +215,7 @@ internal fun ValueBadgeChip(
     enabled: Boolean,
     editable: Boolean
 ) {
+    val rc = LocalResonaColors.current
     if (editable && enabled) {
         Box(
             modifier = Modifier
@@ -227,7 +229,7 @@ internal fun ValueBadgeChip(
     } else {
         Text(
             text,
-            color = if (enabled) color else Color.White.copy(alpha = 0.35f),
+            color = if (enabled) color else rc.ink.copy(alpha = 0.35f),
             fontSize = 11.sp,
             fontWeight = FontWeight.Bold
         )
@@ -239,11 +241,12 @@ internal fun fmtDb(db: Float): String =
 
 @Composable
 internal fun ToneShelfTuningDialog(isBass: Boolean, cfg: EqConfig, accent: Color, onDismiss: () -> Unit) {
+    val rc = LocalResonaColors.current
     val en = LocalStrings.current.isEn; val ctx = LocalContext.current; val view = LocalView.current
     val freq = if (isBass) cfg.bassFreqHz else cfg.trebleFreqHz
     val qVal = if (isBass) cfg.bassQ else cfg.trebleQ
     AlertDialog(
-        onDismissRequest = onDismiss, containerColor = Color(0xFF141824), titleContentColor = Color.White, textContentColor = Color.White,
+        onDismissRequest = onDismiss, containerColor = rc.dialogBg, titleContentColor = rc.ink, textContentColor = rc.ink,
         title = { Text(if (isBass) (if (en) "Bass Tone Shelf" else "Полка тембра: Бас") else (if (en) "Treble Tone Shelf" else "Полка тембра: Верха"), fontSize = 16.sp, fontWeight = FontWeight.Bold) },
         text = {
             Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -257,7 +260,7 @@ internal fun ToneShelfTuningDialog(isBass: Boolean, cfg: EqConfig, accent: Color
                 }
             }
         },
-        confirmButton = { Button(onClick = { Haptics.tick(ctx, view); onDismiss() }, colors = ButtonDefaults.buttonColors(containerColor = accent)) { Text("OK", color = Color(0xFF0A0B0F), fontWeight = FontWeight.Bold) } },
+        confirmButton = { Button(onClick = { Haptics.tick(ctx, view); onDismiss() }, colors = ButtonDefaults.buttonColors(containerColor = accent)) { Text("OK", color = onAccentColor(accent), fontWeight = FontWeight.Bold) } },
         dismissButton = { TextButton(onClick = { Haptics.snap(ctx, view); EqStore.update { if (isBass) it.copy(bassFreqHz = 95f, bassQ = 0.85f) else it.copy(trebleFreqHz = 8500f, trebleQ = 0.85f) } }) { Text(if (en) "Reset" else "Сброс", color = accent, fontWeight = FontWeight.SemiBold) } }
     )
 }

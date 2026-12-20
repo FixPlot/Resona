@@ -18,46 +18,47 @@ import androidx.compose.ui.unit.sp
 
 @Composable
 fun ConnectSettingsTab(st: DjUiState, accent: Color, onOpenPlayer: () -> Unit = {}) {
+    val rc = LocalResonaColors.current
     val en = LocalStrings.current.isEn
     val conn by PhoneConnectManager.state.collectAsState()
     val jam by JamManager.state.collectAsState()
     var pcInput by remember(conn.pcAddress) { mutableStateOf(conn.pcAddress) }
 
     val fieldColors = OutlinedTextFieldDefaults.colors(
-        focusedBorderColor = accent, unfocusedBorderColor = Color.White.copy(alpha = 0.20f),
-        focusedTextColor = Color.White, unfocusedTextColor = Color.White, cursorColor = accent,
-        focusedContainerColor = Color.White.copy(alpha = 0.05f), unfocusedContainerColor = Color.White.copy(alpha = 0.03f)
+        focusedBorderColor = accent, unfocusedBorderColor = rc.ink.copy(alpha = 0.20f),
+        focusedTextColor = rc.ink, unfocusedTextColor = rc.ink, cursorColor = accent,
+        focusedContainerColor = rc.ink.copy(alpha = 0.05f), unfocusedContainerColor = rc.ink.copy(alpha = 0.03f)
     )
 
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         JamHubSection(jam = jam, conn = conn, accent = accent)
 
         Column(
-            Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Color.White.copy(alpha = 0.045f))
-                .border(0.7.dp, if (conn.serverRunning) accent.copy(alpha = 0.38f) else Color.White.copy(alpha = 0.09f), RoundedCornerShape(14.dp))
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(rc.cardBg)
+                .border(0.7.dp, if (conn.serverRunning) accent.copy(alpha = 0.38f) else rc.ink.copy(alpha = 0.09f), RoundedCornerShape(14.dp))
                 .padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
                 Column(Modifier.weight(1f).padding(end = 8.dp)) {
-                    Text(if (en) "Share Library with PC" else "Раздача музыки на ПК", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                    Text(if (en) "Share Library with PC" else "Раздача музыки на ПК", color = rc.ink, fontSize = 14.sp, fontWeight = FontWeight.Bold)
                     Text(
                         if (conn.serverRunning) "${conn.localIp}:${PhoneConnectManager.PHONE_HTTP_PORT} · ${st.tracksCount} ${if (en) "tracks" else "треков"}"
                         else (if (en) "Off" else "Выключено"),
-                        color = if (conn.serverRunning) accent else Color.White.copy(alpha = 0.5f),
+                        color = if (conn.serverRunning) accent else rc.ink.copy(alpha = 0.5f),
                         fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold
                     )
                 }
                 Switch(
                     checked = conn.serverEnabled,
                     onCheckedChange = { PhoneConnectManager.setServerEnabled(it) },
-                    colors = SwitchDefaults.colors(checkedTrackColor = accent, checkedThumbColor = Color(0xFF0A0B0F))
+                    colors = SwitchDefaults.colors(checkedTrackColor = accent, checkedThumbColor = onAccentColor(accent), uncheckedTrackColor = rc.chipBg, uncheckedThumbColor = rc.inkAlpha(0.55f), uncheckedBorderColor = rc.cardBorder)
                 )
             }
             Text(
                 if (en) "PC streams FLAC, BPM, covers & lyrics over Wi-Fi without storing files"
                 else "ПК стримит FLAC, BPM, обложки и .lrc по Wi-Fi без хранения на диске",
-                color = Color.White.copy(alpha = 0.55f), fontSize = 11.sp
+                color = rc.ink.copy(alpha = 0.55f), fontSize = 11.sp
             )
             Row(
                 Modifier.fillMaxWidth().padding(top = 4.dp),
@@ -65,11 +66,11 @@ fun ConnectSettingsTab(st: DjUiState, accent: Color, onOpenPlayer: () -> Unit = 
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Column(Modifier.weight(1f).padding(end = 8.dp)) {
-                    Text(if (en) "Require PIN on Wi-Fi" else "Защита PIN-кодом в Wi-Fi", color = Color.White, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+                    Text(if (en) "Require PIN on Wi-Fi" else "Защита PIN-кодом в Wi-Fi", color = rc.ink, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
                     Text(
                         if (conn.requireLanPin) "PIN: ${conn.lanPin} · X-Resona-Pin"
                         else (if (en) "Open LAN (legacy PC clients)" else "Открытый LAN (для старых ПК-клиентов)"),
-                        color = if (conn.requireLanPin) accent else Color.White.copy(alpha = 0.48f),
+                        color = if (conn.requireLanPin) accent else rc.ink.copy(alpha = 0.48f),
                         fontSize = 11.sp, fontWeight = if (conn.requireLanPin) FontWeight.Bold else FontWeight.Normal
                     )
                 }
@@ -86,28 +87,28 @@ fun ConnectSettingsTab(st: DjUiState, accent: Color, onOpenPlayer: () -> Unit = 
                 Switch(
                     checked = conn.requireLanPin,
                     onCheckedChange = { PhoneConnectManager.setRequireLanPin(it) },
-                    colors = SwitchDefaults.colors(checkedTrackColor = accent, checkedThumbColor = Color(0xFF0A0B0F))
+                    colors = SwitchDefaults.colors(checkedTrackColor = accent, checkedThumbColor = onAccentColor(accent), uncheckedTrackColor = rc.chipBg, uncheckedThumbColor = rc.inkAlpha(0.55f), uncheckedBorderColor = rc.cardBorder)
                 )
             }
         }
 
         Column(
-            Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Color.White.copy(alpha = 0.045f))
-                .border(0.7.dp, if (conn.pcConnected) accent.copy(alpha = 0.42f) else Color.White.copy(alpha = 0.09f), RoundedCornerShape(14.dp))
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(rc.cardBg)
+                .border(0.7.dp, if (conn.pcConnected) accent.copy(alpha = 0.42f) else rc.ink.copy(alpha = 0.09f), RoundedCornerShape(14.dp))
                 .padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Box(Modifier.size(8.dp).clip(CircleShape).background(if (conn.pcConnected) Color(0xFF34D399) else Color.White.copy(alpha = 0.3f)))
+                    Box(Modifier.size(8.dp).clip(CircleShape).background(if (conn.pcConnected) Color(0xFF34D399) else rc.ink.copy(alpha = 0.3f)))
                     Column {
                         Text(
                             if (conn.pcConnected) conn.pcState.deviceName else (if (en) "Control PC Player" else "Управление плеером на ПК"),
-                            color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold
+                            color = rc.ink, fontSize = 14.sp, fontWeight = FontWeight.Bold
                         )
                         Text(
                             if (conn.pcConnected) conn.pcAddress else (if (en) "Find PC on Wi-Fi or enter IP" else "Найди ПК в Wi-Fi или введи IP"),
-                            color = if (conn.pcConnected) accent else Color.White.copy(alpha = 0.55f), fontSize = 11.sp
+                            color = if (conn.pcConnected) accent else rc.ink.copy(alpha = 0.55f), fontSize = 11.sp
                         )
                     }
                 }
@@ -136,7 +137,7 @@ fun ConnectSettingsTab(st: DjUiState, accent: Color, onOpenPlayer: () -> Unit = 
                         Text(
                             if (conn.controlPcMode) (if (en) "Switch to Phone" else "Вернуть на телефон")
                             else (if (en) "Control on Player" else "Управлять в плеере"),
-                            color = Color(0xFF0A0B0F), fontSize = 12.sp, fontWeight = FontWeight.Bold
+                            color = onAccentColor(accent), fontSize = 12.sp, fontWeight = FontWeight.Bold
                         )
                     }
                     OutlinedButton(
@@ -144,7 +145,7 @@ fun ConnectSettingsTab(st: DjUiState, accent: Color, onOpenPlayer: () -> Unit = 
                         enabled = st.current != null,
                         modifier = Modifier.weight(1f)
                     ) {
-                        Text(if (en) "Send to PC →" else "На ПК →", color = Color.White, fontSize = 12.sp)
+                        Text(if (en) "Send to PC →" else "На ПК →", color = rc.ink, fontSize = 12.sp)
                     }
                 }
             } else {
@@ -152,7 +153,7 @@ fun ConnectSettingsTab(st: DjUiState, accent: Color, onOpenPlayer: () -> Unit = 
                     OutlinedTextField(
                         value = pcInput, onValueChange = { pcInput = it },
                         label = { Text(if (en) "PC IP (:17474)" else "IP компьютера (:17474)", fontSize = 12.sp) },
-                        placeholder = { Text("192.168.1.10:17474", color = Color.White.copy(alpha = 0.35f), fontSize = 12.sp) },
+                        placeholder = { Text("192.168.1.10:17474", color = rc.ink.copy(alpha = 0.35f), fontSize = 12.sp) },
                         singleLine = true, shape = RoundedCornerShape(12.dp), colors = fieldColors,
                         modifier = Modifier.weight(1f)
                     )
@@ -161,11 +162,11 @@ fun ConnectSettingsTab(st: DjUiState, accent: Color, onOpenPlayer: () -> Unit = 
                         enabled = pcInput.isNotBlank(),
                         colors = ButtonDefaults.buttonColors(containerColor = accent),
                         modifier = Modifier.height(52.dp)
-                    ) { Text("OK", color = Color(0xFF0A0B0F), fontWeight = FontWeight.Bold) }
+                    ) { Text("OK", color = onAccentColor(accent), fontWeight = FontWeight.Bold) }
                 }
 
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text(if (en) "PCs on Wi-Fi" else "ПК в локальной сети", color = Color.White.copy(alpha = 0.65f), fontSize = 11.5.sp)
+                    Text(if (en) "PCs on Wi-Fi" else "ПК в локальной сети", color = rc.ink.copy(alpha = 0.65f), fontSize = 11.5.sp)
                     Text(
                         if (conn.isScanningPc) (if (en) "Scanning..." else "Ищу...") else (if (en) "Scan Wi-Fi" else "Найти ПК"),
                         color = accent, fontSize = 11.5.sp, fontWeight = FontWeight.Bold,
@@ -182,7 +183,7 @@ fun ConnectSettingsTab(st: DjUiState, accent: Color, onOpenPlayer: () -> Unit = 
                         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Column(Modifier.weight(1f)) {
-                            Text(pc.name, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                            Text(pc.name, color = rc.ink, fontSize = 13.sp, fontWeight = FontWeight.Bold)
                             Text(pc.address, color = accent, fontSize = 11.sp)
                         }
                         Text(if (en) "Connect →" else "Подкл. →", color = accent, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)

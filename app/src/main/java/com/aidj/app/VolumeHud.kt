@@ -488,6 +488,7 @@ fun MorphingOutputVolumePill(
     onOpenOutputSheet: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val rc = LocalResonaColors.current
     val en = LocalStrings.current.isEn
     val ctx = LocalContext.current
     val view = LocalView.current
@@ -541,23 +542,23 @@ fun MorphingOutputVolumePill(
     val titleScale = 1f - 0.10f * p
 
     val mutedColor = Color(0xFFF87171)
-    val baseFg = if (isHighlighted || expanded) accent else Color.White.copy(alpha = 0.88f)
+    val baseFg = if (isHighlighted || expanded) accent else rc.ink.copy(alpha = 0.88f)
     val activeTint by animateColorAsState(
         if (isMutedNow) mutedColor else baseFg,
         tween(180), label = "morphTint"
     )
     val titleColor by animateColorAsState(
-        if (expanded) Color.White.copy(alpha = 0.88f) else baseFg,
+        if (expanded) rc.ink.copy(alpha = 0.88f) else baseFg,
         tween(220), label = "morphTitleCol"
     )
     val pillBg by animateColorAsState(
-        Color(0xFF0E121D).copy(alpha = if (expanded) 0.78f else 0.56f),
+        rc.dialogBg.copy(alpha = if (expanded) 0.78f else 0.56f),
         tween(220), label = "morphBg"
     )
     val pillBorder by animateColorAsState(
         if (isMutedNow) mutedColor.copy(alpha = 0.56f)
         else if (isHighlighted || expanded) accent.copy(alpha = if (expanded) 0.54f else 0.42f)
-        else Color.White.copy(alpha = 0.18f),
+        else rc.ink.copy(alpha = 0.18f),
         tween(220), label = "morphBrd"
     )
 
@@ -777,6 +778,7 @@ fun VolumeHudPill(
     accent: Color,
     modifier: Modifier = Modifier
 ) {
+    val rc = LocalResonaColors.current
     val en = LocalStrings.current.isEn
     val ctx = LocalContext.current
 
@@ -814,7 +816,7 @@ fun VolumeHudPill(
             .height(48.dp)
             .shadow(14.dp, RoundedCornerShape(50), ambientColor = Color.Black, spotColor = Color.Black)
             .clip(RoundedCornerShape(50))
-            .background(Color(0xFF101420).copy(alpha = 0.92f))
+            .background(rc.dialogBg.copy(alpha = 0.92f))
             .border(0.85.dp, barColor.copy(alpha = 0.54f), RoundedCornerShape(50))
             .padding(start = 6.dp, end = 13.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -843,7 +845,7 @@ fun VolumeHudPill(
         Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
             Text(
                 text = deviceTitle,
-                color = Color.White.copy(alpha = 0.88f),
+                color = rc.ink.copy(alpha = 0.88f),
                 fontSize = 11.sp,
                 fontWeight = FontWeight.Bold,
                 maxLines = 1,
@@ -887,6 +889,7 @@ private fun VolumeSliderCanvas(
     onDragFracChange: (Float?) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val rc = LocalResonaColors.current
     val ctx = LocalContext.current
     val curIsPc by rememberUpdatedState(isPc)
     val curInteractive by rememberUpdatedState(interactive)
@@ -940,7 +943,7 @@ private fun VolumeSliderCanvas(
         val rad = CornerRadius(th / 2f, th / 2f)
 
         drawRoundRect(
-            color = Color.White.copy(alpha = if (isDragging) 0.22f else 0.14f),
+            color = rc.ink.copy(alpha = if (isDragging) 0.22f else 0.14f),
             topLeft = Offset(padX, cy - th / 2f),
             size = Size(usableW, th),
             cornerRadius = rad
@@ -968,7 +971,7 @@ private fun VolumeSliderCanvas(
             center = Offset(tx, cy)
         )
         drawCircle(barColor, tr, Offset(tx, cy))
-        drawCircle(Color.White, tr * 0.40f, Offset(tx, cy))
+        drawCircle(rc.ink, tr * 0.40f, Offset(tx, cy))
     }
 }
 
@@ -981,6 +984,7 @@ fun MiniPlayerInlineVolumeBar(
     accent: Color,
     modifier: Modifier = Modifier
 ) {
+    val rc = LocalResonaColors.current
     val en = LocalStrings.current.isEn
     val ctx = LocalContext.current
 
@@ -1044,7 +1048,7 @@ fun MiniPlayerInlineVolumeBar(
         Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
             Text(
                 text = deviceTitle,
-                color = Color.White.copy(alpha = 0.86f),
+                color = rc.ink.copy(alpha = 0.86f),
                 fontSize = 11.5.sp,
                 fontWeight = FontWeight.Bold,
                 maxLines = 1,

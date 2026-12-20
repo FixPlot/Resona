@@ -73,6 +73,7 @@ internal fun CompactParamSlider(
     onValueClick: (() -> Unit)? = null,
     onChange: (Float) -> Unit
 ) {
+    val rc = LocalResonaColors.current
     Column(modifier.padding(top = 2.dp)) {
         Row(
             modifier = Modifier
@@ -83,7 +84,7 @@ internal fun CompactParamSlider(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text(label, color = Color.White.copy(alpha = 0.80f), fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+            Text(label, color = rc.ink.copy(alpha = 0.80f), fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
             ValueBadgeChip(valueText, color, enabled = true, editable = onValueClick != null)
         }
         Slider(
@@ -93,7 +94,7 @@ internal fun CompactParamSlider(
             colors = SliderDefaults.colors(
                 thumbColor = color,
                 activeTrackColor = color,
-                inactiveTrackColor = Color.White.copy(alpha = 0.14f)
+                inactiveTrackColor = rc.ink.copy(alpha = 0.14f)
             ),
             modifier = Modifier.fillMaxWidth().height(28.dp)
         )
@@ -109,6 +110,7 @@ internal fun GraphicFaderBank(
     onActiveBandChange: (Int) -> Unit,
     onRequestNumericEdit: (NumericEditRequest) -> Unit
 ) {
+    val rc = LocalResonaColors.current
     val ctx = LocalContext.current
     val view = LocalView.current
     val bandsRef by rememberUpdatedState(cfg.bands)
@@ -118,8 +120,8 @@ internal fun GraphicFaderBank(
     Column(
         Modifier.fillMaxWidth()
             .clip(RoundedCornerShape(14.dp))
-            .background(Color.White.copy(alpha = 0.035f))
-            .border(0.6.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(14.dp))
+            .background(rc.cardBg)
+            .border(0.6.dp, rc.cardBorder, RoundedCornerShape(14.dp))
             .padding(horizontal = 6.dp, vertical = 10.dp)
     ) {
         Canvas(
@@ -186,7 +188,7 @@ internal fun GraphicFaderBank(
             val onAlpha = if (cfg.eqEnabled) 1f else 0.42f
 
             drawLine(
-                Color.White.copy(alpha = 0.12f),
+                rc.ink.copy(alpha = 0.12f),
                 Offset(slotW * 0.3f, midY), Offset(size.width - slotW * 0.3f, midY),
                 strokeWidth = 1.dp.toPx()
             )
@@ -199,7 +201,7 @@ internal fun GraphicFaderBank(
                 val isAct = i == activeBand
 
                 drawRoundRect(
-                    Color.White.copy(alpha = if (isAct) 0.18f else 0.09f),
+                    rc.ink.copy(alpha = if (isAct) 0.18f else 0.09f),
                     Offset(cx - trackW / 2f, padY),
                     Size(trackW, trackH),
                     CornerRadius(trackW / 2f)
@@ -219,10 +221,10 @@ internal fun GraphicFaderBank(
                 val r = if (isAct) 8.5.dp.toPx() else 6.2.dp.toPx()
                 if (isAct) drawCircle(accent.copy(alpha = 0.28f), r * 1.65f, Offset(cx, thumbY))
                 drawCircle(
-                    if (isAct || abs(db) > 0.1f) accent.copy(alpha = onAlpha) else Color.White.copy(alpha = 0.82f * onAlpha),
+                    if (isAct || abs(db) > 0.1f) accent.copy(alpha = onAlpha) else rc.ink.copy(alpha = 0.82f * onAlpha),
                     r, Offset(cx, thumbY)
                 )
-                drawCircle(Color(0xFF0E1119), r * 0.36f, Offset(cx, thumbY))
+                drawCircle(rc.dialogBg, r * 0.36f, Offset(cx, thumbY))
             }
         }
 
@@ -250,12 +252,12 @@ internal fun GraphicFaderBank(
                 ) {
                     Text(
                         EqStore.BAND_LABELS[i],
-                        color = if (isAct) accent else Color.White.copy(alpha = 0.72f),
+                        color = if (isAct) accent else rc.ink.copy(alpha = 0.72f),
                         fontSize = 9.5.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center, maxLines = 1
                     )
                     Text(
                         if (abs(db) < 0.05f) "0" else String.format(Locale.US, "%+.0f", db),
-                        color = if (abs(db) >= 0.05f && cfg.eqEnabled) accent.copy(alpha = 0.9f) else Color.White.copy(alpha = 0.38f),
+                        color = if (abs(db) >= 0.05f && cfg.eqEnabled) accent.copy(alpha = 0.9f) else rc.ink.copy(alpha = 0.38f),
                         fontSize = 8.5.sp, fontWeight = FontWeight.Medium, textAlign = TextAlign.Center, maxLines = 1
                     )
                 }
@@ -273,6 +275,7 @@ internal fun ParametricEditorPanel(
     onAddBand: () -> Unit,
     onRequestNumericEdit: (NumericEditRequest) -> Unit
 ) {
+    val rc = LocalResonaColors.current
     val en = LocalStrings.current.isEn
     val ctx = LocalContext.current
     val view = LocalView.current
@@ -296,10 +299,10 @@ internal fun ParametricEditorPanel(
                     modifier = Modifier
                         .width(68.dp)
                         .clip(RoundedCornerShape(12.dp))
-                        .background(if (isSel) col.copy(alpha = 0.22f) else Color.White.copy(alpha = 0.045f))
+                        .background(if (isSel) col.copy(alpha = 0.22f) else rc.ink.copy(alpha = 0.045f))
                         .border(
                             width = if (isSel) 1.2.dp else 0.6.dp,
-                            color = if (isSel) col else Color.White.copy(alpha = 0.09f),
+                            color = if (isSel) col else rc.ink.copy(alpha = 0.09f),
                             shape = RoundedCornerShape(12.dp)
                         )
                         .clickable {
@@ -316,14 +319,14 @@ internal fun ParametricEditorPanel(
                         Box(Modifier.size(6.dp).clip(CircleShape).background(col))
                         Text(
                             "#${idx + 1} ${b.type.shortLabel}",
-                            color = if (isSel) Color.White else Color.White.copy(alpha = 0.7f),
+                            color = if (isSel) rc.ink else rc.ink.copy(alpha = 0.7f),
                             fontSize = 9.5.sp, fontWeight = FontWeight.Bold, maxLines = 1
                         )
                     }
                     Spacer(Modifier.height(2.dp))
                     Text(
                         fmtFreqShort(b.freqHz),
-                        color = Color.White,
+                        color = rc.ink,
                         fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1
                     )
                     Text(
@@ -331,7 +334,7 @@ internal fun ParametricEditorPanel(
                             EqFilterType.LOW_PASS, EqFilterType.HIGH_PASS, EqFilterType.BAND_PASS -> "Q ${String.format(Locale.US, "%.1f", b.q)}"
                             else -> if (abs(b.gainDb) < 0.05f) "0.0 dB" else String.format(Locale.US, "%+.1f", b.gainDb)
                         },
-                        color = if (isSel) col else Color.White.copy(alpha = 0.54f),
+                        color = if (isSel) col else rc.ink.copy(alpha = 0.54f),
                         fontSize = 9.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1
                     )
                 }
@@ -371,7 +374,7 @@ internal fun ParametricEditorPanel(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(14.dp))
-                    .background(Color.White.copy(alpha = 0.04f))
+                    .background(rc.cardBg)
                     .border(0.7.dp, col.copy(alpha = 0.42f), RoundedCornerShape(14.dp))
                     .padding(horizontal = 12.dp, vertical = 10.dp)
             ) {
@@ -384,12 +387,12 @@ internal fun ParametricEditorPanel(
                         Box(Modifier.size(10.dp).clip(CircleShape).background(col))
                         Text(
                             if (en) "Band #${idx + 1}" else "Полоса #${idx + 1}",
-                            color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold
+                            color = rc.ink, fontSize = 14.sp, fontWeight = FontWeight.Bold
                         )
                         Box(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(8.dp))
-                                .background(Color.White.copy(alpha = 0.09f))
+                                .background(rc.ink.copy(alpha = 0.09f))
                                 .clickable(enabled = !b.locked) {
                                     Haptics.tick(ctx, view)
                                     val nextCh = when (b.channel) {
@@ -409,7 +412,7 @@ internal fun ParametricEditorPanel(
                         Box(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(8.dp))
-                                .background(if (b.locked) col.copy(alpha = 0.24f) else Color.White.copy(alpha = 0.07f))
+                                .background(if (b.locked) col.copy(alpha = 0.24f) else rc.ink.copy(alpha = 0.07f))
                                 .clickable {
                                     Haptics.tick(ctx, view)
                                     EqStore.toggleBandLock(b.id)
@@ -418,7 +421,7 @@ internal fun ParametricEditorPanel(
                         ) {
                             Text(
                                 if (b.locked) (if (en) "Locked" else "Замок") else (if (en) "Lock" else "Блок"),
-                                color = if (b.locked) col else Color.White.copy(alpha = 0.72f),
+                                color = if (b.locked) col else rc.ink.copy(alpha = 0.72f),
                                 fontSize = 10.5.sp, fontWeight = FontWeight.Bold
                             )
                         }
@@ -452,7 +455,7 @@ internal fun ParametricEditorPanel(
                             modifier = Modifier
                                 .weight(1f)
                                 .clip(RoundedCornerShape(9.dp))
-                                .background(if (sel) col else Color.White.copy(alpha = 0.06f))
+                                .background(if (sel) col else rc.ink.copy(alpha = 0.06f))
                                 .clickable(enabled = !b.locked) {
                                     Haptics.tick(ctx, view)
                                     EqStore.updateParametricBand(b.id) { it.copy(type = ft) }
@@ -462,12 +465,12 @@ internal fun ParametricEditorPanel(
                         ) {
                             FilterShapeIcon(
                                 type = ft,
-                                tint = if (sel) Color(0xFF0A0B0F) else Color.White.copy(alpha = 0.78f),
+                                tint = if (sel) onAccentColor(accent) else rc.ink.copy(alpha = 0.78f),
                                 size = 16.dp
                             )
                             Text(
                                 ft.shortLabel,
-                                color = if (sel) Color(0xFF0A0B0F) else Color.White.copy(alpha = 0.65f),
+                                color = if (sel) onAccentColor(accent) else rc.ink.copy(alpha = 0.65f),
                                 fontSize = 9.sp, fontWeight = FontWeight.Bold
                             )
                         }
@@ -573,6 +576,7 @@ internal fun ParamSliderRow(
     onValueClick: (() -> Unit)? = null,
     onChange: (Float) -> Unit
 ) {
+    val rc = LocalResonaColors.current
     val ctx = LocalContext.current
     val view = LocalView.current
     var wasAtSnap by remember { mutableStateOf(snapTarget != null && abs(value - snapTarget) < 0.02f) }
@@ -587,7 +591,7 @@ internal fun ParamSliderRow(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text(label, color = Color.White.copy(alpha = if (enabled) 0.80f else 0.38f), fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
+            Text(label, color = rc.ink.copy(alpha = if (enabled) 0.80f else 0.38f), fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
             ValueBadgeChip(valueText, color, enabled = enabled, editable = onValueClick != null)
         }
         Slider(
@@ -606,9 +610,9 @@ internal fun ParamSliderRow(
             colors = SliderDefaults.colors(
                 thumbColor = color,
                 activeTrackColor = color,
-                inactiveTrackColor = Color.White.copy(alpha = 0.14f),
-                disabledThumbColor = Color.White.copy(alpha = 0.25f),
-                disabledActiveTrackColor = Color.White.copy(alpha = 0.18f)
+                inactiveTrackColor = rc.ink.copy(alpha = 0.14f),
+                disabledThumbColor = rc.ink.copy(alpha = 0.25f),
+                disabledActiveTrackColor = rc.ink.copy(alpha = 0.18f)
             ),
             modifier = Modifier.fillMaxWidth().height(28.dp)
         )
@@ -660,8 +664,9 @@ internal fun FilterShapeIcon(type: EqFilterType, tint: Color, size: Dp = 16.dp) 
 
 @Composable
 internal fun EqTogglePill(label: String, checked: Boolean, accent: Color, onClick: () -> Unit) {
-    val bg by animateColorAsState(if (checked) accent else Color.White.copy(alpha = 0.09f), tween(180), label = "etp")
-    val tc by animateColorAsState(if (checked) Color(0xFF0A0B0F) else Color.White.copy(alpha = 0.75f), tween(180), label = "etc")
+    val rc = LocalResonaColors.current
+    val bg by animateColorAsState(if (checked) accent else rc.ink.copy(alpha = 0.09f), tween(180), label = "etp")
+    val tc by animateColorAsState(if (checked) onAccentColor(accent) else rc.ink.copy(alpha = 0.75f), tween(180), label = "etc")
     Box(
         modifier = Modifier.clip(RoundedCornerShape(50))
             .background(bg)
@@ -686,6 +691,7 @@ internal fun CompactToneSlider(
     onValueClick: (() -> Unit)? = null,
     onChange: (Float) -> Unit
 ) {
+    val rc = LocalResonaColors.current
     val ctx = LocalContext.current
     val view = LocalView.current
     var wasAtSnap by remember { mutableStateOf(snapTarget != null && abs(value - snapTarget) < 0.04f) }
@@ -693,8 +699,8 @@ internal fun CompactToneSlider(
     Column(
         modifier = modifier
             .clip(RoundedCornerShape(12.dp))
-            .background(Color.White.copy(alpha = 0.045f))
-            .border(0.5.dp, Color.White.copy(alpha = 0.09f), RoundedCornerShape(12.dp))
+            .background(rc.cardBg)
+            .border(0.5.dp, rc.cardBorder, RoundedCornerShape(12.dp))
             .padding(horizontal = 10.dp, vertical = 6.dp)
     ) {
         Row(
@@ -707,8 +713,8 @@ internal fun CompactToneSlider(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                Text(title, color = Color.White.copy(alpha = 0.82f), fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
-                if (extraChipText != null && onExtraChipClick != null) { Box(Modifier.clip(RoundedCornerShape(6.dp)).background(Color.White.copy(alpha = 0.08f)).clickable { onExtraChipClick() }.padding(horizontal = 5.dp, vertical = 1.dp)) { Text(extraChipText, color = Color.White.copy(alpha = 0.68f), fontSize = 9.5.sp, fontWeight = FontWeight.Bold) } }
+                Text(title, color = rc.ink.copy(alpha = 0.82f), fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
+                if (extraChipText != null && onExtraChipClick != null) { Box(Modifier.clip(RoundedCornerShape(6.dp)).background(rc.ink.copy(alpha = 0.08f)).clickable { onExtraChipClick() }.padding(horizontal = 5.dp, vertical = 1.dp)) { Text(extraChipText, color = rc.ink.copy(alpha = 0.68f), fontSize = 9.5.sp, fontWeight = FontWeight.Bold) } }
             }
             ValueBadgeChip(valueText, accent, enabled = true, editable = onValueClick != null)
         }
@@ -727,7 +733,7 @@ internal fun CompactToneSlider(
             colors = SliderDefaults.colors(
                 thumbColor = accent,
                 activeTrackColor = accent,
-                inactiveTrackColor = Color.White.copy(alpha = 0.14f)
+                inactiveTrackColor = rc.ink.copy(alpha = 0.14f)
             ),
             modifier = Modifier.fillMaxWidth().height(28.dp)
         )

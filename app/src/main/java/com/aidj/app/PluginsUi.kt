@@ -52,6 +52,7 @@ private fun capabilityLabel(cap: String, en: Boolean): String = when (cap) {
 
 @Composable
 fun PluginsSettingsContent(accent: Color) {
+    val rc = LocalResonaColors.current
     val en = LocalStrings.current.isEn
     val ctx = LocalContext.current
     val view = LocalView.current
@@ -79,9 +80,9 @@ fun PluginsSettingsContent(accent: Color) {
 
     val installedPkgs = remember(st.installed) { st.installed.mapTo(HashSet()) { it.packageName } }
     val fieldColors = OutlinedTextFieldDefaults.colors(
-        focusedBorderColor = accent, unfocusedBorderColor = Color.White.copy(alpha = 0.20f),
-        focusedTextColor = Color.White, unfocusedTextColor = Color.White, cursorColor = accent,
-        focusedContainerColor = Color.White.copy(alpha = 0.05f), unfocusedContainerColor = Color.White.copy(alpha = 0.03f)
+        focusedBorderColor = accent, unfocusedBorderColor = rc.ink.copy(alpha = 0.20f),
+        focusedTextColor = rc.ink, unfocusedTextColor = rc.ink, cursorColor = accent,
+        focusedContainerColor = rc.ink.copy(alpha = 0.05f), unfocusedContainerColor = rc.ink.copy(alpha = 0.03f)
     )
 
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -100,7 +101,7 @@ fun PluginsSettingsContent(accent: Color) {
             Column(Modifier.weight(1f)) {
                 Text(
                     if (en) "Companion APK Modules" else "Подключаемые APK-модули",
-                    color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold
+                    color = rc.ink, fontSize = 14.sp, fontWeight = FontWeight.Bold
                 )
                 Text(
                     if (st.installed.isEmpty()) {
@@ -115,12 +116,12 @@ fun PluginsSettingsContent(accent: Color) {
                 )
             }
             Box(
-                Modifier.size(34.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.10f))
+                Modifier.size(34.dp).clip(CircleShape).background(rc.ink.copy(alpha = 0.10f))
                     .clickable(enabled = !st.isRefreshing) { Haptics.tick(ctx, view); PluginManager.refreshCatalog(ctx) },
                 contentAlignment = Alignment.Center
             ) {
                 if (st.isRefreshing) CircularProgressIndicator(Modifier.size(15.dp), strokeWidth = 2.dp, color = accent)
-                else IconRefresh(Color.White, 16.dp)
+                else IconRefresh(rc.ink, 16.dp)
             }
         }
 
@@ -128,21 +129,21 @@ fun PluginsSettingsContent(accent: Color) {
         if (st.installed.isNotEmpty()) {
             Text(
                 if (en) "INSTALLED MODULES" else "УСТАНОВЛЕННЫЕ МОДУЛИ",
-                color = Color.White.copy(alpha = 0.48f), fontSize = 10.5.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.9.sp,
+                color = rc.ink.copy(alpha = 0.48f), fontSize = 10.5.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.9.sp,
                 modifier = Modifier.padding(start = 4.dp)
             )
             st.installed.forEach { pl ->
                 Column(
                     Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
-                        .background(Color.White.copy(alpha = 0.05f))
-                        .border(0.7.dp, if (pl.enabled) accent.copy(alpha = 0.42f) else Color.White.copy(alpha = 0.09f), RoundedCornerShape(14.dp))
+                        .background(rc.cardBg)
+                        .border(0.7.dp, if (pl.enabled) accent.copy(alpha = 0.42f) else rc.ink.copy(alpha = 0.09f), RoundedCornerShape(14.dp))
                         .padding(13.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
                         Column(Modifier.weight(1f).padding(end = 8.dp)) {
-                            Text(pl.name, color = Color.White, fontSize = 14.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text("v${pl.versionName} · ${pl.packageName}", color = Color.White.copy(alpha = 0.50f), fontSize = 10.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(pl.name, color = rc.ink, fontSize = 14.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text("v${pl.versionName} · ${pl.packageName}", color = rc.ink.copy(alpha = 0.50f), fontSize = 10.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                         Switch(
                             checked = pl.enabled,
@@ -151,11 +152,11 @@ fun PluginsSettingsContent(accent: Color) {
                                 if (on) runWithHeavyWarning(pl.name) { PluginManager.setPluginEnabled(pl.id, true) }
                                 else PluginManager.setPluginEnabled(pl.id, false)
                             },
-                            colors = SwitchDefaults.colors(checkedTrackColor = accent, checkedThumbColor = Color(0xFF0A0B0F))
+                            colors = SwitchDefaults.colors(checkedTrackColor = accent, checkedThumbColor = onAccentColor(accent), uncheckedTrackColor = rc.chipBg, uncheckedThumbColor = rc.inkAlpha(0.55f), uncheckedBorderColor = rc.cardBorder)
                         )
                     }
                     if (pl.description.isNotBlank()) {
-                        Text(pl.description, color = Color.White.copy(alpha = 0.72f), fontSize = 12.sp, lineHeight = 16.sp)
+                        Text(pl.description, color = rc.ink.copy(alpha = 0.72f), fontSize = 12.sp, lineHeight = 16.sp)
                     }
                     if (pl.capabilities.isNotEmpty()) {
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -169,14 +170,14 @@ fun PluginsSettingsContent(accent: Color) {
                     if (ResonaPluginContract.CAP_STEM_SPLIT in pl.capabilities && pl.enabled) {
                         Column(
                             Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
-                                .background(Color.White.copy(alpha = 0.04f))
-                                .border(0.6.dp, Color.White.copy(alpha = 0.09f), RoundedCornerShape(10.dp))
+                                .background(rc.cardBg)
+                                .border(0.6.dp, rc.cardBorder, RoundedCornerShape(10.dp))
                                 .padding(10.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             Text(
                                 if (en) "MDX-Net Model" else "Модель разделения (MDX-Net)",
-                                color = Color.White.copy(alpha = 0.72f), fontSize = 11.sp, fontWeight = FontWeight.SemiBold
+                                color = rc.ink.copy(alpha = 0.72f), fontSize = 11.sp, fontWeight = FontWeight.SemiBold
                             )
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                 listOf(
@@ -186,15 +187,15 @@ fun PluginsSettingsContent(accent: Color) {
                                     val sel = st.stemModel == id
                                     Box(
                                         Modifier.weight(1f).clip(RoundedCornerShape(8.dp))
-                                            .background(if (sel) accent.copy(alpha = 0.24f) else Color.White.copy(alpha = 0.05f))
-                                            .border(0.8.dp, if (sel) accent else Color.White.copy(alpha = 0.12f), RoundedCornerShape(8.dp))
+                                            .background(if (sel) accent.copy(alpha = 0.24f) else rc.ink.copy(alpha = 0.05f))
+                                            .border(0.8.dp, if (sel) accent else rc.ink.copy(alpha = 0.12f), RoundedCornerShape(8.dp))
                                             .clickable { Haptics.tick(ctx, view); PluginManager.setStemModel(ctx, id) }
                                             .padding(vertical = 7.dp, horizontal = 6.dp),
                                         contentAlignment = Alignment.Center
                                     ) {
                                         Text(
                                             label,
-                                            color = if (sel) accent else Color.White.copy(alpha = 0.78f),
+                                            color = if (sel) accent else rc.ink.copy(alpha = 0.78f),
                                             fontSize = 11.sp, fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium,
                                             maxLines = 1, overflow = TextOverflow.Ellipsis
                                         )
@@ -209,18 +210,18 @@ fun PluginsSettingsContent(accent: Color) {
                                 Column(Modifier.weight(1f).padding(end = 8.dp)) {
                                     Text(
                                         if (en) "Clean vocals for Neural Lyrics" else "Чистить вокал для Neural Lyrics",
-                                        color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold
+                                        color = rc.ink, fontSize = 12.sp, fontWeight = FontWeight.SemiBold
                                     )
                                     Text(
                                         if (en) "Feeds isolated acapella to CTC & Duet (slower, studio-grade)"
                                         else "Подаёт чистую акапеллу в нейро-синк и дуэты (дольше, но точнее)",
-                                        color = Color.White.copy(alpha = 0.54f), fontSize = 10.5.sp, lineHeight = 14.sp
+                                        color = rc.ink.copy(alpha = 0.54f), fontSize = 10.5.sp, lineHeight = 14.sp
                                     )
                                 }
                                 Switch(
                                     checked = st.useStemsForLyrics,
                                     onCheckedChange = { on -> Haptics.tick(ctx, view); PluginManager.setUseStemsForLyrics(ctx, on) },
-                                    colors = SwitchDefaults.colors(checkedTrackColor = accent, checkedThumbColor = Color(0xFF0A0B0F))
+                                    colors = SwitchDefaults.colors(checkedTrackColor = accent, checkedThumbColor = onAccentColor(accent), uncheckedTrackColor = rc.chipBg, uncheckedThumbColor = rc.inkAlpha(0.55f), uncheckedBorderColor = rc.cardBorder)
                                 )
                             }
                             Row(
@@ -231,18 +232,18 @@ fun PluginsSettingsContent(accent: Color) {
                                 Column(Modifier.weight(1f).padding(end = 8.dp)) {
                                     Text(
                                         if (en) "Clean Stem DJ transitions" else "Стем-переходы в DJ-микшере",
-                                        color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold
+                                        color = rc.ink, fontSize = 12.sp, fontWeight = FontWeight.SemiBold
                                     )
                                     Text(
                                         if (en) "Pre-strips vocals on track outro in background (Fast, ~15s)"
                                         else "В фоне убирает вокал на стыке треков перед миксом (Fast, ~15с)",
-                                        color = Color.White.copy(alpha = 0.54f), fontSize = 10.5.sp, lineHeight = 14.sp
+                                        color = rc.ink.copy(alpha = 0.54f), fontSize = 10.5.sp, lineHeight = 14.sp
                                     )
                                 }
                                 Switch(
                                     checked = st.useStemsForDj,
                                     onCheckedChange = { on -> Haptics.tick(ctx, view); PluginManager.setUseStemsForDj(ctx, on) },
-                                    colors = SwitchDefaults.colors(checkedTrackColor = accent, checkedThumbColor = Color(0xFF0A0B0F))
+                                    colors = SwitchDefaults.colors(checkedTrackColor = accent, checkedThumbColor = onAccentColor(accent), uncheckedTrackColor = rc.chipBg, uncheckedThumbColor = rc.inkAlpha(0.55f), uncheckedBorderColor = rc.cardBorder)
                                 )
                             }
                         }
@@ -259,7 +260,7 @@ fun PluginsSettingsContent(accent: Color) {
                             },
                             shape = RoundedCornerShape(10.dp), contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
                             modifier = Modifier.weight(1f).height(36.dp)
-                        ) { Text(if (en) "Test IPC" else "Проверить", color = Color.White, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold) }
+                        ) { Text(if (en) "Test IPC" else "Проверить", color = rc.ink, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold) }
                         OutlinedButton(
                             onClick = {
                                 Haptics.tick(ctx, view)
@@ -269,7 +270,7 @@ fun PluginsSettingsContent(accent: Color) {
                             },
                             shape = RoundedCornerShape(10.dp), contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
                             modifier = Modifier.weight(1f).height(36.dp)
-                        ) { Text(if (en) "App Info" else "О пакете", color = Color.White.copy(alpha = 0.85f), fontSize = 11.5.sp) }
+                        ) { Text(if (en) "App Info" else "О пакете", color = rc.ink.copy(alpha = 0.85f), fontSize = 11.5.sp) }
                     }
                 }
             }
@@ -278,7 +279,7 @@ fun PluginsSettingsContent(accent: Color) {
         // Available modules catalog
         Text(
             if (en) "AVAILABLE MODULES" else "ДОСТУПНЫЕ МОДУЛИ",
-            color = Color.White.copy(alpha = 0.48f), fontSize = 10.5.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.9.sp,
+            color = rc.ink.copy(alpha = 0.48f), fontSize = 10.5.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.9.sp,
             modifier = Modifier.padding(start = 4.dp)
         )
 
@@ -290,13 +291,13 @@ fun PluginsSettingsContent(accent: Color) {
             val isDl = st.downloadingId == item.id
             Column(
                 Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
-                    .background(Color.White.copy(alpha = 0.045f))
-                    .border(0.6.dp, Color.White.copy(alpha = 0.09f), RoundedCornerShape(14.dp))
+                    .background(rc.cardBg)
+                    .border(0.6.dp, rc.cardBorder, RoundedCornerShape(14.dp))
                     .padding(13.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text(item.name, color = Color.White, fontSize = 14.5.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                    Text(item.name, color = rc.ink, fontSize = 14.5.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
                     if (hasUpdate) {
                         Text(
                             "v${installedPl!!.versionName} → v$catalogVer",
@@ -312,13 +313,13 @@ fun PluginsSettingsContent(accent: Color) {
                         }
                     } else if (item.sizeLabel.isNotBlank()) {
                         val meta = if (catalogVer.isNotBlank()) "v$catalogVer · ${item.sizeLabel}" else item.sizeLabel
-                        Text(meta, color = Color.White.copy(alpha = 0.55f), fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                        Text(meta, color = rc.ink.copy(alpha = 0.55f), fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
                     }
                 }
-                Text(if (en) item.descEn else item.descRu, color = Color.White.copy(alpha = 0.68f), fontSize = 12.sp, lineHeight = 16.sp)
+                Text(if (en) item.descEn else item.descRu, color = rc.ink.copy(alpha = 0.68f), fontSize = 12.sp, lineHeight = 16.sp)
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     item.capabilities.forEach { cap ->
-                        Box(Modifier.clip(RoundedCornerShape(50)).background(Color.White.copy(alpha = 0.08f)).padding(horizontal = 8.dp, vertical = 3.dp)) {
+                        Box(Modifier.clip(RoundedCornerShape(50)).background(rc.ink.copy(alpha = 0.08f)).padding(horizontal = 8.dp, vertical = 3.dp)) {
                             Text(capabilityLabel(cap, en), color = accent, fontSize = 10.sp, fontWeight = FontWeight.Bold)
                         }
                     }
@@ -327,7 +328,7 @@ fun PluginsSettingsContent(accent: Color) {
                 if (isDl) {
                     LinearProgressIndicator(
                         progress = { st.downloadProgress.coerceIn(0f, 1f) },
-                        color = accent, trackColor = Color.White.copy(alpha = 0.14f),
+                        color = accent, trackColor = rc.ink.copy(alpha = 0.14f),
                         modifier = Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(50))
                     )
                     OutlinedButton(
@@ -354,7 +355,7 @@ fun PluginsSettingsContent(accent: Color) {
                                         hasUpdate -> if (en) "Update APK" else "Обновить APK"
                                         else -> if (en) "Download APK" else "Скачать APK"
                                     }
-                                    Text(lbl, color = Color(0xFF0A0B0F), fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                    Text(lbl, color = onAccentColor(accent), fontSize = 12.sp, fontWeight = FontWeight.Bold)
                                 }
                             } else {
                                 OutlinedButton(
@@ -367,7 +368,7 @@ fun PluginsSettingsContent(accent: Color) {
                                     enabled = st.downloadingId == null,
                                     shape = RoundedCornerShape(10.dp), modifier = Modifier.weight(1.25f).height(38.dp)
                                 ) {
-                                    Text(if (en) "Reinstall" else "Переустановить", color = Color.White.copy(alpha = 0.85f), fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                    Text(if (en) "Reinstall" else "Переустановить", color = rc.ink.copy(alpha = 0.85f), fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                                 }
                             }
                         }
@@ -375,7 +376,7 @@ fun PluginsSettingsContent(accent: Color) {
                             onClick = { Haptics.tick(ctx, view); PluginManager.openExternalUrl(ctx, item.pageUrl) },
                             shape = RoundedCornerShape(10.dp), modifier = Modifier.weight(1f).height(38.dp)
                         ) {
-                            Text(if (item.apkUrl.isBlank()) (if (en) "GitHub Releases →" else "Релизы GitHub →") else "GitHub", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                            Text(if (item.apkUrl.isBlank()) (if (en) "GitHub Releases →" else "Релизы GitHub →") else "GitHub", color = rc.ink, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                         }
                     }
                 }
@@ -385,8 +386,8 @@ fun PluginsSettingsContent(accent: Color) {
         // Install from direct APK link
         Column(
             Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
-                .background(Color.White.copy(alpha = 0.045f))
-                .border(0.6.dp, Color.White.copy(alpha = 0.09f), RoundedCornerShape(14.dp))
+                .background(rc.cardBg)
+                .border(0.6.dp, rc.cardBorder, RoundedCornerShape(14.dp))
                 .padding(13.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
@@ -394,14 +395,14 @@ fun PluginsSettingsContent(accent: Color) {
                 Modifier.fillMaxWidth().clickable { Haptics.tick(ctx, view); showCustomUrl = !showCustomUrl },
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Text(if (en) "Install plugin APK from URL" else "Установить APK-плагин по ссылке", color = Color.White, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold)
+                Text(if (en) "Install plugin APK from URL" else "Установить APK-плагин по ссылке", color = rc.ink, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold)
                 Text(if (showCustomUrl) "▴" else "▾", color = accent, fontSize = 15.sp, fontWeight = FontWeight.Bold)
             }
             AnimatedVisibility(visible = showCustomUrl) {
                 Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(
                         value = customUrl, onValueChange = { customUrl = it },
-                        placeholder = { Text("https://.../resona-plugin.apk", color = Color.White.copy(alpha = 0.35f), fontSize = 12.sp) },
+                        placeholder = { Text("https://.../resona-plugin.apk", color = rc.ink.copy(alpha = 0.35f), fontSize = 12.sp) },
                         singleLine = true, shape = RoundedCornerShape(12.dp), colors = fieldColors, modifier = Modifier.fillMaxWidth()
                     )
                     Button(
@@ -409,7 +410,7 @@ fun PluginsSettingsContent(accent: Color) {
                         enabled = customUrl.isNotBlank() && st.downloadingId == null,
                         colors = ButtonDefaults.buttonColors(containerColor = accent),
                         shape = RoundedCornerShape(10.dp), modifier = Modifier.fillMaxWidth().height(40.dp)
-                    ) { Text(if (en) "Download & Install" else "Скачать и установить", color = Color(0xFF0A0B0F), fontWeight = FontWeight.Bold, fontSize = 12.5.sp) }
+                    ) { Text(if (en) "Download & Install" else "Скачать и установить", color = onAccentColor(accent), fontWeight = FontWeight.Bold, fontSize = 12.5.sp) }
                 }
             }
         }
@@ -417,8 +418,8 @@ fun PluginsSettingsContent(accent: Color) {
         // Developer API v1 spec
         Column(
             Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
-                .background(Color.White.copy(alpha = 0.035f))
-                .border(0.6.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(14.dp))
+                .background(rc.cardBg)
+                .border(0.6.dp, rc.cardBorder, RoundedCornerShape(14.dp))
                 .padding(13.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
@@ -426,8 +427,8 @@ fun PluginsSettingsContent(accent: Color) {
                 Modifier.fillMaxWidth().clickable { Haptics.tick(ctx, view); showApiInfo = !showApiInfo },
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Text(if (en) "Resona Plugin API v${ResonaPluginContract.API_VERSION} (For Devs)" else "Resona Plugin API v${ResonaPluginContract.API_VERSION} (Спецификация)", color = Color.White.copy(alpha = 0.85f), fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
-                Text(if (showApiInfo) "▴" else "▾", color = Color.White.copy(alpha = 0.6f), fontSize = 14.sp)
+                Text(if (en) "Resona Plugin API v${ResonaPluginContract.API_VERSION} (For Devs)" else "Resona Plugin API v${ResonaPluginContract.API_VERSION} (Спецификация)", color = rc.ink.copy(alpha = 0.85f), fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+                Text(if (showApiInfo) "▴" else "▾", color = rc.ink.copy(alpha = 0.6f), fontSize = 14.sp)
             }
             AnimatedVisibility(visible = showApiInfo) {
                 Text(
@@ -435,7 +436,7 @@ fun PluginsSettingsContent(accent: Color) {
                         "Meta: ${ResonaPluginContract.META_ID}, ${ResonaPluginContract.META_NAME}, ${ResonaPluginContract.META_CAPABILITIES}\n" +
                         "Caps: lyrics_align, duet_split, stem_separation\n" +
                         "IPC: Messenger (PING=1, ALIGN=10 -> PROGRESS=11 / RESULT=12)",
-                    color = Color.White.copy(alpha = 0.62f),
+                    color = rc.ink.copy(alpha = 0.62f),
                     fontSize = 10.5.sp,
                     lineHeight = 15.sp,
                     fontFamily = FontFamily.Monospace
@@ -449,9 +450,9 @@ fun PluginsSettingsContent(accent: Color) {
     pendingHeavyAction?.let { act ->
         AlertDialog(
             onDismissRequest = { pendingHeavyAction = null },
-            containerColor = Color(0xFF141824),
-            titleContentColor = Color.White,
-            textContentColor = Color.White.copy(alpha = 0.86f),
+            containerColor = rc.dialogBg,
+            titleContentColor = rc.ink,
+            textContentColor = rc.ink.copy(alpha = 0.86f),
             title = {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     IconSparkle(Color(0xFFF59E0B), 20.dp)
@@ -480,12 +481,12 @@ fun PluginsSettingsContent(accent: Color) {
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFF59E0B))
                 ) {
-                    Text(if (en) "Continue" else "Продолжить", color = Color(0xFF0A0B0F), fontWeight = FontWeight.Bold)
+                    Text(if (en) "Continue" else "Продолжить", color = onAccentColor(accent), fontWeight = FontWeight.Bold)
                 }
             },
             dismissButton = {
                 TextButton(onClick = { Haptics.tick(ctx, view); pendingHeavyAction = null }) {
-                    Text(if (en) "Cancel" else "Отмена", color = Color.White.copy(alpha = 0.72f))
+                    Text(if (en) "Cancel" else "Отмена", color = rc.ink.copy(alpha = 0.72f))
                 }
             }
         )

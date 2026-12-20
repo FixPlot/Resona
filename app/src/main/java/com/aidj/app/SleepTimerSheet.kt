@@ -146,6 +146,7 @@ fun SleepTimerModalSheet(
     onCancel: () -> Unit,
     onDismiss: () -> Unit
 ) {
+    val rc = LocalResonaColors.current
     val en = LocalStrings.current.isEn
     val ctx = LocalContext.current
     val view = LocalView.current
@@ -207,8 +208,8 @@ fun SleepTimerModalSheet(
     ModalBottomSheet(
         onDismissRequest = { keyboard?.hide(); onDismiss() },
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        containerColor = Color(0xFF11141D),
-        contentColor = Color.White
+        containerColor = rc.sheetBg,
+        contentColor = rc.ink
     ) {
         BindWindowVolumeKeys(accent = accent)
         Column(
@@ -239,7 +240,7 @@ fun SleepTimerModalSheet(
                     )
                     Text(
                         if (en) "Smooth 10s fade-out before pausing" else "Плавное 10-сек затухание перед паузой",
-                        color = Color.White.copy(alpha = 0.54f),
+                        color = rc.ink.copy(alpha = 0.54f),
                         fontSize = 11.5.sp
                     )
                 }
@@ -274,7 +275,7 @@ fun SleepTimerModalSheet(
                                     timer.mode == SleepTimerMode.END_OF_QUEUE -> if (en) "End of queue (${timer.tracksLeft} left)" else "Конец очереди (ост. ${timer.tracksLeft})"
                                     else -> if (en) "Time remaining" else "Осталось до паузы"
                                 },
-                                color = Color.White.copy(alpha = 0.72f),
+                                color = rc.ink.copy(alpha = 0.72f),
                                 fontSize = 11.5.sp,
                                 fontWeight = FontWeight.Medium
                             )
@@ -305,12 +306,12 @@ fun SleepTimerModalSheet(
                                     modifier = Modifier
                                         .weight(1f)
                                         .clip(RoundedCornerShape(10.dp))
-                                        .background(Color.White.copy(alpha = 0.08f))
+                                        .background(rc.ink.copy(alpha = 0.08f))
                                         .clickable { Haptics.tick(ctx, view); onAddMinutes(delta) }
                                         .padding(vertical = 6.dp),
                                     contentAlignment = Alignment.Center
                                 ) {
-                                    Text(if (en) "+$delta min" else "+$delta мин", color = Color.White.copy(alpha = 0.92f), fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+                                    Text(if (en) "+$delta min" else "+$delta мин", color = rc.ink.copy(alpha = 0.92f), fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
                                 }
                             }
                         }
@@ -325,7 +326,7 @@ fun SleepTimerModalSheet(
                 subtitle = chosenTimeStr,
                 selected = selectedMode == SleepTimerMode.AT_TIME,
                 accent = accent,
-                icon = { IconClock(if (selectedMode == SleepTimerMode.AT_TIME) accent else Color.White.copy(alpha = 0.78f), 19.dp) },
+                icon = { IconClock(if (selectedMode == SleepTimerMode.AT_TIME) accent else rc.ink.copy(alpha = 0.78f), 19.dp) },
                 onSelect = { Haptics.tick(ctx, view); selectedMode = SleepTimerMode.AT_TIME }
             ) {
                 Column(Modifier.fillMaxWidth().padding(top = 10.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
@@ -376,7 +377,7 @@ fun SleepTimerModalSheet(
                             val sel = parsedTargetHour == hm.first && parsedTargetMin == hm.second && targetHourText.isNotEmpty()
                             Box(
                                 Modifier.weight(1f).clip(RoundedCornerShape(9.dp))
-                                    .background(if (sel) accent else Color.White.copy(alpha = 0.07f))
+                                    .background(if (sel) accent else rc.ink.copy(alpha = 0.07f))
                                     .clickable {
                                         Haptics.tick(ctx, view)
                                         keyboard?.hide()
@@ -386,7 +387,7 @@ fun SleepTimerModalSheet(
                                     .padding(vertical = 6.dp),
                                 contentAlignment = Alignment.Center
                             ) {
-                                Text(lbl, color = if (sel) Color(0xFF0A0B0F) else Color.White.copy(alpha = 0.85f), fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+                                Text(lbl, color = if (sel) onAccentColor(accent) else rc.ink.copy(alpha = 0.85f), fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
                             }
                         }
                     }
@@ -400,7 +401,7 @@ fun SleepTimerModalSheet(
                 subtitle = elapsedStr,
                 selected = selectedMode == SleepTimerMode.COUNTDOWN,
                 accent = accent,
-                icon = { IconElapsedPie(if (selectedMode == SleepTimerMode.COUNTDOWN) accent else Color.White.copy(alpha = 0.78f), 19.dp) },
+                icon = { IconElapsedPie(if (selectedMode == SleepTimerMode.COUNTDOWN) accent else rc.ink.copy(alpha = 0.78f), 19.dp) },
                 onSelect = { Haptics.tick(ctx, view); selectedMode = SleepTimerMode.COUNTDOWN }
             ) {
                 Column(Modifier.fillMaxWidth().padding(top = 10.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
@@ -459,7 +460,7 @@ fun SleepTimerModalSheet(
                             }
                             Box(
                                 Modifier.weight(1f).clip(RoundedCornerShape(9.dp))
-                                    .background(if (sel) accent else Color.White.copy(alpha = 0.07f))
+                                    .background(if (sel) accent else rc.ink.copy(alpha = 0.07f))
                                     .clickable {
                                         Haptics.tick(ctx, view)
                                         keyboard?.hide()
@@ -469,7 +470,7 @@ fun SleepTimerModalSheet(
                                     .padding(vertical = 6.dp),
                                 contentAlignment = Alignment.Center
                             ) {
-                                Text(lbl, color = if (sel) Color(0xFF0A0B0F) else Color.White.copy(alpha = 0.85f), fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                Text(lbl, color = if (sel) onAccentColor(accent) else rc.ink.copy(alpha = 0.85f), fontSize = 11.sp, fontWeight = FontWeight.Bold)
                             }
                         }
                     }
@@ -484,7 +485,7 @@ fun SleepTimerModalSheet(
                 selected = selectedMode == SleepTimerMode.END_OF_TRACK,
                 enabled = hasCurrentTrack,
                 accent = accent,
-                icon = { IconMusicNote(if (selectedMode == SleepTimerMode.END_OF_TRACK) accent else Color.White.copy(alpha = 0.78f), 19.dp) },
+                icon = { IconMusicNote(if (selectedMode == SleepTimerMode.END_OF_TRACK) accent else rc.ink.copy(alpha = 0.78f), 19.dp) },
                 onSelect = { Haptics.tick(ctx, view); keyboard?.hide(); selectedMode = SleepTimerMode.END_OF_TRACK }
             )
 
@@ -500,7 +501,7 @@ fun SleepTimerModalSheet(
                 selected = selectedMode == SleepTimerMode.END_OF_PLAYLIST,
                 enabled = hasCurrentTrack,
                 accent = accent,
-                icon = { IconOrderList(if (selectedMode == SleepTimerMode.END_OF_PLAYLIST) accent else Color.White.copy(alpha = 0.78f), 19.dp) },
+                icon = { IconOrderList(if (selectedMode == SleepTimerMode.END_OF_PLAYLIST) accent else rc.ink.copy(alpha = 0.78f), 19.dp) },
                 onSelect = { Haptics.tick(ctx, view); keyboard?.hide(); selectedMode = SleepTimerMode.END_OF_PLAYLIST }
             )
 
@@ -512,7 +513,7 @@ fun SleepTimerModalSheet(
                 selected = selectedMode == SleepTimerMode.END_OF_QUEUE,
                 enabled = hasCurrentTrack,
                 accent = accent,
-                icon = { IconQueueEnd(if (selectedMode == SleepTimerMode.END_OF_QUEUE) accent else Color.White.copy(alpha = 0.78f), 19.dp) },
+                icon = { IconQueueEnd(if (selectedMode == SleepTimerMode.END_OF_QUEUE) accent else rc.ink.copy(alpha = 0.78f), 19.dp) },
                 onSelect = { Haptics.tick(ctx, view); keyboard?.hide(); selectedMode = SleepTimerMode.END_OF_QUEUE }
             )
 
@@ -522,7 +523,7 @@ fun SleepTimerModalSheet(
                 } else {
                     if (en) "Timer is active · tap Update to apply" else "Таймер активен · нажми «Обновить» для изменений"
                 },
-                color = Color.White.copy(alpha = 0.56f),
+                color = rc.ink.copy(alpha = 0.56f),
                 fontSize = 12.sp,
                 modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
             )
@@ -532,7 +533,7 @@ fun SleepTimerModalSheet(
                     onClick = { Haptics.tick(ctx, view); keyboard?.hide(); onDismiss() },
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier.weight(0.9f).height(46.dp)
-                ) { Text(if (en) "Cancel" else "Отмена", color = Color.White.copy(alpha = 0.85f), fontWeight = FontWeight.SemiBold) }
+                ) { Text(if (en) "Cancel" else "Отмена", color = rc.ink.copy(alpha = 0.85f), fontWeight = FontWeight.SemiBold) }
 
                 val canStart = when (selectedMode) {
                     SleepTimerMode.COUNTDOWN -> totalDurMins >= 1
@@ -548,7 +549,7 @@ fun SleepTimerModalSheet(
                 ) {
                     Text(
                         if (timer.isActive) (if (en) "Update" else "Обновить") else (if (en) "Start" else "Старт"),
-                        color = Color(0xFF0A0B0F),
+                        color = onAccentColor(accent),
                         fontSize = 14.sp,
                         fontWeight = FontWeight.Bold
                     )
@@ -569,14 +570,15 @@ private fun SleepRadioOptionCard(
     onSelect: () -> Unit,
     expandedContent: (@Composable () -> Unit)? = null
 ) {
+    val rc = LocalResonaColors.current
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(14.dp))
-            .background(if (selected) accent.copy(alpha = 0.11f) else Color.White.copy(alpha = 0.042f))
+            .background(if (selected) accent.copy(alpha = 0.11f) else rc.ink.copy(alpha = 0.042f))
             .border(
                 width = if (selected) 0.9.dp else 0.6.dp,
-                color = if (selected) accent.copy(alpha = 0.50f) else Color.White.copy(alpha = 0.09f),
+                color = if (selected) accent.copy(alpha = 0.50f) else rc.ink.copy(alpha = 0.09f),
                 shape = RoundedCornerShape(14.dp)
             )
             .clickable(enabled = enabled) { onSelect() }
@@ -591,7 +593,7 @@ private fun SleepRadioOptionCard(
             Column(Modifier.weight(1f)) {
                 Text(
                     title,
-                    color = if (enabled) Color.White else Color.White.copy(alpha = 0.38f),
+                    color = if (enabled) rc.ink else rc.ink.copy(alpha = 0.38f),
                     fontSize = 14.sp,
                     fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
                     maxLines = 1,
@@ -599,7 +601,7 @@ private fun SleepRadioOptionCard(
                 )
                 Text(
                     subtitle,
-                    color = if (selected) accent else Color.White.copy(alpha = if (enabled) 0.54f else 0.30f),
+                    color = if (selected) accent else rc.ink.copy(alpha = if (enabled) 0.54f else 0.30f),
                     fontSize = 11.5.sp,
                     fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
                     maxLines = 1,
@@ -612,7 +614,7 @@ private fun SleepRadioOptionCard(
                     .clip(CircleShape)
                     .border(
                         width = 2.dp,
-                        color = if (selected) accent else Color.White.copy(alpha = if (enabled) 0.36f else 0.18f),
+                        color = if (selected) accent else rc.ink.copy(alpha = if (enabled) 0.36f else 0.18f),
                         shape = CircleShape
                     ),
                 contentAlignment = Alignment.Center
@@ -647,6 +649,7 @@ private fun TimeNumberInput(
     onImeAction: () -> Unit,
     onValueChange: (String) -> Unit
 ) {
+    val rc = LocalResonaColors.current
     var focused by remember { mutableStateOf(false) }
     var tfv by remember { mutableStateOf(TextFieldValue(value, TextRange(value.length))) }
 
@@ -657,16 +660,16 @@ private fun TimeNumberInput(
     }
 
     Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(5.dp)) {
-        Text(label, color = Color.White.copy(alpha = 0.54f), fontSize = 10.5.sp, fontWeight = FontWeight.Medium)
+        Text(label, color = rc.ink.copy(alpha = 0.54f), fontSize = 10.5.sp, fontWeight = FontWeight.Medium)
         Box(
             modifier = Modifier
                 .width(96.dp)
                 .height(48.dp)
                 .clip(RoundedCornerShape(12.dp))
-                .background(if (focused) accent.copy(alpha = 0.14f) else Color.White.copy(alpha = 0.06f))
+                .background(if (focused) accent.copy(alpha = 0.14f) else rc.ink.copy(alpha = 0.06f))
                 .border(
                     width = if (focused) 1.3.dp else 0.7.dp,
-                    color = if (focused) accent else Color.White.copy(alpha = 0.15f),
+                    color = if (focused) accent else rc.ink.copy(alpha = 0.15f),
                     shape = RoundedCornerShape(12.dp)
                 ),
             contentAlignment = Alignment.Center
@@ -708,7 +711,7 @@ private fun TimeNumberInput(
                         if (tfv.text.isEmpty()) {
                             Text(
                                 placeholder,
-                                color = Color.White.copy(alpha = 0.25f),
+                                color = rc.ink.copy(alpha = 0.25f),
                                 fontSize = 22.sp,
                                 fontWeight = FontWeight.ExtraBold,
                                 textAlign = TextAlign.Center

@@ -634,6 +634,7 @@ fun UpdateModalSheet(
     accent: Color,
     onDismiss: () -> Unit
 ) {
+    val rc = LocalResonaColors.current
     val en = LocalStrings.current.isEn
     val ctx = LocalContext.current
     val view = LocalView.current
@@ -642,8 +643,8 @@ fun UpdateModalSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        containerColor = Color(0xFF11141D),
-        contentColor = Color.White
+        containerColor = rc.sheetBg,
+        contentColor = rc.ink
     ) {
         BindWindowVolumeKeys(accent = accent)
         Column(
@@ -666,12 +667,12 @@ fun UpdateModalSheet(
                 Column(Modifier.weight(1f)) {
                     Text(
                         if (en) "App Updates" else "Обновления Resona",
-                        color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold
+                        color = rc.ink, fontSize = 18.sp, fontWeight = FontWeight.Bold
                     )
                     Text(
                         if (en) "Installed: v${st.currentVersion} · GitHub Releases"
                         else "Установлена: v${st.currentVersion} · GitHub Releases",
-                        color = Color.White.copy(alpha = 0.56f), fontSize = 11.5.sp
+                        color = rc.ink.copy(alpha = 0.56f), fontSize = 11.5.sp
                     )
                 }
             }
@@ -679,7 +680,7 @@ fun UpdateModalSheet(
             if (st.isChecking) {
                 Row(
                     Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
-                        .background(Color.White.copy(alpha = 0.05f))
+                        .background(rc.cardBg)
                         .padding(16.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
@@ -687,7 +688,7 @@ fun UpdateModalSheet(
                     CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.2.dp, color = accent)
                     Text(
                         if (en) "Checking GitHub Releases..." else "Проверяю GitHub Releases...",
-                        color = Color.White.copy(alpha = 0.85f), fontSize = 13.5.sp
+                        color = rc.ink.copy(alpha = 0.85f), fontSize = 13.5.sp
                     )
                 }
             } else if (st.latest != null && st.isNewerAvailable) {
@@ -705,11 +706,11 @@ fun UpdateModalSheet(
                             color = accent, fontSize = 15.sp, fontWeight = FontWeight.ExtraBold
                         )
                         if (info.apkSizeBytes > 0L) {
-                            Text(fmtMb(info.apkSizeBytes), color = Color.White.copy(alpha = 0.65f), fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
+                            Text(fmtMb(info.apkSizeBytes), color = rc.ink.copy(alpha = 0.65f), fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
                         }
                     }
                     if (info.title.isNotBlank() && info.title != info.tagName) {
-                        Text(info.title, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                        Text(info.title, color = rc.ink, fontSize = 14.sp, fontWeight = FontWeight.Bold)
                     }
                     val notes = info.changelog.ifBlank {
                         if (en) "Bug fixes and improvements." else "Исправления и улучшения."
@@ -721,7 +722,7 @@ fun UpdateModalSheet(
                             .verticalScroll(rememberScrollState())
                             .padding(10.dp)
                     ) {
-                        Text(notes, color = Color.White.copy(alpha = 0.86f), fontSize = 12.sp, lineHeight = 17.sp)
+                        Text(notes, color = rc.ink.copy(alpha = 0.86f), fontSize = 12.sp, lineHeight = 17.sp)
                     }
 
                     AnimatedVisibility(visible = st.isDownloading) {
@@ -729,14 +730,14 @@ fun UpdateModalSheet(
                             LinearProgressIndicator(
                                 progress = { st.downloadProgress.coerceIn(0f, 1f) },
                                 color = accent,
-                                trackColor = Color.White.copy(alpha = 0.14f),
+                                trackColor = rc.ink.copy(alpha = 0.14f),
                                 modifier = Modifier.fillMaxWidth().height(5.dp).clip(RoundedCornerShape(50))
                             )
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                                 Text(
                                     if (st.totalBytes > 0L) "${fmtMb(st.downloadedBytes)} / ${fmtMb(st.totalBytes)}"
                                     else fmtMb(st.downloadedBytes),
-                                    color = Color.White.copy(alpha = 0.72f), fontSize = 11.sp
+                                    color = rc.ink.copy(alpha = 0.72f), fontSize = 11.sp
                                 )
                                 Text("${(st.downloadProgress * 100).toInt()}%", color = accent, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                             }
@@ -765,20 +766,20 @@ fun UpdateModalSheet(
                                     info.apkUrl.isNotBlank() -> if (en) "Download & Install" else "Скачать и установить"
                                     else -> if (en) "Open GitHub" else "Открыть на GitHub"
                                 },
-                                color = Color(0xFF0A0B0F), fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis
+                                color = onAccentColor(accent), fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis
                             )
                         }
                         OutlinedButton(
                             onClick = { Haptics.tick(ctx, view); AppUpdater.openReleasePage(ctx, info.htmlUrl) },
                             shape = RoundedCornerShape(12.dp),
                             modifier = Modifier.weight(0.75f).height(46.dp)
-                        ) { Text("GitHub", color = Color.White, fontSize = 12.5.sp) }
+                        ) { Text("GitHub", color = rc.ink, fontSize = 12.5.sp) }
                     }
                 }
 
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                     TextButton(onClick = { Haptics.tick(ctx, view); AppUpdater.skipVersion(info.tagName); onDismiss() }) {
-                        Text(if (en) "Skip this version" else "Пропустить эту версию", color = Color.White.copy(alpha = 0.56f), fontSize = 12.sp)
+                        Text(if (en) "Skip this version" else "Пропустить эту версию", color = rc.ink.copy(alpha = 0.56f), fontSize = 12.sp)
                     }
                     TextButton(onClick = { Haptics.tick(ctx, view); AppUpdater.checkNow(ctx, silent = false) }) {
                         Text(if (en) "Recheck" else "Проверить снова", color = accent, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
@@ -787,8 +788,8 @@ fun UpdateModalSheet(
             } else {
                 Column(
                     Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
-                        .background(Color.White.copy(alpha = 0.045f))
-                        .border(0.6.dp, Color.White.copy(alpha = 0.09f), RoundedCornerShape(14.dp))
+                        .background(rc.cardBg)
+                        .border(0.6.dp, rc.cardBorder, RoundedCornerShape(14.dp))
                         .padding(14.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
@@ -800,7 +801,7 @@ fun UpdateModalSheet(
                             Text(
                                 if (en) "Resona v${st.currentVersion} is up to date"
                                 else "Установлена актуальная версия v${st.currentVersion}",
-                                color = Color.White, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold
+                                color = rc.ink, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold
                             )
                         }
                     }
@@ -811,12 +812,12 @@ fun UpdateModalSheet(
                         colors = ButtonDefaults.buttonColors(containerColor = accent),
                         shape = RoundedCornerShape(12.dp),
                         modifier = Modifier.weight(1f).height(44.dp)
-                    ) { Text(if (en) "Check again" else "Проверить", color = Color(0xFF0A0B0F), fontWeight = FontWeight.Bold) }
+                    ) { Text(if (en) "Check again" else "Проверить", color = onAccentColor(accent), fontWeight = FontWeight.Bold) }
                     OutlinedButton(
                         onClick = { Haptics.tick(ctx, view); AppUpdater.openReleasePage(ctx) },
                         shape = RoundedCornerShape(12.dp),
                         modifier = Modifier.weight(0.9f).height(44.dp)
-                    ) { Text("GitHub", color = Color.White) }
+                    ) { Text("GitHub", color = rc.ink) }
                 }
             }
         }

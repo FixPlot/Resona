@@ -72,6 +72,7 @@ fun EqualizerScreenContent(
     onImportPreset: () -> Unit = {},
     onOpenAudioSettings: () -> Unit = {}
 ) {
+    val rc = LocalResonaColors.current
     val en = LocalStrings.current.isEn
     val ctx = LocalContext.current
     val view = LocalView.current
@@ -100,7 +101,7 @@ fun EqualizerScreenContent(
     Column(
         Modifier
             .fillMaxSize()
-            .background(Color(0xFF0A0D14).copy(alpha = if (th.bottomGradStrength > 0 && th.bottomGradForLists) 0.48f else 0.78f))
+            .background(rc.surface.copy(alpha = if (th.bottomGradStrength > 0 && th.bottomGradForLists) 0.48f else 0.78f))
             .statusBarsPadding()
     ) {
         val eqLand = isLandscapeLayout()
@@ -116,8 +117,8 @@ fun EqualizerScreenContent(
                 modifier = Modifier
                     .tourTarget("eq_tabs")
                     .clip(RoundedCornerShape(50))
-                    .background(Color.White.copy(alpha = 0.06f))
-                    .border(0.5.dp, Color.White.copy(alpha = 0.09f), RoundedCornerShape(50))
+                    .background(rc.ink.copy(alpha = 0.06f))
+                    .border(0.5.dp, rc.cardBorder, RoundedCornerShape(50))
                     .padding(3.dp),
                 horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
@@ -188,8 +189,9 @@ internal fun PageMiniPill(
     accent: Color,
     onClick: () -> Unit
 ) {
+    val rc = LocalResonaColors.current
     val bg by animateColorAsState(if (selected) accent.copy(alpha = 0.22f) else Color.Transparent, tween(180), label = "pmp")
-    val tc by animateColorAsState(if (selected) accent else Color.White.copy(alpha = 0.62f), tween(180), label = "pmt")
+    val tc by animateColorAsState(if (selected) accent else rc.ink.copy(alpha = 0.62f), tween(180), label = "pmt")
     Row(
         modifier = Modifier
             .clip(RoundedCornerShape(50))
@@ -217,6 +219,7 @@ private fun EqualizerMainPage(
     onImportPreset: () -> Unit,
     onRequestNumericEdit: (NumericEditRequest) -> Unit
 ) {
+    val rc = LocalResonaColors.current
     val en = LocalStrings.current.isEn
     val ctx = LocalContext.current
     val view = LocalView.current
@@ -311,7 +314,7 @@ private fun EqualizerMainPage(
             Column(Modifier.weight(1f).padding(end = 6.dp)) {
                 Text(
                     if (en) "Equalizer" else "Эквалайзер",
-                    fontSize = 20.sp, fontWeight = FontWeight.Bold, color = Color.White
+                    fontSize = 20.sp, fontWeight = FontWeight.Bold, color = rc.ink
                 )
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                     Text(
@@ -323,7 +326,7 @@ private fun EqualizerMainPage(
                             })
                             if (profilesOn) append(" · " + routeLabel(activeRoute, activeDev, en))
                         },
-                        fontSize = 11.sp, color = Color.White.copy(alpha = 0.55f),
+                        fontSize = 11.sp, color = rc.ink.copy(alpha = 0.55f),
                         maxLines = 1, modifier = Modifier.weight(1f, fill = false)
                     )
                     LimiterStatusBadge(cfg.limiter, cfg.anyDspActive, isPlaying, uiActive, accent)
@@ -381,7 +384,7 @@ private fun EqualizerMainPage(
                 )
                 Text(
                     if (en) "Bypass" else "Откл.",
-                    color = Color(0xFF0A0B0F), fontSize = 10.5.sp, fontWeight = FontWeight.Bold,
+                    color = onAccentColor(accent), fontSize = 10.5.sp, fontWeight = FontWeight.Bold,
                     modifier = Modifier.clip(RoundedCornerShape(8.dp)).background(Color(0xFFFBBF24))
                         .clickable { Haptics.snap(ctx, view); EqStore.update { it.copy(eqEnabled = false, toneEnabled = false) } }
                         .padding(horizontal = 9.dp, vertical = 4.dp)
@@ -398,8 +401,8 @@ private fun EqualizerMainPage(
         ) {
             items(customPresets, key = { "c:" + it.name }) { cp ->
                 val sel = cfg.activeCustomPreset == cp.name
-                val bg by animateColorAsState(if (sel) accent else Color.White.copy(alpha = 0.10f), tween(180), label = "cpbg")
-                val tc by animateColorAsState(if (sel) Color(0xFF0A0B0F) else Color.White.copy(alpha = 0.90f), tween(180), label = "cptc")
+                val bg by animateColorAsState(if (sel) accent else rc.ink.copy(alpha = 0.10f), tween(180), label = "cpbg")
+                val tc by animateColorAsState(if (sel) onAccentColor(accent) else rc.ink.copy(alpha = 0.90f), tween(180), label = "cptc")
                 Box(
                     modifier = Modifier.clip(RoundedCornerShape(50))
                         .background(bg)
@@ -420,8 +423,8 @@ private fun EqualizerMainPage(
             }
             items(EqPreset.entries, key = { it.name }) { preset ->
                 val sel = cfg.activeCustomPreset == null && cfg.preset == preset
-                val bg by animateColorAsState(if (sel) accent else Color.White.copy(alpha = 0.08f), tween(180), label = "pbg")
-                val tc by animateColorAsState(if (sel) Color(0xFF0A0B0F) else Color.White.copy(alpha = 0.84f), tween(180), label = "ptc")
+                val bg by animateColorAsState(if (sel) accent else rc.ink.copy(alpha = 0.08f), tween(180), label = "pbg")
+                val tc by animateColorAsState(if (sel) onAccentColor(accent) else rc.ink.copy(alpha = 0.84f), tween(180), label = "ptc")
                 Box(
                     modifier = Modifier.clip(RoundedCornerShape(50))
                         .background(bg)
@@ -458,8 +461,8 @@ private fun EqualizerMainPage(
         Box(
             modifier = Modifier.fillMaxWidth().height(boxH)
                 .clip(RoundedCornerShape(14.dp))
-                .background(Color.White.copy(alpha = 0.04f))
-                .border(0.6.dp, Color.White.copy(alpha = 0.10f), RoundedCornerShape(14.dp))
+                .background(rc.cardBg)
+                .border(0.6.dp, rc.cardBorder, RoundedCornerShape(14.dp))
                 .pointerInput(Unit) {
                     detectTapGestures { offset ->
                         if (curMode == EqMode.PARAMETRIC && curBands.isNotEmpty()) {
@@ -486,7 +489,7 @@ private fun EqualizerMainPage(
                 listOf(-6f, 0f, 6f).forEach { db ->
                     val y = midY - (db / maxDb) * (h / 2f)
                     drawLine(
-                        color = Color.White.copy(alpha = if (db == 0f) 0.14f else 0.05f),
+                        color = rc.ink.copy(alpha = if (db == 0f) 0.14f else 0.05f),
                         start = Offset(0f, y), end = Offset(w, y),
                         strokeWidth = if (db == 0f) 1.dp.toPx() else 0.7.dp.toPx()
                     )
@@ -494,7 +497,7 @@ private fun EqualizerMainPage(
                 listOf(100f, 1000f, 10000f).forEach { f ->
                     val x = freqToNorm(f) * w
                     drawLine(
-                        color = Color.White.copy(alpha = 0.05f),
+                        color = rc.ink.copy(alpha = 0.05f),
                         start = Offset(x, 0f), end = Offset(x, h),
                         strokeWidth = 0.7.dp.toPx()
                     )
@@ -511,7 +514,7 @@ private fun EqualizerMainPage(
                     val bx = i * slotW + (slotW - barW) / 2f
                     val alpha = (0.16f + v * 0.46f).coerceIn(0.14f, 0.62f)
                     drawRoundRect(
-                        color = Color.White.copy(alpha = alpha),
+                        color = rc.ink.copy(alpha = alpha),
                         topLeft = Offset(bx, midY - halfH),
                         size = Size(barW, halfH * 2f),
                         cornerRadius = CornerRadius(barW / 2f, barW / 2f)
@@ -572,7 +575,7 @@ private fun EqualizerMainPage(
                 }
                 drawPath(
                     path = strokePath,
-                    color = (if (cfg.mode == EqMode.PARAMETRIC) Color.White else accent).copy(alpha = 0.96f * curveAlpha),
+                    color = (if (cfg.mode == EqMode.PARAMETRIC) rc.ink else accent).copy(alpha = 0.96f * curveAlpha),
                     style = Stroke(width = 2.1.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
                 )
 
@@ -590,7 +593,7 @@ private fun EqualizerMainPage(
                         val r = if (isSel) 5.5.dp.toPx() else 3.6.dp.toPx()
                         if (isSel) drawCircle(col.copy(alpha = 0.30f), r * 1.9f, Offset(cx, cy))
                         drawCircle(col.copy(alpha = curveAlpha), r, Offset(cx, cy))
-                        if (isSel) drawCircle(Color.White, r * 0.42f, Offset(cx, cy))
+                        if (isSel) drawCircle(rc.ink, r * 0.42f, Offset(cx, cy))
                     }
                 }
             }
@@ -740,15 +743,15 @@ private fun EqualizerMainPage(
 
         Column(
             Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
-                .background(Color.White.copy(alpha = 0.04f))
-                .border(0.5.dp, Color.White.copy(alpha = 0.09f), RoundedCornerShape(12.dp))
+                .background(rc.cardBg)
+                .border(0.5.dp, rc.cardBorder, RoundedCornerShape(12.dp))
                 .padding(horizontal = 12.dp, vertical = 9.dp),
             verticalArrangement = Arrangement.spacedBy(7.dp)
         ) {
             val cut = remember(cfg, srForCurve, dvcHeadroom) { EqMath.computeAutoPreampCutDb(cfg, srForCurve, dvcHeadroom) }
             val dvcTag = if (cfg.dvcEnabled && dvcHeadroom > 0.1f) String.format(Locale.US, "DVC +%.1f dB · ", dvcHeadroom) else ""
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Text(if (en) "Auto-Preamp (Headroom)" else "Авто-преамп (запас)", color = Color.White, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+                Text(if (en) "Auto-Preamp (Headroom)" else "Авто-преамп (запас)", color = rc.ink, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
                 Text(
                     when {
                         cfg.autoPreampMode != AutoPreampMode.OFF && cut > 0.05f ->
@@ -757,7 +760,7 @@ private fun EqualizerMainPage(
                             dvcTag + (if (en) "Max Loudness" else "Макс. громкость")
                         else -> dvcTag + "0.0 dB"
                     },
-                    color = if (cut > 0.05f || dvcHeadroom > 0.1f) accent else Color.White.copy(alpha = 0.55f),
+                    color = if (cut > 0.05f || dvcHeadroom > 0.1f) accent else rc.ink.copy(alpha = 0.55f),
                     fontSize = 11.sp, fontWeight = FontWeight.Bold
                 )
             }
@@ -789,7 +792,7 @@ private fun EqualizerMainPage(
                 TextButton(
                     onClick = { Haptics.snap(ctx, view); EqStore.reset() },
                     contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
-                ) { Text(if (en) "Reset" else "Сброс", color = Color.White.copy(alpha = 0.72f), fontSize = 12.sp) }
+                ) { Text(if (en) "Reset" else "Сброс", color = rc.ink.copy(alpha = 0.72f), fontSize = 12.sp) }
 
                 TextButton(
                     onClick = { Haptics.tick(ctx, view); onImportPreset() },
@@ -799,7 +802,7 @@ private fun EqualizerMainPage(
                 TextButton(
                     onClick = { Haptics.tick(ctx, view); onOpenExternalEq() },
                     contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
-                ) { Text(if (en) "Ext EQ" else "Внешн.", color = Color.White.copy(alpha = 0.60f), fontSize = 12.sp) }
+                ) { Text(if (en) "Ext EQ" else "Внешн.", color = rc.ink.copy(alpha = 0.60f), fontSize = 12.sp) }
             }
         }
     }
@@ -853,20 +856,20 @@ private fun EqualizerMainPage(
         var nameInput by remember { mutableStateOf(cfg.activeCustomPreset ?: "") }
         AlertDialog(
             onDismissRequest = { showSaveDialog = false },
-            containerColor = Color(0xFF141824),
-            titleContentColor = Color.White,
-            textContentColor = Color.White,
+            containerColor = rc.dialogBg,
+            titleContentColor = rc.ink,
+            textContentColor = rc.ink,
             title = { Text(if (en) "Save EQ Preset" else "Сохранить пресет EQ", fontSize = 17.sp, fontWeight = FontWeight.Bold) },
             text = {
                 OutlinedTextField(
                     value = nameInput,
                     onValueChange = { nameInput = it },
-                    placeholder = { Text(if (en) "Preset name..." else "Название пресета...", color = Color.White.copy(alpha = 0.4f)) },
+                    placeholder = { Text(if (en) "Preset name..." else "Название пресета...", color = rc.ink.copy(alpha = 0.4f)) },
                     singleLine = true,
                     shape = RoundedCornerShape(12.dp),
                     colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = accent, unfocusedBorderColor = Color.White.copy(alpha = 0.22f),
-                        focusedTextColor = Color.White, unfocusedTextColor = Color.White, cursorColor = accent
+                        focusedBorderColor = accent, unfocusedBorderColor = rc.ink.copy(alpha = 0.22f),
+                        focusedTextColor = rc.ink, unfocusedTextColor = rc.ink, cursorColor = accent
                     ),
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -881,11 +884,11 @@ private fun EqualizerMainPage(
                         }
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = accent)
-                ) { Text(if (en) "Save" else "Сохранить", color = Color(0xFF0A0B0F), fontWeight = FontWeight.Bold) }
+                ) { Text(if (en) "Save" else "Сохранить", color = onAccentColor(accent), fontWeight = FontWeight.Bold) }
             },
             dismissButton = {
                 TextButton(onClick = { showSaveDialog = false }) {
-                    Text(if (en) "Cancel" else "Отмена", color = Color.White.copy(alpha = 0.7f))
+                    Text(if (en) "Cancel" else "Отмена", color = rc.ink.copy(alpha = 0.7f))
                 }
             }
         )
@@ -896,9 +899,9 @@ private fun EqualizerMainPage(
     presetToDelete?.let { name ->
         AlertDialog(
             onDismissRequest = { presetToDelete = null },
-            containerColor = Color(0xFF141824),
-            titleContentColor = Color.White,
-            textContentColor = Color.White.copy(alpha = 0.8f),
+            containerColor = rc.dialogBg,
+            titleContentColor = rc.ink,
+            textContentColor = rc.ink.copy(alpha = 0.8f),
             title = { Text(if (en) "Delete preset?" else "Удалить пресет?", fontSize = 17.sp, fontWeight = FontWeight.Bold) },
             text = { Text("«$name»") },
             confirmButton = {
@@ -908,7 +911,7 @@ private fun EqualizerMainPage(
             },
             dismissButton = {
                 TextButton(onClick = { presetToDelete = null }) {
-                    Text(if (en) "Cancel" else "Отмена", color = Color.White.copy(alpha = 0.7f))
+                    Text(if (en) "Cancel" else "Отмена", color = rc.ink.copy(alpha = 0.7f))
                 }
             }
         )

@@ -23,6 +23,7 @@ import androidx.compose.ui.unit.sp
 
 @Composable
 fun RadioSheetCard(st: DjUiState, accent: Color, onOpenRadioSettings: () -> Unit, onCloseSheet: () -> Unit) {
+    val rc = LocalResonaColors.current
     val en = LocalStrings.current.isEn
     val ctx = LocalContext.current
     val view = LocalView.current
@@ -32,16 +33,16 @@ fun RadioSheetCard(st: DjUiState, accent: Color, onOpenRadioSettings: () -> Unit
 
     Column(
         modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
-            .background(if (active) accent.copy(alpha = 0.09f) else Color.White.copy(alpha = 0.045f))
-            .border(0.7.dp, if (active) accent.copy(alpha = 0.44f) else Color.White.copy(alpha = 0.10f), RoundedCornerShape(14.dp))
+            .background(if (active) accent.copy(alpha = 0.09f) else rc.ink.copy(alpha = 0.045f))
+            .border(0.7.dp, if (active) accent.copy(alpha = 0.44f) else rc.ink.copy(alpha = 0.10f), RoundedCornerShape(14.dp))
             .padding(12.dp),
         verticalArrangement = Arrangement.spacedBy(9.dp)
     ) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                IconRadio(if (active) accent else Color.White.copy(alpha = 0.72f), 17.dp)
+                IconRadio(if (active) accent else rc.ink.copy(alpha = 0.72f), 17.dp)
                 Column {
-                    Text(if (en) "Discovery Radio" else "Радио · Новые треки", color = Color.White, fontSize = 13.5.sp, fontWeight = FontWeight.Bold)
+                    Text(if (en) "Discovery Radio" else "Радио · Новые треки", color = rc.ink, fontSize = 13.5.sp, fontWeight = FontWeight.Bold)
                     Text(
                         when {
                             rUi.isFetching -> rUi.statusNote.ifBlank { if (en) "Loading track..." else "Ищу трек..." }
@@ -49,7 +50,7 @@ fun RadioSheetCard(st: DjUiState, accent: Color, onOpenRadioSettings: () -> Unit
                             cfg.mode == RadioMode.ONLY -> if (en) "Endless stream of new tracks" else "Бесконечный поток новых треков"
                             else -> if (en) "Mixes fresh tracks into your Auto-Mix" else "Подмешивает новинки прямо в Auto-Mix"
                         },
-                        color = if (rUi.isFetching) accent else Color.White.copy(alpha = 0.56f),
+                        color = if (rUi.isFetching) accent else rc.ink.copy(alpha = 0.56f),
                         fontSize = 10.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis
                     )
                 }
@@ -67,14 +68,14 @@ fun RadioSheetCard(st: DjUiState, accent: Color, onOpenRadioSettings: () -> Unit
 
         AnimatedVisibility(visible = cfg.mode == RadioMode.MIX) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                Text(if (en) "Mix ratio" else "Частота новинок", color = Color.White.copy(alpha = 0.65f), fontSize = 11.sp)
+                Text(if (en) "Mix ratio" else "Частота новинок", color = rc.ink.copy(alpha = 0.65f), fontSize = 11.sp)
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     listOf(1, 2, 3, 4).forEach { n ->
                         val sel = cfg.mixEveryN == n
                         Box(
-                            Modifier.clip(RoundedCornerShape(8.dp)).background(if (sel) accent else Color.White.copy(alpha = 0.08f))
+                            Modifier.clip(RoundedCornerShape(8.dp)).background(if (sel) accent else rc.ink.copy(alpha = 0.08f))
                                 .clickable { Haptics.tick(ctx, view); RadioStore.update { it.copy(mixEveryN = n) } }.padding(horizontal = 9.dp, vertical = 4.dp)
-                        ) { Text("1:" + n, color = if (sel) Color(0xFF0A0B0F) else Color.White.copy(alpha = 0.84f), fontSize = 11.sp, fontWeight = FontWeight.Bold) }
+                        ) { Text("1:" + n, color = if (sel) onAccentColor(accent) else rc.ink.copy(alpha = 0.84f), fontSize = 11.sp, fontWeight = FontWeight.Bold) }
                     }
                 }
             }
@@ -89,8 +90,8 @@ fun RadioSheetCard(st: DjUiState, accent: Color, onOpenRadioSettings: () -> Unit
                     }
                 } else {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                        IconHeart(Color.White.copy(alpha = 0.55f), filled = false, size = 12.dp)
-                        Text(if (en) "Like track to save FLAC" else "Лайк на треке — заберёт в FLAC", color = Color.White.copy(alpha = 0.50f), fontSize = 10.5.sp)
+                        IconHeart(rc.ink.copy(alpha = 0.55f), filled = false, size = 12.dp)
+                        Text(if (en) "Like track to save FLAC" else "Лайк на треке — заберёт в FLAC", color = rc.ink.copy(alpha = 0.50f), fontSize = 10.5.sp)
                     }
                 }
                 Box(
@@ -120,6 +121,7 @@ fun RadioSheetCard(st: DjUiState, accent: Color, onOpenRadioSettings: () -> Unit
 
 @Composable
 fun RadioSettingsCard(st: DjUiState, accent: Color) {
+    val rc = LocalResonaColors.current
     val en = LocalStrings.current.isEn
     val ctx = LocalContext.current
     val view = LocalView.current
@@ -129,21 +131,21 @@ fun RadioSettingsCard(st: DjUiState, accent: Color) {
     var showKey by remember { mutableStateOf(false) }
 
     val fieldColors = OutlinedTextFieldDefaults.colors(
-        focusedBorderColor = accent, unfocusedBorderColor = Color.White.copy(alpha = 0.18f),
-        focusedTextColor = Color.White, unfocusedTextColor = Color.White, cursorColor = accent,
-        focusedContainerColor = Color.White.copy(alpha = 0.05f), unfocusedContainerColor = Color.White.copy(alpha = 0.03f)
+        focusedBorderColor = accent, unfocusedBorderColor = rc.ink.copy(alpha = 0.18f),
+        focusedTextColor = rc.ink, unfocusedTextColor = rc.ink, cursorColor = accent,
+        focusedContainerColor = rc.ink.copy(alpha = 0.05f), unfocusedContainerColor = rc.ink.copy(alpha = 0.03f)
     )
 
     Column(
-        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Color.White.copy(alpha = 0.045f))
-            .border(0.7.dp, if (cfg.mode != RadioMode.OFF) accent.copy(alpha = 0.38f) else Color.White.copy(alpha = 0.09f), RoundedCornerShape(14.dp))
+        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(rc.cardBg)
+            .border(0.7.dp, if (cfg.mode != RadioMode.OFF) accent.copy(alpha = 0.38f) else rc.ink.copy(alpha = 0.09f), RoundedCornerShape(14.dp))
             .padding(14.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                IconRadio(if (cfg.mode != RadioMode.OFF) accent else Color.White.copy(alpha = 0.72f), 17.dp)
-                Text(if (en) "Radio & FLAC Bridge" else "Радио и FLAC-сервер", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                IconRadio(if (cfg.mode != RadioMode.OFF) accent else rc.ink.copy(alpha = 0.72f), 17.dp)
+                Text(if (en) "Radio & FLAC Bridge" else "Радио и FLAC-сервер", color = rc.ink, fontSize = 14.sp, fontWeight = FontWeight.Bold)
             }
             Text("" + rUi.cacheUsedMb + " / " + cfg.cacheLimitMb + " MB", color = accent, fontSize = 11.sp, fontWeight = FontWeight.Bold)
         }
@@ -157,11 +159,11 @@ fun RadioSettingsCard(st: DjUiState, accent: Color) {
             Column(Modifier.weight(1f).padding(end = 10.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     IconHeart(Color(0xFFF43F5E), filled = true, size = 13.dp)
-                    Text(if (en) "Add to Spotify Liked" else "Добавлять в Spotify Liked", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                    Text(if (en) "Add to Spotify Liked" else "Добавлять в Spotify Liked", color = rc.ink, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                 }
-                Text(if (en) "Server saves FLAC + adds song to Spotify" else "Сервер скачает FLAC и лайкнет в Spotify", color = Color.White.copy(alpha = 0.55f), fontSize = 11.sp)
+                Text(if (en) "Server saves FLAC + adds song to Spotify" else "Сервер скачает FLAC и лайкнет в Spotify", color = rc.ink.copy(alpha = 0.55f), fontSize = 11.sp)
             }
-            Switch(checked = cfg.likeToSpotify, onCheckedChange = { v -> RadioStore.update { it.copy(likeToSpotify = v) } }, colors = SwitchDefaults.colors(checkedTrackColor = accent, checkedThumbColor = Color(0xFF0A0B0F)))
+            Switch(checked = cfg.likeToSpotify, onCheckedChange = { v -> RadioStore.update { it.copy(likeToSpotify = v) } }, colors = SwitchDefaults.colors(checkedTrackColor = accent, checkedThumbColor = onAccentColor(accent), uncheckedTrackColor = rc.chipBg, uncheckedThumbColor = rc.inkAlpha(0.55f), uncheckedBorderColor = rc.cardBorder))
         }
 
         if (rUi.pendingLikesCount > 0) {
@@ -177,7 +179,7 @@ fun RadioSettingsCard(st: DjUiState, accent: Color) {
         Text(
             if (showServer) (if (en) "▾ Hide bridge server settings" else "▾ Скрыть настройки FLAC-сервера")
             else (if (en) "▸ Bridge server (FLAC + Spotify)" else "▸ FLAC-сервер (FLAC + Spotify)"),
-            color = Color.White.copy(alpha = 0.65f), fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold,
+            color = rc.ink.copy(alpha = 0.65f), fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold,
             modifier = Modifier.clickable { showServer = !showServer }.padding(vertical = 2.dp)
         )
 
@@ -186,7 +188,7 @@ fun RadioSettingsCard(st: DjUiState, accent: Color) {
                 OutlinedTextField(
                     value = cfg.serverUrl, onValueChange = { v -> RadioStore.update { it.copy(serverUrl = v) } },
                     label = { Text(if (en) "Bridge Server URL" else "URL FLAC-сервера", fontSize = 12.sp) },
-                    placeholder = { Text("https://your-server:8080", color = Color.White.copy(alpha = 0.35f), fontSize = 11.sp) },
+                    placeholder = { Text("https://your-server:8080", color = rc.ink.copy(alpha = 0.35f), fontSize = 11.sp) },
                     singleLine = true, shape = RoundedCornerShape(12.dp), colors = fieldColors, modifier = Modifier.fillMaxWidth()
                 )
                 OutlinedTextField(
@@ -203,7 +205,7 @@ fun RadioSettingsCard(st: DjUiState, accent: Color) {
 
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
             TextButton(onClick = { RadioEngine.clearCache(ctx) }, contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp)) {
-                Text((if (en) "Clear cache (" else "Очистить кэш (") + rUi.cacheFileCount + ")", color = Color.White.copy(alpha = 0.72f), fontSize = 11.5.sp)
+                Text((if (en) "Clear cache (" else "Очистить кэш (") + rUi.cacheFileCount + ")", color = rc.ink.copy(alpha = 0.72f), fontSize = 11.5.sp)
             }
             if (rUi.dislikedCount > 0) {
                 TextButton(onClick = { RadioEngine.clearDislikes() }, contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp)) {

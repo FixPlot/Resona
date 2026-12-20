@@ -60,6 +60,7 @@ fun DjRequestModalSheet(
     onOpenRadioSettings: () -> Unit = onOpenAiSettings,
     onDismiss: () -> Unit
 ) {
+    val rc = LocalResonaColors.current
     val en = LocalStrings.current.isEn
     val ctx = LocalContext.current
     val view = LocalView.current
@@ -82,8 +83,8 @@ fun DjRequestModalSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        containerColor = Color(0xFF11141D),
-        contentColor = Color.White
+        containerColor = rc.sheetBg,
+        contentColor = rc.ink
     ) {
         BindWindowVolumeKeys(accent = accent)
         Column(
@@ -95,7 +96,7 @@ fun DjRequestModalSheet(
                     IconSparkle(accent, 18.dp)
                 }
                 Column(Modifier.weight(1f)) {
-                    Text(if (en) "Ask AI DJ" else "Запрос для AI DJ", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                    Text(if (en) "Ask AI DJ" else "Запрос для AI DJ", color = rc.ink, fontSize = 18.sp, fontWeight = FontWeight.Bold)
                     Text(
                         if (aiCfg.effectiveDjKey.isNotBlank()) {
                             if (en) "Curates from your ${st.tracksCount} tracks & introduces the set"
@@ -104,7 +105,7 @@ fun DjRequestModalSheet(
                             if (en) "Offline smart filter (add Gemini key for AI curation & voice)"
                             else "Локальный фильтр (добавь ключ Gemini для AI-подбора и голоса)"
                         },
-                        color = Color.White.copy(alpha = 0.56f), fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis
+                        color = rc.ink.copy(alpha = 0.56f), fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis
                     )
                 }
             }
@@ -127,8 +128,8 @@ fun DjRequestModalSheet(
                     )
                     Text(
                         if (en) "Reset" else "Сбросить",
-                        color = Color.White.copy(alpha = 0.88f), fontSize = 11.5.sp, fontWeight = FontWeight.Bold,
-                        modifier = Modifier.clip(RoundedCornerShape(8.dp)).background(Color.White.copy(alpha = 0.10f))
+                        color = rc.ink.copy(alpha = 0.88f), fontSize = 11.5.sp, fontWeight = FontWeight.Bold,
+                        modifier = Modifier.clip(RoundedCornerShape(8.dp)).background(rc.ink.copy(alpha = 0.10f))
                             .clickable { Haptics.tick(ctx, view); onClearMood(); onDismiss() }
                             .padding(horizontal = 9.dp, vertical = 4.dp)
                     )
@@ -141,15 +142,15 @@ fun DjRequestModalSheet(
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(
                     value = input, onValueChange = { input = it },
-                    placeholder = { Text(if (en) "Mood, artist, BPM or activity..." else "Вайб, артист, BPM или занятие...", color = Color.White.copy(alpha = 0.42f), fontSize = 13.5.sp) },
+                    placeholder = { Text(if (en) "Mood, artist, BPM or activity..." else "Вайб, артист, BPM или занятие...", color = rc.ink.copy(alpha = 0.42f), fontSize = 13.5.sp) },
                     singleLine = true, shape = RoundedCornerShape(14.dp),
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
                     keyboardActions = KeyboardActions(onSend = { send(input) }),
-                    trailingIcon = { if (input.isNotEmpty()) IconButton(onClick = { input = "" }) { IconClose(Color.White.copy(alpha = 0.65f), 15.dp) } },
+                    trailingIcon = { if (input.isNotEmpty()) IconButton(onClick = { input = "" }) { IconClose(rc.ink.copy(alpha = 0.65f), 15.dp) } },
                     colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = accent, unfocusedBorderColor = Color.White.copy(alpha = 0.18f),
-                        focusedTextColor = Color.White, unfocusedTextColor = Color.White, cursorColor = accent,
-                        focusedContainerColor = Color.White.copy(alpha = 0.06f), unfocusedContainerColor = Color.White.copy(alpha = 0.04f)
+                        focusedBorderColor = accent, unfocusedBorderColor = rc.ink.copy(alpha = 0.18f),
+                        focusedTextColor = rc.ink, unfocusedTextColor = rc.ink, cursorColor = accent,
+                        focusedContainerColor = rc.ink.copy(alpha = 0.06f), unfocusedContainerColor = rc.ink.copy(alpha = 0.04f)
                     ),
                     modifier = Modifier.weight(1f)
                 )
@@ -177,30 +178,30 @@ fun DjRequestModalSheet(
                 QUICK_MOODS.forEach { chip ->
                     Row(
                         modifier = Modifier.clip(RoundedCornerShape(50))
-                            .background(Color.White.copy(alpha = 0.07f))
-                            .border(0.6.dp, Color.White.copy(alpha = 0.11f), RoundedCornerShape(50))
+                            .background(rc.ink.copy(alpha = 0.07f))
+                            .border(0.6.dp, rc.cardBorder, RoundedCornerShape(50))
                             .clickable { send(if (en) chip.promptEn else chip.promptRu) }
                             .padding(horizontal = 12.dp, vertical = 7.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         IconMood(chip.icon, accent, 14.dp)
-                        Text(if (en) chip.labelEn else chip.labelRu, color = Color.White.copy(alpha = 0.90f), fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                        Text(if (en) chip.labelEn else chip.labelRu, color = rc.ink.copy(alpha = 0.90f), fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                     }
                 }
             }
 
             if (history.isNotEmpty()) {
                 Spacer(Modifier.height(12.dp))
-                Text(if (en) "Recent requests" else "Недавние запросы", color = Color.White.copy(alpha = 0.50f), fontSize = 11.sp, fontWeight = FontWeight.Medium)
+                Text(if (en) "Recent requests" else "Недавние запросы", color = rc.ink.copy(alpha = 0.50f), fontSize = 11.sp, fontWeight = FontWeight.Medium)
                 Spacer(Modifier.height(6.dp))
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(7.dp), modifier = Modifier.fillMaxWidth()) {
                     items(history, key = { it }) { item ->
                         Box(
-                            Modifier.clip(RoundedCornerShape(10.dp)).background(Color.White.copy(alpha = 0.045f))
-                                .border(0.5.dp, Color.White.copy(alpha = 0.10f), RoundedCornerShape(10.dp))
+                            Modifier.clip(RoundedCornerShape(10.dp)).background(rc.cardBg)
+                                .border(0.5.dp, rc.cardBorder, RoundedCornerShape(10.dp))
                                 .clickable { send(item) }.padding(horizontal = 10.dp, vertical = 6.dp)
-                        ) { Text(item, color = Color.White.copy(alpha = 0.78f), fontSize = 11.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                        ) { Text(item, color = rc.ink.copy(alpha = 0.78f), fontSize = 11.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) }
                     }
                 }
             }
@@ -217,7 +218,7 @@ fun DjRequestModalSheet(
                 ) {
                     Text(
                         if (aiCfg.enabled && aiCfg.effectiveDjKey.isNotBlank()) (if (en) "Drop in now" else "Слово в эфир") else (if (en) "AI DJ setup" else "Настроить DJ"),
-                        color = Color.White.copy(alpha = 0.88f), fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1
+                        color = rc.ink.copy(alpha = 0.88f), fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1
                     )
                 }
                 Button(
@@ -226,7 +227,7 @@ fun DjRequestModalSheet(
                     colors = ButtonDefaults.buttonColors(containerColor = accent),
                     contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp)
                 ) {
-                    Text(if (en) "Launch wave" else "Запустить волну", color = Color(0xFF0A0B0F), fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                    Text(if (en) "Launch wave" else "Запустить волну", color = onAccentColor(accent), fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1)
                 }
             }
         }

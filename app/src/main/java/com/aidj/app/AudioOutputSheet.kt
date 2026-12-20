@@ -62,6 +62,7 @@ fun PlayerOutputPill(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val rc = LocalResonaColors.current
     val en = LocalStrings.current.isEn
     val isPcActive = !jam.isActive && conn.controlPcMode && conn.pcConnected
     val isHighlighted = jam.isActive || isPcActive || outState.activeRoute != AudioOutputRoute.SPEAKER
@@ -76,9 +77,9 @@ fun PlayerOutputPill(
     }
     val label = if (jam.isActive) "$baseLabel · Jam (${jam.memberCount})" else baseLabel
 
-    val fg = if (isHighlighted) accent else Color.White.copy(alpha = 0.88f)
-    val bg = Color(0xFF0E121D).copy(alpha = 0.56f)
-    val brd = if (isHighlighted) accent.copy(alpha = 0.42f) else Color.White.copy(alpha = 0.18f)
+    val fg = if (isHighlighted) accent else rc.ink.copy(alpha = 0.88f)
+    val bg = rc.dialogBg.copy(alpha = 0.56f)
+    val brd = if (isHighlighted) accent.copy(alpha = 0.42f) else rc.ink.copy(alpha = 0.18f)
 
     Row(
         modifier = modifier
@@ -127,6 +128,7 @@ fun AudioOutputModalSheet(
     onOpenPcSettings: () -> Unit,
     onDismiss: () -> Unit
 ) {
+    val rc = LocalResonaColors.current
     val en = LocalStrings.current.isEn
     val ctx = LocalContext.current
     val view = LocalView.current
@@ -151,8 +153,8 @@ fun AudioOutputModalSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        containerColor = Color(0xFF11141D),
-        contentColor = Color.White
+        containerColor = rc.sheetBg,
+        contentColor = rc.ink
     ) {
         BindWindowVolumeKeys(accent = accent)
         Column(
@@ -199,7 +201,7 @@ fun AudioOutputModalSheet(
                         Text(
                             text = if (isPcActive) conn.pcState.deviceName.ifBlank { "Resona PC" }
                             else activeLocalItem?.let { deviceDisplayTitle(it, en) } ?: (if (en) "This phone" else "Этот телефон"),
-                            color = Color.White,
+                            color = rc.ink,
                             fontSize = 17.sp,
                             fontWeight = FontWeight.ExtraBold,
                             maxLines = 1,
@@ -213,7 +215,7 @@ fun AudioOutputModalSheet(
                             }
                         }
                         if (subSpec.isNotBlank()) {
-                            Text(subSpec, color = Color.White.copy(alpha = 0.62f), fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(subSpec, color = rc.ink.copy(alpha = 0.62f), fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                     }
                 }
@@ -243,7 +245,7 @@ fun AudioOutputModalSheet(
                             colors = SliderDefaults.colors(
                                 thumbColor = accent,
                                 activeTrackColor = accent,
-                                inactiveTrackColor = Color.White.copy(alpha = 0.16f)
+                                inactiveTrackColor = rc.ink.copy(alpha = 0.16f)
                             ),
                             modifier = Modifier.weight(1f).height(26.dp)
                         )
@@ -263,7 +265,7 @@ fun AudioOutputModalSheet(
                         ) {
                             Text(
                                 if (en) "Take over here" else "Забрать на телефон",
-                                color = Color(0xFF0A0B0F),
+                                color = onAccentColor(accent),
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.Bold,
                                 maxLines = 1,
@@ -282,7 +284,7 @@ fun AudioOutputModalSheet(
                         ) {
                             Text(
                                 if (en) "Phone UI" else "К телефону",
-                                color = Color.White,
+                                color = rc.ink,
                                 fontSize = 11.5.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 maxLines = 1
@@ -295,7 +297,7 @@ fun AudioOutputModalSheet(
             // Section 1: Local Audio Outputs
             Text(
                 if (en) "AUDIO OUTPUT ON THIS PHONE" else "ВЫВОД НА ТЕЛЕФОНЕ",
-                color = Color.White.copy(alpha = 0.50f),
+                color = rc.ink.copy(alpha = 0.50f),
                 fontSize = 10.5.sp,
                 fontWeight = FontWeight.Bold,
                 letterSpacing = 0.9.sp,
@@ -311,10 +313,10 @@ fun AudioOutputModalSheet(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(13.dp))
-                            .background(if (selected) accent.copy(alpha = 0.14f) else Color.White.copy(alpha = 0.045f))
+                            .background(if (selected) accent.copy(alpha = 0.14f) else rc.ink.copy(alpha = 0.045f))
                             .border(
                                 width = if (selected) 0.9.dp else 0.6.dp,
-                                color = if (selected) accent.copy(alpha = 0.52f) else Color.White.copy(alpha = 0.09f),
+                                color = if (selected) accent.copy(alpha = 0.52f) else rc.ink.copy(alpha = 0.09f),
                                 shape = RoundedCornerShape(13.dp)
                             )
                             .clickable {
@@ -332,15 +334,15 @@ fun AudioOutputModalSheet(
                     ) {
                         Box(
                             Modifier.size(36.dp).clip(RoundedCornerShape(10.dp))
-                                .background(if (selected) accent.copy(alpha = 0.22f) else Color.White.copy(alpha = 0.07f)),
+                                .background(if (selected) accent.copy(alpha = 0.22f) else rc.ink.copy(alpha = 0.07f)),
                             contentAlignment = Alignment.Center
                         ) {
-                            DeviceKindIcon(dev.kind, if (selected) accent else Color.White.copy(alpha = 0.84f), 18.dp)
+                            DeviceKindIcon(dev.kind, if (selected) accent else rc.ink.copy(alpha = 0.84f), 18.dp)
                         }
                         Column(Modifier.weight(1f)) {
                             Text(
                                 title,
-                                color = if (selected) accent else Color.White,
+                                color = if (selected) accent else rc.ink,
                                 fontSize = 14.sp,
                                 fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
                                 maxLines = 1,
@@ -348,7 +350,7 @@ fun AudioOutputModalSheet(
                             )
                             Text(
                                 if (isPcActive) (if (en) "Switch from PC · $sub" else "Забрать с ПК · $sub") else sub,
-                                color = Color.White.copy(alpha = 0.54f),
+                                color = rc.ink.copy(alpha = 0.54f),
                                 fontSize = 11.sp,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
@@ -369,7 +371,7 @@ fun AudioOutputModalSheet(
             ) {
                 Text(
                     if (en) "OTHER DEVICES (PC CONNECT)" else "КОМПЬЮТЕР (PC CONNECT)",
-                    color = Color.White.copy(alpha = 0.50f),
+                    color = rc.ink.copy(alpha = 0.50f),
                     fontSize = 10.5.sp,
                     fontWeight = FontWeight.Bold,
                     letterSpacing = 0.9.sp
@@ -399,10 +401,10 @@ fun AudioOutputModalSheet(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(13.dp))
-                        .background(if (isPcActive) accent.copy(alpha = 0.14f) else Color.White.copy(alpha = 0.045f))
+                        .background(if (isPcActive) accent.copy(alpha = 0.14f) else rc.ink.copy(alpha = 0.045f))
                         .border(
                             width = if (isPcActive) 0.9.dp else 0.6.dp,
-                            color = if (isPcActive) accent.copy(alpha = 0.52f) else Color.White.copy(alpha = 0.10f),
+                            color = if (isPcActive) accent.copy(alpha = 0.52f) else rc.ink.copy(alpha = 0.10f),
                             shape = RoundedCornerShape(13.dp)
                         )
                         .clickable {
@@ -427,13 +429,13 @@ fun AudioOutputModalSheet(
                     Column(Modifier.weight(1f)) {
                         Text(
                             pcName,
-                            color = if (isPcActive) accent else Color.White,
+                            color = if (isPcActive) accent else rc.ink,
                             fontSize = 14.sp,
                             fontWeight = FontWeight.Bold,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
-                        Text(pcSub, color = Color.White.copy(alpha = 0.56f), fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(pcSub, color = rc.ink.copy(alpha = 0.56f), fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                     if (isPcActive) {
                         IconCheck(accent, 16.dp)
@@ -448,7 +450,7 @@ fun AudioOutputModalSheet(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(13.dp))
-                                .background(Color.White.copy(alpha = 0.05f))
+                                .background(rc.cardBg)
                                 .border(0.6.dp, accent.copy(alpha = 0.35f), RoundedCornerShape(13.dp))
                                 .clickable {
                                     Haptics.snap(ctx, view)
@@ -465,8 +467,8 @@ fun AudioOutputModalSheet(
                                 contentAlignment = Alignment.Center
                             ) { IconLaptop(accent, 18.dp) }
                             Column(Modifier.weight(1f)) {
-                                Text(pc.name, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Text(pc.address, color = Color.White.copy(alpha = 0.56f), fontSize = 11.sp)
+                                Text(pc.name, color = rc.ink, fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(pc.address, color = rc.ink.copy(alpha = 0.56f), fontSize = 11.sp)
                             }
                             Text(if (en) "Connect →" else "На ПК →", color = accent, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
                         }
@@ -477,35 +479,35 @@ fun AudioOutputModalSheet(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(13.dp))
-                        .background(Color.White.copy(alpha = 0.035f))
-                        .border(0.6.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(13.dp))
+                        .background(rc.cardBg)
+                        .border(0.6.dp, rc.cardBorder, RoundedCornerShape(13.dp))
                         .clickable { Haptics.tick(ctx, view); onOpenPcSettings() }
                         .padding(horizontal = 12.dp, vertical = 11.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     Box(
-                        Modifier.size(36.dp).clip(RoundedCornerShape(10.dp)).background(Color.White.copy(alpha = 0.06f)),
+                        Modifier.size(36.dp).clip(RoundedCornerShape(10.dp)).background(rc.ink.copy(alpha = 0.06f)),
                         contentAlignment = Alignment.Center
                     ) {
                         if (conn.isScanningPc) CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 1.8.dp, color = accent)
-                        else IconLaptop(Color.White.copy(alpha = 0.65f), 18.dp)
+                        else IconLaptop(rc.ink.copy(alpha = 0.65f), 18.dp)
                     }
                     Column(Modifier.weight(1f)) {
                         Text(
                             if (conn.isScanningPc) (if (en) "Searching for Resona PC on Wi-Fi..." else "Ищу Resona на ПК в Wi-Fi...")
                             else (if (en) "No PC found on Wi-Fi" else "ПК в сети Wi-Fi не найден"),
-                            color = Color.White.copy(alpha = 0.85f),
+                            color = rc.ink.copy(alpha = 0.85f),
                             fontSize = 13.sp,
                             fontWeight = FontWeight.SemiBold
                         )
                         Text(
                             if (en) "Open PC Connect settings to enter IP" else "Открыть настройки PC Connect / ввести IP",
-                            color = Color.White.copy(alpha = 0.48f),
+                            color = rc.ink.copy(alpha = 0.48f),
                             fontSize = 11.sp
                         )
                     }
-                    IconChevronRight(Color.White.copy(alpha = 0.45f), 15.dp)
+                    IconChevronRight(rc.ink.copy(alpha = 0.45f), 15.dp)
                 }
             }
 
@@ -525,7 +527,7 @@ fun AudioOutputModalSheet(
                 ) {
                     IconBluetooth(accent, 15.dp)
                     Spacer(Modifier.width(6.dp))
-                    Text("Bluetooth", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    Text("Bluetooth", color = rc.ink, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                 }
                 OutlinedButton(
                     onClick = { Haptics.tick(ctx, view); onOpenPcSettings() },
@@ -533,9 +535,9 @@ fun AudioOutputModalSheet(
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                     modifier = Modifier.weight(1f)
                 ) {
-                    IconLaptop(Color.White.copy(alpha = 0.82f), 15.dp)
+                    IconLaptop(rc.ink.copy(alpha = 0.82f), 15.dp)
                     Spacer(Modifier.width(6.dp))
-                    Text("PC Connect", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    Text("PC Connect", color = rc.ink, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                 }
             }
         }
@@ -549,6 +551,7 @@ fun JamHubSection(
     accent: Color,
     onDismiss: () -> Unit = {}
 ) {
+    val rc = LocalResonaColors.current
     val en = LocalStrings.current.isEn
     val ctx = LocalContext.current
     val view = LocalView.current
@@ -581,9 +584,9 @@ fun JamHubSection(
     }
 
     val fieldColors = OutlinedTextFieldDefaults.colors(
-        focusedBorderColor = accent, unfocusedBorderColor = Color.White.copy(alpha = 0.20f),
-        focusedTextColor = Color.White, unfocusedTextColor = Color.White, cursorColor = accent,
-        focusedContainerColor = Color.White.copy(alpha = 0.05f), unfocusedContainerColor = Color.White.copy(alpha = 0.03f)
+        focusedBorderColor = accent, unfocusedBorderColor = rc.ink.copy(alpha = 0.20f),
+        focusedTextColor = rc.ink, unfocusedTextColor = rc.ink, cursorColor = accent,
+        focusedContainerColor = rc.ink.copy(alpha = 0.05f), unfocusedContainerColor = rc.ink.copy(alpha = 0.03f)
     )
 
     Row(
@@ -593,7 +596,7 @@ fun JamHubSection(
     ) {
         Text(
             if (en) "LISTEN TOGETHER (RESONA JAM)" else "СОВМЕСТНОЕ ПРОСЛУШИВАНИЕ (JAM)",
-            color = Color.White.copy(alpha = 0.50f),
+            color = rc.ink.copy(alpha = 0.50f),
             fontSize = 10.5.sp,
             fontWeight = FontWeight.Bold,
             letterSpacing = 0.9.sp
@@ -631,7 +634,7 @@ fun JamHubSection(
                     Text(
                         if (jam.isHost) (if (en) "Hosting Jam · ${jam.memberCount} online" else "Хост Jam · участников: ${jam.memberCount}")
                         else (if (en) "Connected to ${jam.hostName}" else "Подключено к ${jam.hostName}"),
-                        color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis
+                        color = rc.ink, fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis
                     )
                     Text(
                         if (jam.isHost) {
@@ -668,23 +671,23 @@ fun JamHubSection(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(10.dp))
-                                .background(Color.White.copy(alpha = 0.05f))
+                                .background(rc.cardBg)
                                 .padding(horizontal = 10.dp, vertical = 6.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             Column(Modifier.weight(1f)) {
-                                Text(peer.name, color = Color.White, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(peer.name, color = rc.ink, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 Text(
                                     "${peer.trackCount} ${if (en) "tracks" else "треков"}",
-                                    color = Color.White.copy(alpha = 0.50f), fontSize = 10.5.sp
+                                    color = rc.ink.copy(alpha = 0.50f), fontSize = 10.5.sp
                                 )
                             }
                             Box(
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(50))
-                                    .background(if (isDj) accent.copy(alpha = 0.20f) else Color.White.copy(alpha = 0.10f))
-                                    .border(0.6.dp, if (isDj) accent.copy(alpha = 0.55f) else Color.White.copy(alpha = 0.20f), RoundedCornerShape(50))
+                                    .background(if (isDj) accent.copy(alpha = 0.20f) else rc.ink.copy(alpha = 0.10f))
+                                    .border(0.6.dp, if (isDj) accent.copy(alpha = 0.55f) else rc.ink.copy(alpha = 0.20f), RoundedCornerShape(50))
                                     .then(
                                         if (jam.isHost) Modifier.clickable {
                                             Haptics.tick(ctx, view)
@@ -695,7 +698,7 @@ fun JamHubSection(
                             ) {
                                 Text(
                                     if (isDj) (if (en) "DJ" else "Диджей") else (if (en) "Listener" else "Слушатель"),
-                                    color = if (isDj) accent else Color.White.copy(alpha = 0.78f),
+                                    color = if (isDj) accent else rc.ink.copy(alpha = 0.78f),
                                     fontSize = 10.5.sp, fontWeight = FontWeight.Bold
                                 )
                             }
@@ -706,7 +709,7 @@ fun JamHubSection(
                                         .clip(CircleShape)
                                         .clickable { Haptics.snap(ctx, view); JamManager.kickPeer(peer.id) },
                                     contentAlignment = Alignment.Center
-                                ) { IconClose(Color.White.copy(alpha = 0.55f), 12.dp) }
+                                ) { IconClose(rc.ink.copy(alpha = 0.55f), 12.dp) }
                             }
                         }
                     }
@@ -717,7 +720,7 @@ fun JamHubSection(
                 val roleName = if (jam.myRank == JamMemberRank.LISTENER) (if (en) "Listener (queue only)" else "Слушатель (только заказ)") else (if (en) "Co-DJ (full control)" else "Диджей (полный контроль)")
                 Text(
                     (if (en) "Your role: " else "Твоя роль: ") + roleName,
-                    color = Color.White.copy(alpha = 0.72f), fontSize = 11.sp, fontWeight = FontWeight.Medium
+                    color = rc.ink.copy(alpha = 0.72f), fontSize = 11.sp, fontWeight = FontWeight.Medium
                 )
             }
 
@@ -749,7 +752,7 @@ fun JamHubSection(
             } else {
                 Column(Modifier.fillMaxWidth()) {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text(if (en) "Headphone sync offset" else "Подстройка задержки (BT)", color = Color.White.copy(alpha = 0.80f), fontSize = 11.5.sp)
+                        Text(if (en) "Headphone sync offset" else "Подстройка задержки (BT)", color = rc.ink.copy(alpha = 0.80f), fontSize = 11.5.sp)
                         Text(
                             if (jam.syncOffsetMs == 0) "0 ms" else "${if (jam.syncOffsetMs > 0) "+" else ""}${jam.syncOffsetMs} ms",
                             color = accent, fontSize = 11.5.sp, fontWeight = FontWeight.Bold
@@ -762,7 +765,7 @@ fun JamHubSection(
                             JamManager.setSyncOffsetMs(snapped)
                         },
                         valueRange = -300f..300f,
-                        colors = SliderDefaults.colors(thumbColor = accent, activeTrackColor = accent, inactiveTrackColor = Color.White.copy(alpha = 0.16f)),
+                        colors = SliderDefaults.colors(thumbColor = accent, activeTrackColor = accent, inactiveTrackColor = rc.ink.copy(alpha = 0.16f)),
                         modifier = Modifier.fillMaxWidth().height(26.dp)
                     )
                 }
@@ -785,8 +788,8 @@ fun JamHubSection(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(14.dp))
-                .background(Color.White.copy(alpha = 0.045f))
-                .border(0.6.dp, Color.White.copy(alpha = 0.09f), RoundedCornerShape(14.dp))
+                .background(rc.cardBg)
+                .border(0.6.dp, rc.cardBorder, RoundedCornerShape(14.dp))
                 .padding(12.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
@@ -798,7 +801,7 @@ fun JamHubSection(
                     contentPadding = PaddingValues(horizontal = 8.dp),
                     modifier = Modifier.weight(1.15f).height(40.dp)
                 ) {
-                    Text(if (en) "Create Jam" else "Создать", color = Color(0xFF0A0B0F), fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                    Text(if (en) "Create Jam" else "Создать", color = onAccentColor(accent), fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1)
                 }
                 OutlinedButton(
                     onClick = { Haptics.tick(ctx, view); showQrScanner = true },
@@ -814,7 +817,7 @@ fun JamHubSection(
                     contentPadding = PaddingValues(horizontal = 8.dp),
                     modifier = Modifier.weight(0.85f).height(40.dp)
                 ) {
-                    Text(if (en) "IP" else "По IP", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                    Text(if (en) "IP" else "По IP", color = rc.ink, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
                 }
             }
 
@@ -840,7 +843,7 @@ fun JamHubSection(
                 ) {
                     IconRadio(accent, 17.dp)
                     Column(Modifier.weight(1f)) {
-                        Text(d.name, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(d.name, color = rc.ink, fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Text("${d.address} · ${d.memberCount} ${if (en) "in room" else "в комнате"}${if (d.pinRequired) " · PIN" else ""}", color = accent, fontSize = 10.5.sp)
                     }
                     Text(if (en) "Join →" else "Войти →", color = accent, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
@@ -852,7 +855,7 @@ fun JamHubSection(
                     OutlinedTextField(
                         value = ipInput, onValueChange = { ipInput = it },
                         label = { Text("IP (:17480)", fontSize = 11.sp) },
-                        placeholder = { Text("192.168.43.1", color = Color.White.copy(alpha = 0.35f), fontSize = 11.sp) },
+                        placeholder = { Text("192.168.43.1", color = rc.ink.copy(alpha = 0.35f), fontSize = 11.sp) },
                         singleLine = true, shape = RoundedCornerShape(10.dp), colors = fieldColors,
                         modifier = Modifier.weight(1.48f)
                     )
@@ -870,8 +873,8 @@ fun JamHubSection(
                     shape = RoundedCornerShape(10.dp),
                     modifier = Modifier.fillMaxWidth().height(40.dp)
                 ) {
-                    if (jam.isConnecting) CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp, color = Color(0xFF0A0B0F))
-                    else Text(if (en) "Connect to Jam" else "Подключиться к Jam", color = Color(0xFF0A0B0F), fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
+                    if (jam.isConnecting) CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp, color = onAccentColor(accent))
+                    else Text(if (en) "Connect to Jam" else "Подключиться к Jam", color = onAccentColor(accent), fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
                 }
             }
 
@@ -892,6 +895,7 @@ fun AudioOutputPopupMenu(
     onOpenJamHub: () -> Unit = onOpenPcSettings,
     onDismiss: () -> Unit
 ) {
+    val rc = LocalResonaColors.current
     val en = LocalStrings.current.isEn
     val ctx = LocalContext.current
     val view = LocalView.current
@@ -915,7 +919,7 @@ fun AudioOutputPopupMenu(
         expanded = expanded,
         onDismissRequest = onDismiss,
         offset = DpOffset((-8).dp, (-6).dp),
-        containerColor = Color(0xFF141824),
+        containerColor = rc.dialogBg,
         shape = RoundedCornerShape(18.dp)
     ) {
         BindWindowVolumeKeys(accent = accent, showHudPopup = false)
@@ -955,14 +959,14 @@ fun AudioOutputPopupMenu(
                         Text(
                             if (isPcActive) conn.pcState.deviceName.ifBlank { "Resona PC" }
                             else activeLocalItem?.let { deviceDisplayTitle(it, en) } ?: (if (en) "This phone" else "Этот телефон"),
-                            color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.ExtraBold,
+                            color = rc.ink, fontSize = 14.sp, fontWeight = FontWeight.ExtraBold,
                             maxLines = 1, overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
                 val spec = if (isPcActive) conn.pcAddress.ifBlank { "PC Connect" } else st.activeOutputSpec
                 if (spec.isNotBlank()) {
-                    Text(spec, color = Color.White.copy(alpha = 0.58f), fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(spec, color = rc.ink.copy(alpha = 0.58f), fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 if (isPcActive) {
                     val shownVol = draggingPcVol ?: (if (conn.pcState.muted) 0f else conn.pcState.volume)
@@ -982,7 +986,7 @@ fun AudioOutputPopupMenu(
                                 draggingPcVol?.let { PhoneConnectManager.sendPcCommand("volume", it.toDouble()) }
                                 draggingPcVol = null
                             },
-                            colors = SliderDefaults.colors(thumbColor = accent, activeTrackColor = accent, inactiveTrackColor = Color.White.copy(alpha = 0.16f)),
+                            colors = SliderDefaults.colors(thumbColor = accent, activeTrackColor = accent, inactiveTrackColor = rc.ink.copy(alpha = 0.16f)),
                             modifier = Modifier.weight(1f).height(22.dp)
                         )
                         Text("${(shownVol * 100).toInt()}%", color = accent, fontSize = 10.5.sp, fontWeight = FontWeight.Bold)
@@ -1003,7 +1007,7 @@ fun AudioOutputPopupMenu(
                         ) {
                             Text(
                                 if (en) "Take over" else "На телефон",
-                                color = Color(0xFF0A0B0F),
+                                color = onAccentColor(accent),
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.Bold
                             )
@@ -1012,7 +1016,7 @@ fun AudioOutputPopupMenu(
                             modifier = Modifier
                                 .weight(0.9f)
                                 .clip(RoundedCornerShape(9.dp))
-                                .background(Color.White.copy(alpha = 0.10f))
+                                .background(rc.ink.copy(alpha = 0.10f))
                                 .clickable {
                                     Haptics.tick(ctx, view)
                                     PhoneConnectManager.setControlPcMode(false)
@@ -1023,7 +1027,7 @@ fun AudioOutputPopupMenu(
                         ) {
                             Text(
                                 if (en) "Phone UI" else "Пульт выкл",
-                                color = Color.White,
+                                color = rc.ink,
                                 fontSize = 10.5.sp,
                                 fontWeight = FontWeight.SemiBold
                             )
@@ -1042,8 +1046,8 @@ fun AudioOutputPopupMenu(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(10.dp))
-                            .background(if (selected) accent.copy(alpha = 0.14f) else Color.White.copy(alpha = 0.045f))
-                            .border(0.6.dp, if (selected) accent.copy(alpha = 0.45f) else Color.White.copy(alpha = 0.08f), RoundedCornerShape(10.dp))
+                            .background(if (selected) accent.copy(alpha = 0.14f) else rc.ink.copy(alpha = 0.045f))
+                            .border(0.6.dp, if (selected) accent.copy(alpha = 0.45f) else rc.ink.copy(alpha = 0.08f), RoundedCornerShape(10.dp))
                             .clickable {
                                 Haptics.snap(ctx, view)
                                 AudioProfileManager.selectDevice(dev.id)
@@ -1055,10 +1059,10 @@ fun AudioOutputPopupMenu(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(9.dp)
                     ) {
-                        DeviceKindIcon(dev.kind, if (selected) accent else Color.White.copy(alpha = 0.80f), 16.dp)
+                        DeviceKindIcon(dev.kind, if (selected) accent else rc.ink.copy(alpha = 0.80f), 16.dp)
                         Column(Modifier.weight(1f)) {
-                            Text(title, color = if (selected) accent else Color.White, fontSize = 12.5.sp, fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text(sub, color = Color.White.copy(alpha = 0.50f), fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(title, color = if (selected) accent else rc.ink, fontSize = 12.5.sp, fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(sub, color = rc.ink.copy(alpha = 0.50f), fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                         if (selected) IconCheck(accent, 14.dp)
                     }
@@ -1072,8 +1076,8 @@ fun AudioOutputPopupMenu(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(10.dp))
-                        .background(if (isPcActive) accent.copy(alpha = 0.14f) else Color.White.copy(alpha = 0.045f))
-                        .border(0.6.dp, if (isPcActive) accent.copy(alpha = 0.45f) else Color.White.copy(alpha = 0.08f), RoundedCornerShape(10.dp))
+                        .background(if (isPcActive) accent.copy(alpha = 0.14f) else rc.ink.copy(alpha = 0.045f))
+                        .border(0.6.dp, if (isPcActive) accent.copy(alpha = 0.45f) else rc.ink.copy(alpha = 0.08f), RoundedCornerShape(10.dp))
                         .clickable {
                             Haptics.snap(ctx, view)
                             if (!isPcActive) {
@@ -1088,8 +1092,8 @@ fun AudioOutputPopupMenu(
                 ) {
                     IconLaptop(if (isPcActive) accent else Color(0xFF34D399), 16.dp)
                     Column(Modifier.weight(1f)) {
-                        Text(pcName, color = if (isPcActive) accent else Color.White, fontSize = 12.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text(conn.pcAddress, color = Color.White.copy(alpha = 0.52f), fontSize = 10.sp, maxLines = 1)
+                        Text(pcName, color = if (isPcActive) accent else rc.ink, fontSize = 12.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(conn.pcAddress, color = rc.ink.copy(alpha = 0.52f), fontSize = 10.sp, maxLines = 1)
                     }
                     if (isPcActive) IconCheck(accent, 14.dp)
                     else Text(if (en) "Switch" else "На ПК", color = accent, fontSize = 10.5.sp, fontWeight = FontWeight.Bold)
@@ -1100,7 +1104,7 @@ fun AudioOutputPopupMenu(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(10.dp))
-                            .background(Color.White.copy(alpha = 0.05f))
+                            .background(rc.cardBg)
                             .border(0.6.dp, accent.copy(alpha = 0.32f), RoundedCornerShape(10.dp))
                             .clickable {
                                 Haptics.snap(ctx, view)
@@ -1114,8 +1118,8 @@ fun AudioOutputPopupMenu(
                     ) {
                         IconLaptop(accent, 16.dp)
                         Column(Modifier.weight(1f)) {
-                            Text(pc.name, color = Color.White, fontSize = 12.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text(pc.address, color = Color.White.copy(alpha = 0.52f), fontSize = 10.sp)
+                            Text(pc.name, color = rc.ink, fontSize = 12.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(pc.address, color = rc.ink.copy(alpha = 0.52f), fontSize = 10.sp)
                         }
                         Text("→", color = accent, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                     }
@@ -1127,8 +1131,8 @@ fun AudioOutputPopupMenu(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(10.dp))
-                    .background(if (jam.isActive) accent.copy(alpha = 0.16f) else Color.White.copy(alpha = 0.045f))
-                    .border(0.6.dp, if (jam.isActive) accent.copy(alpha = 0.45f) else Color.White.copy(alpha = 0.08f), RoundedCornerShape(10.dp))
+                    .background(if (jam.isActive) accent.copy(alpha = 0.16f) else rc.ink.copy(alpha = 0.045f))
+                    .border(0.6.dp, if (jam.isActive) accent.copy(alpha = 0.45f) else rc.ink.copy(alpha = 0.08f), RoundedCornerShape(10.dp))
                     .clickable {
                         Haptics.tick(ctx, view)
                         onDismiss()
@@ -1138,20 +1142,20 @@ fun AudioOutputPopupMenu(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(9.dp)
             ) {
-                IconRadio(if (jam.isActive) accent else Color.White.copy(alpha = 0.80f), 16.dp)
+                IconRadio(if (jam.isActive) accent else rc.ink.copy(alpha = 0.80f), 16.dp)
                 Column(Modifier.weight(1f)) {
                     Text(
                         if (jam.isActive) (if (jam.isHost) "Jam Хост (${jam.memberCount})" else "Jam · ${jam.hostName}")
                         else "Resona Jam",
-                        color = if (jam.isActive) accent else Color.White, fontSize = 12.5.sp, fontWeight = FontWeight.Bold, maxLines = 1
+                        color = if (jam.isActive) accent else rc.ink, fontSize = 12.5.sp, fontWeight = FontWeight.Bold, maxLines = 1
                     )
                     Text(
                         if (jam.isActive) (if (en) "Manage room, QR & members" else "Комната, QR и участники")
                         else (if (en) "Host, join by QR or Wi-Fi" else "Создать, войти по QR или Wi-Fi"),
-                        color = Color.White.copy(alpha = 0.52f), fontSize = 10.sp, maxLines = 1
+                        color = rc.ink.copy(alpha = 0.52f), fontSize = 10.sp, maxLines = 1
                     )
                 }
-                IconChevronRight(if (jam.isActive) accent else Color.White.copy(alpha = 0.55f), 14.dp)
+                IconChevronRight(if (jam.isActive) accent else rc.ink.copy(alpha = 0.55f), 14.dp)
             }
 
             // Quick utility pills
@@ -1160,7 +1164,7 @@ fun AudioOutputPopupMenu(
                     modifier = Modifier
                         .weight(1f)
                         .clip(RoundedCornerShape(10.dp))
-                        .background(Color.White.copy(alpha = 0.07f))
+                        .background(rc.ink.copy(alpha = 0.07f))
                         .clickable {
                             Haptics.tick(ctx, view)
                             onDismiss()
@@ -1172,13 +1176,13 @@ fun AudioOutputPopupMenu(
                 ) {
                     IconBluetooth(accent, 13.dp)
                     Spacer(Modifier.width(5.dp))
-                    Text("Bluetooth", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                    Text("Bluetooth", color = rc.ink, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
                 }
                 Row(
                     modifier = Modifier
                         .weight(1f)
                         .clip(RoundedCornerShape(10.dp))
-                        .background(Color.White.copy(alpha = 0.07f))
+                        .background(rc.ink.copy(alpha = 0.07f))
                         .clickable {
                             Haptics.tick(ctx, view)
                             onOpenPcSettings()
@@ -1187,9 +1191,9 @@ fun AudioOutputPopupMenu(
                     horizontalArrangement = Arrangement.Center,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    IconLaptop(Color.White.copy(alpha = 0.82f), 13.dp)
+                    IconLaptop(rc.ink.copy(alpha = 0.82f), 13.dp)
                     Spacer(Modifier.width(5.dp))
-                    Text("PC Connect", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                    Text("PC Connect", color = rc.ink, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
                 }
             }
         }

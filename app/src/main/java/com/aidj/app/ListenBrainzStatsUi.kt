@@ -53,6 +53,7 @@ private enum class LbChartModalKind { ARTISTS, ALBUMS, TRACKS }
 
 @Composable
 internal fun LbStatsPage(lfm: LastFmUiState, prof: LastFmProfile, accent: Color) {
+    val rc = LocalResonaColors.current
     val en = LocalStrings.current.isEn
     val ctx = LocalContext.current
     val view = LocalView.current
@@ -75,25 +76,25 @@ internal fun LbStatsPage(lfm: LastFmUiState, prof: LastFmProfile, accent: Color)
         LazyRow(horizontalArrangement = Arrangement.spacedBy(7.dp), verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
             item(key = "reload") {
                 Box(
-                    Modifier.size(34.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.08f))
-                        .border(0.6.dp, Color.White.copy(alpha = 0.14f), CircleShape)
+                    Modifier.size(34.dp).clip(CircleShape).background(rc.ink.copy(alpha = 0.08f))
+                        .border(0.6.dp, rc.cardBorder, CircleShape)
                         .clickable(enabled = !lfm.isStatsLoading) { Haptics.tick(ctx, view); LastFmStore.loadRangeStats(lfm.selectedRange, force = true) },
                     contentAlignment = Alignment.Center
                 ) {
                     if (lfm.isStatsLoading) CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 1.8.dp, color = accent)
-                    else IconRefresh(Color.White.copy(alpha = 0.85f), 15.dp)
+                    else IconRefresh(rc.ink.copy(alpha = 0.85f), 15.dp)
                 }
             }
             items(LbStatsRange.entries, key = { it.name }) { r ->
                 val sel = lfm.selectedRange == r
                 Box(
                     Modifier.clip(RoundedCornerShape(50))
-                        .background(if (sel) accent else Color.White.copy(alpha = 0.06f))
-                        .border(0.6.dp, if (sel) accent else Color.White.copy(alpha = 0.14f), RoundedCornerShape(50))
+                        .background(if (sel) accent else rc.ink.copy(alpha = 0.06f))
+                        .border(0.6.dp, if (sel) accent else rc.ink.copy(alpha = 0.14f), RoundedCornerShape(50))
                         .clickable { Haptics.tick(ctx, view); LastFmStore.loadRangeStats(r) }
                         .padding(horizontal = 13.dp, vertical = 7.dp)
                 ) {
-                    Text(if (en) r.en else r.ru, color = if (sel) Color(0xFF0A0B0F) else Color.White.copy(alpha = 0.88f), fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    Text(if (en) r.en else r.ru, color = if (sel) onAccentColor(accent) else rc.ink.copy(alpha = 0.88f), fontSize = 12.sp, fontWeight = FontWeight.Bold)
                 }
             }
         }
@@ -101,7 +102,7 @@ internal fun LbStatsPage(lfm: LastFmUiState, prof: LastFmProfile, accent: Color)
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
             Text(
                 "${nf.format(stats.totalListens)} $scrWord" + if (stats.isLocalEstimate && stats.totalListens > 0L) (if (en) " · live" else " · из недавних") else "",
-                color = Color.White.copy(alpha = 0.78f), fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold
+                color = rc.ink.copy(alpha = 0.78f), fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold
             )
         }
 
@@ -158,16 +159,17 @@ internal fun LbStatsPage(lfm: LastFmUiState, prof: LastFmProfile, accent: Color)
 
 @Composable
 private fun LbChartHeader(title: String, accent: Color, icon: @Composable () -> Unit, onOpenAll: (() -> Unit)?) {
+    val rc = LocalResonaColors.current
     Row(
         Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
-            .background(Color.White.copy(alpha = 0.055f))
+            .background(rc.cardBg)
             .then(if (onOpenAll != null) Modifier.clickable { onOpenAll() } else Modifier)
             .padding(horizontal = 12.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween
     ) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
             icon()
-            Text(title, color = Color.White.copy(alpha = 0.94f), fontSize = 13.5.sp, fontWeight = FontWeight.Bold)
+            Text(title, color = rc.ink.copy(alpha = 0.94f), fontSize = 13.5.sp, fontWeight = FontWeight.Bold)
         }
         if (onOpenAll != null) IconChevronRight(accent, 16.dp)
     }
@@ -178,25 +180,26 @@ private fun LbChartCard(
     rank: Int, title: String, subtitle: String?, plays: Int, ratio: Float,
     accent: Color, scrWord: String, onClick: (() -> Unit)? = null, artwork: @Composable () -> Unit
 ) {
+    val rc = LocalResonaColors.current
     Column(
         Modifier.width(130.dp).clip(RoundedCornerShape(14.dp))
-            .background(Color.White.copy(alpha = 0.05f))
-            .border(0.6.dp, Color.White.copy(alpha = 0.09f), RoundedCornerShape(14.dp))
+            .background(rc.cardBg)
+            .border(0.6.dp, rc.cardBorder, RoundedCornerShape(14.dp))
             .then(if (onClick != null) Modifier.clickable { onClick() } else Modifier)
     ) {
-        Box(Modifier.size(130.dp).background(Color.White.copy(alpha = 0.06f)), contentAlignment = Alignment.Center) { artwork() }
+        Box(Modifier.size(130.dp).background(rc.ink.copy(alpha = 0.06f)), contentAlignment = Alignment.Center) { artwork() }
         Column(Modifier.fillMaxWidth().padding(horizontal = 9.dp, vertical = 8.dp)) {
-            Text("$rank. $title", color = Color.White, fontSize = 12.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text("$rank. $title", color = rc.ink, fontSize = 12.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (!subtitle.isNullOrBlank()) {
-                Text(subtitle, color = Color.White.copy(alpha = 0.68f), fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(subtitle, color = rc.ink.copy(alpha = 0.68f), fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             Spacer(Modifier.height(3.dp))
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 IconSparkle(accent, 10.dp)
-                Text("$plays $scrWord", color = Color.White.copy(alpha = 0.62f), fontSize = 10.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text("$plays $scrWord", color = rc.ink.copy(alpha = 0.62f), fontSize = 10.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             Spacer(Modifier.height(6.dp))
-            Box(Modifier.fillMaxWidth().height(2.5.dp).clip(RoundedCornerShape(50)).background(Color.White.copy(alpha = 0.12f))) {
+            Box(Modifier.fillMaxWidth().height(2.5.dp).clip(RoundedCornerShape(50)).background(rc.ink.copy(alpha = 0.12f))) {
                 Box(Modifier.fillMaxHeight().fillMaxWidth(ratio.coerceIn(0.06f, 1f)).clip(RoundedCornerShape(50)).background(accent.copy(alpha = 0.85f)))
             }
         }
@@ -205,11 +208,13 @@ private fun LbChartCard(
 
 @Composable
 private fun LbEmptyHint(text: String) {
-    Text(text, color = Color.White.copy(alpha = 0.48f), fontSize = 12.sp, modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp))
+    val rc = LocalResonaColors.current
+    Text(text, color = rc.ink.copy(alpha = 0.48f), fontSize = 12.sp, modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp))
 }
 
 @Composable
 private fun LbFullChartDialog(kind: LbChartModalKind, stats: LbPeriodStats, lookup: LocalLibLookup, accent: Color, onDismiss: () -> Unit) {
+    val rc = LocalResonaColors.current
     val en = LocalStrings.current.isEn; val ctx = LocalContext.current; val view = LocalView.current
     val scrWord = if (en) "scrobbles" else "скробблов"
     val heading = when (kind) {
@@ -218,7 +223,7 @@ private fun LbFullChartDialog(kind: LbChartModalKind, stats: LbPeriodStats, look
         LbChartModalKind.TRACKS -> if (en) "Top Tracks" else "Топ треков"
     }
     AlertDialog(
-        onDismissRequest = onDismiss, containerColor = Color(0xFF141824), titleContentColor = Color.White, textContentColor = Color.White,
+        onDismissRequest = onDismiss, containerColor = rc.dialogBg, titleContentColor = rc.ink, textContentColor = rc.ink,
         title = { Text("$heading · ${if (en) stats.range.en else stats.range.ru}", fontSize = 16.sp, fontWeight = FontWeight.Bold) },
         text = {
             LazyColumn(Modifier.fillMaxWidth().heightIn(max = 420.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
@@ -254,17 +259,18 @@ private fun LbFullChartDialog(kind: LbChartModalKind, stats: LbPeriodStats, look
 
 @Composable
 private fun LbRankRow(rank: Int, title: String, sub: String, ratio: Float, accent: Color, thumb: @Composable () -> Unit, onClick: (() -> Unit)?) {
+    val rc = LocalResonaColors.current
     Row(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(Color.White.copy(alpha = 0.045f))
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(rc.cardBg)
             .then(if (onClick != null) Modifier.clickable { onClick() } else Modifier).padding(8.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         Box(Modifier.size(40.dp).clip(RoundedCornerShape(9.dp)), contentAlignment = Alignment.Center) { thumb() }
         Column(Modifier.weight(1f)) {
-            Text("$rank. $title", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(sub, color = Color.White.copy(alpha = 0.58f), fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text("$rank. $title", color = rc.ink, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(sub, color = rc.ink.copy(alpha = 0.58f), fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Spacer(Modifier.height(4.dp))
-            Box(Modifier.fillMaxWidth().height(2.5.dp).clip(RoundedCornerShape(50)).background(Color.White.copy(alpha = 0.10f))) {
+            Box(Modifier.fillMaxWidth().height(2.5.dp).clip(RoundedCornerShape(50)).background(rc.ink.copy(alpha = 0.10f))) {
                 Box(Modifier.fillMaxHeight().fillMaxWidth(ratio.coerceIn(0.05f, 1f)).clip(RoundedCornerShape(50)).background(accent))
             }
         }
@@ -273,6 +279,7 @@ private fun LbRankRow(rank: Int, title: String, sub: String, ratio: Float, accen
 
 @Composable
 private fun LbActivityChart(buckets: List<LbActivityBucket>, range: LbStatsRange, accent: Color) {
+    val rc = LocalResonaColors.current
     val en = LocalStrings.current.isEn
     val textMeasurer = rememberTextMeasurer()
     val loc = remember(en) { if (en) Locale.US else Locale("ru") }
@@ -296,13 +303,13 @@ private fun LbActivityChart(buckets: List<LbActivityBucket>, range: LbStatsRange
         maxVal <= 100 -> ((maxVal + 19) / 20) * 20
         else -> ((maxVal + 49) / 50) * 50
     }
-    val numStyle = remember { TextStyle(color = Color.White.copy(alpha = 0.86f), fontSize = 10.sp, fontWeight = FontWeight.SemiBold) }
-    val axisStyle = remember { TextStyle(color = Color.White.copy(alpha = 0.56f), fontSize = 10.sp, fontWeight = FontWeight.Medium) }
+    val numStyle = remember(rc) { TextStyle(color = rc.ink.copy(alpha = 0.86f), fontSize = 10.sp, fontWeight = FontWeight.SemiBold) }
+    val axisStyle = remember(rc) { TextStyle(color = rc.ink.copy(alpha = 0.56f), fontSize = 10.sp, fontWeight = FontWeight.Medium) }
 
     Column(
         Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
-            .background(Color.White.copy(alpha = 0.04f))
-            .border(0.6.dp, Color.White.copy(alpha = 0.09f), RoundedCornerShape(14.dp))
+            .background(rc.cardBg)
+            .border(0.6.dp, rc.cardBorder, RoundedCornerShape(14.dp))
             .padding(horizontal = 12.dp, vertical = 12.dp)
     ) {
         Canvas(Modifier.fillMaxWidth().height(176.dp)) {
@@ -313,7 +320,7 @@ private fun LbActivityChart(buckets: List<LbActivityBucket>, range: LbStatsRange
 
             listOf(0, gridTop / 2, gridTop).forEach { v ->
                 val y = baseY - (v.toFloat() / gridTop) * chartH
-                drawLine(Color.White.copy(alpha = if (v == 0) 0.16f else 0.07f), Offset(leftPad, y), Offset(size.width, y), 1.dp.toPx())
+                drawLine(rc.ink.copy(alpha = if (v == 0) 0.16f else 0.07f), Offset(leftPad, y), Offset(size.width, y), 1.dp.toPx())
                 val lm = textMeasurer.measure(v.toString(), axisStyle)
                 drawText(lm, topLeft = Offset((leftPad - lm.size.width - 5.dp.toPx()).coerceAtLeast(0f), (y - lm.size.height / 2f).coerceIn(0f, size.height - lm.size.height)))
             }
@@ -344,6 +351,7 @@ private fun LbActivityChart(buckets: List<LbActivityBucket>, range: LbStatsRange
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun LbTagCloud(artists: List<LastFmArtist>, allTracks: List<Track>, genreMap: Map<String, String>, accent: Color) {
+    val rc = LocalResonaColors.current
     val en = LocalStrings.current.isEn
     val tags = remember(artists, allTracks, genreMap) {
         val weights = LinkedHashMap<String, Int>()
@@ -380,8 +388,8 @@ private fun LbTagCloud(artists: List<LastFmArtist>, allTracks: List<Track>, genr
 
     Column(
         Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
-            .background(Color.White.copy(alpha = 0.04f))
-            .border(0.6.dp, Color.White.copy(alpha = 0.09f), RoundedCornerShape(14.dp))
+            .background(rc.cardBg)
+            .border(0.6.dp, rc.cardBorder, RoundedCornerShape(14.dp))
             .padding(horizontal = 14.dp, vertical = 14.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
@@ -393,7 +401,7 @@ private fun LbTagCloud(artists: List<LastFmArtist>, allTracks: List<Track>, genr
             tags.forEach { (tag, w) ->
                 val norm = ((w - minW) / span).coerceIn(0f, 1f)
                 val sizeSp = (12f + norm * 13f).roundToInt()
-                val col = if (norm >= 0.78f) accent else Color.White.copy(alpha = 0.56f + norm * 0.40f)
+                val col = if (norm >= 0.78f) accent else rc.ink.copy(alpha = 0.56f + norm * 0.40f)
                 val tagLoc = if (en) Locale.US else Locale("ru")
                 val tagDisp = GenreStore.displayGenre(tag, en).lowercase(tagLoc)
                 Text(tagDisp, color = col, fontSize = sizeSp.sp,
@@ -402,7 +410,7 @@ private fun LbTagCloud(artists: List<LastFmArtist>, allTracks: List<Track>, genr
         }
         Spacer(Modifier.height(8.dp))
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-            Text(if (en) "Based on Artists" else "На основе артистов", color = Color.White.copy(alpha = 0.42f), fontSize = 10.5.sp)
+            Text(if (en) "Based on Artists" else "На основе артистов", color = rc.ink.copy(alpha = 0.42f), fontSize = 10.5.sp)
         }
     }
 }
@@ -470,6 +478,7 @@ internal class LocalLibLookup(tracks: List<Track>) {
 
 @Composable
 internal fun LbMediaThumb(localTrack: Track?, caaMbid: String, accent: Color, size: Dp, fallbackIcon: Int, cornerDp: Dp = 10.dp) {
+    val rc = LocalResonaColors.current
     val ctx = LocalContext.current
     var img by remember(localTrack?.id, caaMbid) { mutableStateOf(localTrack?.let { ArtworkLoader.getCachedThumb(it.id) } ?: LbCoverCache.get(caaMbid)) }
     LaunchedEffect(localTrack?.id, caaMbid) {
@@ -477,11 +486,11 @@ internal fun LbMediaThumb(localTrack: Track?, caaMbid: String, accent: Color, si
         if (img == null && caaMbid.isNotBlank()) img = LbCoverCache.load(caaMbid)
     }
     val mod = if (cornerDp > 0.dp) Modifier.size(size).clip(RoundedCornerShape(cornerDp)) else Modifier.size(size)
-    Box(mod.background(Color.White.copy(alpha = 0.08f)), contentAlignment = Alignment.Center) {
+    Box(mod.background(rc.ink.copy(alpha = 0.08f)), contentAlignment = Alignment.Center) {
         val bmp = img
         if (bmp != null) Image(bmp, null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
-        else if (fallbackIcon == 1) IconEqBars(Color.White.copy(alpha = 0.36f), size * 0.42f)
-        else IconAlbum(Color.White.copy(alpha = 0.36f), size * 0.44f)
+        else if (fallbackIcon == 1) IconEqBars(rc.ink.copy(alpha = 0.36f), size * 0.42f)
+        else IconAlbum(rc.ink.copy(alpha = 0.36f), size * 0.44f)
     }
 }
 

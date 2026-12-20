@@ -103,6 +103,7 @@ fun JamQrShowDialog(
     accent: Color,
     onDismiss: () -> Unit
 ) {
+    val rc = LocalResonaColors.current
     val en = LocalStrings.current.isEn
     LaunchedEffect(Unit) { JamManager.refreshHostIp() }
     val payload = remember(hostAddress, pin) { JamQrCodec.encode(hostAddress, pin) }
@@ -119,7 +120,7 @@ fun JamQrShowDialog(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(22.dp))
-                .background(Color(0xFF141824))
+                .background(rc.dialogBg)
                 .border(0.8.dp, accent.copy(alpha = 0.45f), RoundedCornerShape(22.dp))
                 .padding(20.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
@@ -127,7 +128,7 @@ fun JamQrShowDialog(
         ) {
             Text(
                 if (en) "Join Resona Jam" else "Подключение к Jam",
-                color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold
+                color = rc.ink, fontSize = 18.sp, fontWeight = FontWeight.Bold
             )
             Text(
                 hostName.ifBlank { "Resona Host" },
@@ -152,7 +153,7 @@ fun JamQrShowDialog(
                     append(hostAddress)
                     if (pin.isNotBlank()) append("  ·  PIN: $pin")
                 },
-                color = Color.White.copy(alpha = 0.78f),
+                color = rc.ink.copy(alpha = 0.78f),
                 fontSize = 12.sp,
                 fontWeight = FontWeight.Medium,
                 textAlign = TextAlign.Center
@@ -163,7 +164,7 @@ fun JamQrShowDialog(
                 shape = RoundedCornerShape(12.dp),
                 modifier = Modifier.fillMaxWidth().height(42.dp)
             ) {
-                Text(if (en) "Done" else "Готово", color = Color(0xFF0A0B0F), fontWeight = FontWeight.Bold)
+                Text(if (en) "Done" else "Готово", color = onAccentColor(accent), fontWeight = FontWeight.Bold)
             }
         }
     }
@@ -175,6 +176,7 @@ fun JamQrScannerDialog(
     onScanned: (address: String, pin: String) -> Unit,
     onDismiss: () -> Unit
 ) {
+    val rc = LocalResonaColors.current
     val en = LocalStrings.current.isEn
     val ctx = LocalContext.current
     var hasCamera by remember {
@@ -192,7 +194,7 @@ fun JamQrScannerDialog(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(22.dp))
-                .background(Color(0xFF141824))
+                .background(rc.dialogBg)
                 .border(0.8.dp, accent.copy(alpha = 0.45f), RoundedCornerShape(22.dp))
                 .padding(18.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
@@ -200,7 +202,7 @@ fun JamQrScannerDialog(
         ) {
             Text(
                 if (en) "Scan Jam QR Code" else "Сканировать QR-код Jam",
-                color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Bold
+                color = rc.ink, fontSize = 17.sp, fontWeight = FontWeight.Bold
             )
 
             Box(
@@ -232,7 +234,7 @@ fun JamQrScannerDialog(
                         Text(
                             if (en) "Camera permission is required to scan QR codes"
                             else "Нужен доступ к камере для сканирования QR-кода",
-                            color = Color.White.copy(alpha = 0.78f),
+                            color = rc.ink.copy(alpha = 0.78f),
                             fontSize = 12.5.sp,
                             textAlign = TextAlign.Center
                         )
@@ -240,7 +242,7 @@ fun JamQrScannerDialog(
                             onClick = { permLauncher.launch(Manifest.permission.CAMERA) },
                             colors = ButtonDefaults.buttonColors(containerColor = accent)
                         ) {
-                            Text(if (en) "Allow Camera" else "Разрешить камеру", color = Color(0xFF0A0B0F), fontWeight = FontWeight.Bold)
+                            Text(if (en) "Allow Camera" else "Разрешить камеру", color = onAccentColor(accent), fontWeight = FontWeight.Bold)
                         }
                     }
                 }
@@ -251,7 +253,7 @@ fun JamQrScannerDialog(
                 shape = RoundedCornerShape(12.dp),
                 modifier = Modifier.fillMaxWidth().height(42.dp)
             ) {
-                Text(if (en) "Cancel" else "Отмена", color = Color.White, fontWeight = FontWeight.SemiBold)
+                Text(if (en) "Cancel" else "Отмена", color = rc.ink, fontWeight = FontWeight.SemiBold)
             }
         }
     }

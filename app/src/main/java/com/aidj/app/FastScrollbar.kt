@@ -45,6 +45,7 @@ internal fun BoxScope.LazyListFastScrollbar(
     minItemsToShow: Int = 16,
     labelForIndex: ((Int) -> String)? = null
 ) {
+    val rc = LocalResonaColors.current
     val canScroll by remember(state, itemCount, minItemsToShow) {
         derivedStateOf {
             itemCount >= minItemsToShow && (state.canScrollForward || state.canScrollBackward)
@@ -180,7 +181,7 @@ internal fun BoxScope.LazyListFastScrollbar(
                     .background(Color(0xD612151E))
                     .border(
                         0.8.dp,
-                        Color.White.copy(alpha = 0.16f),
+                        rc.ink.copy(alpha = 0.16f),
                         RoundedCornerShape(if (isShortGlyph) 14.dp else 12.dp)
                     )
                     .padding(horizontal = if (isShortGlyph) 10.dp else 13.dp, vertical = 6.dp),
@@ -188,7 +189,7 @@ internal fun BoxScope.LazyListFastScrollbar(
             ) {
                 Text(
                     text = activeLabel,
-                    color = Color.White,
+                    color = rc.ink,
                     fontSize = if (isShortGlyph) 19.sp else 13.5.sp,
                     fontWeight = FontWeight.Bold,
                     maxLines = 1
@@ -280,7 +281,7 @@ internal fun BoxScope.LazyListFastScrollbar(
                             .fillMaxHeight()
                             .graphicsLayer { alpha = railTrackAlpha }
                             .clip(RoundedCornerShape(50))
-                            .background(Color.White.copy(alpha = 0.08f))
+                            .background(rc.ink.copy(alpha = 0.08f))
                     )
                 }
                 Box(
@@ -300,11 +301,11 @@ internal fun BoxScope.LazyListFastScrollbar(
                             .clip(RoundedCornerShape(50))
                             .background(
                                 if (isDragging) accent
-                                else Color.White.copy(alpha = 0.34f)
+                                else rc.ink.copy(alpha = 0.34f)
                             )
                             .border(
                                 0.5.dp,
-                                if (isDragging) Color.White.copy(alpha = 0.35f) else Color.White.copy(alpha = 0.16f),
+                                if (isDragging) rc.ink.copy(alpha = 0.35f) else rc.ink.copy(alpha = 0.16f),
                                 RoundedCornerShape(50)
                             )
                     )

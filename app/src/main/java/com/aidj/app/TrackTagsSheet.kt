@@ -65,6 +65,7 @@ fun TrackActionMenuSheet(
     onRemoveFromPlaylist: (() -> Unit)? = null,
     onDismiss: () -> Unit
 ) {
+    val rc = LocalResonaColors.current
     val en = LocalStrings.current.isEn
     val ctx = LocalContext.current
     val view = LocalView.current
@@ -79,8 +80,8 @@ fun TrackActionMenuSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        containerColor = Color(0xFF11141D),
-        contentColor = Color.White
+        containerColor = rc.sheetBg,
+        contentColor = rc.ink
     ) {
         BindWindowVolumeKeys(accent = accent)
         Column(
@@ -92,8 +93,8 @@ fun TrackActionMenuSheet(
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 TrackThumb(track, accent, 52.dp)
                 Column(Modifier.weight(1f)) {
-                    Text(track.title, color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text(track.artist, color = Color.White.copy(alpha = 0.72f), fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(track.title, color = rc.ink, fontSize = 16.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(track.artist, color = rc.ink.copy(alpha = 0.72f), fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text(
                         buildString {
                             append(fmtTime(track.durationMs))
@@ -124,8 +125,8 @@ fun TrackActionMenuSheet(
 
             Column(
                 Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
-                    .background(Color.White.copy(alpha = 0.045f))
-                    .border(0.6.dp, Color.White.copy(alpha = 0.09f), RoundedCornerShape(14.dp))
+                    .background(rc.cardBg)
+                    .border(0.6.dp, rc.cardBorder, RoundedCornerShape(14.dp))
             ) {
                 var hasRow = false
                 @Composable
@@ -145,19 +146,19 @@ fun TrackActionMenuSheet(
                 }
                 if (primaryArtist.isNotBlank() && !primaryArtist.equals("Unknown", true)) {
                     rowDiv()
-                    MenuActionRow((if (en) "Artist: " else "Исполнитель: ") + primaryArtist, Color.White, { IconMic(Color.White.copy(alpha = 0.8f), 17.dp) }) { Haptics.tick(ctx, view); onGoArtist(primaryArtist) }
+                    MenuActionRow((if (en) "Artist: " else "Исполнитель: ") + primaryArtist, rc.ink, { IconMic(rc.ink.copy(alpha = 0.8f), 17.dp) }) { Haptics.tick(ctx, view); onGoArtist(primaryArtist) }
                 }
                 if (track.album.isNotBlank()) {
                     rowDiv()
-                    MenuActionRow((if (en) "Album: " else "Альбом: ") + track.album, Color.White, { IconAlbum(Color.White.copy(alpha = 0.8f), 17.dp) }) { Haptics.tick(ctx, view); onGoAlbum(track.album) }
+                    MenuActionRow((if (en) "Album: " else "Альбом: ") + track.album, rc.ink, { IconAlbum(rc.ink.copy(alpha = 0.8f), 17.dp) }) { Haptics.tick(ctx, view); onGoAlbum(track.album) }
                 }
                 if (genre.isNotBlank()) {
                     rowDiv()
-                    MenuActionRow((if (en) "Genre: " else "Жанр: ") + GenreStore.displayGenre(genre, en), Color.White, { IconMusicNote(Color.White.copy(alpha = 0.8f), 17.dp) }) { Haptics.tick(ctx, view); onGoGenre(genre) }
+                    MenuActionRow((if (en) "Genre: " else "Жанр: ") + GenreStore.displayGenre(genre, en), rc.ink, { IconMusicNote(rc.ink.copy(alpha = 0.8f), 17.dp) }) { Haptics.tick(ctx, view); onGoGenre(genre) }
                 }
                 if (track.folderPath.isNotBlank() && !track.isRadio && !track.isRemoteJam) {
                     rowDiv()
-                    MenuActionRow((if (en) "Folder: " else "Папка: ") + track.folderPath.substringAfterLast('/'), Color.White, { IconFolder(Color.White.copy(alpha = 0.8f), 17.dp) }) { Haptics.tick(ctx, view); onGoFolder(track.folderPath) }
+                    MenuActionRow((if (en) "Folder: " else "Папка: ") + track.folderPath.substringAfterLast('/'), rc.ink, { IconFolder(rc.ink.copy(alpha = 0.8f), 17.dp) }) { Haptics.tick(ctx, view); onGoFolder(track.folderPath) }
                 }
                 if (removeFromPlaylistName != null && onRemoveFromPlaylist != null) {
                     rowDiv()
@@ -178,7 +179,7 @@ fun TrackActionMenuSheet(
     if (confirmDelete) {
         AlertDialog(
             onDismissRequest = { confirmDelete = false },
-            containerColor = Color(0xFF141824), titleContentColor = Color.White, textContentColor = Color.White.copy(alpha = 0.82f),
+            containerColor = rc.dialogBg, titleContentColor = rc.ink, textContentColor = rc.ink.copy(alpha = 0.82f),
             title = { Text(if (en) "Delete track?" else "Удалить трек?", fontWeight = FontWeight.Bold) },
             text = { Text("${track.artist} — ${track.title}\n${track.fileName}") },
             confirmButton = {
@@ -187,7 +188,7 @@ fun TrackActionMenuSheet(
                 }
             },
             dismissButton = {
-                TextButton(onClick = { confirmDelete = false }) { Text(if (en) "Cancel" else "Отмена", color = Color.White.copy(alpha = 0.7f)) }
+                TextButton(onClick = { confirmDelete = false }) { Text(if (en) "Cancel" else "Отмена", color = rc.ink.copy(alpha = 0.7f)) }
             }
         )
     }
@@ -195,22 +196,24 @@ fun TrackActionMenuSheet(
 
 @Composable
 private fun ActionTile(label: String, accent: Color, modifier: Modifier, icon: @Composable () -> Unit, onClick: () -> Unit) {
+    val rc = LocalResonaColors.current
     Column(
         modifier.clip(RoundedCornerShape(13.dp))
-            .background(Color.White.copy(alpha = 0.055f))
-            .border(0.6.dp, Color.White.copy(alpha = 0.10f), RoundedCornerShape(13.dp))
+            .background(rc.cardBg)
+            .border(0.6.dp, rc.cardBorder, RoundedCornerShape(13.dp))
             .clickable { onClick() }
             .padding(vertical = 10.dp, horizontal = 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(5.dp)
     ) {
         icon()
-        Text(label, color = Color.White.copy(alpha = 0.90f), fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(label, color = rc.ink.copy(alpha = 0.90f), fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
 @Composable
 private fun MenuActionRow(title: String, tint: Color, icon: @Composable () -> Unit, onClick: () -> Unit) {
+    val rc = LocalResonaColors.current
     Row(
         Modifier.fillMaxWidth().clickable { onClick() }.padding(horizontal = 14.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -218,13 +221,14 @@ private fun MenuActionRow(title: String, tint: Color, icon: @Composable () -> Un
     ) {
         icon()
         Text(title, color = tint, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-        IconChevronRight(Color.White.copy(alpha = 0.35f), 14.dp)
+        IconChevronRight(rc.ink.copy(alpha = 0.35f), 14.dp)
     }
 }
 
 @Composable
 private fun MenuLineDiv() {
-    Box(Modifier.fillMaxWidth().padding(start = 42.dp).height(0.6.dp).background(Color.White.copy(alpha = 0.07f)))
+    val rc = LocalResonaColors.current
+    Box(Modifier.fillMaxWidth().padding(start = 42.dp).height(0.6.dp).background(rc.ink.copy(alpha = 0.07f)))
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -241,6 +245,7 @@ fun TrackInfoDetailsSheet(
     onTrackUpdated: (Track) -> Unit,
     onDismiss: () -> Unit
 ) {
+    val rc = LocalResonaColors.current
     val en = LocalStrings.current.isEn
     val ctx = LocalContext.current
     val view = LocalView.current
@@ -265,8 +270,8 @@ fun TrackInfoDetailsSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        containerColor = Color(0xFF11141D),
-        contentColor = Color.White
+        containerColor = rc.sheetBg,
+        contentColor = rc.ink
     ) {
         BindWindowVolumeKeys(accent = accent)
         Column(
@@ -274,9 +279,9 @@ fun TrackInfoDetailsSheet(
                 .padding(horizontal = 18.dp).padding(bottom = 16.dp)
         ) {
             Row(Modifier.fillMaxWidth().padding(bottom = 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                Text(if (en) "Info / Tags" else "Инфо / Теги", color = Color.White, fontSize = 19.sp, fontWeight = FontWeight.Bold)
-                Box(Modifier.size(32.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.08f)).clickable { onDismiss() }, contentAlignment = Alignment.Center) {
-                    IconClose(Color.White.copy(alpha = 0.85f), 14.dp)
+                Text(if (en) "Info / Tags" else "Инфо / Теги", color = rc.ink, fontSize = 19.sp, fontWeight = FontWeight.Bold)
+                Box(Modifier.size(32.dp).clip(CircleShape).background(rc.ink.copy(alpha = 0.08f)).clickable { onDismiss() }, contentAlignment = Alignment.Center) {
+                    IconClose(rc.ink.copy(alpha = 0.85f), 14.dp)
                 }
             }
 
@@ -287,12 +292,12 @@ fun TrackInfoDetailsSheet(
                 Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Column(
                         Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
-                            .background(Color.White.copy(alpha = 0.045f))
-                            .border(0.6.dp, Color.White.copy(alpha = 0.09f), RoundedCornerShape(14.dp))
+                            .background(rc.cardBg)
+                            .border(0.6.dp, rc.cardBorder, RoundedCornerShape(14.dp))
                             .padding(12.dp),
                         verticalArrangement = Arrangement.spacedBy(5.dp)
                     ) {
-                        Text(d.filePathDisplay, color = Color.White.copy(alpha = 0.82f), fontSize = 11.5.sp, lineHeight = 16.sp)
+                        Text(d.filePathDisplay, color = rc.ink.copy(alpha = 0.82f), fontSize = 11.5.sp, lineHeight = 16.sp)
                         val srStr = if (d.sampleRateHz > 0) String.format(Locale.US, "%.1f %s", d.sampleRateHz / 1000f, if (en) "kHz" else "кГц") else ""
                         val bitsStr = if (d.bitsPerSample > 0) "${d.bitsPerSample}${if (en) "bit" else "бит"}" else ""
                         val chStr = if (d.channels > 0) "${d.channels}${if (en) "ch" else "кан"}" else ""
@@ -304,13 +309,13 @@ fun TrackInfoDetailsSheet(
 
                     Column(
                         Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
-                            .background(Color.White.copy(alpha = 0.045f))
-                            .border(0.6.dp, Color.White.copy(alpha = 0.09f), RoundedCornerShape(14.dp))
+                            .background(rc.cardBg)
+                            .border(0.6.dp, rc.cardBorder, RoundedCornerShape(14.dp))
                             .padding(12.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                            Text(if (en) "DJ Analysis & Stats" else "DJ-параметры и статистика", color = Color.White.copy(alpha = 0.56f), fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                            Text(if (en) "DJ Analysis & Stats" else "DJ-параметры и статистика", color = rc.ink.copy(alpha = 0.56f), fontSize = 11.sp, fontWeight = FontWeight.Bold)
                             if (!track.isRadio) {
                                 Text(
                                     if (reanalyzing) (if (en) "Analyzing..." else "Анализ...") else (if (en) "Re-analyze" else "Переанализ"),
@@ -331,23 +336,23 @@ fun TrackInfoDetailsSheet(
                             add("LUFS ${String.format(Locale.US, "%.1f", track.lufs)}")
                             add("${(track.energy * 100).roundToInt()}% Energy")
                         }.joinToString(" · ")
-                        Text(djLine, color = Color.White, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+                        Text(djLine, color = rc.ink, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
                         val cueLine = buildList {
                             if (track.cueInMs > 0L) add("Cue In ${fmtTime(track.cueInMs)}")
                             if (track.midOutMs > 0L) add("Mid ${fmtTime(track.midOutMs)}")
                             if (track.cueOutMs > 0L) add("Cue Out ${fmtTime(track.cueOutMs)}")
                         }.joinToString(" · ")
-                        if (cueLine.isNotEmpty()) Text(cueLine, color = Color.White.copy(alpha = 0.62f), fontSize = 11.5.sp)
+                        if (cueLine.isNotEmpty()) Text(cueLine, color = rc.ink.copy(alpha = 0.62f), fontSize = 11.5.sp)
                         Text(
                             if (en) "Plays: $plays · Last played: $lastStr" else "Воспр. раз: $plays · Посл.: $lastStr",
-                            color = Color.White.copy(alpha = 0.68f), fontSize = 11.5.sp
+                            color = rc.ink.copy(alpha = 0.68f), fontSize = 11.5.sp
                         )
                     }
 
                     Column(
                         Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
-                            .background(Color.White.copy(alpha = 0.045f))
-                            .border(0.6.dp, Color.White.copy(alpha = 0.09f), RoundedCornerShape(14.dp))
+                            .background(rc.cardBg)
+                            .border(0.6.dp, rc.cardBorder, RoundedCornerShape(14.dp))
                             .padding(horizontal = 12.dp, vertical = 8.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
@@ -378,13 +383,13 @@ fun TrackInfoDetailsSheet(
                         enabled = !searchingTags, shape = RoundedCornerShape(12.dp), modifier = Modifier.weight(1f).height(46.dp)
                     ) {
                         if (searchingTags) CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp, color = accent)
-                        else Text(if (en) "Search Tags" else "Поиск тегов", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                        else Text(if (en) "Search Tags" else "Поиск тегов", color = rc.ink, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                     }
                     Button(
                         onClick = { Haptics.tick(ctx, view); onOpenEditTags() },
                         colors = ButtonDefaults.buttonColors(containerColor = accent),
                         shape = RoundedCornerShape(12.dp), modifier = Modifier.weight(1.1f).height(46.dp)
-                    ) { Text(if (en) "Edit Tags" else "Изм. теги", color = Color(0xFF0A0B0F), fontSize = 13.5.sp, fontWeight = FontWeight.Bold) }
+                    ) { Text(if (en) "Edit Tags" else "Изм. теги", color = onAccentColor(accent), fontSize = 13.5.sp, fontWeight = FontWeight.Bold) }
                 }
             }
         }
@@ -393,14 +398,14 @@ fun TrackInfoDetailsSheet(
     onlineResults?.let { cands ->
         AlertDialog(
             onDismissRequest = { onlineResults = null },
-            containerColor = Color(0xFF141824), titleContentColor = Color.White, textContentColor = Color.White,
+            containerColor = rc.dialogBg, titleContentColor = rc.ink, textContentColor = rc.ink,
             title = { Text(if (en) "Matched Tags" else "Найденные теги", fontSize = 16.sp, fontWeight = FontWeight.Bold) },
             text = {
-                if (cands.isEmpty()) Text(if (en) "Nothing found online" else "Ничего не найдено онлайн", color = Color.White.copy(alpha = 0.65f))
+                if (cands.isEmpty()) Text(if (en) "Nothing found online" else "Ничего не найдено онлайн", color = rc.ink.copy(alpha = 0.65f))
                 else Column(Modifier.fillMaxWidth().heightIn(max = 360.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     cands.forEach { c ->
                         Column(
-                            Modifier.fillMaxWidth().clip(RoundedCornerShape(11.dp)).background(Color.White.copy(alpha = 0.06f))
+                            Modifier.fillMaxWidth().clip(RoundedCornerShape(11.dp)).background(rc.ink.copy(alpha = 0.06f))
                                 .clickable {
                                     Haptics.snap(ctx, view); onlineResults = null
                                     val curD = details
@@ -424,8 +429,8 @@ fun TrackInfoDetailsSheet(
                                     if (TrackFileTagger.supportsDirectFileWrite(track)) onRequestFileWrite(track.uri) { ok -> commit(ok) } else commit(false)
                                 }.padding(10.dp)
                         ) {
-                            Text(c.title, color = Color.White, fontSize = 13.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text("${c.artist}${if (c.album.isNotBlank()) " · ${c.album}" else ""}", color = Color.White.copy(alpha = 0.72f), fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(c.title, color = rc.ink, fontSize = 13.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text("${c.artist}${if (c.album.isNotBlank()) " · ${c.album}" else ""}", color = rc.ink.copy(alpha = 0.72f), fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             Text(listOf(c.genre, c.year, c.source).filter { it.isNotEmpty() }.joinToString(" · "), color = accent, fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold)
                         }
                     }
@@ -438,13 +443,14 @@ fun TrackInfoDetailsSheet(
 
 @Composable
 private fun TagKeyValRow(label: String, value: String, accent: Color, clickable: Boolean = false, onClick: () -> Unit = {}) {
+    val rc = LocalResonaColors.current
     Row(
         Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).then(if (clickable) Modifier.clickable { onClick() } else Modifier).padding(vertical = 3.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween
     ) {
         Column(Modifier.weight(1f)) {
-            Text(label, color = Color.White.copy(alpha = 0.48f), fontSize = 10.5.sp, fontWeight = FontWeight.Medium)
-            Text(value, color = if (clickable) accent else Color.White, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Text(label, color = rc.ink.copy(alpha = 0.48f), fontSize = 10.5.sp, fontWeight = FontWeight.Medium)
+            Text(value, color = if (clickable) accent else rc.ink, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
         if (clickable) IconChevronRight(accent.copy(alpha = 0.75f), 14.dp)
     }
@@ -471,6 +477,7 @@ fun TrackTagEditorSheet(
     onSaved: (Track) -> Unit,
     onDismiss: () -> Unit
 ) {
+    val rc = LocalResonaColors.current
     val en = LocalStrings.current.isEn
     val ctx = LocalContext.current
     val view = LocalView.current
@@ -509,9 +516,9 @@ fun TrackTagEditorSheet(
     }
 
     val fc = OutlinedTextFieldDefaults.colors(
-        focusedBorderColor = accent, unfocusedBorderColor = Color.White.copy(alpha = 0.18f),
-        focusedTextColor = Color.White, unfocusedTextColor = Color.White, cursorColor = accent,
-        focusedContainerColor = Color.White.copy(alpha = 0.05f), unfocusedContainerColor = Color.White.copy(alpha = 0.03f)
+        focusedBorderColor = accent, unfocusedBorderColor = rc.ink.copy(alpha = 0.18f),
+        focusedTextColor = rc.ink, unfocusedTextColor = rc.ink, cursorColor = accent,
+        focusedContainerColor = rc.ink.copy(alpha = 0.05f), unfocusedContainerColor = rc.ink.copy(alpha = 0.03f)
     )
 
     fun performSave(allowFileWrite: Boolean) {
@@ -585,8 +592,8 @@ fun TrackTagEditorSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        containerColor = Color(0xFF11141D),
-        contentColor = Color.White
+        containerColor = rc.sheetBg,
+        contentColor = rc.ink
     ) {
         BindWindowVolumeKeys(accent = accent)
         Column(
@@ -594,9 +601,9 @@ fun TrackTagEditorSheet(
                 .padding(horizontal = 18.dp).padding(bottom = 14.dp)
         ) {
             Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                Text(if (en) "Edit Tags" else "Редактор тегов", color = Color.White, fontSize = 19.sp, fontWeight = FontWeight.Bold)
-                Box(Modifier.size(32.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.08f)).clickable { onDismiss() }, contentAlignment = Alignment.Center) {
-                    IconClose(Color.White.copy(alpha = 0.85f), 14.dp)
+                Text(if (en) "Edit Tags" else "Редактор тегов", color = rc.ink, fontSize = 19.sp, fontWeight = FontWeight.Bold)
+                Box(Modifier.size(32.dp).clip(CircleShape).background(rc.ink.copy(alpha = 0.08f)).clickable { onDismiss() }, contentAlignment = Alignment.Center) {
+                    IconClose(rc.ink.copy(alpha = 0.85f), 14.dp)
                 }
             }
 
@@ -616,10 +623,10 @@ fun TrackTagEditorSheet(
                             val sel = GenreStore.normalizeGenre(genre).equals(g, true)
                             Box(
                                 Modifier.clip(RoundedCornerShape(50))
-                                    .background(if (sel) accent else Color.White.copy(alpha = 0.08f))
+                                    .background(if (sel) accent else rc.ink.copy(alpha = 0.08f))
                                     .clickable { Haptics.tick(ctx, view); genre = disp }
                                     .padding(horizontal = 10.dp, vertical = 5.dp)
-                            ) { Text(disp, color = if (sel) Color(0xFF0A0B0F) else Color.White.copy(alpha = 0.84f), fontSize = 10.5.sp, fontWeight = FontWeight.Bold) }
+                            ) { Text(disp, color = if (sel) onAccentColor(accent) else rc.ink.copy(alpha = 0.84f), fontSize = 10.5.sp, fontWeight = FontWeight.Bold) }
                         }
                     }
 
@@ -633,7 +640,7 @@ fun TrackTagEditorSheet(
 
                     Column(
                         Modifier.fillMaxWidth().clip(RoundedCornerShape(13.dp))
-                            .background(Color.White.copy(alpha = 0.045f))
+                            .background(rc.cardBg)
                             .border(0.6.dp, accent.copy(alpha = 0.30f), RoundedCornerShape(13.dp))
                             .padding(12.dp)
                     ) {
@@ -672,16 +679,16 @@ fun TrackTagEditorSheet(
                                     ) { Text("TAP BPM", color = accent, fontSize = 12.sp, fontWeight = FontWeight.ExtraBold) }
                                 }
 
-                                Text(if (en) "Camelot Key" else "Тональность (Camelot)", color = Color.White.copy(alpha = 0.62f), fontSize = 11.sp)
+                                Text(if (en) "Camelot Key" else "Тональность (Camelot)", color = rc.ink.copy(alpha = 0.62f), fontSize = 11.sp)
                                 LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                     items(CAMELOT_KEYS, key = { it }) { k ->
                                         val sel = camelotKey.equals(k, true)
                                         Box(
                                             Modifier.clip(RoundedCornerShape(8.dp))
-                                                .background(if (sel) accent else Color.White.copy(alpha = 0.08f))
+                                                .background(if (sel) accent else rc.ink.copy(alpha = 0.08f))
                                                 .clickable { Haptics.tick(ctx, view); camelotKey = k }
                                                 .padding(horizontal = 10.dp, vertical = 6.dp)
-                                        ) { Text(k.ifEmpty { "—" }, color = if (sel) Color(0xFF0A0B0F) else Color.White, fontSize = 11.5.sp, fontWeight = FontWeight.Bold) }
+                                        ) { Text(k.ifEmpty { "—" }, color = if (sel) onAccentColor(accent) else rc.ink, fontSize = 11.5.sp, fontWeight = FontWeight.Bold) }
                                     }
                                 }
 
@@ -695,25 +702,25 @@ fun TrackTagEditorSheet(
                     }
 
                     Row(
-                        Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Color.White.copy(alpha = 0.04f)).padding(horizontal = 12.dp, vertical = 8.dp),
+                        Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(rc.cardBg).padding(horizontal = 12.dp, vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Column(Modifier.weight(1f).padding(end = 8.dp)) {
-                            Text(if (en) "Write directly to audio file" else "Записать прямо в аудиофайл", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                            Text(if (en) "Write directly to audio file" else "Записать прямо в аудиофайл", color = rc.ink, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                             Text(
                                 if (canWriteFile) (if (en) "Lossless FLAC / MP3 tag write" else "Прямая запись в FLAC / MP3 (запросит доступ)")
                                 else (if (en) "Saved inside Resona (file write: FLAC/MP3)" else "Сохранится в Resona (запись в файл: FLAC/MP3)"),
-                                color = Color.White.copy(alpha = 0.54f), fontSize = 10.5.sp
+                                color = rc.ink.copy(alpha = 0.54f), fontSize = 10.5.sp
                             )
                         }
-                        Switch(checked = writeToFile && canWriteFile, enabled = canWriteFile, onCheckedChange = { writeToFile = it }, colors = SwitchDefaults.colors(checkedTrackColor = accent, checkedThumbColor = Color(0xFF0A0B0F)))
+                        Switch(checked = writeToFile && canWriteFile, enabled = canWriteFile, onCheckedChange = { writeToFile = it }, colors = SwitchDefaults.colors(checkedTrackColor = accent, checkedThumbColor = onAccentColor(accent), uncheckedTrackColor = rc.chipBg, uncheckedThumbColor = rc.inkAlpha(0.55f), uncheckedBorderColor = rc.cardBorder))
                     }
                 }
 
                 Spacer(Modifier.height(10.dp))
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     OutlinedButton(onClick = onDismiss, shape = RoundedCornerShape(12.dp), modifier = Modifier.weight(0.85f).height(46.dp)) {
-                        Text(if (en) "Cancel" else "Отмена", color = Color.White)
+                        Text(if (en) "Cancel" else "Отмена", color = rc.ink)
                     }
                     Button(
                         onClick = {
@@ -724,8 +731,8 @@ fun TrackTagEditorSheet(
                         enabled = !saving, colors = ButtonDefaults.buttonColors(containerColor = accent),
                         shape = RoundedCornerShape(12.dp), modifier = Modifier.weight(1.25f).height(46.dp)
                     ) {
-                        if (saving) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = Color(0xFF0A0B0F))
-                        else Text(if (en) "Save" else "Сохранить", color = Color(0xFF0A0B0F), fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                        if (saving) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = onAccentColor(accent))
+                        else Text(if (en) "Save" else "Сохранить", color = onAccentColor(accent), fontSize = 14.sp, fontWeight = FontWeight.Bold)
                     }
                 }
             }
@@ -742,6 +749,7 @@ fun CoverArtPickerSheet(
     onPickGalleryImage: ((Uri) -> Unit) -> Unit,
     onDismiss: () -> Unit
 ) {
+    val rc = LocalResonaColors.current
     val en = LocalStrings.current.isEn
     val ctx = LocalContext.current
     val view = LocalView.current
@@ -816,8 +824,8 @@ fun CoverArtPickerSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        containerColor = Color(0xFF11141D),
-        contentColor = Color.White
+        containerColor = rc.sheetBg,
+        contentColor = rc.ink
     ) {
         BindWindowVolumeKeys(accent = accent)
         Column(
@@ -827,11 +835,11 @@ fun CoverArtPickerSheet(
         ) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
                 Column(Modifier.weight(1f)) {
-                    Text(if (en) "Cover Art" else "Выбор обложки", color = Color.White, fontSize = 19.sp, fontWeight = FontWeight.Bold)
-                    Text("${track.artist} — ${track.title}", color = Color.White.copy(alpha = 0.56f), fontSize = 11.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(if (en) "Cover Art" else "Выбор обложки", color = rc.ink, fontSize = 19.sp, fontWeight = FontWeight.Bold)
+                    Text("${track.artist} — ${track.title}", color = rc.ink.copy(alpha = 0.56f), fontSize = 11.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
-                Box(Modifier.size(32.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.08f)).clickable { onDismiss() }, contentAlignment = Alignment.Center) {
-                    IconClose(Color.White.copy(alpha = 0.85f), 14.dp)
+                Box(Modifier.size(32.dp).clip(CircleShape).background(rc.ink.copy(alpha = 0.08f)).clickable { onDismiss() }, contentAlignment = Alignment.Center) {
+                    IconClose(rc.ink.copy(alpha = 0.85f), 14.dp)
                 }
             }
 
@@ -840,7 +848,7 @@ fun CoverArtPickerSheet(
                     value = searchQuery, onValueChange = { searchQuery = it },
                     placeholder = { Text(if (en) "Search cover..." else "Поиск обложки...", fontSize = 12.5.sp) },
                     singleLine = true, shape = RoundedCornerShape(12.dp),
-                    colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = accent, unfocusedBorderColor = Color.White.copy(alpha = 0.18f), focusedTextColor = Color.White, unfocusedTextColor = Color.White, cursorColor = accent),
+                    colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = accent, unfocusedBorderColor = rc.ink.copy(alpha = 0.18f), focusedTextColor = rc.ink, unfocusedTextColor = rc.ink, cursorColor = accent),
                     modifier = Modifier.weight(1f)
                 )
                 Box(Modifier.size(48.dp).clip(RoundedCornerShape(12.dp)).background(accent.copy(alpha = 0.18f)).clickable { Haptics.tick(ctx, view); searchNonce++ }, contentAlignment = Alignment.Center) {
@@ -850,38 +858,38 @@ fun CoverArtPickerSheet(
 
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
                 Row(Modifier.clip(RoundedCornerShape(10.dp)).clickable { Haptics.tick(ctx, view); highRes = !highRes }.padding(2.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Checkbox(checked = highRes, onCheckedChange = null, colors = CheckboxDefaults.colors(checkedColor = accent, checkmarkColor = Color(0xFF0A0B0F), uncheckedColor = Color.White.copy(alpha = 0.5f)))
-                    Text(if (en) "High resolution" else "Высокое разрешение", color = Color.White, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+                    Checkbox(checked = highRes, onCheckedChange = null, colors = CheckboxDefaults.colors(checkedColor = accent, checkmarkColor = onAccentColor(accent), uncheckedColor = rc.ink.copy(alpha = 0.5f)))
+                    Text(if (en) "High resolution" else "Высокое разрешение", color = rc.ink, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
                 }
                 if (canWriteFile) {
                     Row(Modifier.clip(RoundedCornerShape(10.dp)).clickable { Haptics.tick(ctx, view); embedInFile = !embedInFile }.padding(2.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Checkbox(checked = embedInFile, onCheckedChange = null, colors = CheckboxDefaults.colors(checkedColor = accent, checkmarkColor = Color(0xFF0A0B0F), uncheckedColor = Color.White.copy(alpha = 0.5f)))
-                        Text(if (en) "Write to file" else "В файл", color = Color.White.copy(alpha = 0.85f), fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                        Checkbox(checked = embedInFile, onCheckedChange = null, colors = CheckboxDefaults.colors(checkedColor = accent, checkmarkColor = onAccentColor(accent), uncheckedColor = rc.ink.copy(alpha = 0.5f)))
+                        Text(if (en) "Write to file" else "В файл", color = rc.ink.copy(alpha = 0.85f), fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                     }
                 }
             }
 
             if (applying) {
-                LinearProgressIndicator(color = accent, trackColor = Color.White.copy(alpha = 0.12f), modifier = Modifier.fillMaxWidth().height(3.dp).clip(RoundedCornerShape(50)))
+                LinearProgressIndicator(color = accent, trackColor = rc.ink.copy(alpha = 0.12f), modifier = Modifier.fillMaxWidth().height(3.dp).clip(RoundedCornerShape(50)))
             }
 
             Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     Column(
                         Modifier.weight(1f).aspectRatio(1f).clip(RoundedCornerShape(14.dp))
-                            .background(Color.White.copy(alpha = 0.06f))
-                            .border(0.7.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(14.dp))
+                            .background(rc.ink.copy(alpha = 0.06f))
+                            .border(0.7.dp, rc.cardBorder, RoundedCornerShape(14.dp))
                             .clickable(enabled = !applying) { Haptics.snap(ctx, view); triggerApply(CoverWriteAction.Remove) },
                         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center
                     ) {
-                        IconClose(Color.White.copy(alpha = 0.55f), 28.dp)
+                        IconClose(rc.ink.copy(alpha = 0.55f), 28.dp)
                         Spacer(Modifier.height(8.dp))
-                        Text(if (en) "No cover" else "Нет обложки", color = Color.White.copy(alpha = 0.85f), fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
+                        Text(if (en) "No cover" else "Нет обложки", color = rc.ink.copy(alpha = 0.85f), fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
                     }
 
                     Box(
                         Modifier.weight(1f).aspectRatio(1f).clip(RoundedCornerShape(14.dp))
-                            .background(Color.White.copy(alpha = 0.06f))
+                            .background(rc.ink.copy(alpha = 0.06f))
                             .border(0.7.dp, accent.copy(alpha = 0.35f), RoundedCornerShape(14.dp))
                             .clickable(enabled = !applying && tagCover != null) { Haptics.snap(ctx, view); applyCover(CoverWriteAction.Keep, false) },
                         contentAlignment = Alignment.Center
@@ -893,9 +901,9 @@ fun CoverArtPickerSheet(
                                 Modifier.align(Alignment.BottomStart).padding(7.dp)
                                     .clip(RoundedCornerShape(7.dp)).background(Color.Black.copy(alpha = 0.72f))
                                     .padding(horizontal = 7.dp, vertical = 3.dp)
-                            ) { Text("${if (en) "Tag" else "Из тега"} · ${tc.second}×${tc.third}", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold) }
+                            ) { Text("${if (en) "Tag" else "Из тега"} · ${tc.second}×${tc.third}", color = rc.ink, fontSize = 10.sp, fontWeight = FontWeight.Bold) }
                         } else {
-                            Text(if (en) "No tag cover" else "Нет в теге", color = Color.White.copy(alpha = 0.45f), fontSize = 12.sp, textAlign = TextAlign.Center)
+                            Text(if (en) "No tag cover" else "Нет в теге", color = rc.ink.copy(alpha = 0.45f), fontSize = 12.sp, textAlign = TextAlign.Center)
                         }
                     }
                 }
@@ -939,7 +947,7 @@ fun CoverArtPickerSheet(
                 },
                 enabled = !applying, colors = ButtonDefaults.buttonColors(containerColor = accent),
                 shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth().height(46.dp)
-            ) { Text(if (en) "Pick from Gallery" else "Выбрать из галереи", color = Color(0xFF0A0B0F), fontSize = 14.sp, fontWeight = FontWeight.Bold) }
+            ) { Text(if (en) "Pick from Gallery" else "Выбрать из галереи", color = onAccentColor(accent), fontSize = 14.sp, fontWeight = FontWeight.Bold) }
         }
     }
 }
@@ -959,6 +967,7 @@ private val coverPreviewHttp by lazy { AppHttp.withTimeouts(5, 8, 8) }
 private fun OnlineCoverTile(
     cand: OnlineCoverCandidate, accent: Color, enabled: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit
 ) {
+    val rc = LocalResonaColors.current
     var bmp by remember(cand.previewUrl) { mutableStateOf<ImageBitmap?>(null) }
     LaunchedEffect(cand.previewUrl) {
         bmp = withContext(Dispatchers.IO) {
@@ -974,8 +983,8 @@ private fun OnlineCoverTile(
     }
     Box(
         modifier.aspectRatio(1f).clip(RoundedCornerShape(14.dp))
-            .background(Color.White.copy(alpha = 0.05f))
-            .border(0.6.dp, Color.White.copy(alpha = 0.11f), RoundedCornerShape(14.dp))
+            .background(rc.cardBg)
+            .border(0.6.dp, rc.cardBorder, RoundedCornerShape(14.dp))
             .clickable(enabled = enabled) { onClick() },
         contentAlignment = Alignment.Center
     ) {
@@ -986,6 +995,6 @@ private fun OnlineCoverTile(
             Modifier.align(Alignment.BottomStart).padding(7.dp)
                 .clip(RoundedCornerShape(7.dp)).background(Color.Black.copy(alpha = 0.72f))
                 .padding(horizontal = 7.dp, vertical = 3.dp)
-        ) { Text("${cand.label} · ${cand.source}", color = Color.White, fontSize = 9.5.sp, fontWeight = FontWeight.Bold) }
+        ) { Text("${cand.label} · ${cand.source}", color = rc.ink, fontSize = 9.5.sp, fontWeight = FontWeight.Bold) }
     }
 }

@@ -32,23 +32,24 @@ import java.util.Locale
 
 @Composable
 fun LastFmScrobbleSection(accent: Color) {
+    val rc = LocalResonaColors.current
     val lfm by LastFmStore.state.collectAsState()
     val en = LocalStrings.current.isEn
     var tokInput by remember(lfm.sessionKey) { mutableStateOf(lfm.sessionKey) }
     var showTok by remember { mutableStateOf(false) }
 
     Column(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Color.White.copy(alpha = 0.045f))
-            .border(0.7.dp, if (lfm.isScrobbleAuthorized && lfm.scrobbleEnabled) accent.copy(alpha = 0.35f) else Color.White.copy(alpha = 0.09f), RoundedCornerShape(14.dp))
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(rc.cardBg)
+            .border(0.7.dp, if (lfm.isScrobbleAuthorized && lfm.scrobbleEnabled) accent.copy(alpha = 0.35f) else rc.ink.copy(alpha = 0.09f), RoundedCornerShape(14.dp))
             .padding(14.dp)
     ) {
         if (lfm.isScrobbleAuthorized) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
                 Column(Modifier.weight(1f).padding(end = 10.dp)) {
-                    Text(if (en) "Native Scrobbling" else "Нативный скробблинг", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold)
-                    Text(if (en) "Playing Now & scrobbles at 50% / 4 min" else "Playing Now и запись на 50% / 4 мин", color = Color.White.copy(alpha = 0.56f), fontSize = 11.sp)
+                    Text(if (en) "Native Scrobbling" else "Нативный скробблинг", color = rc.ink, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                    Text(if (en) "Playing Now & scrobbles at 50% / 4 min" else "Playing Now и запись на 50% / 4 мин", color = rc.ink.copy(alpha = 0.56f), fontSize = 11.sp)
                 }
-                Switch(checked = lfm.scrobbleEnabled, onCheckedChange = { LastFmStore.setScrobbleEnabled(it) }, colors = SwitchDefaults.colors(checkedTrackColor = accent, checkedThumbColor = Color(0xFF0A0B0F)))
+                Switch(checked = lfm.scrobbleEnabled, onCheckedChange = { LastFmStore.setScrobbleEnabled(it) }, colors = SwitchDefaults.colors(checkedTrackColor = accent, checkedThumbColor = onAccentColor(accent), uncheckedTrackColor = rc.chipBg, uncheckedThumbColor = rc.inkAlpha(0.55f), uncheckedBorderColor = rc.cardBorder))
             }
             if (lfm.lastScrobbled.isNotBlank()) {
                 Spacer(Modifier.height(8.dp))
@@ -60,31 +61,31 @@ fun LastFmScrobbleSection(accent: Color) {
             if (lfm.pendingScrobblesCount > 0) {
                 Spacer(Modifier.height(6.dp))
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text(if (en) "Offline queue: ${lfm.pendingScrobblesCount}" else "Офлайн-очередь: ${lfm.pendingScrobblesCount}", color = Color.White.copy(alpha = 0.72f), fontSize = 11.sp)
+                    Text(if (en) "Offline queue: ${lfm.pendingScrobblesCount}" else "Офлайн-очередь: ${lfm.pendingScrobblesCount}", color = rc.ink.copy(alpha = 0.72f), fontSize = 11.sp)
                     Text(if (en) "Send now →" else "Отправить →", color = accent, fontSize = 11.sp, fontWeight = FontWeight.Bold, modifier = Modifier.clickable { LastFmStore.flushPendingScrobbles() })
                 }
             }
             Spacer(Modifier.height(8.dp))
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                Text(if (en) "Disable ListenBrainz for Resona in Pano to avoid dupes" else "Отключи ListenBrainz для Resona в Pano, чтобы без дублей", color = Color.White.copy(alpha = 0.46f), fontSize = 10.sp, modifier = Modifier.weight(1f).padding(end = 8.dp))
-                Text(if (en) "Reset" else "Сброс", color = Color.White.copy(alpha = 0.58f), fontSize = 11.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.clickable { LastFmStore.clearScrobbleSession() })
+                Text(if (en) "Disable ListenBrainz for Resona in Pano to avoid dupes" else "Отключи ListenBrainz для Resona в Pano, чтобы без дублей", color = rc.ink.copy(alpha = 0.46f), fontSize = 10.sp, modifier = Modifier.weight(1f).padding(end = 8.dp))
+                Text(if (en) "Reset" else "Сброс", color = rc.ink.copy(alpha = 0.58f), fontSize = 11.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.clickable { LastFmStore.clearScrobbleSession() })
             }
         } else {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text(if (en) "Enable Scrobbling" else "Включить скробблинг", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold)
-                Text(if (showTok) (if (en) "Hide" else "Скрыть") else (if (en) "Show" else "Показать"), color = Color.White.copy(alpha = 0.65f), fontSize = 11.sp, modifier = Modifier.clickable { showTok = !showTok })
+                Text(if (en) "Enable Scrobbling" else "Включить скробблинг", color = rc.ink, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                Text(if (showTok) (if (en) "Hide" else "Скрыть") else (if (en) "Show" else "Показать"), color = rc.ink.copy(alpha = 0.65f), fontSize = 11.sp, modifier = Modifier.clickable { showTok = !showTok })
             }
             Spacer(Modifier.height(6.dp))
             OutlinedTextField(
                 value = tokInput, onValueChange = { tokInput = it }, label = { Text("ListenBrainz User Token", fontSize = 12.sp) },
                 singleLine = true, visualTransformation = if (showTok) VisualTransformation.None else PasswordVisualTransformation(),
                 shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth(),
-                colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = accent, unfocusedBorderColor = Color.White.copy(alpha = 0.18f), focusedTextColor = Color.White, unfocusedTextColor = Color.White, cursorColor = accent)
+                colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = accent, unfocusedBorderColor = rc.ink.copy(alpha = 0.18f), focusedTextColor = rc.ink, unfocusedTextColor = rc.ink, cursorColor = accent)
             )
             lfm.authError?.let { Spacer(Modifier.height(4.dp)); Text(it, color = Color(0xFFF87171), fontSize = 11.sp) }
             Spacer(Modifier.height(8.dp))
             Button(onClick = { LastFmStore.saveToken(tokInput) }, enabled = !lfm.isAuthBusy, modifier = Modifier.fillMaxWidth(), colors = ButtonDefaults.buttonColors(containerColor = accent)) {
-                Text(if (en) "Save token" else "Сохранить токен", color = Color(0xFF0A0B0F), fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                Text(if (en) "Save token" else "Сохранить токен", color = onAccentColor(accent), fontWeight = FontWeight.Bold, fontSize = 13.sp)
             }
         }
     }
@@ -92,6 +93,7 @@ fun LastFmScrobbleSection(accent: Color) {
 
 @Composable
 internal fun ListenBrainzSettingsTab(accent: Color) {
+    val rc = LocalResonaColors.current
     val lfm by LastFmStore.state.collectAsState()
     val en = LocalStrings.current.isEn
     val ctx = LocalContext.current
@@ -112,8 +114,8 @@ internal fun ListenBrainzSettingsTab(accent: Color) {
 
         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Row(
-                Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Color.White.copy(alpha = 0.05f))
-                    .border(0.6.dp, Color.White.copy(alpha = 0.10f), RoundedCornerShape(16.dp))
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(rc.cardBg)
+                    .border(0.6.dp, rc.cardBorder, RoundedCornerShape(16.dp))
                     .clickable { Haptics.tick(ctx, view); menuOpen = !menuOpen }
                     .padding(horizontal = 12.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(11.dp)
@@ -122,24 +124,24 @@ internal fun ListenBrainzSettingsTab(accent: Color) {
                     Text(prof.username.take(1).uppercase(), color = accent, fontSize = 20.sp, fontWeight = FontWeight.Black)
                 }
                 Column(Modifier.weight(1f)) {
-                    Text(prof.username, color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(prof.username, color = rc.ink, fontSize = 16.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text("${nf.format(prof.totalScrobbles)} ${if (en) "scrobbles" else "скробблов"} · $syncStr", color = accent, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
-                Box(Modifier.size(32.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.08f)).clickable(enabled = !lfm.isSyncing) {
+                Box(Modifier.size(32.dp).clip(CircleShape).background(rc.ink.copy(alpha = 0.08f)).clickable(enabled = !lfm.isSyncing) {
                     Haptics.tick(ctx, view); LastFmStore.sync(lfm.username, lfm.sessionKey)
                 }, contentAlignment = Alignment.Center) {
                     if (lfm.isSyncing) CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 1.8.dp, color = accent)
-                    else IconRefresh(Color.White.copy(alpha = 0.85f), 15.dp)
+                    else IconRefresh(rc.ink.copy(alpha = 0.85f), 15.dp)
                 }
-                Box(Modifier.size(28.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.08f)), contentAlignment = Alignment.Center) {
-                    Box(Modifier.graphicsLayer { rotationZ = chevRot }) { IconChevronDown(Color.White.copy(alpha = 0.85f), 14.dp) }
+                Box(Modifier.size(28.dp).clip(CircleShape).background(rc.ink.copy(alpha = 0.08f)), contentAlignment = Alignment.Center) {
+                    Box(Modifier.graphicsLayer { rotationZ = chevRot }) { IconChevronDown(rc.ink.copy(alpha = 0.85f), 14.dp) }
                 }
             }
 
             AnimatedVisibility(visible = menuOpen) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(onClick = { menuOpen = false; editing = true }, modifier = Modifier.weight(1f), contentPadding = PaddingValues(6.dp)) { Text(if (en) "Token" else "Токен", color = Color.White, fontSize = 12.sp) }
-                    OutlinedButton(onClick = { menuOpen = false; runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://listenbrainz.org/user/${prof.username}"))) } }, modifier = Modifier.weight(1f), contentPadding = PaddingValues(6.dp)) { Text(if (en) "Profile" else "Профиль", color = Color.White, fontSize = 12.sp) }
+                    OutlinedButton(onClick = { menuOpen = false; editing = true }, modifier = Modifier.weight(1f), contentPadding = PaddingValues(6.dp)) { Text(if (en) "Token" else "Токен", color = rc.ink, fontSize = 12.sp) }
+                    OutlinedButton(onClick = { menuOpen = false; runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://listenbrainz.org/user/${prof.username}"))) } }, modifier = Modifier.weight(1f), contentPadding = PaddingValues(6.dp)) { Text(if (en) "Profile" else "Профиль", color = rc.ink, fontSize = 12.sp) }
                     OutlinedButton(onClick = { menuOpen = false; LastFmStore.disconnect(); userInput = ""; tokenInput = "" }, modifier = Modifier.weight(1f), contentPadding = PaddingValues(6.dp)) { Text(if (en) "Logout" else "Выйти", color = Color(0xFFF87171), fontSize = 12.sp) }
                 }
             }
@@ -161,9 +163,9 @@ internal fun ListenBrainzSettingsTab(accent: Color) {
             }
         }
     } else {
-        val fc = OutlinedTextFieldDefaults.colors(focusedBorderColor = accent, unfocusedBorderColor = Color.White.copy(alpha = 0.2f), focusedTextColor = Color.White, unfocusedTextColor = Color.White, cursorColor = accent)
+        val fc = OutlinedTextFieldDefaults.colors(focusedBorderColor = accent, unfocusedBorderColor = rc.ink.copy(alpha = 0.2f), focusedTextColor = rc.ink, unfocusedTextColor = rc.ink, cursorColor = accent)
         Column(Modifier.fillMaxWidth()) {
-            Text(if (en) "Free open scrobbler by MusicBrainz. Paste your User Token from listenbrainz.org/settings — username is detected automatically." else "Бесплатный скробблер от MusicBrainz. Вставь User Token с listenbrainz.org/settings — ник подтянется сам и сразу заработает скробблинг.", color = Color.White.copy(alpha = 0.72f), fontSize = 12.sp, lineHeight = 17.sp)
+            Text(if (en) "Free open scrobbler by MusicBrainz. Paste your User Token from listenbrainz.org/settings — username is detected automatically." else "Бесплатный скробблер от MusicBrainz. Вставь User Token с listenbrainz.org/settings — ник подтянется сам и сразу заработает скробблинг.", color = rc.ink.copy(alpha = 0.72f), fontSize = 12.sp, lineHeight = 17.sp)
             Spacer(Modifier.height(10.dp))
             OutlinedTextField(value = tokenInput, onValueChange = { tokenInput = it }, label = { Text("ListenBrainz User Token", fontSize = 12.sp) }, singleLine = true, visualTransformation = if (showToken) VisualTransformation.None else PasswordVisualTransformation(), trailingIcon = { Text(if (showToken) (if (en) "Hide" else "Скр.") else (if (en) "Show" else "Пок."), color = accent, fontSize = 11.sp, modifier = Modifier.clickable { showToken = !showToken }.padding(horizontal = 8.dp)) }, shape = RoundedCornerShape(12.dp), colors = fc, modifier = Modifier.fillMaxWidth())
             Spacer(Modifier.height(4.dp))
@@ -174,10 +176,10 @@ internal fun ListenBrainzSettingsTab(accent: Color) {
             Spacer(Modifier.height(12.dp))
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Button(onClick = { LastFmStore.sync(userInput, tokenInput) }, enabled = !lfm.isSyncing, modifier = Modifier.weight(1f), colors = ButtonDefaults.buttonColors(containerColor = accent)) {
-                    if (lfm.isSyncing) { CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp, color = Color(0xFF0A0B0F)); Spacer(Modifier.width(8.dp)) }
-                    Text(if (lfm.isSyncing) (if (en) "Connecting..." else "Подключаю...") else (if (en) "Connect" else "Подключить"), color = Color(0xFF0A0B0F), fontWeight = FontWeight.Bold)
+                    if (lfm.isSyncing) { CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp, color = onAccentColor(accent)); Spacer(Modifier.width(8.dp)) }
+                    Text(if (lfm.isSyncing) (if (en) "Connecting..." else "Подключаю...") else (if (en) "Connect" else "Подключить"), color = onAccentColor(accent), fontWeight = FontWeight.Bold)
                 }
-                if (lfm.profile != null) OutlinedButton(onClick = { editing = false }) { Text(if (en) "Back" else "Назад", color = Color.White) }
+                if (lfm.profile != null) OutlinedButton(onClick = { editing = false }) { Text(if (en) "Back" else "Назад", color = rc.ink) }
             }
         }
     }
@@ -185,6 +187,7 @@ internal fun ListenBrainzSettingsTab(accent: Color) {
 
 @Composable
 private fun LbScrobblesPage(lfm: LastFmUiState, prof: LastFmProfile, accent: Color) {
+    val rc = LocalResonaColors.current
     val en = LocalStrings.current.isEn
     val ctx = LocalContext.current
     val view = LocalView.current
@@ -200,35 +203,35 @@ private fun LbScrobblesPage(lfm: LastFmUiState, prof: LastFmProfile, accent: Col
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(
                 Modifier.clip(RoundedCornerShape(50))
-                    .background(if (filter == 0) accent else Color.White.copy(alpha = 0.08f))
+                    .background(if (filter == 0) accent else rc.ink.copy(alpha = 0.08f))
                     .clickable { Haptics.tick(ctx, view); filter = 0 }
                     .padding(horizontal = 14.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                IconClock(if (filter == 0) Color(0xFF0A0B0F) else Color.White.copy(alpha = 0.82f), 15.dp)
-                Text(if (en) "Recents" else "Недавние", color = if (filter == 0) Color(0xFF0A0B0F) else Color.White.copy(alpha = 0.88f), fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
+                IconClock(if (filter == 0) onAccentColor(accent) else rc.ink.copy(alpha = 0.82f), 15.dp)
+                Text(if (en) "Recents" else "Недавние", color = if (filter == 0) onAccentColor(accent) else rc.ink.copy(alpha = 0.88f), fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
             }
             Row(
                 Modifier.clip(RoundedCornerShape(50))
-                    .background(if (filter == 1) accent else Color.White.copy(alpha = 0.08f))
+                    .background(if (filter == 1) accent else rc.ink.copy(alpha = 0.08f))
                     .clickable { Haptics.tick(ctx, view); filter = 1 }
                     .padding(horizontal = 13.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)
             ) {
-                IconHeart(if (filter == 1) Color(0xFF0A0B0F) else Color.White.copy(alpha = 0.82f), filled = filter == 1, size = 15.dp)
+                IconHeart(if (filter == 1) onAccentColor(accent) else rc.ink.copy(alpha = 0.82f), filled = filter == 1, size = 15.dp)
                 if (prof.lovedTracks.isNotEmpty()) {
-                    Text("${prof.lovedTracks.size}", color = if (filter == 1) Color(0xFF0A0B0F) else Color.White.copy(alpha = 0.85f), fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    Text("${prof.lovedTracks.size}", color = if (filter == 1) onAccentColor(accent) else rc.ink.copy(alpha = 0.85f), fontSize = 12.sp, fontWeight = FontWeight.Bold)
                 }
             }
             Spacer(Modifier.weight(1f))
-            Text("${list.size}", color = Color.White.copy(alpha = 0.45f), fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
+            Text("${list.size}", color = rc.ink.copy(alpha = 0.45f), fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
         }
 
         val scrobOn = lfm.isScrobbleAuthorized && lfm.scrobbleEnabled
         Row(
             Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
-                .background(if (scrobOn) accent.copy(alpha = 0.09f) else Color.White.copy(alpha = 0.045f))
-                .border(0.6.dp, if (scrobOn) accent.copy(alpha = 0.32f) else Color.White.copy(alpha = 0.09f), RoundedCornerShape(12.dp))
+                .background(if (scrobOn) accent.copy(alpha = 0.09f) else rc.ink.copy(alpha = 0.045f))
+                .border(0.6.dp, if (scrobOn) accent.copy(alpha = 0.32f) else rc.ink.copy(alpha = 0.09f), RoundedCornerShape(12.dp))
                 .clickable { Haptics.tick(ctx, view); showScrobblePanel = !showScrobblePanel }
                 .padding(horizontal = 12.dp, vertical = 9.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween
@@ -242,17 +245,17 @@ private fun LbScrobblesPage(lfm: LastFmUiState, prof: LastFmProfile, accent: Col
                             lfm.scrobbleEnabled -> if (en) "Scrobbler active" else "Скробблер активен"
                             else -> if (en) "Scrobbler disabled" else "Скробблер выключен"
                         },
-                        color = Color.White, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold
+                        color = rc.ink, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold
                     )
                     val sub = when {
                         lfm.pendingScrobblesCount > 0 -> if (en) "Pending: ${lfm.pendingScrobblesCount}" else "В очереди: ${lfm.pendingScrobblesCount}"
                         lfm.lastScrobbled.isNotBlank() -> lfm.lastScrobbled
                         else -> if (en) "Tap for scrobble settings" else "Нажми для настроек"
                     }
-                    Text(sub, color = Color.White.copy(alpha = 0.54f), fontSize = 10.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(sub, color = rc.ink.copy(alpha = 0.54f), fontSize = 10.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
-            IconChevronRight(Color.White.copy(alpha = 0.55f), 15.dp)
+            IconChevronRight(rc.ink.copy(alpha = 0.55f), 15.dp)
         }
         AnimatedVisibility(visible = showScrobblePanel) { LastFmScrobbleSection(accent) }
 
@@ -261,7 +264,7 @@ private fun LbScrobblesPage(lfm: LastFmUiState, prof: LastFmProfile, accent: Col
                 Text(
                     if (filter == 0) (if (en) "No scrobbles yet — play a track to start!" else "Скробблов пока нет — включи трек, и история начнёт копиться!")
                     else (if (en) "No loved tracks in ListenBrainz yet" else "Любимых треков в ListenBrainz пока нет"),
-                    color = Color.White.copy(alpha = 0.52f), fontSize = 12.5.sp
+                    color = rc.ink.copy(alpha = 0.52f), fontSize = 12.5.sp
                 )
             }
         } else {
@@ -271,7 +274,7 @@ private fun LbScrobblesPage(lfm: LastFmUiState, prof: LastFmProfile, accent: Col
                     val timeStr = remember(tr.playedAtSec, en) { formatRelativeListenTime(tr.playedAtSec, en) }
                     Row(
                         Modifier.fillMaxWidth().clip(RoundedCornerShape(13.dp))
-                            .background(Color.White.copy(alpha = 0.04f))
+                            .background(rc.cardBg)
                             .clickable {
                                 if (localMatch != null) {
                                     Haptics.tick(ctx, view)
@@ -286,12 +289,12 @@ private fun LbScrobblesPage(lfm: LastFmUiState, prof: LastFmProfile, accent: Col
                         Spacer(Modifier.width(11.dp))
                         Column(Modifier.weight(1f)) {
                             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                                Text(tr.title, color = Color.White, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).padding(end = 6.dp))
-                                if (timeStr.isNotEmpty()) Text(timeStr, color = Color.White.copy(alpha = 0.52f), fontSize = 10.sp, maxLines = 1)
+                                Text(tr.title, color = rc.ink, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).padding(end = 6.dp))
+                                if (timeStr.isNotEmpty()) Text(timeStr, color = rc.ink.copy(alpha = 0.52f), fontSize = 10.sp, maxLines = 1)
                             }
-                            Text(tr.artist, color = Color.White.copy(alpha = 0.76f), fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(tr.artist, color = rc.ink.copy(alpha = 0.76f), fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             if (tr.album.isNotBlank()) {
-                                Text(tr.album, color = Color.White.copy(alpha = 0.46f), fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(tr.album, color = rc.ink.copy(alpha = 0.46f), fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
                         }
                     }

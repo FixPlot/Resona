@@ -54,6 +54,7 @@ fun LocalStatsScreenContent(
     scrollable: Boolean = true,
     onPlayTrack: (Track) -> Unit
 ) {
+    val rc = LocalResonaColors.current
     val en = LocalStrings.current.isEn
     val ctx = LocalContext.current
     val view = LocalView.current
@@ -108,14 +109,14 @@ fun LocalStatsScreenContent(
                 val sel = range == r
                 Box(
                     Modifier.clip(RoundedCornerShape(50))
-                        .background(if (sel) accent else Color.White.copy(alpha = 0.07f))
-                        .border(0.6.dp, if (sel) accent else Color.White.copy(alpha = 0.12f), RoundedCornerShape(50))
+                        .background(if (sel) accent else rc.ink.copy(alpha = 0.07f))
+                        .border(0.6.dp, if (sel) accent else rc.ink.copy(alpha = 0.12f), RoundedCornerShape(50))
                         .clickable { Haptics.tick(ctx, view); range = r }
                         .padding(horizontal = 13.dp, vertical = 7.dp)
                 ) {
                     Text(
                         if (en) r.en else r.ru,
-                        color = if (sel) Color(0xFF0A0B0F) else Color.White.copy(alpha = 0.88f),
+                        color = if (sel) onAccentColor(accent) else rc.ink.copy(alpha = 0.88f),
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Bold
                     )
@@ -136,8 +137,8 @@ fun LocalStatsScreenContent(
         if (allEvents.isEmpty()) {
             Column(
                 Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))
-                    .background(Color.White.copy(alpha = 0.045f))
-                    .border(0.6.dp, Color.White.copy(alpha = 0.09f), RoundedCornerShape(16.dp))
+                    .background(rc.cardBg)
+                    .border(0.6.dp, rc.cardBorder, RoundedCornerShape(16.dp))
                     .padding(horizontal = 18.dp, vertical = 28.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -145,12 +146,12 @@ fun LocalStatsScreenContent(
                 IconEqBars(accent, 28.dp)
                 Text(
                     if (en) "Offline stats are ready" else "Локальная статистика готова",
-                    color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold
+                    color = rc.ink, fontSize = 16.sp, fontWeight = FontWeight.Bold
                 )
                 Text(
                     if (en) "Listen to tracks in Resona — history, charts, BPM zones, peak hours and monthly recaps are saved locally with no internet or tokens."
                     else "Просто слушай музыку в Resona — хронология, чарты, любимый BPM, пиковые часы и итоги месяца копятся локально без токенов и интернета.",
-                    color = Color.White.copy(alpha = 0.60f), fontSize = 12.5.sp, lineHeight = 18.sp
+                    color = rc.ink.copy(alpha = 0.60f), fontSize = 12.5.sp, lineHeight = 18.sp
                 )
             }
         } else {
@@ -198,9 +199,9 @@ fun LocalStatsScreenContent(
     if (confirmClear) {
         AlertDialog(
             onDismissRequest = { confirmClear = false },
-            containerColor = Color(0xFF141824),
-            titleContentColor = Color.White,
-            textContentColor = Color.White.copy(alpha = 0.8f),
+            containerColor = rc.dialogBg,
+            titleContentColor = rc.ink,
+            textContentColor = rc.ink.copy(alpha = 0.8f),
             title = { Text(if (en) "Clear local history?" else "Очистить историю?", fontWeight = FontWeight.Bold) },
             text = { Text(if (en) "All local listening history entries will be removed." else "Все записи локального журнала прослушиваний будут удалены.") },
             confirmButton = {
@@ -212,7 +213,7 @@ fun LocalStatsScreenContent(
                 }) { Text(if (en) "Clear" else "Очистить", color = Color(0xFFF87171), fontWeight = FontWeight.Bold) }
             },
             dismissButton = {
-                TextButton(onClick = { confirmClear = false }) { Text(if (en) "Cancel" else "Отмена", color = Color.White.copy(alpha = 0.7f)) }
+                TextButton(onClick = { confirmClear = false }) { Text(if (en) "Cancel" else "Отмена", color = rc.ink.copy(alpha = 0.7f)) }
             }
         )
     }
@@ -230,6 +231,7 @@ private fun LocalStatsOverview(
     onPlayTrack: (Track) -> Unit,
     onRequestClear: () -> Unit
 ) {
+    val rc = LocalResonaColors.current
     val en = LocalStrings.current.isEn
     val ctx = LocalContext.current
     val view = LocalView.current
@@ -268,15 +270,15 @@ private fun LocalStatsOverview(
         val peakHoursCard: @Composable (Modifier) -> Unit = { mod ->
             Column(
                 mod.clip(RoundedCornerShape(14.dp))
-                    .background(Color.White.copy(alpha = 0.045f))
-                    .border(0.6.dp, Color.White.copy(alpha = 0.09f), RoundedCornerShape(14.dp))
+                    .background(rc.cardBg)
+                    .border(0.6.dp, rc.cardBorder, RoundedCornerShape(14.dp))
                     .padding(12.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         IconClock(accent, 15.dp)
-                        Text(if (en) "Peak Hours" else "Пиковые часы", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                        Text(if (en) "Peak Hours" else "Пиковые часы", color = rc.ink, fontSize = 13.sp, fontWeight = FontWeight.Bold)
                     }
                     Box(
                         Modifier.clip(RoundedCornerShape(50)).background(accent.copy(alpha = 0.16f))
@@ -294,7 +296,7 @@ private fun LocalStatsOverview(
                         if (en) "Most active around %02d:00–%02d:00".format(snap.peakHour, (snap.peakHour + 1) % 24)
                         else "Пик активности: %02d:00–%02d:00".format(snap.peakHour, (snap.peakHour + 1) % 24)
                     } else "—",
-                    color = Color.White.copy(alpha = 0.56f), fontSize = 11.sp
+                    color = rc.ink.copy(alpha = 0.56f), fontSize = 11.sp
                 )
             }
         }
@@ -302,15 +304,15 @@ private fun LocalStatsOverview(
         val djDnaCard: @Composable (Modifier) -> Unit = { mod ->
             Column(
                 mod.clip(RoundedCornerShape(14.dp))
-                    .background(Color.White.copy(alpha = 0.045f))
-                    .border(0.6.dp, Color.White.copy(alpha = 0.09f), RoundedCornerShape(14.dp))
+                    .background(rc.cardBg)
+                    .border(0.6.dp, rc.cardBorder, RoundedCornerShape(14.dp))
                     .padding(12.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         IconSparkle(accent, 15.dp)
-                        Text(if (en) "BPM & Camelot DNA" else "Ритм BPM и Camelot", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                        Text(if (en) "BPM & Camelot DNA" else "Ритм BPM и Camelot", color = rc.ink, fontSize = 13.sp, fontWeight = FontWeight.Bold)
                     }
                     Text(snap.favBpmRange, color = accent, fontSize = 11.5.sp, fontWeight = FontWeight.ExtraBold)
                 }
@@ -326,10 +328,10 @@ private fun LocalStatsOverview(
                                     Modifier.fillMaxWidth(0.76f)
                                         .fillMaxHeight(if (z.count > 0) frac.coerceAtLeast(0.14f) else 0.08f)
                                         .clip(RoundedCornerShape(topStart = 5.dp, topEnd = 5.dp))
-                                        .background(if (z.count > 0) accent.copy(alpha = 0.35f + 0.60f * frac) else Color.White.copy(alpha = 0.10f))
+                                        .background(if (z.count > 0) accent.copy(alpha = 0.35f + 0.60f * frac) else rc.ink.copy(alpha = 0.10f))
                                 )
                             }
-                            Text(z.label, color = Color.White.copy(alpha = 0.56f), fontSize = 8.5.sp, maxLines = 1)
+                            Text(z.label, color = rc.ink.copy(alpha = 0.56f), fontSize = 8.5.sp, maxLines = 1)
                         }
                     }
                 }
@@ -337,7 +339,7 @@ private fun LocalStatsOverview(
                 if (snap.avgBpm > 0f) {
                     Text(
                         if (en) "Average tempo: ${snap.avgBpm.roundToInt()} BPM" else "Средний темп: ${snap.avgBpm.roundToInt()} BPM",
-                        color = Color.White.copy(alpha = 0.62f), fontSize = 11.sp
+                        color = rc.ink.copy(alpha = 0.62f), fontSize = 11.sp
                     )
                 }
 
@@ -346,11 +348,11 @@ private fun LocalStatsOverview(
                         snap.topKeys.forEachIndexed { idx, (k, cnt) ->
                             Box(
                                 Modifier.clip(RoundedCornerShape(8.dp))
-                                    .background(if (idx == 0) accent.copy(alpha = 0.22f) else Color.White.copy(alpha = 0.07f))
-                                    .border(0.6.dp, if (idx == 0) accent.copy(alpha = 0.55f) else Color.White.copy(alpha = 0.10f), RoundedCornerShape(8.dp))
+                                    .background(if (idx == 0) accent.copy(alpha = 0.22f) else rc.ink.copy(alpha = 0.07f))
+                                    .border(0.6.dp, if (idx == 0) accent.copy(alpha = 0.55f) else rc.ink.copy(alpha = 0.10f), RoundedCornerShape(8.dp))
                                     .padding(horizontal = 8.dp, vertical = 4.dp)
                             ) {
-                                Text("$k · $cnt", color = if (idx == 0) accent else Color.White.copy(alpha = 0.85f), fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                Text("$k · $cnt", color = if (idx == 0) accent else rc.ink.copy(alpha = 0.85f), fontSize = 11.sp, fontWeight = FontWeight.Bold)
                             }
                         }
                     }
@@ -421,7 +423,7 @@ private fun LocalStatsOverview(
                         accent = accent
                     ) {
                         if (match != null) TrackThumb(match, accent, 124.dp)
-                        else Box(Modifier.size(124.dp).background(Color.White.copy(alpha = 0.06f)), contentAlignment = Alignment.Center) { IconAlbum(accent.copy(alpha = 0.5f), 36.dp) }
+                        else Box(Modifier.size(124.dp).background(rc.ink.copy(alpha = 0.06f)), contentAlignment = Alignment.Center) { IconAlbum(accent.copy(alpha = 0.5f), 36.dp) }
                     }
                 }
             }
@@ -452,7 +454,7 @@ private fun LocalStatsOverview(
                         onClick = if (match != null) ({ Haptics.tick(ctx, view); onPlayTrack(match) }) else null
                     ) {
                         if (match != null) TrackThumb(match, accent, 124.dp)
-                        else Box(Modifier.size(124.dp).background(Color.White.copy(alpha = 0.06f)), contentAlignment = Alignment.Center) { IconMusicNote(accent.copy(alpha = 0.5f), 36.dp) }
+                        else Box(Modifier.size(124.dp).background(rc.ink.copy(alpha = 0.06f)), contentAlignment = Alignment.Center) { IconMusicNote(accent.copy(alpha = 0.5f), 36.dp) }
                     }
                 }
             }
@@ -467,7 +469,7 @@ private fun LocalStatsOverview(
         // Footer clear history
         Row(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.End) {
             TextButton(onClick = { Haptics.tick(ctx, view); onRequestClear() }) {
-                Text(if (en) "Clear history" else "Очистить журнал", color = Color.White.copy(alpha = 0.45f), fontSize = 11.5.sp)
+                Text(if (en) "Clear history" else "Очистить журнал", color = rc.ink.copy(alpha = 0.45f), fontSize = 11.5.sp)
             }
         }
     }
@@ -475,6 +477,7 @@ private fun LocalStatsOverview(
 
 @Composable
 private fun MonthlyRecapCard(recap: MonthlyRecap, lookup: LocalLibLookup, accent: Color) {
+    val rc = LocalResonaColors.current
     val en = LocalStrings.current.isEn
     val topArtTrack = remember(recap.topArtist, lookup) { lookup.findArtist(recap.topArtist) }
 
@@ -484,7 +487,7 @@ private fun MonthlyRecapCard(recap: MonthlyRecap, lookup: LocalLibLookup, accent
             .clip(RoundedCornerShape(16.dp))
             .background(
                 Brush.linearGradient(
-                    listOf(accent.copy(alpha = 0.22f), Color(0xFF151926), Color(0xFF10131D))
+                    listOf(accent.copy(alpha = 0.22f), rc.dialogBg, rc.dialogBg)
                 )
             )
             .border(0.9.dp, accent.copy(alpha = 0.48f), RoundedCornerShape(16.dp))
@@ -497,13 +500,13 @@ private fun MonthlyRecapCard(recap: MonthlyRecap, lookup: LocalLibLookup, accent
                     if (en) "MONTHLY RECAP" else "ИТОГИ МЕСЯЦА",
                     color = accent, fontSize = 10.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 1.1.sp
                 )
-                Text(recap.monthLabel, color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Black)
+                Text(recap.monthLabel, color = rc.ink, fontSize = 18.sp, fontWeight = FontWeight.Black)
             }
             Column(horizontalAlignment = Alignment.End) {
                 Text(formatHoursShort(recap.listenedMs, en), color = accent, fontSize = 17.sp, fontWeight = FontWeight.Black)
                 Text(
                     if (en) "${recap.plays} plays · ${recap.activeDays}d" else "${recap.plays} просл. · ${recap.activeDays} дн.",
-                    color = Color.White.copy(alpha = 0.65f), fontSize = 11.sp
+                    color = rc.ink.copy(alpha = 0.65f), fontSize = 11.sp
                 )
             }
         }
@@ -513,11 +516,11 @@ private fun MonthlyRecapCard(recap: MonthlyRecap, lookup: LocalLibLookup, accent
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
                     (if (en) "#1 Artist: " else "#1 Артист: ") + recap.topArtist,
-                    color = Color.White, fontSize = 13.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis
+                    color = rc.ink, fontSize = 13.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis
                 )
                 Text(
                     (if (en) "#1 Track: " else "#1 Трек: ") + recap.topTrackTitle + if (recap.topTrackArtist.isNotBlank()) " — ${recap.topTrackArtist}" else "",
-                    color = Color.White.copy(alpha = 0.78f), fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis
+                    color = rc.ink.copy(alpha = 0.78f), fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis
                 )
             }
         }
@@ -531,10 +534,10 @@ private fun MonthlyRecapCard(recap: MonthlyRecap, lookup: LocalLibLookup, accent
             ).filter { it.isNotBlank() && it != "—" }.take(4).forEach { pill ->
                 Box(
                     Modifier.clip(RoundedCornerShape(50))
-                        .background(Color.White.copy(alpha = 0.09f))
+                        .background(rc.ink.copy(alpha = 0.09f))
                         .padding(horizontal = 9.dp, vertical = 4.dp)
                 ) {
-                    Text(pill, color = Color.White.copy(alpha = 0.90f), fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(pill, color = rc.ink.copy(alpha = 0.90f), fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
         }
@@ -549,6 +552,7 @@ private fun LocalStatsHistoryTab(
     accent: Color,
     onPlayTrack: (Track) -> Unit
 ) {
+    val rc = LocalResonaColors.current
     val en = LocalStrings.current.isEn
     val ctx = LocalContext.current
     val view = LocalView.current
@@ -567,7 +571,7 @@ private fun LocalStatsHistoryTab(
         Box(Modifier.fillMaxWidth().padding(vertical = 32.dp), contentAlignment = Alignment.Center) {
             Text(
                 if (en) "No listens in this period" else "За этот период прослушиваний нет",
-                color = Color.White.copy(alpha = 0.52f), fontSize = 13.sp
+                color = rc.ink.copy(alpha = 0.52f), fontSize = 13.sp
             )
         }
         return
@@ -620,7 +624,7 @@ private fun LocalStatsHistoryTab(
 
             Row(
                 Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
-                    .background(Color.White.copy(alpha = 0.042f))
+                    .background(rc.ink.copy(alpha = 0.042f))
                     .clickable(enabled = match != null) {
                         match?.let { Haptics.tick(ctx, view); onPlayTrack(it) }
                     }
@@ -630,17 +634,17 @@ private fun LocalStatsHistoryTab(
                 if (match != null) {
                     TrackThumb(match, accent, 42.dp)
                 } else {
-                    Box(Modifier.size(42.dp).clip(RoundedCornerShape(10.dp)).background(Color.White.copy(alpha = 0.07f)), contentAlignment = Alignment.Center) {
-                        IconMusicNote(Color.White.copy(alpha = 0.45f), 17.dp)
+                    Box(Modifier.size(42.dp).clip(RoundedCornerShape(10.dp)).background(rc.ink.copy(alpha = 0.07f)), contentAlignment = Alignment.Center) {
+                        IconMusicNote(rc.ink.copy(alpha = 0.45f), 17.dp)
                     }
                 }
                 Spacer(Modifier.width(10.dp))
                 Column(Modifier.weight(1f)) {
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text(ev.title, color = Color.White, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).padding(end = 6.dp))
-                        Text(timeStr, color = Color.White.copy(alpha = 0.56f), fontSize = 10.5.sp, fontFamily = FontFamily.Monospace)
+                        Text(ev.title, color = rc.ink, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).padding(end = 6.dp))
+                        Text(timeStr, color = rc.ink.copy(alpha = 0.56f), fontSize = 10.5.sp, fontFamily = FontFamily.Monospace)
                     }
-                    Text(metaLine, color = Color.White.copy(alpha = 0.62f), fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(metaLine, color = rc.ink.copy(alpha = 0.62f), fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
         }
@@ -663,21 +667,23 @@ private fun LocalStatsHistoryTab(
 
 @Composable
 private fun KpiStatCard(value: String, label: String, accent: Color, modifier: Modifier = Modifier) {
+    val rc = LocalResonaColors.current
     Column(
         modifier.clip(RoundedCornerShape(14.dp))
-            .background(Color.White.copy(alpha = 0.048f))
-            .border(0.6.dp, Color.White.copy(alpha = 0.09f), RoundedCornerShape(14.dp))
+            .background(rc.ink.copy(alpha = 0.048f))
+            .border(0.6.dp, rc.cardBorder, RoundedCornerShape(14.dp))
             .padding(horizontal = 10.dp, vertical = 11.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(2.dp)
     ) {
         Text(value, color = accent, fontSize = 17.sp, fontWeight = FontWeight.Black, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        Text(label, color = Color.White.copy(alpha = 0.60f), fontSize = 11.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+        Text(label, color = rc.ink.copy(alpha = 0.60f), fontSize = 11.sp, fontWeight = FontWeight.Medium, maxLines = 1)
     }
 }
 
 @Composable
 private fun HourlyBarsCanvas(counts: List<Int>, peakHour: Int, accent: Color) {
+    val rc = LocalResonaColors.current
     val maxV = counts.maxOrNull()?.coerceAtLeast(1) ?: 1
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Canvas(Modifier.fillMaxWidth().height(54.dp)) {
@@ -690,7 +696,7 @@ private fun HourlyBarsCanvas(counts: List<Int>, peakHour: Int, accent: Color) {
                 val frac = (c.toFloat() / maxV).coerceIn(0f, 1f)
                 val barH = if (c > 0) (frac * size.height).coerceAtLeast(4.dp.toPx()) else 2.dp.toPx()
                 val col = when {
-                    c == 0 -> Color.White.copy(alpha = 0.10f)
+                    c == 0 -> rc.ink.copy(alpha = 0.10f)
                     h == peakHour -> accent
                     else -> accent.copy(alpha = 0.34f + 0.50f * frac)
                 }
@@ -700,7 +706,7 @@ private fun HourlyBarsCanvas(counts: List<Int>, peakHour: Int, accent: Color) {
         }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             listOf("00", "06", "12", "18", "23").forEach { lbl ->
-                Text(lbl, color = Color.White.copy(alpha = 0.44f), fontSize = 9.5.sp, fontFamily = FontFamily.Monospace)
+                Text(lbl, color = rc.ink.copy(alpha = 0.44f), fontSize = 9.5.sp, fontFamily = FontFamily.Monospace)
             }
         }
     }
@@ -708,12 +714,13 @@ private fun HourlyBarsCanvas(counts: List<Int>, peakHour: Int, accent: Color) {
 
 @Composable
 private fun LocalActivityChart(buckets: List<LocalActivityBucket>, accent: Color) {
+    val rc = LocalResonaColors.current
     val en = LocalStrings.current.isEn
     val textMeasurer = rememberTextMeasurer()
     if (buckets.isEmpty()) {
         Text(
             if (en) "No activity data yet" else "Данных активности пока нет",
-            color = Color.White.copy(alpha = 0.48f), fontSize = 12.sp, modifier = Modifier.padding(horizontal = 6.dp)
+            color = rc.ink.copy(alpha = 0.48f), fontSize = 12.sp, modifier = Modifier.padding(horizontal = 6.dp)
         )
         return
     }
@@ -724,13 +731,13 @@ private fun LocalActivityChart(buckets: List<LocalActivityBucket>, accent: Color
         maxVal <= 100 -> ((maxVal + 19) / 20) * 20
         else -> ((maxVal + 49) / 50) * 50
     }
-    val numStyle = remember { TextStyle(color = Color.White.copy(alpha = 0.86f), fontSize = 10.sp, fontWeight = FontWeight.SemiBold) }
-    val axisStyle = remember { TextStyle(color = Color.White.copy(alpha = 0.54f), fontSize = 9.5.sp, fontWeight = FontWeight.Medium) }
+    val numStyle = remember(rc) { TextStyle(color = rc.ink.copy(alpha = 0.86f), fontSize = 10.sp, fontWeight = FontWeight.SemiBold) }
+    val axisStyle = remember(rc) { TextStyle(color = rc.ink.copy(alpha = 0.54f), fontSize = 9.5.sp, fontWeight = FontWeight.Medium) }
 
     Column(
         Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
-            .background(Color.White.copy(alpha = 0.04f))
-            .border(0.6.dp, Color.White.copy(alpha = 0.09f), RoundedCornerShape(14.dp))
+            .background(rc.cardBg)
+            .border(0.6.dp, rc.cardBorder, RoundedCornerShape(14.dp))
             .padding(horizontal = 10.dp, vertical = 12.dp)
     ) {
         Canvas(Modifier.fillMaxWidth().height(166.dp)) {
@@ -741,7 +748,7 @@ private fun LocalActivityChart(buckets: List<LocalActivityBucket>, accent: Color
 
             listOf(0, gridTop / 2, gridTop).forEach { v ->
                 val y = baseY - (v.toFloat() / gridTop) * chartH
-                drawLine(Color.White.copy(alpha = if (v == 0) 0.16f else 0.07f), Offset(leftPad, y), Offset(size.width, y), 1.dp.toPx())
+                drawLine(rc.ink.copy(alpha = if (v == 0) 0.16f else 0.07f), Offset(leftPad, y), Offset(size.width, y), 1.dp.toPx())
                 val lm = textMeasurer.measure(v.toString(), axisStyle)
                 drawText(lm, topLeft = Offset((leftPad - lm.size.width - 4.dp.toPx()).coerceAtLeast(0f), (y - lm.size.height / 2f).coerceIn(0f, size.height - lm.size.height)))
             }
@@ -771,6 +778,7 @@ private fun LocalActivityChart(buckets: List<LocalActivityBucket>, accent: Color
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun LocalGenreCloud(genres: List<Pair<String, Int>>, accent: Color) {
+    val rc = LocalResonaColors.current
     val en = LocalStrings.current.isEn
     val ordered = remember(genres) {
         val out = ArrayList<Pair<String, Int>>(genres.size)
@@ -784,8 +792,8 @@ private fun LocalGenreCloud(genres: List<Pair<String, Int>>, accent: Color) {
 
     Box(
         Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
-            .background(Color.White.copy(alpha = 0.04f))
-            .border(0.6.dp, Color.White.copy(alpha = 0.09f), RoundedCornerShape(14.dp))
+            .background(rc.cardBg)
+            .border(0.6.dp, rc.cardBorder, RoundedCornerShape(14.dp))
             .padding(14.dp),
         contentAlignment = Alignment.Center
     ) {
@@ -797,7 +805,7 @@ private fun LocalGenreCloud(genres: List<Pair<String, Int>>, accent: Color) {
             ordered.forEach { (g, w) ->
                 val norm = ((w - minW) / span).coerceIn(0f, 1f)
                 val sizeSp = (12f + norm * 12f).roundToInt()
-                val col = if (norm >= 0.78f) accent else Color.White.copy(alpha = 0.56f + norm * 0.40f)
+                val col = if (norm >= 0.78f) accent else rc.ink.copy(alpha = 0.56f + norm * 0.40f)
                 Text(
                     GenreStore.displayGenre(g, en).lowercase(loc),
                     color = col,
@@ -812,9 +820,10 @@ private fun LocalGenreCloud(genres: List<Pair<String, Int>>, accent: Color) {
 
 @Composable
 private fun LocalSectionHeader(title: String, accent: Color, icon: @Composable () -> Unit, onOpenAll: (() -> Unit)?) {
+    val rc = LocalResonaColors.current
     Row(
         Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
-            .background(Color.White.copy(alpha = 0.055f))
+            .background(rc.cardBg)
             .then(if (onOpenAll != null) Modifier.clickable { onOpenAll() } else Modifier)
             .padding(horizontal = 12.dp, vertical = 9.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -822,7 +831,7 @@ private fun LocalSectionHeader(title: String, accent: Color, icon: @Composable (
     ) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             icon()
-            Text(title, color = Color.White.copy(alpha = 0.94f), fontSize = 13.5.sp, fontWeight = FontWeight.Bold)
+            Text(title, color = rc.ink.copy(alpha = 0.94f), fontSize = 13.5.sp, fontWeight = FontWeight.Bold)
         }
         if (onOpenAll != null) IconChevronRight(accent, 15.dp)
     }
@@ -839,22 +848,23 @@ private fun LocalChartCard(
     onClick: (() -> Unit)? = null,
     artwork: @Composable () -> Unit
 ) {
+    val rc = LocalResonaColors.current
     Column(
         Modifier.width(124.dp).clip(RoundedCornerShape(14.dp))
-            .background(Color.White.copy(alpha = 0.05f))
-            .border(0.6.dp, Color.White.copy(alpha = 0.09f), RoundedCornerShape(14.dp))
+            .background(rc.cardBg)
+            .border(0.6.dp, rc.cardBorder, RoundedCornerShape(14.dp))
             .then(if (onClick != null) Modifier.clickable { onClick() } else Modifier)
     ) {
         Box(Modifier.size(124.dp), contentAlignment = Alignment.Center) { artwork() }
         Column(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 8.dp)) {
-            Text("$rank. $title", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text("$rank. $title", color = rc.ink, fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (subtitle.isNotBlank()) {
-                Text(subtitle, color = Color.White.copy(alpha = 0.66f), fontSize = 10.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(subtitle, color = rc.ink.copy(alpha = 0.66f), fontSize = 10.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             Spacer(Modifier.height(3.dp))
             Text(playsText, color = accent, fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
             Spacer(Modifier.height(5.dp))
-            Box(Modifier.fillMaxWidth().height(2.5.dp).clip(RoundedCornerShape(50)).background(Color.White.copy(alpha = 0.12f))) {
+            Box(Modifier.fillMaxWidth().height(2.5.dp).clip(RoundedCornerShape(50)).background(rc.ink.copy(alpha = 0.12f))) {
                 Box(Modifier.fillMaxHeight().fillMaxWidth(ratio.coerceIn(0.06f, 1f)).clip(RoundedCornerShape(50)).background(accent))
             }
         }
@@ -871,6 +881,7 @@ private fun LocalFullChartDialog(
     onPlayTrack: (Track) -> Unit,
     onDismiss: () -> Unit
 ) {
+    val rc = LocalResonaColors.current
     val en = LocalStrings.current.isEn
     val ctx = LocalContext.current
     val view = LocalView.current
@@ -881,9 +892,9 @@ private fun LocalFullChartDialog(
     }
     AlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = Color(0xFF141824),
-        titleContentColor = Color.White,
-        textContentColor = Color.White,
+        containerColor = rc.dialogBg,
+        titleContentColor = rc.ink,
+        textContentColor = rc.ink,
         title = { Text("$heading · ${if (en) snap.range.en else snap.range.ru}", fontSize = 16.sp, fontWeight = FontWeight.Bold) },
         text = {
             LazyColumn(Modifier.fillMaxWidth().heightIn(max = 420.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
@@ -901,7 +912,7 @@ private fun LocalFullChartDialog(
                             val tr = remember(al.artist, al.album, lookup) { lookup.findAlbum(al.artist, al.album) }
                             LocalRankRow(i + 1, al.album, "${al.artist} · ${al.plays}", al.plays / m, accent, {
                                 if (tr != null) TrackThumb(tr, accent, 40.dp)
-                                else Box(Modifier.size(40.dp).clip(RoundedCornerShape(9.dp)).background(Color.White.copy(alpha = 0.08f)), contentAlignment = Alignment.Center) { IconAlbum(accent, 18.dp) }
+                                else Box(Modifier.size(40.dp).clip(RoundedCornerShape(9.dp)).background(rc.ink.copy(alpha = 0.08f)), contentAlignment = Alignment.Center) { IconAlbum(accent, 18.dp) }
                             }, null)
                         }
                     }
@@ -911,7 +922,7 @@ private fun LocalFullChartDialog(
                             val tr = remember(t.trackId, t.artist, t.title, byId, lookup) { byId[t.trackId] ?: lookup.findTrack(t.artist, t.title) }
                             LocalRankRow(i + 1, t.title, "${t.artist} · ${t.plays} · ${formatHoursShort(t.listenedMs, en)}", t.plays / m, accent, {
                                 if (tr != null) TrackThumb(tr, accent, 40.dp)
-                                else Box(Modifier.size(40.dp).clip(RoundedCornerShape(9.dp)).background(Color.White.copy(alpha = 0.08f)), contentAlignment = Alignment.Center) { IconMusicNote(accent, 18.dp) }
+                                else Box(Modifier.size(40.dp).clip(RoundedCornerShape(9.dp)).background(rc.ink.copy(alpha = 0.08f)), contentAlignment = Alignment.Center) { IconMusicNote(accent, 18.dp) }
                             }, if (tr != null) ({ Haptics.tick(ctx, view); onPlayTrack(tr); onDismiss() }) else null)
                         }
                     }
@@ -932,18 +943,19 @@ private fun LocalRankRow(
     thumb: @Composable () -> Unit,
     onClick: (() -> Unit)?
 ) {
+    val rc = LocalResonaColors.current
     Row(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(Color.White.copy(alpha = 0.045f))
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(rc.cardBg)
             .then(if (onClick != null) Modifier.clickable { onClick() } else Modifier).padding(8.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         thumb()
         Column(Modifier.weight(1f)) {
-            Text("$rank. $title", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(sub, color = Color.White.copy(alpha = 0.58f), fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text("$rank. $title", color = rc.ink, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(sub, color = rc.ink.copy(alpha = 0.58f), fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Spacer(Modifier.height(4.dp))
-            Box(Modifier.fillMaxWidth().height(2.5.dp).clip(RoundedCornerShape(50)).background(Color.White.copy(alpha = 0.10f))) {
+            Box(Modifier.fillMaxWidth().height(2.5.dp).clip(RoundedCornerShape(50)).background(rc.ink.copy(alpha = 0.10f))) {
                 Box(Modifier.fillMaxHeight().fillMaxWidth(ratio.coerceIn(0.05f, 1f)).clip(RoundedCornerShape(50)).background(accent))
             }
         }

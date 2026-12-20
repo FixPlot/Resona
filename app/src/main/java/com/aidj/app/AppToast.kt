@@ -65,6 +65,7 @@ object AppToast {
 
 @Composable
 fun AppToastHost(accent: Color, modifier: Modifier = Modifier) {
+    val rc = LocalResonaColors.current
     val toast by AppToast.current.collectAsState()
     var lastShown by remember { mutableStateOf<AppToastData?>(null) }
     if (toast != null) lastShown = toast
@@ -93,7 +94,7 @@ fun AppToastHost(accent: Color, modifier: Modifier = Modifier) {
                 .widthIn(max = 340.dp)
                 .shadow(14.dp, RoundedCornerShape(50), ambientColor = Color.Black, spotColor = Color.Black)
                 .clip(RoundedCornerShape(50))
-                .background(Color(0xFF141824).copy(alpha = 0.95f))
+                .background(rc.dialogBg.copy(alpha = 0.95f))
                 .border(0.8.dp, borderColor, RoundedCornerShape(50))
                 .clickable { AppToast.dismiss() }
                 .animateContentSize(spring(dampingRatio = 0.80f, stiffness = 480f))
@@ -118,7 +119,7 @@ fun AppToastHost(accent: Color, modifier: Modifier = Modifier) {
             ) { item ->
                 Text(
                     text = item.message,
-                    color = Color.White,
+                    color = rc.ink,
                     fontSize = 12.5.sp,
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 2,

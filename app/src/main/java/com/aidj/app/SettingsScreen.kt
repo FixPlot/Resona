@@ -710,7 +710,7 @@ private fun AppearanceSettingsContent(theme: ThemeConfig, accent: Color, onOpenC
             }
             Spacer(Modifier.height(10.dp))
             SectionLabel(s.bgStyle)
-            SegmentedChoice(listOf(BgStyle.BLUR_COVER to s.bgBlur, BgStyle.GRADIENT to s.bgGradient, BgStyle.SOLID to s.bgSolid), theme.bgStyle, accent) { b -> ThemeStore.update { it.copy(bgStyle = b) } }
+            SegmentedChoice(listOf(BgStyle.BLUR_COVER to s.bgBlur, BgStyle.GRADIENT to s.bgGradient, BgStyle.SOLID to (if (rc.isLight) (if (en) "Solid" else "Сплошной") else s.bgSolid)), theme.bgStyle, accent) { b -> ThemeStore.update { it.copy(bgStyle = b) } }
 
             AnimatedVisibility(visible = theme.bgStyle == BgStyle.BLUR_COVER) {
                 Column(Modifier.fillMaxWidth().padding(top = 6.dp)) {

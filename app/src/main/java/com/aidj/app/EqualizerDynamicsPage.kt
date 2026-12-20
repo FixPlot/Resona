@@ -72,6 +72,7 @@ internal fun CompressorOutputPage(
     onOpenAudioSettings: () -> Unit,
     onRequestNumericEdit: (NumericEditRequest) -> Unit
 ) {
+    val rc = LocalResonaColors.current
     val en = LocalStrings.current.isEn
     val ctx = LocalContext.current
     val view = LocalView.current
@@ -111,7 +112,7 @@ internal fun CompressorOutputPage(
             Column(Modifier.weight(1f).padding(end = 8.dp)) {
                 Text(
                     if (en) "Dynamics & Output" else "Динамика и выход",
-                    fontSize = if (isLand) 18.sp else 20.sp, fontWeight = FontWeight.Bold, color = Color.White
+                    fontSize = if (isLand) 18.sp else 20.sp, fontWeight = FontWeight.Bold, color = rc.ink
                 )
                 Text(
                     buildString {
@@ -120,7 +121,7 @@ internal fun CompressorOutputPage(
                         if (cfg.ditherEnabled) append(" · TPDF")
                     },
                     fontSize = 11.sp,
-                    color = if (cfg.compEnabled || cfg.dvcEnabled) accent else Color.White.copy(alpha = 0.55f)
+                    color = if (cfg.compEnabled || cfg.dvcEnabled) accent else rc.ink.copy(alpha = 0.55f)
                 )
             }
             Row(horizontalArrangement = Arrangement.spacedBy(7.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -150,10 +151,10 @@ internal fun CompressorOutputPage(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(14.dp))
-                .background(Color.White.copy(alpha = 0.04f))
+                .background(rc.cardBg)
                 .border(
                     if (cfg.compEnabled) 0.7.dp else 0.6.dp,
-                    if (cfg.compEnabled) accent.copy(alpha = 0.42f) else Color.White.copy(alpha = 0.09f),
+                    if (cfg.compEnabled) accent.copy(alpha = 0.42f) else rc.ink.copy(alpha = 0.09f),
                     RoundedCornerShape(14.dp)
                 )
                 .padding(horizontal = 12.dp, vertical = 11.dp)
@@ -169,18 +170,18 @@ internal fun CompressorOutputPage(
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Box(
                         Modifier.size(9.dp).clip(CircleShape)
-                            .background(if (cfg.compEnabled) accent else Color.White.copy(alpha = 0.28f))
+                            .background(if (cfg.compEnabled) accent else rc.ink.copy(alpha = 0.28f))
                     )
                     Text(
                         if (en) "Soft-Knee Compressor" else "Компрессор",
-                        color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold
+                        color = rc.ink, fontSize = 14.sp, fontWeight = FontWeight.Bold
                     )
                 }
                 Text(
                     if (!cfg.compEnabled) (if (en) "OFF" else "ВЫКЛ")
                     else if (grDb > 0.1f) String.format(Locale.US, "GR -%.1f dB", grDb)
                     else "GR 0.0 dB",
-                    color = if (cfg.compEnabled && grDb > 0.2f) Color(0xFFF59E0B) else if (cfg.compEnabled) accent else Color.White.copy(alpha = 0.38f),
+                    color = if (cfg.compEnabled && grDb > 0.2f) Color(0xFFF59E0B) else if (cfg.compEnabled) accent else rc.ink.copy(alpha = 0.38f),
                     fontSize = 11.sp, fontWeight = FontWeight.Bold
                 )
             }
@@ -189,7 +190,7 @@ internal fun CompressorOutputPage(
 
             Box(
                 Modifier.fillMaxWidth().height(5.dp).clip(RoundedCornerShape(50))
-                    .background(Color.White.copy(alpha = 0.08f))
+                    .background(rc.ink.copy(alpha = 0.08f))
             ) {
                 val frac = if (cfg.compEnabled) (grDb / 18f).coerceIn(0f, 1f) else 0f
                 if (frac > 0.005f) {
@@ -222,7 +223,7 @@ internal fun CompressorOutputPage(
                         it.copy(compEnabled = true, compThresholdDb = -20f, compRatio = 3.5f, compGainDb = 6.5f, compAttackMs = 10f, compReleaseMs = 90f, compFreqHz = 24000f)
                     }
                 }
-                CompQuickChip(if (en) "Reset" else "Сброс", Color.White.copy(alpha = 0.72f), Modifier.weight(0.9f)) {
+                CompQuickChip(if (en) "Reset" else "Сброс", rc.ink.copy(alpha = 0.72f), Modifier.weight(0.9f)) {
                     Haptics.snap(ctx, view)
                     EqStore.resetCompressorAndOutput()
                 }
@@ -233,7 +234,7 @@ internal fun CompressorOutputPage(
                 Text(
                     if (en) "Tap Comp or a preset above to enable studio soft-knee dynamics."
                     else "Нажми «Комп» или любой пресет выше, чтобы включить динамику.",
-                    color = Color.White.copy(alpha = 0.50f),
+                    color = rc.ink.copy(alpha = 0.50f),
                     fontSize = 11.sp,
                     lineHeight = 15.sp
                 )
@@ -394,15 +395,15 @@ internal fun CompressorOutputPage(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(14.dp))
-                .background(Color.White.copy(alpha = 0.04f))
-                .border(0.6.dp, Color.White.copy(alpha = 0.09f), RoundedCornerShape(14.dp))
+                .background(rc.cardBg)
+                .border(0.6.dp, rc.cardBorder, RoundedCornerShape(14.dp))
                 .padding(horizontal = 12.dp, vertical = 11.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
                 Text(
                     if (en) "Output & Audio Quality" else "Выход и качество звука",
-                    color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold
+                    color = rc.ink, fontSize = 14.sp, fontWeight = FontWeight.Bold
                 )
                 if (abs(cfg.balance) > 0.01f) {
                     Text(
@@ -507,8 +508,8 @@ internal fun CompressorOutputPage(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(14.dp))
-                .background(Color.White.copy(alpha = 0.04f))
-                .border(0.6.dp, Color.White.copy(alpha = 0.09f), RoundedCornerShape(14.dp))
+                .background(rc.cardBg)
+                .border(0.6.dp, rc.cardBorder, RoundedCornerShape(14.dp))
                 .clickable { Haptics.tick(ctx, view); onOpenAudioSettings() }
                 .padding(horizontal = 12.dp, vertical = 11.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp)
@@ -521,14 +522,14 @@ internal fun CompressorOutputPage(
                 Column(Modifier.weight(1f).padding(end = 8.dp)) {
                     Text(
                         if (en) "Audio Engine & DVC" else "Аудиодвижок и DVC",
-                        color = Color.White, fontSize = 13.5.sp, fontWeight = FontWeight.Bold
+                        color = rc.ink, fontSize = 13.5.sp, fontWeight = FontWeight.Bold
                     )
                     Text(
                         djSt.activeOutputSpec.ifBlank { if (cfg.driver == AudioDriver.AAUDIO) "AAUDIO · 32-BIT FLOAT" else "AUDIOTRACK" } + if (cfg.dvcEnabled) " · DVC" else "",
                         color = accent, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1
                     )
                 }
-                IconChevronRight(Color.White.copy(alpha = 0.6f), 16.dp)
+                IconChevronRight(rc.ink.copy(alpha = 0.6f), 16.dp)
             }
             Text(
                 buildString {
@@ -538,7 +539,7 @@ internal fun CompressorOutputPage(
                     if (profilesOn) append(routeLabel(activeRoute, activeDev, en) + " · ")
                     append(if (en) "Driver, DVC, Buffer & Resampler" else "Драйвер, DVC, буфер и ресемплер")
                 },
-                color = Color.White.copy(alpha = 0.56f), fontSize = 10.5.sp, maxLines = 2
+                color = rc.ink.copy(alpha = 0.56f), fontSize = 10.5.sp, maxLines = 2
             )
         }
     }
@@ -589,11 +590,12 @@ internal fun CompressorOutputPage(
 
 @Composable
 internal fun CompQuickChip(label: String, tint: Color, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    val rc = LocalResonaColors.current
     Box(
         modifier = modifier
             .clip(RoundedCornerShape(9.dp))
-            .background(Color.White.copy(alpha = 0.07f))
-            .border(0.5.dp, Color.White.copy(alpha = 0.10f), RoundedCornerShape(9.dp))
+            .background(rc.ink.copy(alpha = 0.07f))
+            .border(0.5.dp, rc.cardBorder, RoundedCornerShape(9.dp))
             .clickable { onClick() }
             .padding(vertical = 6.dp),
         contentAlignment = Alignment.Center

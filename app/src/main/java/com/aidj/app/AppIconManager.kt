@@ -212,10 +212,11 @@ object AppIconManager {
 
 @Composable
 fun AppIconStylePreview(style: AppIconStyle, size: Dp = 56.dp, cornerDp: Dp = 15.dp) {
+    val rc = LocalResonaColors.current
     Box(
         modifier = Modifier.size(size).clip(RoundedCornerShape(cornerDp))
             .background(style.bgColor)
-            .border(0.8.dp, Color.White.copy(alpha = 0.18f), RoundedCornerShape(cornerDp)),
+            .border(0.8.dp, rc.ink.copy(alpha = 0.18f), RoundedCornerShape(cornerDp)),
         contentAlignment = Alignment.Center
     ) {
         Canvas(Modifier.fillMaxSize()) {
@@ -241,6 +242,7 @@ fun AppIconSettingsContent(
     accent: Color,
     onPickGalleryImage: ((Uri) -> Unit) -> Unit
 ) {
+    val rc = LocalResonaColors.current
     val en = LocalStrings.current.isEn
     val ctx = LocalContext.current
     val view = LocalView.current
@@ -257,7 +259,7 @@ fun AppIconSettingsContent(
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Column(
             modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))
-                .background(Color.White.copy(alpha = 0.05f))
+                .background(rc.cardBg)
                 .border(0.7.dp, accent.copy(alpha = 0.32f), RoundedCornerShape(16.dp))
                 .padding(vertical = 18.dp, horizontal = 16.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
@@ -265,22 +267,22 @@ fun AppIconSettingsContent(
         ) {
             Text(
                 if (en) "LAUNCHER PREVIEW" else "ПРЕВЬЮ НА РАБОЧЕМ СТОЛЕ",
-                color = Color.White.copy(alpha = 0.48f), fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp
+                color = rc.ink.copy(alpha = 0.48f), fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp
             )
             AppIconStylePreview(style = pickedIcon, size = 68.dp, cornerDp = 18.dp)
-            Text(pickedName.label, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+            Text(pickedName.label, color = rc.ink, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
         }
 
         Column(
             modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
-                .background(Color.White.copy(alpha = 0.045f))
-                .border(0.6.dp, Color.White.copy(alpha = 0.09f), RoundedCornerShape(14.dp))
+                .background(rc.cardBg)
+                .border(0.6.dp, rc.cardBorder, RoundedCornerShape(14.dp))
                 .padding(horizontal = 14.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Text(
                 if (en) "APP ICON" else "ИКОНКА ПРИЛОЖЕНИЯ",
-                color = Color.White.copy(alpha = 0.46f), fontSize = 10.5.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.9.sp
+                color = rc.ink.copy(alpha = 0.46f), fontSize = 10.5.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.9.sp
             )
             AppIconStyle.entries.chunked(3).forEach { row ->
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -288,8 +290,8 @@ fun AppIconSettingsContent(
                         val sel = pickedIcon == st
                         Column(
                             modifier = Modifier.weight(1f).clip(RoundedCornerShape(13.dp))
-                                .background(if (sel) accent.copy(alpha = 0.16f) else Color.White.copy(alpha = 0.035f))
-                                .border(if (sel) 1.2.dp else 0.6.dp, if (sel) accent else Color.White.copy(alpha = 0.08f), RoundedCornerShape(13.dp))
+                                .background(if (sel) accent.copy(alpha = 0.16f) else rc.ink.copy(alpha = 0.035f))
+                                .border(if (sel) 1.2.dp else 0.6.dp, if (sel) accent else rc.ink.copy(alpha = 0.08f), RoundedCornerShape(13.dp))
                                 .clickable { Haptics.tick(ctx, view); pickedIcon = st }
                                 .padding(vertical = 10.dp, horizontal = 6.dp),
                             horizontalAlignment = Alignment.CenterHorizontally,
@@ -298,7 +300,7 @@ fun AppIconSettingsContent(
                             AppIconStylePreview(style = st, size = 48.dp, cornerDp = 13.dp)
                             Text(
                                 if (en) st.en else st.ru,
-                                color = if (sel) accent else Color.White.copy(alpha = 0.85f),
+                                color = if (sel) accent else rc.ink.copy(alpha = 0.85f),
                                 fontSize = 11.sp, fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium,
                                 maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center
                             )
@@ -310,7 +312,7 @@ fun AppIconSettingsContent(
             Spacer(Modifier.height(2.dp))
             Text(
                 if (en) "APP NAME IN LAUNCHER" else "НАЗВАНИЕ В ЛАУНЧЕРЕ",
-                color = Color.White.copy(alpha = 0.46f), fontSize = 10.5.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.9.sp
+                color = rc.ink.copy(alpha = 0.46f), fontSize = 10.5.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.9.sp
             )
             SegmentedChoice(AppLauncherName.entries.map { it to it.label }, pickedName, accent) { nm ->
                 Haptics.tick(ctx, view); pickedName = nm
@@ -318,7 +320,7 @@ fun AppIconSettingsContent(
             Text(
                 if (en) "Android launcher refreshes the icon & name within 1–3 seconds."
                 else "Лаунчер Android обновит иконку и название через 1–3 секунды.",
-                color = Color.White.copy(alpha = 0.50f), fontSize = 11.sp, lineHeight = 15.sp
+                color = rc.ink.copy(alpha = 0.50f), fontSize = 11.sp, lineHeight = 15.sp
             )
 
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -336,13 +338,13 @@ fun AppIconSettingsContent(
                         }
                     },
                     enabled = hasChanges,
-                    colors = ButtonDefaults.buttonColors(containerColor = accent, disabledContainerColor = Color.White.copy(alpha = 0.10f)),
+                    colors = ButtonDefaults.buttonColors(containerColor = accent, disabledContainerColor = rc.ink.copy(alpha = 0.10f)),
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier.weight(1.3f).height(44.dp)
                 ) {
                     Text(
                         if (hasChanges) (if (en) "Apply to Launcher" else "Применить") else (if (en) "Applied" else "Уже активно"),
-                        color = if (hasChanges) Color(0xFF0A0B0F) else Color.White.copy(alpha = 0.45f),
+                        color = if (hasChanges) onAccentColor(accent) else rc.ink.copy(alpha = 0.45f),
                         fontSize = 13.sp, fontWeight = FontWeight.Bold
                     )
                 }
@@ -358,26 +360,26 @@ fun AppIconSettingsContent(
                         },
                         shape = RoundedCornerShape(12.dp),
                         modifier = Modifier.weight(0.7f).height(44.dp)
-                    ) { Text(if (en) "Reset" else "Сброс", color = Color.White, fontSize = 12.sp) }
+                    ) { Text(if (en) "Reset" else "Сброс", color = rc.ink, fontSize = 12.sp) }
                 }
             }
         }
 
         Column(
             modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
-                .background(Color.White.copy(alpha = 0.045f))
-                .border(0.6.dp, Color.White.copy(alpha = 0.09f), RoundedCornerShape(14.dp))
+                .background(rc.cardBg)
+                .border(0.6.dp, rc.cardBorder, RoundedCornerShape(14.dp))
                 .padding(horizontal = 14.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Text(
                 if (en) "CUSTOM NAME & PHOTO SHORTCUT" else "СВОЁ НАЗВАНИЕ И КАРТИНКА (ЯРЛЫК)",
-                color = Color.White.copy(alpha = 0.46f), fontSize = 10.5.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.9.sp
+                color = rc.ink.copy(alpha = 0.46f), fontSize = 10.5.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.9.sp
             )
             Text(
                 if (en) "Pin a shortcut to your home screen with any custom name and any image from Gallery."
                 else "Создай ярлык на рабочем столе с любым своим текстом и любой картинкой из галереи.",
-                color = Color.White.copy(alpha = 0.58f), fontSize = 11.5.sp, lineHeight = 16.sp
+                color = rc.ink.copy(alpha = 0.58f), fontSize = 11.5.sp, lineHeight = 16.sp
             )
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 Box(
@@ -406,8 +408,8 @@ fun AppIconSettingsContent(
                     label = { Text(if (en) "Any custom name" else "Любое название", fontSize = 12.sp) },
                     singleLine = true, shape = RoundedCornerShape(12.dp),
                     colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = accent, unfocusedBorderColor = Color.White.copy(alpha = 0.20f),
-                        focusedTextColor = Color.White, unfocusedTextColor = Color.White, cursorColor = accent
+                        focusedBorderColor = accent, unfocusedBorderColor = rc.ink.copy(alpha = 0.20f),
+                        focusedTextColor = rc.ink, unfocusedTextColor = rc.ink, cursorColor = accent
                     ),
                     modifier = Modifier.weight(1f)
                 )
@@ -428,15 +430,15 @@ fun AppIconSettingsContent(
                 ) {
                     Text(
                         if (customBmp != null) (if (en) "Change photo" else "Другое фото") else (if (en) "Pick photo" else "Фото из галереи"),
-                        color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1
+                        color = rc.ink, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1
                     )
                 }
                 if (customBmp != null) {
                     Box(
-                        Modifier.size(42.dp).clip(RoundedCornerShape(12.dp)).background(Color.White.copy(alpha = 0.08f))
+                        Modifier.size(42.dp).clip(RoundedCornerShape(12.dp)).background(rc.ink.copy(alpha = 0.08f))
                             .clickable { Haptics.tick(ctx, view); customBmp = null },
                         contentAlignment = Alignment.Center
-                    ) { IconClose(Color.White.copy(alpha = 0.8f), 15.dp) }
+                    ) { IconClose(rc.ink.copy(alpha = 0.8f), 15.dp) }
                 }
                 Button(
                     onClick = {
@@ -451,7 +453,7 @@ fun AppIconSettingsContent(
                     enabled = customLabel.isNotBlank(),
                     colors = ButtonDefaults.buttonColors(containerColor = accent),
                     shape = RoundedCornerShape(12.dp), modifier = Modifier.weight(1.1f).height(42.dp)
-                ) { Text(if (en) "Add to Home" else "На экран", color = Color(0xFF0A0B0F), fontSize = 12.5.sp, fontWeight = FontWeight.Bold) }
+                ) { Text(if (en) "Add to Home" else "На экран", color = onAccentColor(accent), fontSize = 12.5.sp, fontWeight = FontWeight.Bold) }
             }
         }
     }

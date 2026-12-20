@@ -28,6 +28,7 @@ import kotlinx.coroutines.launch
 
 @Composable
 internal fun LibraryAiSettingsCard(st: DjUiState, accent: Color) {
+    val rc = LocalResonaColors.current
     val s = LocalStrings.current
     val en = s.isEn
     val ctx = LocalContext.current
@@ -49,12 +50,12 @@ internal fun LibraryAiSettingsCard(st: DjUiState, accent: Color) {
 
     val fieldColors = OutlinedTextFieldDefaults.colors(
         focusedBorderColor = accent,
-        unfocusedBorderColor = Color.White.copy(alpha = 0.18f),
-        focusedTextColor = Color.White,
-        unfocusedTextColor = Color.White,
+        unfocusedBorderColor = rc.ink.copy(alpha = 0.18f),
+        focusedTextColor = rc.ink,
+        unfocusedTextColor = rc.ink,
         cursorColor = accent,
-        focusedContainerColor = Color.White.copy(alpha = 0.05f),
-        unfocusedContainerColor = Color.White.copy(alpha = 0.03f)
+        focusedContainerColor = rc.ink.copy(alpha = 0.05f),
+        unfocusedContainerColor = rc.ink.copy(alpha = 0.03f)
     )
 
     val hasOwn = cfg.hasOwnKey
@@ -82,10 +83,10 @@ internal fun LibraryAiSettingsCard(st: DjUiState, accent: Color) {
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(14.dp))
-            .background(Color.White.copy(alpha = 0.045f))
+            .background(rc.cardBg)
             .border(
                 0.7.dp,
-                if (isActive) accent.copy(alpha = 0.36f) else Color.White.copy(alpha = 0.09f),
+                if (isActive) accent.copy(alpha = 0.36f) else rc.ink.copy(alpha = 0.09f),
                 RoundedCornerShape(14.dp)
             )
             .padding(horizontal = 14.dp, vertical = 12.dp),
@@ -112,7 +113,7 @@ internal fun LibraryAiSettingsCard(st: DjUiState, accent: Color) {
                 Column(Modifier.weight(1f)) {
                     Text(
                         if (en) "AI for Library & Lyrics" else "AI для библиотеки и текстов",
-                        color = Color.White,
+                        color = rc.ink,
                         fontSize = 14.sp,
                         fontWeight = FontWeight.Bold,
                         maxLines = 1,
@@ -124,7 +125,7 @@ internal fun LibraryAiSettingsCard(st: DjUiState, accent: Color) {
                             hasFallbackDj -> if (en) "Using AI DJ key (${djCfg.effectiveTextModelId})" else "Ключ из AI DJ (${djCfg.effectiveTextModelId})"
                             else -> if (en) "Gemini, GPT, Claude or multi-model proxy" else "Gemini, GPT, Claude или мульти-ключ"
                         },
-                        color = if (isActive) accent else Color.White.copy(alpha = 0.56f),
+                        color = if (isActive) accent else rc.ink.copy(alpha = 0.56f),
                         fontSize = 11.sp,
                         fontWeight = if (isActive) FontWeight.SemiBold else FontWeight.Normal,
                         maxLines = 1,
@@ -135,7 +136,7 @@ internal fun LibraryAiSettingsCard(st: DjUiState, accent: Color) {
             if (genreMap.isNotEmpty()) {
                 Text(
                     "${genreMap.size}",
-                    color = Color.White.copy(alpha = 0.55f),
+                    color = rc.ink.copy(alpha = 0.55f),
                     fontSize = 11.sp,
                     fontWeight = FontWeight.Bold
                 )
@@ -167,7 +168,7 @@ internal fun LibraryAiSettingsCard(st: DjUiState, accent: Color) {
                 Text(
                     if (hasFallbackDj) (if (en) "Empty = reuse AI DJ Gemini key" else "Пусто = ключ из AI DJ")
                     else cfg.provider.keyHint,
-                    color = Color.White.copy(alpha = 0.36f),
+                    color = rc.ink.copy(alpha = 0.36f),
                     fontSize = 12.sp
                 )
             },
@@ -182,7 +183,7 @@ internal fun LibraryAiSettingsCard(st: DjUiState, accent: Color) {
                                 .clip(CircleShape)
                                 .clickable { LibraryAiStore.update { it.copy(apiKey = "") }; statusText = null },
                             contentAlignment = Alignment.Center
-                        ) { IconClose(Color.White.copy(alpha = 0.55f), 12.dp) }
+                        ) { IconClose(rc.ink.copy(alpha = 0.55f), 12.dp) }
                     }
                     Text(
                         if (showKey) s.hide else s.show,
@@ -207,7 +208,7 @@ internal fun LibraryAiSettingsCard(st: DjUiState, accent: Color) {
                     value = cfg.baseUrl,
                     onValueChange = { v -> LibraryAiStore.update { it.copy(baseUrl = v) } },
                     label = { Text(if (en) "API Base URL (OpenAI-compatible)" else "Base URL (OpenAI-совместимый)", fontSize = 12.sp) },
-                    placeholder = { Text(cfg.provider.defaultBaseUrl(), color = Color.White.copy(alpha = 0.35f), fontSize = 11.sp) },
+                    placeholder = { Text(cfg.provider.defaultBaseUrl(), color = rc.ink.copy(alpha = 0.35f), fontSize = 11.sp) },
                     singleLine = true,
                     shape = RoundedCornerShape(12.dp),
                     colors = fieldColors,
@@ -219,7 +220,7 @@ internal fun LibraryAiSettingsCard(st: DjUiState, accent: Color) {
                         Box(
                             Modifier
                                 .clip(RoundedCornerShape(50))
-                                .background(if (sel) accent else Color.White.copy(alpha = 0.08f))
+                                .background(if (sel) accent else rc.ink.copy(alpha = 0.08f))
                                 .clickable {
                                     Haptics.tick(ctx, view)
                                     LibraryAiStore.update { cur ->
@@ -231,7 +232,7 @@ internal fun LibraryAiSettingsCard(st: DjUiState, accent: Color) {
                         ) {
                             Text(
                                 pr.label,
-                                color = if (sel) Color(0xFF0A0B0F) else Color.White.copy(alpha = 0.84f),
+                                color = if (sel) onAccentColor(accent) else rc.ink.copy(alpha = 0.84f),
                                 fontSize = 10.5.sp,
                                 fontWeight = FontWeight.Bold
                             )
@@ -243,7 +244,7 @@ internal fun LibraryAiSettingsCard(st: DjUiState, accent: Color) {
             Text(
                 if (showCustomBase) (if (en) "▾ Hide custom Base URL" else "▾ Скрыть свой Base URL / Прокси")
                 else (if (en) "▸ Custom Base URL / Proxy (optional)" else "▸ Свой Base URL / Прокси (необяз.)"),
-                color = Color.White.copy(alpha = 0.56f),
+                color = rc.ink.copy(alpha = 0.56f),
                 fontSize = 11.sp,
                 fontWeight = FontWeight.SemiBold,
                 modifier = Modifier
@@ -255,7 +256,7 @@ internal fun LibraryAiSettingsCard(st: DjUiState, accent: Color) {
                     value = cfg.baseUrl,
                     onValueChange = { v -> LibraryAiStore.update { it.copy(baseUrl = v) } },
                     label = { Text("Base URL", fontSize = 12.sp) },
-                    placeholder = { Text(cfg.provider.defaultBaseUrl(), color = Color.White.copy(alpha = 0.35f), fontSize = 11.sp) },
+                    placeholder = { Text(cfg.provider.defaultBaseUrl(), color = rc.ink.copy(alpha = 0.35f), fontSize = 11.sp) },
                     singleLine = true,
                     shape = RoundedCornerShape(12.dp),
                     colors = fieldColors,
@@ -272,7 +273,7 @@ internal fun LibraryAiSettingsCard(st: DjUiState, accent: Color) {
         ) {
             Text(
                 if (en) "Model" else "Модель",
-                color = Color.White.copy(alpha = 0.65f),
+                color = rc.ink.copy(alpha = 0.65f),
                 fontSize = 12.sp,
                 fontWeight = FontWeight.Medium
             )
@@ -307,8 +308,8 @@ internal fun LibraryAiSettingsCard(st: DjUiState, accent: Color) {
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(12.dp))
-                .background(Color.White.copy(alpha = 0.05f))
-                .border(0.6.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(12.dp))
+                .background(rc.cardBg)
+                .border(0.6.dp, rc.cardBorder, RoundedCornerShape(12.dp))
                 .clickable { Haptics.tick(ctx, view); showModelPicker = true }
                 .padding(horizontal = 12.dp, vertical = 11.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -317,7 +318,7 @@ internal fun LibraryAiSettingsCard(st: DjUiState, accent: Color) {
             Column(Modifier.weight(1f).padding(end = 8.dp)) {
                 Text(
                     cfg.effectiveModel,
-                    color = Color.White,
+                    color = rc.ink,
                     fontSize = 13.sp,
                     fontWeight = FontWeight.Bold,
                     maxLines = 1,
@@ -325,7 +326,7 @@ internal fun LibraryAiSettingsCard(st: DjUiState, accent: Color) {
                 )
                 Text(
                     if (en) "Tap to search, pick or enter any model ID" else "Нажми, чтобы выбрать или ввести ID модели",
-                    color = Color.White.copy(alpha = 0.48f),
+                    color = rc.ink.copy(alpha = 0.48f),
                     fontSize = 10.5.sp
                 )
             }
@@ -345,7 +346,7 @@ internal fun LibraryAiSettingsCard(st: DjUiState, accent: Color) {
                 Box(
                     Modifier
                         .clip(RoundedCornerShape(50))
-                        .background(if (sel) accent else Color.White.copy(alpha = 0.07f))
+                        .background(if (sel) accent else rc.ink.copy(alpha = 0.07f))
                         .clickable {
                             Haptics.tick(ctx, view)
                             LibraryAiStore.update { it.copy(model = m) }
@@ -354,7 +355,7 @@ internal fun LibraryAiSettingsCard(st: DjUiState, accent: Color) {
                 ) {
                     Text(
                         m.substringAfterLast('/'),
-                        color = if (sel) Color(0xFF0A0B0F) else Color.White.copy(alpha = 0.84f),
+                        color = if (sel) onAccentColor(accent) else rc.ink.copy(alpha = 0.84f),
                         fontSize = 10.5.sp,
                         fontWeight = FontWeight.Bold,
                         maxLines = 1
@@ -424,7 +425,7 @@ internal fun LibraryAiSettingsCard(st: DjUiState, accent: Color) {
                 }
                 Text(
                     if (testing) (if (en) "Testing..." else "Проверка...") else (if (en) "Test key" else "Проверить"),
-                    color = Color.White,
+                    color = rc.ink,
                     fontSize = 12.sp,
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 1
@@ -467,7 +468,7 @@ internal fun LibraryAiSettingsCard(st: DjUiState, accent: Color) {
                 ) {
                     Text(
                         if (en) "Scan genres" else "Скан жанров",
-                        color = Color(0xFF0A0B0F),
+                        color = onAccentColor(accent),
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Bold,
                         maxLines = 1
@@ -503,6 +504,7 @@ private fun LibraryAiModelPickerDialog(
     onSelect: (String) -> Unit,
     onDismiss: () -> Unit
 ) {
+    val rc = LocalResonaColors.current
     val en = LocalStrings.current.isEn
     val ctx = LocalContext.current
     val view = LocalView.current
@@ -533,9 +535,9 @@ private fun LibraryAiModelPickerDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = Color(0xFF141824),
-        titleContentColor = Color.White,
-        textContentColor = Color.White,
+        containerColor = rc.dialogBg,
+        titleContentColor = rc.ink,
+        textContentColor = rc.ink,
         title = {
             Row(
                 Modifier.fillMaxWidth(),
@@ -565,7 +567,7 @@ private fun LibraryAiModelPickerDialog(
                     Modifier
                         .size(34.dp)
                         .clip(CircleShape)
-                        .background(Color.White.copy(alpha = 0.08f))
+                        .background(rc.ink.copy(alpha = 0.08f))
                         .clickable(enabled = !fetching) { Haptics.tick(ctx, view); onRefresh() },
                     contentAlignment = Alignment.Center
                 ) {
@@ -582,22 +584,22 @@ private fun LibraryAiModelPickerDialog(
                     placeholder = {
                         Text(
                             if (en) "Search or type custom model ID..." else "Поиск или свой ID модели...",
-                            color = Color.White.copy(alpha = 0.40f),
+                            color = rc.ink.copy(alpha = 0.40f),
                             fontSize = 12.5.sp
                         )
                     },
                     singleLine = true,
                     trailingIcon = {
                         if (query.isNotEmpty()) {
-                            IconButton(onClick = { query = "" }) { IconClose(Color.White.copy(alpha = 0.65f), 14.dp) }
+                            IconButton(onClick = { query = "" }) { IconClose(rc.ink.copy(alpha = 0.65f), 14.dp) }
                         }
                     },
                     shape = RoundedCornerShape(12.dp),
                     colors = OutlinedTextFieldDefaults.colors(
                         focusedBorderColor = accent,
-                        unfocusedBorderColor = Color.White.copy(alpha = 0.18f),
-                        focusedTextColor = Color.White,
-                        unfocusedTextColor = Color.White,
+                        unfocusedBorderColor = rc.ink.copy(alpha = 0.18f),
+                        focusedTextColor = rc.ink,
+                        unfocusedTextColor = rc.ink,
                         cursorColor = accent
                     ),
                     modifier = Modifier.fillMaxWidth()
@@ -640,10 +642,10 @@ private fun LibraryAiModelPickerDialog(
                             Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(10.dp))
-                                .background(if (sel) accent.copy(alpha = 0.18f) else Color.White.copy(alpha = 0.045f))
+                                .background(if (sel) accent.copy(alpha = 0.18f) else rc.ink.copy(alpha = 0.045f))
                                 .border(
                                     0.6.dp,
-                                    if (sel) accent.copy(alpha = 0.55f) else Color.White.copy(alpha = 0.08f),
+                                    if (sel) accent.copy(alpha = 0.55f) else rc.ink.copy(alpha = 0.08f),
                                     RoundedCornerShape(10.dp)
                                 )
                                 .clickable { Haptics.tick(ctx, view); onSelect(m) }
@@ -653,7 +655,7 @@ private fun LibraryAiModelPickerDialog(
                         ) {
                             Text(
                                 m,
-                                color = if (sel) accent else Color.White,
+                                color = if (sel) accent else rc.ink,
                                 fontSize = 12.5.sp,
                                 fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium,
                                 maxLines = 1,
@@ -668,7 +670,7 @@ private fun LibraryAiModelPickerDialog(
         },
         confirmButton = {
             TextButton(onClick = onDismiss) {
-                Text(if (en) "Close" else "Закрыть", color = Color.White.copy(alpha = 0.72f))
+                Text(if (en) "Close" else "Закрыть", color = rc.ink.copy(alpha = 0.72f))
             }
         }
     )

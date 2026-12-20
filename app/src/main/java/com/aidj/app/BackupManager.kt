@@ -526,6 +526,7 @@ fun BackupImportDialog(
     onConfirm: (BackupRestoreOptions) -> Unit,
     onDismiss: () -> Unit
 ) {
+    val rc = LocalResonaColors.current
     val en = LocalStrings.current.isEn
     val ctx = LocalContext.current
     val view = LocalView.current
@@ -553,9 +554,9 @@ fun BackupImportDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = Color(0xFF141824),
-        titleContentColor = Color.White,
-        textContentColor = Color.White,
+        containerColor = rc.dialogBg,
+        titleContentColor = rc.ink,
+        textContentColor = rc.ink,
         title = {
             Column {
                 Text(if (en) "Restore Backup" else "Восстановить бэкап", fontSize = 18.sp, fontWeight = FontWeight.Bold)
@@ -625,7 +626,7 @@ fun BackupImportDialog(
                 Spacer(Modifier.height(4.dp))
                 Row(
                     Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
-                        .background(Color.White.copy(alpha = 0.05f))
+                        .background(rc.cardBg)
                         .clickable { Haptics.tick(ctx, view); opts = opts.copy(replaceLists = !opts.replaceLists) }
                         .padding(horizontal = 10.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -634,18 +635,18 @@ fun BackupImportDialog(
                     Column(Modifier.weight(1f).padding(end = 8.dp)) {
                         Text(
                             if (en) "Replace existing lists" else "Заменить текущие списки",
-                            color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold
+                            color = rc.ink, fontSize = 12.sp, fontWeight = FontWeight.SemiBold
                         )
                         Text(
                             if (opts.replaceLists) (if (en) "Overwrites favorites, playlists & presets" else "Перезапишет избранное, плейлисты и пресеты")
                             else (if (en) "Merges safely with current data" else "Аккуратно объединит с текущими"),
-                            color = Color.White.copy(alpha = 0.54f), fontSize = 10.5.sp
+                            color = rc.ink.copy(alpha = 0.54f), fontSize = 10.5.sp
                         )
                     }
                     Switch(
                         checked = opts.replaceLists,
                         onCheckedChange = { opts = opts.copy(replaceLists = it) },
-                        colors = SwitchDefaults.colors(checkedTrackColor = accent, checkedThumbColor = Color(0xFF0A0B0F))
+                        colors = SwitchDefaults.colors(checkedTrackColor = accent, checkedThumbColor = onAccentColor(accent), uncheckedTrackColor = rc.chipBg, uncheckedThumbColor = rc.inkAlpha(0.55f), uncheckedBorderColor = rc.cardBorder)
                     )
                 }
             }
@@ -657,12 +658,12 @@ fun BackupImportDialog(
                 enabled = anySelected,
                 colors = ButtonDefaults.buttonColors(containerColor = accent)
             ) {
-                Text(if (en) "Restore" else "Восстановить", color = Color(0xFF0A0B0F), fontWeight = FontWeight.Bold)
+                Text(if (en) "Restore" else "Восстановить", color = onAccentColor(accent), fontWeight = FontWeight.Bold)
             }
         },
         dismissButton = {
             TextButton(onClick = onDismiss) {
-                Text(if (en) "Cancel" else "Отмена", color = Color.White.copy(alpha = 0.7f))
+                Text(if (en) "Cancel" else "Отмена", color = rc.ink.copy(alpha = 0.7f))
             }
         }
     )
@@ -676,12 +677,13 @@ private fun BackupCheckRow(
     accent: Color,
     onToggle: (Boolean) -> Unit
 ) {
+    val rc = LocalResonaColors.current
     val ctx = LocalContext.current
     val view = LocalView.current
     Row(
         Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
-            .background(if (checked) accent.copy(alpha = 0.12f) else Color.White.copy(alpha = 0.04f))
-            .border(0.6.dp, if (checked) accent.copy(alpha = 0.38f) else Color.White.copy(alpha = 0.08f), RoundedCornerShape(10.dp))
+            .background(if (checked) accent.copy(alpha = 0.12f) else rc.ink.copy(alpha = 0.04f))
+            .border(0.6.dp, if (checked) accent.copy(alpha = 0.38f) else rc.ink.copy(alpha = 0.08f), RoundedCornerShape(10.dp))
             .clickable { Haptics.tick(ctx, view); onToggle(!checked) }
             .padding(horizontal = 8.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically
@@ -689,13 +691,13 @@ private fun BackupCheckRow(
         Checkbox(
             checked = checked,
             onCheckedChange = null,
-            colors = CheckboxDefaults.colors(checkedColor = accent, checkmarkColor = Color(0xFF0A0B0F), uncheckedColor = Color.White.copy(alpha = 0.45f))
+            colors = CheckboxDefaults.colors(checkedColor = accent, checkmarkColor = onAccentColor(accent), uncheckedColor = rc.ink.copy(alpha = 0.45f))
         )
         Spacer(Modifier.width(6.dp))
         Column(Modifier.weight(1f)) {
-            Text(title, color = Color.White, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+            Text(title, color = rc.ink, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
             if (!sub.isNullOrBlank()) {
-                Text(sub, color = Color.White.copy(alpha = 0.56f), fontSize = 10.5.sp)
+                Text(sub, color = rc.ink.copy(alpha = 0.56f), fontSize = 10.5.sp)
             }
         }
     }

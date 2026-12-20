@@ -28,6 +28,7 @@ fun FoldersModalSheet(
     onApplied: () -> Unit,
     onDismiss: () -> Unit
 ) {
+    val rc = LocalResonaColors.current
     val s = LocalStrings.current
     val ctx = LocalContext.current
     var folders by remember { mutableStateOf<List<AudioFolder>>(emptyList()) }
@@ -50,7 +51,7 @@ fun FoldersModalSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        containerColor = Color(0xFF11141D), contentColor = Color.White
+        containerColor = rc.sheetBg, contentColor = rc.ink
     ) {
         BindWindowVolumeKeys(accent = accent)
         Column(Modifier.fillMaxWidth().fillMaxHeight(0.80f).padding(horizontal = 20.dp).padding(bottom = 20.dp)) {
@@ -60,7 +61,7 @@ fun FoldersModalSheet(
                     Text(
                         if (mode == FolderMode.ALL) s.scanningAllFolders
                         else String.format(s.selectedFoldersCount, selected.size),
-                        color = Color.White.copy(alpha = 0.58f), fontSize = 12.sp
+                        color = rc.ink.copy(alpha = 0.58f), fontSize = 12.sp
                     )
                 }
                 TextButton(onClick = {
@@ -88,7 +89,7 @@ fun FoldersModalSheet(
                 }
             } else if (folders.isEmpty()) {
                 Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                    Text(s.noAudioFolders, color = Color.White.copy(alpha = 0.6f), fontSize = 13.sp)
+                    Text(s.noAudioFolders, color = rc.ink.copy(alpha = 0.6f), fontSize = 13.sp)
                 }
             } else {
                 LazyColumn(Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -96,10 +97,10 @@ fun FoldersModalSheet(
                         val checked = f.path in selected
                         Row(
                             modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
-                                .background(if (checked) accent.copy(alpha = 0.14f) else Color.White.copy(alpha = 0.04f))
+                                .background(if (checked) accent.copy(alpha = 0.14f) else rc.ink.copy(alpha = 0.04f))
                                 .border(
                                     0.6.dp,
-                                    if (checked) accent.copy(alpha = 0.45f) else Color.White.copy(alpha = 0.08f),
+                                    if (checked) accent.copy(alpha = 0.45f) else rc.ink.copy(alpha = 0.08f),
                                     RoundedCornerShape(12.dp)
                                 )
                                 .clickable {
@@ -115,17 +116,17 @@ fun FoldersModalSheet(
                                 onCheckedChange = null,
                                 colors = CheckboxDefaults.colors(
                                     checkedColor = accent,
-                                    checkmarkColor = Color(0xFF0A0B0F),
-                                    uncheckedColor = Color.White.copy(alpha = 0.45f)
+                                    checkmarkColor = onAccentColor(accent),
+                                    uncheckedColor = rc.ink.copy(alpha = 0.45f)
                                 )
                             )
                             Spacer(Modifier.width(10.dp))
                             Column(Modifier.weight(1f)) {
-                                Text(f.displayName, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Text(f.path, color = Color.White.copy(alpha = 0.52f), fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(f.displayName, color = rc.ink, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(f.path, color = rc.ink.copy(alpha = 0.52f), fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
                             Spacer(Modifier.width(8.dp))
-                            Text("${f.trackCount}", color = if (checked) accent else Color.White.copy(alpha = 0.6f), fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            Text("${f.trackCount}", color = if (checked) accent else rc.ink.copy(alpha = 0.6f), fontSize = 12.sp, fontWeight = FontWeight.Bold)
                         }
                     }
                 }
@@ -140,7 +141,7 @@ fun FoldersModalSheet(
                         onDismiss()
                     },
                     modifier = Modifier.weight(1f)
-                ) { Text(s.autoBtn, color = Color.White.copy(alpha = 0.85f)) }
+                ) { Text(s.autoBtn, color = rc.ink.copy(alpha = 0.85f)) }
 
                 Button(
                     onClick = {
@@ -156,7 +157,7 @@ fun FoldersModalSheet(
                     val total = folders.filter { it.path in selected }.sumOf { it.trackCount }
                     Text(
                         if (selected.isEmpty()) s.applyAll else String.format(s.applyCountFmt, total),
-                        color = Color(0xFF0A0B0F), fontWeight = FontWeight.Bold
+                        color = onAccentColor(accent), fontWeight = FontWeight.Bold
                     )
                 }
             }
