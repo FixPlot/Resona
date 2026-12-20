@@ -1,7 +1,11 @@
 package com.aidj.app
 
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
+import android.os.BatteryManager
+import androidx.core.content.ContextCompat
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.wifi.WifiManager
@@ -36,7 +40,8 @@ import java.util.concurrent.atomic.AtomicBoolean
 data class DiscoveredPc(
     val name: String,
     val host: String,
-    val port: Int
+    val port: Int,
+    val isUsb: Boolean = false
 ) {
     val address: String get() = "$host:$port"
 }
@@ -93,12 +98,16 @@ data class PhoneConnectUiState(
     val serverEnabled: Boolean = false,
     val serverRunning: Boolean = false,
     val localIp: String = "127.0.0.1",
+    val usbIp: String = "",
+    val usbCablePlugged: Boolean = false,
     val lanPin: String = "",
     val requireLanPin: Boolean = true,
     val pcAddress: String = "",
     val pcConnected: Boolean = false,
+    val isUsbConnection: Boolean = false,
     val controlPcMode: Boolean = false,
     val isScanningPc: Boolean = false,
+    val isConnectingUsb: Boolean = false,
     val discoveredPcs: List<DiscoveredPc> = emptyList(),
     val pcState: PcRemoteState = PcRemoteState(),
     val lastError: String? = null
@@ -116,6 +125,12 @@ object PhoneConnectManager {
     private val serverRunning = AtomicBoolean(false)
     private val serverEpoch = java.util.concurrent.atomic.AtomicLong(0L)
     private val jamServerNeeded = AtomicBoolean(false)
+    private val usbServerNeeded = AtomicBoolean(false)
+    private var usbWatcherJob: Job? = null
+    private var usbReceiverRegistered = false
+    @Volatile private var usbCablePlugged = false
+    @Volatile private var usbAutoSuppressed = false
+    @Volatile private var savedWifiPcAddr = "" 
     private var appCtx: Context? = null
     private var serverSocket: ServerSocket? = null
     private var udpSocket: DatagramSocket? = null
@@ -136,6 +151,7 @@ object PhoneConnectManager {
                 pollJob = null
             }
         } else {
+            refreshUsbPluggedState()
             val addr = _state.value.pcAddress
             if (addr.isNotBlank() && pollJob?.isActive != true) {
                 startPollingPc(addr, silent = true)
@@ -154,22 +170,26 @@ object PhoneConnectManager {
     fun init(ctx: Context) {
         val c = ctx.applicationContext
         if (appCtx != null) {
-            _state.update { it.copy(localIp = detectLanIp()) }
+            _state.update { it.copy(localIp = detectLanIp(), usbIp = detectUsbIp()) }
             if (_state.value.serverEnabled && !serverRunning.get()) startLibraryServer()
+            refreshUsbPluggedState()
             return
         }
         appCtx = c
         val p = c.getSharedPreferences("ai_dj_connect", Context.MODE_PRIVATE)
         val srvOn = p.getBoolean("srv_on", false)
         val pcAddr = p.getString("pc_addr", "") ?: ""
+        if (pcAddr.isNotBlank() && !isUsbAddr(pcAddr)) savedWifiPcAddr = pcAddr
         val pin = p.getString("lan_pin", null)?.takeIf { it.length in 4..12 }
             ?: (100000 + java.security.SecureRandom().nextInt(900000)).toString().also {
                 p.edit().putString("lan_pin", it).apply()
             }
         val reqPin = p.getBoolean("req_pin", true)
-        _state.update { it.copy(serverEnabled = srvOn, localIp = detectLanIp(), lanPin = pin, requireLanPin = reqPin, pcAddress = pcAddr) }
+        _state.update { it.copy(serverEnabled = srvOn, localIp = detectLanIp(), usbIp = detectUsbIp(), lanPin = pin, requireLanPin = reqPin, pcAddress = pcAddr, isUsbConnection = isUsbAddr(pcAddr)) }
         if (srvOn) startLibraryServer()
         if (pcAddr.isNotBlank()) connectPc(pcAddr, silent = true)
+        registerUsbReceiver(c)
+        refreshUsbPluggedState()
     }
 
     fun setRequireLanPin(enabled: Boolean) {
@@ -187,7 +207,7 @@ object PhoneConnectManager {
     fun setServerEnabled(enabled: Boolean) {
         appCtx?.getSharedPreferences("ai_dj_connect", Context.MODE_PRIVATE)?.edit()?.putBoolean("srv_on", enabled)?.apply()
         _state.update { it.copy(serverEnabled = enabled) }
-        if (enabled) startLibraryServer() else if (!jamServerNeeded.get()) stopLibraryServer()
+        if (enabled) startLibraryServer() else if (!jamServerNeeded.get() && !usbServerNeeded.get()) stopLibraryServer()
     }
 
     fun ensureServerForJam(): String {
@@ -200,7 +220,7 @@ object PhoneConnectManager {
 
     fun releaseServerForJam() {
         jamServerNeeded.set(false)
-        if (!_state.value.serverEnabled) stopLibraryServer()
+        if (!_state.value.serverEnabled && !usbServerNeeded.get()) stopLibraryServer()
     }
 
     internal fun detectLanIpPublic(): String = detectLanIp()
@@ -233,9 +253,64 @@ object PhoneConnectManager {
     fun connectPc(rawAddr: String, silent: Boolean = false) {
         val norm = normalizePcAddr(rawAddr)
         if (norm.isBlank()) return
-        appCtx?.getSharedPreferences("ai_dj_connect", Context.MODE_PRIVATE)?.edit()?.putString("pc_addr", norm)?.apply()
-        _state.update { it.copy(pcAddress = norm, lastError = null) }
+        val usb = isUsbAddr(norm)
+        if (usb) usbAutoSuppressed = false
+        connectPcInternal(norm, persist = !usb, silent = silent)
+    }
+
+    private fun connectPcInternal(norm: String, persist: Boolean, silent: Boolean) {
+        val usb = isUsbAddr(norm)
+        if (persist && !usb) {
+            savedWifiPcAddr = norm
+            appCtx?.getSharedPreferences("ai_dj_connect", Context.MODE_PRIVATE)?.edit()?.putString("pc_addr", norm)?.apply()
+        }
+        _state.update { it.copy(pcAddress = norm, isUsbConnection = usb, usbIp = detectUsbIp(), lastError = null) }
         startPollingPc(norm, silent)
+    }
+
+    fun connectUsb() {
+        if (_state.value.isConnectingUsb) return
+        _state.update { it.copy(isConnectingUsb = true, lastError = null, usbIp = detectUsbIp()) }
+        scope.launch {
+            try {
+                if (!_state.value.serverEnabled) setServerEnabled(true)
+                else if (!serverRunning.get()) startLibraryServer()
+
+                // 1. ADB USB tunnel (127.0.0.1) — полностью в обход любого VPN
+                val adbPc = probePcDirect("127.0.0.1", PC_DEFAULT_PORT, isUsb = true)
+                if (adbPc != null) {
+                    connectPc(adbPc.address, silent = false)
+                    withContext(Dispatchers.Main) {
+                        val en = AppStrings.current().isEn
+                        AppToast.show(if (en) "Connected via USB" else "Подключено по USB")
+                    }
+                    return@launch
+                }
+
+                // 2. USB Tethering (RNDIS / NCM) fallback
+                val usbBcasts = collectUsbBroadcasts()
+                val found = discoverPcsOnTargets(usbBcasts, markUsb = true)
+                val tetherPc = found.firstOrNull()
+                if (tetherPc != null) {
+                    connectPc(tetherPc.address, silent = false)
+                    withContext(Dispatchers.Main) {
+                        val en = AppStrings.current().isEn
+                        AppToast.show(if (en) "Connected via USB Tethering" else "Подключено через USB-модем")
+                    }
+                    return@launch
+                }
+
+                val en = AppStrings.current().isEn
+                _state.update {
+                    it.copy(
+                        lastError = if (en) "PC not found over USB. Connect cable and enable USB Bridge in Resona Desktop (or USB Tethering)."
+                        else "ПК по USB не найден. Подключи кабель и включи USB-режим в Resona Desktop (или USB-модем)."
+                    )
+                }
+            } finally {
+                _state.update { it.copy(isConnectingUsb = false, usbIp = detectUsbIp()) }
+            }
+        }
     }
 
     fun connectPcAndHandoff(rawAddr: String) {
@@ -259,9 +334,13 @@ object PhoneConnectManager {
     }
 
     fun disconnectPc() {
+        val wasUsb = _state.value.isUsbConnection
+        if (wasUsb) usbAutoSuppressed = true else savedWifiPcAddr = ""
         pollJob?.cancel(); pollJob = null
-        appCtx?.getSharedPreferences("ai_dj_connect", Context.MODE_PRIVATE)?.edit()?.remove("pc_addr")?.apply()
-        _state.update { it.copy(pcAddress = "", pcConnected = false, controlPcMode = false, lastError = null) }
+        if (!wasUsb) {
+            appCtx?.getSharedPreferences("ai_dj_connect", Context.MODE_PRIVATE)?.edit()?.remove("pc_addr")?.apply()
+        }
+        _state.update { it.copy(pcAddress = "", pcConnected = false, isUsbConnection = false, controlPcMode = false, lastError = null) }
         appCtx?.let { DjService.send(it, DjService.ACT_SYNC) }
     }
 
@@ -272,36 +351,19 @@ object PhoneConnectManager {
             val ctx = appCtx
             val tempLock = ctx?.let { acquireTempMulticast(it) }
             try {
-                val targets = collectLanBroadcasts()
-                DatagramSocket().use { ds ->
-                    ds.broadcast = true
-                    ds.soTimeout = 700
-                    val msg = "AIDJ_FIND_PC".toByteArray(Charsets.UTF_8)
-                    val found = LinkedHashMap<String, DiscoveredPc>()
-                    val buf = ByteArray(512)
-                    repeat(3) {
-                        for (addr in targets) {
-                            runCatching { ds.send(DatagramPacket(msg, msg.size, addr, DISCOVERY_PORT)) }
-                        }
-                        val end = System.currentTimeMillis() + 750L
-                        while (System.currentTimeMillis() < end) {
-                            try {
-                                val pkt = DatagramPacket(buf, buf.size)
-                                ds.receive(pkt)
-                                val txt = String(pkt.data, 0, pkt.length, Charsets.UTF_8).trim()
-                                if (txt.startsWith("AIDJ_PC|")) {
-                                    val parts = txt.split('|')
-                                    val name = parts.getOrNull(1)?.ifBlank { "AI DJ PC" } ?: "AI DJ PC"
-                                    val port = parts.getOrNull(2)?.toIntOrNull() ?: PC_DEFAULT_PORT
-                                    val host = pkt.address.hostAddress ?: continue
-                                    val pc = DiscoveredPc(name, host, port)
-                                    found[pc.address] = pc
-                                    _state.update { it.copy(discoveredPcs = found.values.toList()) }
-                                }
-                            } catch (_: SocketTimeoutException) { break }
-                        }
-                    }
+                val found = LinkedHashMap<String, DiscoveredPc>()
+                probePcDirect("127.0.0.1", PC_DEFAULT_PORT, isUsb = true)?.let { usbPc ->
+                    found[usbPc.address] = usbPc
+                    _state.update { it.copy(discoveredPcs = found.values.toList()) }
                 }
+                val targets = collectLanBroadcasts()
+                val usbPref = detectUsbIp().substringBeforeLast('.', "")
+                discoverPcsOnTargets(targets, markUsb = false).forEach { pc ->
+                    val isUsbHost = usbPref.isNotEmpty() && pc.host.startsWith("$usbPref.")
+                    val item = if (isUsbHost) pc.copy(isUsb = true) else pc
+                    found[item.address] = item
+                }
+                _state.update { it.copy(discoveredPcs = found.values.toList(), usbIp = detectUsbIp()) }
             } finally {
                 runCatching { if (tempLock?.isHeld == true) tempLock.release() }
                 _state.update { it.copy(isScanningPc = false) }
@@ -323,6 +385,7 @@ object PhoneConnectManager {
                 if (!appForeground && !_state.value.controlPcMode) break
                 try {
                     val rb = Request.Builder().url("http://$addr/api/state").get()
+                    if (isUsbAddr(addr)) rb.header("X-Resona-Transport", "usb")
                     if (serverRunning.get()) {
                         rb.header("X-AIDJ-Phone-Port", PHONE_HTTP_PORT.toString())
                         rb.header("X-AIDJ-Phone-Name", Build.MODEL.ifBlank { "Android Phone" })
@@ -916,9 +979,10 @@ object PhoneConnectManager {
 
             val stSnap = _state.value
             val remoteIp = s.inetAddress?.hostAddress ?: "unknown"
+            val isUsbLoopback = s.inetAddress?.isLoopbackAddress == true
             val pinRequired = stSnap.requireLanPin && stSnap.lanPin.isNotBlank()
             val nowMs = System.currentTimeMillis()
-            if (path != "/ping" && pinRequired) {
+            if (path != "/ping" && pinRequired && !isUsbLoopback) {
                 val blockedUntil = pinFailures[remoteIp]?.second ?: 0L
                 if (nowMs < blockedUntil) {
                     val waitSec = ((blockedUntil - nowMs + 999L) / 1000L).coerceAtLeast(1L)
@@ -932,7 +996,7 @@ object PhoneConnectManager {
             )
             val isJamScopedPath = path.startsWith("/track/") || path.startsWith("/art/") ||
                 path.startsWith("/lyrics/") || (path.startsWith("/jam/") && path != "/jam/join")
-            val isAuthorized = pinMatches || (isJamScopedPath && JamManager.isValidSessionToken(providedPin))
+            val isAuthorized = isUsbLoopback || pinMatches || (isJamScopedPath && JamManager.isValidSessionToken(providedPin))
             if (path != "/ping" && !isAuthorized) {
                 val prev = pinFailures[remoteIp]
                 val fails = (if (prev != null && nowMs >= prev.second) prev.first else 0) + 1
@@ -951,6 +1015,7 @@ object PhoneConnectManager {
                         .put("name", Build.MODEL.ifBlank { "Android Phone" })
                         .put("tracks", if (isAuthorized) allTracks.size else 0)
                         .put("port", PHONE_HTTP_PORT)
+                        .put("usb", s.inetAddress?.isLoopbackAddress == true)
                         .put("authRequired", stSnap.requireLanPin)
                     writeJson(out, 200, j.toString())
                 }
@@ -976,6 +1041,8 @@ object PhoneConnectManager {
                                 .put("introBass", t.introBass.toDouble())
                                 .put("outroBass", t.outroBass.toDouble())
                                 .put("peak", t.peak.toDouble())
+                                .put("folderPath", t.folderPath)
+                                .put("dateAddedSec", t.dateAddedSec)
                         )
                     }
                     writeJson(out, 200, arr.toString())
@@ -1090,6 +1157,195 @@ object PhoneConnectManager {
         }
         runCatching { targets.add(InetAddress.getByName("255.255.255.255")) }
         return targets
+    }
+
+    private fun registerUsbReceiver(c: Context) {
+        if (usbReceiverRegistered) return
+        usbReceiverRegistered = true
+        val filter = IntentFilter().apply {
+            addAction("android.hardware.usb.action.USB_STATE")
+            addAction(Intent.ACTION_POWER_CONNECTED)
+            addAction(Intent.ACTION_POWER_DISCONNECTED)
+        }
+        val rec = object : BroadcastReceiver() {
+            override fun onReceive(context: Context?, intent: Intent?) {
+                val act = intent?.action ?: return
+                when (act) {
+                    "android.hardware.usb.action.USB_STATE" -> {
+                        val conn = intent.getBooleanExtra("connected", false)
+                        onUsbStateChanged(conn || detectUsbIp().isNotEmpty())
+                    }
+                    Intent.ACTION_POWER_DISCONNECTED -> {
+                        onUsbStateChanged(detectUsbIp().isNotEmpty())
+                    }
+                    else -> {
+                        scope.launch {
+                            delay(250L)
+                            onUsbStateChanged(isUsbConnectedNow(c))
+                        }
+                    }
+                }
+            }
+        }
+        runCatching { ContextCompat.registerReceiver(c, rec, filter, ContextCompat.RECEIVER_EXPORTED) }
+    }
+
+    private fun isUsbConnectedNow(ctx: Context): Boolean {
+        val usbSt = runCatching { ctx.registerReceiver(null, IntentFilter("android.hardware.usb.action.USB_STATE")) }.getOrNull()
+        if (usbSt?.getBooleanExtra("connected", false) == true) return true
+        val bat = runCatching { ctx.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED)) }.getOrNull()
+        val plugged = bat?.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) ?: 0
+        if ((plugged and BatteryManager.BATTERY_PLUGGED_USB) != 0) return true
+        return detectUsbIp().isNotEmpty()
+    }
+
+    private fun refreshUsbPluggedState() {
+        val c = appCtx ?: return
+        onUsbStateChanged(isUsbConnectedNow(c))
+    }
+
+    private fun onUsbStateChanged(plugged: Boolean) {
+        val prev = usbCablePlugged
+        usbCablePlugged = plugged
+        if (plugged && !prev) usbAutoSuppressed = false
+        _state.update { it.copy(usbCablePlugged = plugged, usbIp = detectUsbIp()) }
+        if (plugged) {
+            usbServerNeeded.set(true)
+            if (!serverRunning.get()) startLibraryServer()
+            ensureUsbWatcher()
+        } else {
+            usbAutoSuppressed = false
+            usbWatcherJob?.cancel(); usbWatcherJob = null
+            usbServerNeeded.set(false)
+            if (!_state.value.serverEnabled && !jamServerNeeded.get()) stopLibraryServer()
+            if (_state.value.isUsbConnection) {
+                pollJob?.cancel(); pollJob = null
+                val fallbackWifi = savedWifiPcAddr
+                _state.update {
+                    it.copy(pcAddress = fallbackWifi, pcConnected = false, isUsbConnection = false, controlPcMode = false, lastError = null)
+                }
+                appCtx?.let { DjService.send(it, DjService.ACT_SYNC) }
+                if (fallbackWifi.isNotBlank()) startPollingPc(fallbackWifi, silent = true)
+            }
+        }
+    }
+
+    private fun ensureUsbWatcher() {
+        if (usbWatcherJob?.isActive == true) return
+        usbWatcherJob = scope.launch {
+            while (isActive && usbCablePlugged) {
+                val st = _state.value
+                if (!usbAutoSuppressed && (!st.pcConnected || (!st.isUsbConnection && !st.controlPcMode))) {
+                    val adbPc = probePcDirect("127.0.0.1", PC_DEFAULT_PORT, isUsb = true)
+                    val target = adbPc ?: run {
+                        val usbBcasts = collectUsbBroadcasts()
+                        if (usbBcasts.isNotEmpty()) discoverPcsOnTargets(usbBcasts, markUsb = true).firstOrNull() else null
+                    }
+                    if (target != null && usbCablePlugged && !usbAutoSuppressed) {
+                        val cur = _state.value
+                        val alreadySame = cur.isUsbConnection && cur.pcAddress == target.address && pollJob?.isActive == true
+                        if (!alreadySame) {
+                            connectPcInternal(target.address, persist = false, silent = true)
+                            if (appForeground) {
+                                withContext(Dispatchers.Main) {
+                                    val en = AppStrings.current().isEn
+                                    AppToast.show(if (en) "PC connected via USB" else "ПК подключён по USB")
+                                }
+                            }
+                            delay(3_000L)
+                            continue
+                        }
+                    }
+                }
+                delay(if (appForeground) 2_000L else 5_000L)
+            }
+        }
+    }
+
+    private fun isUsbInterface(ni: NetworkInterface): Boolean {
+        if (!ni.isUp || ni.isLoopback || ni.isVirtual) return false
+        val n = ni.name.lowercase(Locale.ROOT)
+        return n.startsWith("rndis") || n.startsWith("usb") || n.startsWith("ncm")
+    }
+
+    private fun detectUsbIp(): String = runCatching {
+        (NetworkInterface.getNetworkInterfaces()?.toList() ?: emptyList())
+            .filter { isUsbInterface(it) }
+            .flatMap { it.inetAddresses.toList() }
+            .filterIsInstance<Inet4Address>()
+            .mapNotNull { it.hostAddress }
+            .firstOrNull { it.isNotBlank() && !it.startsWith("127.") }
+            .orEmpty()
+    }.getOrDefault("")
+
+    private fun isUsbAddr(addr: String): Boolean {
+        val h = addr.substringBefore(':').trim()
+        if (h == "127.0.0.1" || h.equals("localhost", ignoreCase = true)) return true
+        val u = detectUsbIp()
+        return u.isNotEmpty() && h.substringBeforeLast('.', "") == u.substringBeforeLast('.', "")
+    }
+
+    private fun collectUsbBroadcasts(): Set<InetAddress> {
+        val targets = LinkedHashSet<InetAddress>()
+        runCatching {
+            val ifaces = NetworkInterface.getNetworkInterfaces()?.toList() ?: emptyList()
+            for (ni in ifaces) {
+                if (!isUsbInterface(ni)) continue
+                for (ia in ni.interfaceAddresses) {
+                    if (ia.address is Inet4Address) ia.broadcast?.let { targets.add(it) }
+                }
+            }
+        }
+        return targets
+    }
+
+    private fun probePcDirect(host: String, port: Int, isUsb: Boolean): DiscoveredPc? = runCatching {
+        val cli = lanClient.newBuilder()
+            .connectTimeout(900, TimeUnit.MILLISECONDS)
+            .readTimeout(1200, TimeUnit.MILLISECONDS)
+            .build()
+        val req = Request.Builder().url("http://$host:$port/api/state").get().build()
+        cli.newCall(req).execute().use { r ->
+            if (!r.isSuccessful) return@runCatching null
+            val o = JSONObject(r.body?.string().orEmpty())
+            val name = o.optString("deviceName", "").ifBlank { if (isUsb) "Resona PC (USB)" else "AI DJ PC" }
+            DiscoveredPc(name, host, port, isUsb = isUsb)
+        }
+    }.getOrNull()
+
+    private fun discoverPcsOnTargets(targets: Set<InetAddress>, markUsb: Boolean): List<DiscoveredPc> {
+        if (targets.isEmpty()) return emptyList()
+        val found = LinkedHashMap<String, DiscoveredPc>()
+        runCatching {
+            DatagramSocket().use { ds ->
+                ds.broadcast = true
+                ds.soTimeout = 700
+                val msg = "AIDJ_FIND_PC".toByteArray(Charsets.UTF_8)
+                val buf = ByteArray(512)
+                repeat(3) {
+                    for (addr in targets) {
+                        runCatching { ds.send(DatagramPacket(msg, msg.size, addr, DISCOVERY_PORT)) }
+                    }
+                    val end = System.currentTimeMillis() + 750L
+                    while (System.currentTimeMillis() < end) {
+                        try {
+                            val pkt = DatagramPacket(buf, buf.size)
+                            ds.receive(pkt)
+                            val txt = String(pkt.data, 0, pkt.length, Charsets.UTF_8).trim()
+                            if (txt.startsWith("AIDJ_PC|")) {
+                                val parts = txt.split('|')
+                                val name = parts.getOrNull(1)?.ifBlank { "AI DJ PC" } ?: "AI DJ PC"
+                                val port = parts.getOrNull(2)?.toIntOrNull() ?: PC_DEFAULT_PORT
+                                val host = pkt.address.hostAddress ?: continue
+                                val pc = DiscoveredPc(name, host, port, isUsb = markUsb)
+                                found[pc.address] = pc
+                            }
+                        } catch (_: SocketTimeoutException) { break }
+                    }
+                }
+            }
+        }
+        return found.values.toList()
     }
 
     private fun detectLanIp(): String = runCatching {

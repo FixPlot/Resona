@@ -43,7 +43,7 @@ fun ConnectSettingsTab(st: DjUiState, accent: Color, onOpenPlayer: () -> Unit = 
                 Column(Modifier.weight(1f).padding(end = 8.dp)) {
                     Text(if (en) "Share Library with PC" else "Раздача музыки на ПК", color = rc.ink, fontSize = 14.sp, fontWeight = FontWeight.Bold)
                     Text(
-                        if (conn.serverRunning) "${conn.localIp}:${PhoneConnectManager.PHONE_HTTP_PORT} · ${st.tracksCount} ${if (en) "tracks" else "треков"}"
+                        if (conn.serverRunning) buildString { if (conn.usbCablePlugged && !conn.serverEnabled) append("USB") else append("${conn.localIp}:${PhoneConnectManager.PHONE_HTTP_PORT}"); if (conn.usbIp.isNotBlank()) append(" · USB ${conn.usbIp}"); append(" · ${st.tracksCount} ${if (en) "tracks" else "треков"}") }
                         else (if (en) "Off" else "Выключено"),
                         color = if (conn.serverRunning) accent else rc.ink.copy(alpha = 0.5f),
                         fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold
@@ -56,8 +56,8 @@ fun ConnectSettingsTab(st: DjUiState, accent: Color, onOpenPlayer: () -> Unit = 
                 )
             }
             Text(
-                if (en) "PC streams FLAC, BPM, covers & lyrics over Wi-Fi without storing files"
-                else "ПК стримит FLAC, BPM, обложки и .lrc по Wi-Fi без хранения на диске",
+                if (en) "PC streams FLAC, BPM, covers & lyrics over Wi-Fi or automatically via USB cable"
+                else "ПК читает FLAC, BPM, обложки и .lrc с телефона по Wi-Fi или автоматически по USB-кабелю",
                 color = rc.ink.copy(alpha = 0.55f), fontSize = 11.sp
             )
             Row(
@@ -107,8 +107,13 @@ fun ConnectSettingsTab(st: DjUiState, accent: Color, onOpenPlayer: () -> Unit = 
                             color = rc.ink, fontSize = 14.sp, fontWeight = FontWeight.Bold
                         )
                         Text(
-                            if (conn.pcConnected) conn.pcAddress else (if (en) "Find PC on Wi-Fi or enter IP" else "Найди ПК в Wi-Fi или введи IP"),
-                            color = if (conn.pcConnected) accent else rc.ink.copy(alpha = 0.55f), fontSize = 11.sp
+                            when {
+                                conn.pcConnected && conn.isUsbConnection -> "USB · ${conn.pcAddress}"
+                                conn.pcConnected -> conn.pcAddress
+                                conn.usbCablePlugged -> if (en) "USB cable detected · waiting for Resona Desktop..." else "USB-кабель подключён · жду Resona Desktop..."
+                                else -> if (en) "Plug in USB cable (works with VPN) or find PC on Wi-Fi" else "Подключи USB-кабель (работает с VPN) или найди ПК в Wi-Fi"
+                            },
+                            color = if (conn.pcConnected || conn.usbCablePlugged) accent else rc.ink.copy(alpha = 0.55f), fontSize = 11.sp
                         )
                     }
                 }
@@ -184,7 +189,7 @@ fun ConnectSettingsTab(st: DjUiState, accent: Color, onOpenPlayer: () -> Unit = 
                     ) {
                         Column(Modifier.weight(1f)) {
                             Text(pc.name, color = rc.ink, fontSize = 13.sp, fontWeight = FontWeight.Bold)
-                            Text(pc.address, color = accent, fontSize = 11.sp)
+                            Text((if (pc.isUsb) "USB · " else "") + pc.address, color = accent, fontSize = 11.sp)
                         }
                         Text(if (en) "Connect →" else "Подкл. →", color = accent, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
                     }
