@@ -942,7 +942,7 @@ private fun AudioOutputSettingsContent(st: DjUiState, accent: Color) {
                 Haptics.snap(ctx, view); EqStore.update { it.copy(dvcEnabled = on) }; DjEngine.recreateDecksForAudioConfig()
             }
             AnimatedVisibility(visible = cfg.dvcEnabled) {
-                val stCol = Color(0xFF34D399)
+                val stCol = (if (rc.isLight) Color(0xFF059669) else Color(0xFF34D399))
                 val modeTag = when {
                     cfg.driver == AudioDriver.AAUDIO && NativeAudioEngine.loaded && NativeAudioEngine.isExclusive() -> "AAudio Exclusive · Direct"
                     cfg.driver == AudioDriver.AAUDIO && NativeAudioEngine.loaded && NativeAudioEngine.isFloatOutput() -> "AAudio Float · Game Bypass"
@@ -1287,7 +1287,7 @@ private fun AppSystemSettingsContent(
                 if (en) "Include API keys & tokens" else "Включить API-ключи и токены",
                 if (includeSecrets) (if (en) "Personal migration: includes Gemini, Spicy, ListenBrainz & Radio keys" else "Для переезда на новый телефон: включит ключи Gemini, ListenBrainz и сервера")
                 else (if (en) "Safe to share: strips private keys and tokens" else "Безопасно делиться: личные ключи не попадут в файл"),
-                includeSecrets, if (includeSecrets) Color(0xFFF59E0B) else accent
+                includeSecrets, if (includeSecrets) (if (rc.isLight) Color(0xFFD97706) else Color(0xFFF59E0B)) else accent
             ) { includeSecrets = it }
 
             Spacer(Modifier.height(8.dp))

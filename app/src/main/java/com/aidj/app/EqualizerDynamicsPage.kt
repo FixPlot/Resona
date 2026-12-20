@@ -54,6 +54,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -112,7 +113,7 @@ internal fun CompressorOutputPage(
             Column(Modifier.weight(1f).padding(end = 8.dp)) {
                 Text(
                     if (en) "Dynamics & Output" else "Динамика и выход",
-                    fontSize = if (isLand) 18.sp else 20.sp, fontWeight = FontWeight.Bold, color = rc.ink
+                    fontSize = if (isLand) 18.sp else 20.sp, fontWeight = FontWeight.Bold, color = rc.ink, maxLines = 1, overflow = TextOverflow.Ellipsis
                 )
                 Text(
                     buildString {
@@ -181,7 +182,7 @@ internal fun CompressorOutputPage(
                     if (!cfg.compEnabled) (if (en) "OFF" else "ВЫКЛ")
                     else if (grDb > 0.1f) String.format(Locale.US, "GR -%.1f dB", grDb)
                     else "GR 0.0 dB",
-                    color = if (cfg.compEnabled && grDb > 0.2f) Color(0xFFF59E0B) else if (cfg.compEnabled) accent else rc.ink.copy(alpha = 0.38f),
+                    color = if (cfg.compEnabled && grDb > 0.2f) (if (rc.isLight) Color(0xFFD97706) else Color(0xFFF59E0B)) else if (cfg.compEnabled) accent else rc.ink.copy(alpha = 0.50f),
                     fontSize = 11.sp, fontWeight = FontWeight.Bold
                 )
             }
@@ -234,7 +235,7 @@ internal fun CompressorOutputPage(
                 Text(
                     if (en) "Tap Comp or a preset above to enable studio soft-knee dynamics."
                     else "Нажми «Комп» или любой пресет выше, чтобы включить динамику.",
-                    color = rc.ink.copy(alpha = 0.50f),
+                    color = rc.ink.copy(alpha = if (rc.isLight) 0.68f else 0.52f),
                     fontSize = 11.sp,
                     lineHeight = 15.sp
                 )

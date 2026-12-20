@@ -136,6 +136,7 @@ fun OnboardingOverlay(
     onLoadLibrary: (resetQueue: Boolean) -> Unit,
     onFinish: (startTour: Boolean) -> Unit
 ) {
+    val rc = LocalResonaColors.current
     val ctx = LocalContext.current
     val view = LocalView.current
     val theme by ThemeStore.config.collectAsState()
@@ -191,11 +192,10 @@ fun OnboardingOverlay(
                 }
             }
             .background(
-                Brush.verticalGradient(
-                    listOf(Color(0xFF0E1322), Color(0xFF0A0C14), Color(0xFF07090F))
-                )
+                if (rc.isLight) Brush.verticalGradient(listOf(Color(0xFFF8FAFF), Color(0xFFF2F4FA), Color(0xFFECEFF6)))
+                else Brush.verticalGradient(listOf(Color(0xFF0E1322), Color(0xFF0A0C14), Color(0xFF07090F)))
             )
-            .statusBarsPadding()
+            .windowInsetsPadding(WindowInsets.statusBars.union(WindowInsets.displayCutout).only(WindowInsetsSides.Top))
             .navigationBarsPadding()
     ) {
         Column(Modifier.fillMaxSize().padding(horizontal = 22.dp, vertical = 12.dp)) {
@@ -212,13 +212,13 @@ fun OnboardingOverlay(
                                 .height(6.dp)
                                 .width(w)
                                 .clip(RoundedCornerShape(50))
-                                .background(if (i <= step) accent else Color.White.copy(alpha = 0.18f))
+                                .background(if (i <= step) accent else rc.ink.copy(alpha = 0.18f))
                         )
                     }
                 }
                 Text(
                     if (en) "Skip" else "Пропустить",
-                    color = Color.White.copy(alpha = 0.56f),
+                    color = rc.ink.copy(alpha = 0.56f),
                     fontSize = 12.sp,
                     fontWeight = FontWeight.SemiBold,
                     modifier = Modifier
@@ -259,7 +259,7 @@ fun OnboardingOverlay(
                                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                                     Text(
                                         if (isEn) "Welcome to Resona" else "Добро пожаловать в Resona",
-                                        color = Color.White,
+                                        color = rc.ink,
                                         fontSize = 25.sp,
                                         fontWeight = FontWeight.Black,
                                         textAlign = TextAlign.Center
@@ -268,7 +268,7 @@ fun OnboardingOverlay(
                                     Text(
                                         if (isEn) "Choose your language to begin"
                                         else "Выбери язык интерфейса, чтобы начать",
-                                        color = Color.White.copy(alpha = 0.64f),
+                                        color = rc.ink.copy(alpha = 0.64f),
                                         fontSize = 13.5.sp,
                                         textAlign = TextAlign.Center
                                     )
@@ -310,7 +310,7 @@ fun OnboardingOverlay(
                             ) {
                                 Text(
                                     if (en) "Continue →" else "Продолжить →",
-                                    color = Color(0xFF0A0B0F),
+                                    color = onAccentColor(accent),
                                     fontSize = 15.sp,
                                     fontWeight = FontWeight.Bold
                                 )
@@ -329,7 +329,7 @@ fun OnboardingOverlay(
                             Spacer(Modifier.height(16.dp))
                             Text(
                                 "Resona",
-                                color = Color.White,
+                                color = rc.ink,
                                 fontSize = 29.sp,
                                 fontWeight = FontWeight.Black,
                                 letterSpacing = 0.5.sp
@@ -338,7 +338,7 @@ fun OnboardingOverlay(
                             Text(
                                 if (en) "Hi-Res local player with C++ 64-bit DSP,\nAuto-Mix DJ engine and Spicy Lyrics"
                                 else "Локальный плеер с C++ 64-bit DSP,\nумным Auto-Mix и послоговыми текстами",
-                                color = Color.White.copy(alpha = 0.68f),
+                                color = rc.ink.copy(alpha = 0.68f),
                                 fontSize = 13.5.sp,
                                 lineHeight = 20.sp,
                                 textAlign = TextAlign.Center
@@ -363,10 +363,10 @@ fun OnboardingOverlay(
                                 Modifier
                                     .fillMaxWidth()
                                     .clip(RoundedCornerShape(16.dp))
-                                    .background(Color.White.copy(alpha = 0.045f))
+                                    .background(rc.cardBg)
                                     .border(
                                         0.8.dp,
-                                        if (hasAudioPerm) Color(0xFF34D399).copy(alpha = 0.5f) else Color.White.copy(alpha = 0.11f),
+                                        if (hasAudioPerm) (if (rc.isLight) Color(0xFF059669) else Color(0xFF34D399)).copy(alpha = 0.5f) else rc.ink.copy(alpha = 0.11f),
                                         RoundedCornerShape(16.dp)
                                     )
                                     .padding(16.dp),
@@ -377,24 +377,24 @@ fun OnboardingOverlay(
                                         Modifier
                                             .size(38.dp)
                                             .clip(CircleShape)
-                                            .background(if (hasAudioPerm) Color(0xFF34D399).copy(alpha = 0.18f) else accent.copy(alpha = 0.16f)),
+                                            .background(if (hasAudioPerm) (if (rc.isLight) Color(0xFF059669) else Color(0xFF34D399)).copy(alpha = 0.18f) else accent.copy(alpha = 0.16f)),
                                         contentAlignment = Alignment.Center
                                     ) {
-                                        if (hasAudioPerm) IconCheck(Color(0xFF34D399), 18.dp)
+                                        if (hasAudioPerm) IconCheck((if (rc.isLight) Color(0xFF059669) else Color(0xFF34D399)), 18.dp)
                                         else IconFolder(accent, 19.dp)
                                     }
                                     Column(Modifier.weight(1f)) {
                                         Text(
                                             if (hasAudioPerm) (if (en) "Audio access granted" else "Доступ к музыке выдан")
                                             else (if (en) "Music & Notifications" else "Доступ к музыке"),
-                                            color = Color.White,
+                                            color = rc.ink,
                                             fontSize = 14.5.sp,
                                             fontWeight = FontWeight.Bold
                                         )
                                         Text(
                                             if (hasAudioPerm) (if (en) "Ready to pick your music folders" else "Можно выбрать папки с библиотекой")
                                             else (if (en) "Needed to scan local audio & show playback controls" else "Нужен для поиска треков и медиа-уведомления"),
-                                            color = Color.White.copy(alpha = 0.58f),
+                                            color = rc.ink.copy(alpha = 0.58f),
                                             fontSize = 11.5.sp,
                                             lineHeight = 16.sp
                                         )
@@ -410,7 +410,7 @@ fun OnboardingOverlay(
                                     ) {
                                         Text(
                                             if (en) "Grant access" else "Выдать доступ",
-                                            color = Color(0xFF0A0B0F),
+                                            color = onAccentColor(accent),
                                             fontSize = 14.sp,
                                             fontWeight = FontWeight.Bold
                                         )
@@ -424,21 +424,21 @@ fun OnboardingOverlay(
                                     onClick = { Haptics.tick(ctx, view); step = 0 },
                                     shape = RoundedCornerShape(14.dp),
                                     modifier = Modifier.weight(0.68f).height(50.dp)
-                                ) { Text(if (en) "Back" else "Назад", color = Color.White) }
+                                ) { Text(if (en) "Back" else "Назад", color = rc.ink) }
 
                                 Button(
                                     onClick = { Haptics.tick(ctx, view); step = 2 },
                                     enabled = hasAudioPerm,
                                     colors = ButtonDefaults.buttonColors(
                                         containerColor = accent,
-                                        disabledContainerColor = Color.White.copy(alpha = 0.10f)
+                                        disabledContainerColor = rc.ink.copy(alpha = 0.10f)
                                     ),
                                     shape = RoundedCornerShape(14.dp),
                                     modifier = Modifier.weight(1.45f).height(50.dp)
                                 ) {
                                     Text(
                                         if (en) "Music folders →" else "Папки с музыкой →",
-                                        color = if (hasAudioPerm) Color(0xFF0A0B0F) else Color.White.copy(alpha = 0.35f),
+                                        color = if (hasAudioPerm) onAccentColor(accent) else rc.ink.copy(alpha = 0.35f),
                                         fontSize = 14.5.sp,
                                         fontWeight = FontWeight.Bold
                                     )
@@ -452,12 +452,12 @@ fun OnboardingOverlay(
                         Column(Modifier.fillMaxSize()) {
                             Text(
                                 if (en) "Music Folders" else "Папки с музыкой",
-                                color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold
+                                color = rc.ink, fontSize = 22.sp, fontWeight = FontWeight.Bold
                             )
                             Text(
                                 if (en) "Pick where your tracks live — changeable anytime in Settings"
                                 else "Выбери папки с треками — потом можно изменить в Настройках",
-                                color = Color.White.copy(alpha = 0.58f), fontSize = 12.sp
+                                color = rc.ink.copy(alpha = 0.58f), fontSize = 12.sp
                             )
 
                             Spacer(Modifier.height(12.dp))
@@ -473,7 +473,7 @@ fun OnboardingOverlay(
                                     },
                                     modifier = Modifier.weight(1f),
                                     contentPadding = PaddingValues(vertical = 8.dp)
-                                ) { Text(if (en) "Auto" else "Авто", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold) }
+                                ) { Text(if (en) "Auto" else "Авто", color = rc.ink, fontSize = 12.sp, fontWeight = FontWeight.SemiBold) }
 
                                 OutlinedButton(
                                     onClick = {
@@ -501,7 +501,7 @@ fun OnboardingOverlay(
                                 Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
                                     Text(
                                         if (en) "No audio folders found on device yet" else "Папки с аудио пока не найдены",
-                                        color = Color.White.copy(alpha = 0.56f), fontSize = 13.sp
+                                        color = rc.ink.copy(alpha = 0.56f), fontSize = 13.sp
                                     )
                                 }
                             } else {
@@ -512,8 +512,8 @@ fun OnboardingOverlay(
                                             modifier = Modifier
                                                 .fillMaxWidth()
                                                 .clip(RoundedCornerShape(12.dp))
-                                                .background(if (checked) accent.copy(alpha = 0.14f) else Color.White.copy(alpha = 0.045f))
-                                                .border(0.6.dp, if (checked) accent.copy(alpha = 0.45f) else Color.White.copy(alpha = 0.09f), RoundedCornerShape(12.dp))
+                                                .background(if (checked) accent.copy(alpha = 0.14f) else rc.cardBg)
+                                                .border(0.6.dp, if (checked) accent.copy(alpha = 0.45f) else rc.ink.copy(alpha = 0.09f), RoundedCornerShape(12.dp))
                                                 .clickable {
                                                     Haptics.tick(ctx, view)
                                                     val nxt = if (checked) selectedFolders - f.path else selectedFolders + f.path
@@ -526,15 +526,15 @@ fun OnboardingOverlay(
                                             Checkbox(
                                                 checked = checked,
                                                 onCheckedChange = null,
-                                                colors = CheckboxDefaults.colors(checkedColor = accent, checkmarkColor = Color(0xFF0A0B0F), uncheckedColor = Color.White.copy(alpha = 0.45f))
+                                                colors = CheckboxDefaults.colors(checkedColor = accent, checkmarkColor = onAccentColor(accent), uncheckedColor = rc.ink.copy(alpha = 0.45f))
                                             )
                                             Spacer(Modifier.width(10.dp))
                                             Column(Modifier.weight(1f)) {
-                                                Text(f.displayName, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                                Text(f.path, color = Color.White.copy(alpha = 0.52f), fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                Text(f.displayName, color = rc.ink, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                Text(f.path, color = rc.ink.copy(alpha = 0.52f), fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                             }
                                             Spacer(Modifier.width(8.dp))
-                                            Text("${f.trackCount}", color = if (checked) accent else Color.White.copy(alpha = 0.6f), fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                            Text("${f.trackCount}", color = if (checked) accent else rc.ink.copy(alpha = 0.6f), fontSize = 12.sp, fontWeight = FontWeight.Bold)
                                         }
                                     }
                                 }
@@ -552,7 +552,7 @@ fun OnboardingOverlay(
                                 Text(
                                     if (totalSel > 0) (if (en) "Quick UI Tour ($totalSel tracks) →" else "Быстрый обзор ($totalSel) →")
                                     else (if (en) "Quick UI Tour →" else "Быстрый обзор плеера →"),
-                                    color = Color(0xFF0A0B0F),
+                                    color = onAccentColor(accent),
                                     fontSize = 14.sp,
                                     fontWeight = FontWeight.Bold
                                 )
@@ -560,10 +560,10 @@ fun OnboardingOverlay(
                             Spacer(Modifier.height(6.dp))
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                                 TextButton(onClick = { Haptics.tick(ctx, view); step = 1 }) {
-                                    Text(if (en) "← Back" else "← Назад", color = Color.White.copy(alpha = 0.72f), fontSize = 12.5.sp)
+                                    Text(if (en) "← Back" else "← Назад", color = rc.ink.copy(alpha = 0.72f), fontSize = 12.5.sp)
                                 }
                                 TextButton(onClick = { Haptics.tick(ctx, view); finishAll(startTour = false, saveFolderChoice = true) }) {
-                                    Text(if (en) "Go straight to Player" else "Сразу в плеер", color = Color.White.copy(alpha = 0.78f), fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+                                    Text(if (en) "Go straight to Player" else "Сразу в плеер", color = rc.ink.copy(alpha = 0.78f), fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
                                 }
                             }
                         }
@@ -583,8 +583,9 @@ private fun LanguageChoiceCard(
     accent: Color,
     onClick: () -> Unit
 ) {
-    val bg by animateColorAsState(if (selected) accent.copy(alpha = 0.16f) else Color.White.copy(alpha = 0.045f), tween(180), label = "lcBg")
-    val brd by animateColorAsState(if (selected) accent.copy(alpha = 0.65f) else Color.White.copy(alpha = 0.10f), tween(180), label = "lcBrd")
+    val rc = LocalResonaColors.current
+    val bg by animateColorAsState(if (selected) accent.copy(alpha = 0.16f) else rc.cardBg, tween(180), label = "lcBg")
+    val brd by animateColorAsState(if (selected) accent.copy(alpha = 0.65f) else rc.ink.copy(alpha = 0.10f), tween(180), label = "lcBrd")
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -600,25 +601,25 @@ private fun LanguageChoiceCard(
             Modifier
                 .size(42.dp)
                 .clip(RoundedCornerShape(12.dp))
-                .background(if (selected) accent else Color.White.copy(alpha = 0.09f)),
+                .background(if (selected) accent else rc.ink.copy(alpha = 0.09f)),
             contentAlignment = Alignment.Center
         ) {
             Text(
                 code,
-                color = if (selected) Color(0xFF0A0B0F) else Color.White.copy(alpha = 0.84f),
+                color = if (selected) onAccentColor(accent) else rc.ink.copy(alpha = 0.84f),
                 fontSize = 14.sp,
                 fontWeight = FontWeight.ExtraBold
             )
         }
         Column(Modifier.weight(1f)) {
-            Text(title, color = Color.White, fontSize = 16.5.sp, fontWeight = FontWeight.Bold)
-            Text(subtitle, color = Color.White.copy(alpha = 0.58f), fontSize = 12.sp)
+            Text(title, color = rc.ink, fontSize = 16.5.sp, fontWeight = FontWeight.Bold)
+            Text(subtitle, color = rc.ink.copy(alpha = 0.58f), fontSize = 12.sp)
         }
         Box(
             modifier = Modifier
                 .size(22.dp)
                 .clip(CircleShape)
-                .border(2.dp, if (selected) accent else Color.White.copy(alpha = 0.32f), CircleShape),
+                .border(2.dp, if (selected) accent else rc.ink.copy(alpha = 0.32f), CircleShape),
             contentAlignment = Alignment.Center
         ) {
             if (selected) Box(Modifier.size(11.dp).clip(CircleShape).background(accent))
@@ -646,8 +647,8 @@ private val SPOTLIGHT_STEPS = listOf(
         anchorKey = "cover", isEqualizer = false, cornerDp = 24f, padDp = 4f,
         sectionRu = "ПЛЕЕР", sectionEn = "PLAYER",
         titleRu = "Жесты по обложке", titleEn = "Cover Artwork Gestures",
-        descRu = "Свайпай влево или вправо для смены трека. Свайп вверх или вниз мгновенно открывает Библиотеку.",
-        descEn = "Swipe left or right to switch tracks. Swipe up or down to jump straight into your Library.",
+        descRu = "Свайпай влево или вправо для смены трека. Свайп вверх открывает Библиотеку, а свайп вниз — Тексты песен.",
+        descEn = "Swipe left or right to switch tracks. Swipe up for Library, or swipe down for Lyrics.",
         holdHintRu = "Кнопки в углу обложки: послоговые тексты и инфо о треке",
         holdHintEn = "Corner icons open syllable lyrics and track details"
     ),
@@ -742,6 +743,7 @@ fun SpotlightTourOverlay(
     onSwitchScreen: (isEqualizer: Boolean) -> Unit,
     onClose: () -> Unit
 ) {
+    val rc = LocalResonaColors.current
     val ctx = LocalContext.current
     val view = LocalView.current
     val en = LocalStrings.current.isEn
@@ -847,16 +849,16 @@ fun SpotlightTourOverlay(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .statusBarsPadding()
+                .windowInsetsPadding(WindowInsets.statusBars.union(WindowInsets.displayCutout).only(WindowInsetsSides.Top))
                 .navigationBarsPadding()
-                .padding(horizontal = 18.dp, vertical = 14.dp)
+                .padding(horizontal = 18.dp, vertical = 16.dp)
         ) {
             Column(
                 modifier = Modifier
                     .align(if (placeCardTop) Alignment.TopCenter else Alignment.BottomCenter)
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(20.dp))
-                    .background(Color(0xFF141824).copy(alpha = 0.96f))
+                    .background(rc.dialogBg.copy(alpha = 0.97f))
                     .border(0.9.dp, accent.copy(alpha = 0.48f), RoundedCornerShape(20.dp))
                     .padding(horizontal = 16.dp, vertical = 14.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -878,7 +880,7 @@ fun SpotlightTourOverlay(
                     }
                     Text(
                         if (en) "Skip" else "Пропустить",
-                        color = Color.White.copy(alpha = 0.56f),
+                        color = rc.ink.copy(alpha = 0.56f),
                         fontSize = 12.sp,
                         fontWeight = FontWeight.SemiBold,
                         modifier = Modifier
@@ -897,13 +899,13 @@ fun SpotlightTourOverlay(
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text(
                             if (en) s.titleEn else s.titleRu,
-                            color = Color.White,
+                            color = rc.ink,
                             fontSize = 16.5.sp,
                             fontWeight = FontWeight.Bold
                         )
                         Text(
                             if (en) s.descEn else s.descRu,
-                            color = Color.White.copy(alpha = 0.84f),
+                            color = rc.ink.copy(alpha = 0.84f),
                             fontSize = 12.5.sp,
                             lineHeight = 18.sp
                         )
@@ -928,7 +930,7 @@ fun SpotlightTourOverlay(
                 LinearProgressIndicator(
                     progress = { (index + 1).toFloat() / SPOTLIGHT_STEPS.size },
                     color = accent,
-                    trackColor = Color.White.copy(alpha = 0.12f),
+                    trackColor = rc.ink.copy(alpha = 0.12f),
                     modifier = Modifier.fillMaxWidth().height(3.dp).clip(RoundedCornerShape(50))
                 )
 
@@ -943,7 +945,7 @@ fun SpotlightTourOverlay(
                             shape = RoundedCornerShape(12.dp),
                             contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
                             modifier = Modifier.height(40.dp)
-                        ) { Text(if (en) "Back" else "Назад", color = Color.White, fontSize = 12.5.sp) }
+                        ) { Text(if (en) "Back" else "Назад", color = rc.ink, fontSize = 12.5.sp) }
                     }
                     Spacer(Modifier.weight(1f))
                     val isLast = index == SPOTLIGHT_STEPS.lastIndex
@@ -959,7 +961,7 @@ fun SpotlightTourOverlay(
                     ) {
                         Text(
                             if (isLast) (if (en) "Done!" else "Готово!") else (if (en) "Next →" else "Дальше →"),
-                            color = Color(0xFF0A0B0F),
+                            color = onAccentColor(accent),
                             fontSize = 13.sp,
                             fontWeight = FontWeight.Bold
                         )

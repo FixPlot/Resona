@@ -54,6 +54,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -101,7 +102,7 @@ fun EqualizerScreenContent(
     Column(
         Modifier
             .fillMaxSize()
-            .background(rc.surface.copy(alpha = if (th.bottomGradStrength > 0 && th.bottomGradForLists) 0.48f else 0.78f))
+            .background(rc.surface.copy(alpha = if (rc.isLight) (if (th.bottomGradStrength > 0 && th.bottomGradForLists) 0.78f else 0.94f) else if (th.bottomGradStrength > 0 && th.bottomGradForLists) 0.48f else 0.78f))
             .statusBarsPadding()
     ) {
         val eqLand = isLandscapeLayout()
@@ -306,63 +307,53 @@ private fun EqualizerMainPage(
 
     val isLand = isLandscapeLayout()
     val headerSection: @Composable () -> Unit = {
-        Row(
-            Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Column(Modifier.weight(1f).padding(end = 6.dp)) {
+        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row(
+                Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
                 Text(
                     if (en) "Equalizer" else "Эквалайзер",
-                    fontSize = 20.sp, fontWeight = FontWeight.Bold, color = rc.ink
+                    fontSize = 20.sp, fontWeight = FontWeight.Bold, color = rc.ink,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f).padding(end = 6.dp)
                 )
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                    Text(
-                        buildString {
-                            append(if (cfg.mode == EqMode.PARAMETRIC) {
-                                if (en) "Parametric (${cfg.parametricBands.size})" else "Параметрик (${cfg.parametricBands.size})"
-                            } else {
-                                if (en) "10-band + Tone" else "10 полос + Тембр"
-                            })
-                            if (profilesOn) append(" · " + routeLabel(activeRoute, activeDev, en))
-                        },
-                        fontSize = 11.sp, color = rc.ink.copy(alpha = 0.55f),
-                        maxLines = 1, modifier = Modifier.weight(1f, fill = false)
-                    )
-                    LimiterStatusBadge(cfg.limiter, cfg.anyDspActive, isPlaying, uiActive, accent)
+                Row(
+                    modifier = Modifier.tourTarget("eq_pills"),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    EqTogglePill(label = if (en) "Limit" else "Лимитер", checked = cfg.limiter, accent = accent) {
+                        Haptics.tick(ctx, view); EqStore.update { it.copy(limiter = !it.limiter) }
+                    }
+                    EqTogglePill(label = if (en) "Tone" else "Тембр", checked = cfg.toneEnabled, accent = accent) {
+                        Haptics.tick(ctx, view); EqStore.update { it.copy(toneEnabled = !it.toneEnabled) }
+                    }
+                    EqTogglePill(label = "Equ", checked = cfg.eqEnabled, accent = accent) {
+                        Haptics.tick(ctx, view); EqStore.update { it.copy(eqEnabled = !it.eqEnabled) }
+                    }
                 }
             }
             Row(
-                modifier = Modifier.tourTarget("eq_pills"),
-                horizontalArrangement = Arrangement.spacedBy(7.dp),
-                verticalAlignment = Alignment.CenterVertically
+                Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                EqTogglePill(
-                    label = if (en) "Limit" else "Лимитер",
-                    checked = cfg.limiter,
-                    accent = accent
-                ) {
-                    Haptics.tick(ctx, view)
-                    EqStore.update { it.copy(limiter = !it.limiter) }
-                }
-
-                EqTogglePill(
-                    label = if (en) "Tone" else "Тембр",
-                    checked = cfg.toneEnabled,
-                    accent = accent
-                ) {
-                    Haptics.tick(ctx, view)
-                    EqStore.update { it.copy(toneEnabled = !it.toneEnabled) }
-                }
-
-                EqTogglePill(
-                    label = "Equ",
-                    checked = cfg.eqEnabled,
-                    accent = accent
-                ) {
-                    Haptics.tick(ctx, view)
-                    EqStore.update { it.copy(eqEnabled = !it.eqEnabled) }
-                }
+                Text(
+                    buildString {
+                        append(if (cfg.mode == EqMode.PARAMETRIC) {
+                            if (en) "Parametric (${cfg.parametricBands.size})" else "Параметрик (${cfg.parametricBands.size})"
+                        } else {
+                            if (en) "10-band + Tone" else "10 полос + Тембр"
+                        })
+                        if (profilesOn) append(" · " + routeLabel(activeRoute, activeDev, en))
+                    },
+                    fontSize = 11.5.sp, color = rc.ink.copy(alpha = 0.62f),
+                    maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f).padding(end = 8.dp)
+                )
+                LimiterStatusBadge(cfg.limiter, cfg.anyDspActive, isPlaying, uiActive, accent)
             }
         }
 
@@ -379,12 +370,12 @@ private fun EqualizerMainPage(
                 Text(
                     if (en) "External EQ session active — disable internal EQ to avoid double-EQ"
                     else "Активен внешний EQ — отключи встроенный, чтобы не двоило",
-                    color = Color(0xFFFBBF24), fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold,
+                    color = if (rc.isLight) Color(0xFFB45309) else Color(0xFFFBBF24), fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold,
                     modifier = Modifier.weight(1f).padding(end = 8.dp)
                 )
                 Text(
                     if (en) "Bypass" else "Откл.",
-                    color = onAccentColor(accent), fontSize = 10.5.sp, fontWeight = FontWeight.Bold,
+                    color = Color(0xFF0A0B0F), fontSize = 10.5.sp, fontWeight = FontWeight.Bold,
                     modifier = Modifier.clip(RoundedCornerShape(8.dp)).background(Color(0xFFFBBF24))
                         .clickable { Haptics.snap(ctx, view); EqStore.update { it.copy(eqEnabled = false, toneEnabled = false) } }
                         .padding(horizontal = 9.dp, vertical = 4.dp)
@@ -906,7 +897,7 @@ private fun EqualizerMainPage(
             text = { Text("«$name»") },
             confirmButton = {
                 TextButton(onClick = { Haptics.snap(ctx, view); EqStore.deleteCustomPreset(name); presetToDelete = null }) {
-                    Text(if (en) "Delete" else "Удалить", color = Color(0xFFF87171), fontWeight = FontWeight.Bold)
+                    Text(if (en) "Delete" else "Удалить", color = rc.danger, fontWeight = FontWeight.Bold)
                 }
             },
             dismissButton = {

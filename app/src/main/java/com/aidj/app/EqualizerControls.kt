@@ -54,6 +54,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -84,7 +85,7 @@ internal fun CompactParamSlider(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text(label, color = rc.ink.copy(alpha = 0.80f), fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+            Text(label, color = rc.ink.copy(alpha = 0.80f), fontSize = 11.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).padding(end = 4.dp))
             ValueBadgeChip(valueText, color, enabled = true, editable = onValueClick != null)
         }
         Slider(
@@ -94,7 +95,7 @@ internal fun CompactParamSlider(
             colors = SliderDefaults.colors(
                 thumbColor = color,
                 activeTrackColor = color,
-                inactiveTrackColor = rc.ink.copy(alpha = 0.14f)
+                inactiveTrackColor = rc.ink.copy(alpha = if (rc.isLight) 0.22f else 0.14f)
             ),
             modifier = Modifier.fillMaxWidth().height(28.dp)
         )
@@ -430,7 +431,7 @@ internal fun ParametricEditorPanel(
                             Box(
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(8.dp))
-                                    .background(Color(0xFFF87171).copy(alpha = 0.14f))
+                                    .background(rc.danger.copy(alpha = 0.14f))
                                     .clickable {
                                         Haptics.snap(ctx, view)
                                         EqStore.removeParametricBands(setOf(b.id))
@@ -439,7 +440,7 @@ internal fun ParametricEditorPanel(
                             ) {
                                 Text(
                                     if (en) "Del" else "Удал.",
-                                    color = Color(0xFFF87171), fontSize = 10.5.sp, fontWeight = FontWeight.Bold
+                                    color = rc.danger, fontSize = 10.5.sp, fontWeight = FontWeight.Bold
                                 )
                             }
                         }
@@ -465,12 +466,12 @@ internal fun ParametricEditorPanel(
                         ) {
                             FilterShapeIcon(
                                 type = ft,
-                                tint = if (sel) onAccentColor(accent) else rc.ink.copy(alpha = 0.78f),
+                                tint = if (sel) onAccentColor(col) else rc.ink.copy(alpha = 0.78f),
                                 size = 16.dp
                             )
                             Text(
                                 ft.shortLabel,
-                                color = if (sel) onAccentColor(accent) else rc.ink.copy(alpha = 0.65f),
+                                color = if (sel) onAccentColor(col) else rc.ink.copy(alpha = 0.65f),
                                 fontSize = 9.sp, fontWeight = FontWeight.Bold
                             )
                         }
@@ -591,7 +592,7 @@ internal fun ParamSliderRow(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text(label, color = rc.ink.copy(alpha = if (enabled) 0.80f else 0.38f), fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
+            Text(label, color = rc.ink.copy(alpha = if (enabled) 0.80f else 0.44f), fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).padding(end = 6.dp))
             ValueBadgeChip(valueText, color, enabled = enabled, editable = onValueClick != null)
         }
         Slider(
@@ -610,9 +611,10 @@ internal fun ParamSliderRow(
             colors = SliderDefaults.colors(
                 thumbColor = color,
                 activeTrackColor = color,
-                inactiveTrackColor = rc.ink.copy(alpha = 0.14f),
-                disabledThumbColor = rc.ink.copy(alpha = 0.25f),
-                disabledActiveTrackColor = rc.ink.copy(alpha = 0.18f)
+                inactiveTrackColor = rc.ink.copy(alpha = if (rc.isLight) 0.22f else 0.14f),
+                disabledThumbColor = rc.ink.copy(alpha = if (rc.isLight) 0.42f else 0.25f),
+                disabledActiveTrackColor = rc.ink.copy(alpha = if (rc.isLight) 0.30f else 0.18f),
+                disabledInactiveTrackColor = rc.ink.copy(alpha = if (rc.isLight) 0.14f else 0.08f)
             ),
             modifier = Modifier.fillMaxWidth().height(28.dp)
         )
@@ -712,8 +714,8 @@ internal fun CompactToneSlider(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                Text(title, color = rc.ink.copy(alpha = 0.82f), fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
+            Row(Modifier.weight(1f).padding(end = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                Text(title, color = rc.ink.copy(alpha = 0.82f), fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 if (extraChipText != null && onExtraChipClick != null) { Box(Modifier.clip(RoundedCornerShape(6.dp)).background(rc.ink.copy(alpha = 0.08f)).clickable { onExtraChipClick() }.padding(horizontal = 5.dp, vertical = 1.dp)) { Text(extraChipText, color = rc.ink.copy(alpha = 0.68f), fontSize = 9.5.sp, fontWeight = FontWeight.Bold) } }
             }
             ValueBadgeChip(valueText, accent, enabled = true, editable = onValueClick != null)
@@ -733,7 +735,7 @@ internal fun CompactToneSlider(
             colors = SliderDefaults.colors(
                 thumbColor = accent,
                 activeTrackColor = accent,
-                inactiveTrackColor = rc.ink.copy(alpha = 0.14f)
+                inactiveTrackColor = rc.ink.copy(alpha = if (rc.isLight) 0.22f else 0.14f)
             ),
             modifier = Modifier.fillMaxWidth().height(28.dp)
         )
@@ -742,6 +744,7 @@ internal fun CompactToneSlider(
 
 @Composable
 internal fun LimiterStatusBadge(limiterOn: Boolean, anyDspActive: Boolean, isPlaying: Boolean, isUiActive: Boolean, accent: Color) {
+    val rc = LocalResonaColors.current
     var gr by remember { mutableFloatStateOf(0f) }
     var clip by remember { mutableFloatStateOf(0f) }
     LaunchedEffect(isPlaying, limiterOn, isUiActive) {
@@ -762,23 +765,24 @@ internal fun LimiterStatusBadge(limiterOn: Boolean, anyDspActive: Boolean, isPla
     }
     if (!limiterOn) {
         if (clip >= 0.10f) {
-            Text(
-                text = String.format(Locale.US, "· CLIP +%.1f", clip),
-                color = Color(0xFFF87171),
-                fontSize = 10.sp,
-                fontWeight = FontWeight.ExtraBold,
-                maxLines = 1
-            )
+            Box(
+                Modifier.clip(RoundedCornerShape(6.dp)).background(rc.danger.copy(alpha = 0.14f))
+                    .padding(horizontal = 6.dp, vertical = 2.dp)
+            ) {
+                Text(
+                    text = String.format(Locale.US, "CLIP +%.1f", clip),
+                    color = rc.danger, fontSize = 10.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1, softWrap = false
+                )
+            }
         }
         return
     }
     if (!anyDspActive) return
     val hot = gr >= 0.15f
+    val hotCol = if (rc.isLight) Color(0xFFD97706) else Color(0xFFF59E0B)
     Text(
-        text = if (hot) String.format(Locale.US, "· LIM -%.1f", gr) else "· LIM 0.0",
-        color = if (hot) Color(0xFFF59E0B) else accent.copy(alpha = 0.78f),
-        fontSize = 10.sp,
-        fontWeight = FontWeight.Bold,
-        maxLines = 1
+        text = if (hot) String.format(Locale.US, "LIM -%.1f", gr) else "LIM 0.0",
+        color = if (hot) hotCol else accent.copy(alpha = 0.84f),
+        fontSize = 10.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false
     )
 }

@@ -178,10 +178,10 @@ internal fun BoxScope.LazyListFastScrollbar(
                         minHeight = if (isShortGlyph) 46.dp else 38.dp
                     )
                     .clip(RoundedCornerShape(if (isShortGlyph) 14.dp else 12.dp))
-                    .background(Color(0xD612151E))
+                    .background(if (rc.isLight) rc.miniBg.copy(alpha = 0.96f) else Color(0xD612151E))
                     .border(
                         0.8.dp,
-                        rc.ink.copy(alpha = 0.16f),
+                        if (rc.isLight) accent.copy(alpha = 0.34f) else rc.ink.copy(alpha = 0.16f),
                         RoundedCornerShape(if (isShortGlyph) 14.dp else 12.dp)
                     )
                     .padding(horizontal = if (isShortGlyph) 10.dp else 13.dp, vertical = 6.dp),
