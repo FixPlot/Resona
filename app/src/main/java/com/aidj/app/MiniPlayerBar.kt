@@ -63,6 +63,7 @@ fun MiniPlayerBar(
 ) {
     val aiUi by AiDjController.uiState.collectAsState()
     val th by ThemeStore.config.collectAsState()
+    val rc = LocalResonaColors.current
     val ctx = LocalContext.current
     val view = LocalView.current
     val isPc = !jam.isActive && conn.controlPcMode && conn.pcConnected
@@ -136,13 +137,13 @@ fun MiniPlayerBar(
     val playingNow = if (isPc) conn.pcState.isPlaying else st.isPlaying
     val isMixingNow = if (isPc) conn.pcState.isMixing else st.isMixing
     val cardShape = RoundedCornerShape(16.dp)
-    val cardBg = Color(0xFF121622).copy(
-        alpha = if (th.bottomGradStrength > 0 && th.bottomGradForLists) 0.86f else 0.94f
+    val cardBg = rc.miniBg.copy(
+        alpha = if (rc.isLight) 0.96f else if (th.bottomGradStrength > 0 && th.bottomGradForLists) 0.86f else 0.94f
     )
     val borderCol by animateColorAsState(
         targetValue = when {
             showInlineVolume || isMixingNow -> accent.copy(alpha = 0.48f)
-            else -> Color.White.copy(alpha = 0.13f)
+            else -> rc.cardBorder
         },
         animationSpec = tween(220),
         label = "miniBorderCol"
@@ -188,7 +189,7 @@ fun MiniPlayerBar(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .shadow(14.dp, cardShape, ambientColor = Color.Black, spotColor = Color.Black)
+                .shadow(if (rc.isLight) 8.dp else 14.dp, cardShape, ambientColor = Color.Black.copy(alpha = if (rc.isLight) 0.35f else 1f), spotColor = Color.Black.copy(alpha = if (rc.isLight) 0.35f else 1f))
                 .clip(cardShape)
                 .background(cardBg)
                 .border(0.75.dp, borderCol, cardShape)
@@ -234,7 +235,7 @@ fun MiniPlayerBar(
                                 Column(Modifier.weight(1f)) {
                                     Text(
                                         text = pc.title.ifBlank { "Resona Desktop" },
-                                        color = Color.White,
+                                        color = rc.ink,
                                         fontSize = 13.5.sp,
                                         fontWeight = FontWeight.Bold,
                                         maxLines = 1,
@@ -278,7 +279,7 @@ fun MiniPlayerBar(
                                                 }
                                                 Text(
                                                     text = tr.title,
-                                                    color = Color.White,
+                                                    color = rc.ink,
                                                     fontSize = 13.5.sp,
                                                     fontWeight = FontWeight.Bold,
                                                     maxLines = 1,
@@ -288,7 +289,7 @@ fun MiniPlayerBar(
                                             }
                                             Text(
                                                 text = if (page == st.queueIndex && st.isMixing) "MIX · ${tr.artist}" else tr.artist,
-                                                color = if (page == st.queueIndex && st.isMixing) accent else Color.White.copy(alpha = 0.64f),
+                                                color = if (page == st.queueIndex && st.isMixing) accent else rc.ink.copy(alpha = 0.64f),
                                                 fontSize = 11.5.sp,
                                                 maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis
@@ -338,7 +339,7 @@ fun MiniPlayerBar(
                 ) {
                     MorphingPlayPauseIcon(
                         isPlaying = playingNow,
-                        tint = Color.White,
+                        tint = rc.ink,
                         size = 22.dp
                     )
                 }
@@ -421,6 +422,7 @@ private fun MiniProgressLine(
     }
 
     val isForeground = LocalAppForeground.current
+    val rc = LocalResonaColors.current
     LaunchedEffect(isPlaying, trackId, durationMs, isForeground, isExternalMode) {
         if (!isPlaying || !isForeground) return@LaunchedEffect
         anchor[0] = smooth.longValue
@@ -435,7 +437,7 @@ private fun MiniProgressLine(
 
     Canvas(modifier.fillMaxWidth().height(2.5.dp)) {
         val frac = if (curDur > 0L) (smooth.longValue.toFloat() / curDur).coerceIn(0f, 1f) else 0f
-        drawRect(Color.White.copy(alpha = 0.08f), Offset.Zero, size)
+        drawRect(rc.ink.copy(alpha = 0.08f), Offset.Zero, size)
         if (frac > 0f) {
             drawRect(accent, Offset.Zero, Size(size.width * frac, size.height))
         }

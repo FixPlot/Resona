@@ -155,6 +155,7 @@ object BackupManager {
             .put("customAccentColor", th.customAccentColor)
             .put("applyFontToUi", th.applyFontToUi)
             .put("marqueeTrackTitle", th.marqueeTrackTitle)
+            .put("themeMode", th.themeMode.name)
 
         val foldersObj = JSONObject()
             .put("mode", TrackRepository.getFolderMode(app).name)
@@ -365,7 +366,8 @@ object BackupManager {
                         deskShowDate = t.optBoolean("deskShowDate", cur.deskShowDate),
                         customAccentColor = t.optInt("customAccentColor", cur.customAccentColor),
                         applyFontToUi = t.optBoolean("applyFontToUi", cur.applyFontToUi),
-                        marqueeTrackTitle = t.optBoolean("marqueeTrackTitle", cur.marqueeTrackTitle)
+                        marqueeTrackTitle = t.optBoolean("marqueeTrackTitle", cur.marqueeTrackTitle),
+                        themeMode = runCatching { AppThemeMode.valueOf(t.optString("themeMode", cur.themeMode.name)) }.getOrDefault(cur.themeMode)
                     )
                 }
                 applied++

@@ -8,6 +8,7 @@ import androidx.compose.ui.text.font.FontWeight
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
+enum class AppThemeMode { DARK, LIGHT, SYSTEM }
 enum class ThemeColorMode { COVER, MATERIAL_YOU, AMOLED, CUSTOM, MONOCHROME }
 enum class BgStyle { BLUR_COVER, GRADIENT, SOLID }
 enum class CoverStyle { CARD, FULL_BLEED }
@@ -106,6 +107,7 @@ data class ThemeConfig(
     val customAccentColor: Int = 0xFF6366F1.toInt(),
     val applyFontToUi: Boolean = false,
     val marqueeTrackTitle: Boolean = true,
+    val themeMode: AppThemeMode = AppThemeMode.DARK,
 )
 
 object ThemeStore {
@@ -166,6 +168,7 @@ object ThemeStore {
             customAccentColor = p.getInt("customAccentColor", 0xFF6366F1.toInt()),
             applyFontToUi = p.getBoolean("applyFontToUi", false),
             marqueeTrackTitle = p.getBoolean("marqueeTrackTitle", true),
+            themeMode = runCatching { AppThemeMode.valueOf(p.getString("themeMode", "DARK")!!) }.getOrDefault(AppThemeMode.DARK),
         )
     }
 
@@ -225,6 +228,7 @@ object ThemeStore {
             ?.putInt("customAccentColor", next.customAccentColor)
             ?.putBoolean("applyFontToUi", next.applyFontToUi)
             ?.putBoolean("marqueeTrackTitle", next.marqueeTrackTitle)
+            ?.putString("themeMode", next.themeMode.name)
             ?.apply()
     }
 

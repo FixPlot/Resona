@@ -40,6 +40,7 @@ import kotlin.math.roundToInt
 
 @Composable
 internal fun AiDjSettingsTab(st: DjUiState, accent: Color) {
+    val rc = LocalResonaColors.current
     val s = LocalStrings.current
     val cfg by AiDjStore.config.collectAsState()
     val aiUi by AiDjController.uiState.collectAsState()
@@ -49,9 +50,9 @@ internal fun AiDjSettingsTab(st: DjUiState, accent: Color) {
     var showAdvanced by remember { mutableStateOf(false) }
 
     val fieldColors = OutlinedTextFieldDefaults.colors(
-        focusedBorderColor = accent, unfocusedBorderColor = Color.White.copy(alpha = 0.18f),
-        focusedTextColor = Color.White, unfocusedTextColor = Color.White, cursorColor = accent,
-        focusedContainerColor = Color.White.copy(alpha = 0.05f), unfocusedContainerColor = Color.White.copy(alpha = 0.03f)
+        focusedBorderColor = accent, unfocusedBorderColor = rc.ink.copy(alpha = 0.18f),
+        focusedTextColor = rc.ink, unfocusedTextColor = rc.ink, cursorColor = accent,
+        focusedContainerColor = rc.ink.copy(alpha = 0.05f), unfocusedContainerColor = rc.ink.copy(alpha = 0.03f)
     )
     val keyVisual = if (showKeys) VisualTransformation.None else PasswordVisualTransformation()
 
@@ -63,11 +64,11 @@ internal fun AiDjSettingsTab(st: DjUiState, accent: Color) {
     Spacer(Modifier.height(10.dp))
 
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-        Text(s.studioKeys, color = Color.White.copy(alpha = 0.65f), fontSize = 12.sp, fontWeight = FontWeight.Medium)
+        Text(s.studioKeys, color = rc.ink.copy(alpha = 0.65f), fontSize = 12.sp, fontWeight = FontWeight.Medium)
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Text(
                 if (showKeys) s.hide else s.show,
-                color = Color.White.copy(alpha = 0.7f), fontSize = 11.sp, fontWeight = FontWeight.SemiBold,
+                color = rc.ink.copy(alpha = 0.7f), fontSize = 11.sp, fontWeight = FontWeight.SemiBold,
                 modifier = Modifier.clickable { showKeys = !showKeys }
             )
             Text(
@@ -93,7 +94,7 @@ internal fun AiDjSettingsTab(st: DjUiState, accent: Color) {
         value = cfg.ttsApiKey,
         onValueChange = { v -> AiDjStore.update { it.copy(ttsApiKey = v) } },
         label = { Text(s.key2Label, fontSize = 12.sp) },
-        placeholder = { Text(s.key2Hint, color = Color.White.copy(alpha = 0.35f), fontSize = 12.sp) },
+        placeholder = { Text(s.key2Hint, color = rc.ink.copy(alpha = 0.35f), fontSize = 12.sp) },
         singleLine = true, visualTransformation = keyVisual, shape = RoundedCornerShape(12.dp), colors = fieldColors,
         modifier = Modifier.fillMaxWidth()
     )
@@ -122,7 +123,7 @@ internal fun AiDjSettingsTab(st: DjUiState, accent: Color) {
             value = cfg.customPrompt,
             onValueChange = { v -> AiDjStore.update { it.copy(customPrompt = v) } },
             label = { Text(s.customPromptLabel, fontSize = 12.sp) },
-            placeholder = { Text(s.customPromptHint, color = Color.White.copy(alpha = 0.38f), fontSize = 12.sp) },
+            placeholder = { Text(s.customPromptHint, color = rc.ink.copy(alpha = 0.38f), fontSize = 12.sp) },
             minLines = 2, maxLines = 4, shape = RoundedCornerShape(12.dp), colors = fieldColors,
             modifier = Modifier.fillMaxWidth().padding(top = 8.dp)
         )
@@ -145,9 +146,9 @@ internal fun AiDjSettingsTab(st: DjUiState, accent: Color) {
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         items(voices, key = { it.name }) { ev ->
                             val sel = active == ev
-                            Column(Modifier.clip(RoundedCornerShape(12.dp)).background(if (sel) accent else Color.White.copy(alpha = 0.07f)).clickable { AiDjStore.update { it.copy(edgeVoice = ev) } }.padding(horizontal = 13.dp, vertical = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                                Text(ev.displayName, color = if (sel) Color(0xFF0A0B0F) else Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                                Text(ev.hint(s.isEn), color = if (sel) Color(0xFF0A0B0F).copy(alpha = 0.72f) else Color.White.copy(alpha = 0.55f), fontSize = 10.sp)
+                            Column(Modifier.clip(RoundedCornerShape(12.dp)).background(if (sel) accent else rc.ink.copy(alpha = 0.07f)).clickable { AiDjStore.update { it.copy(edgeVoice = ev) } }.padding(horizontal = 13.dp, vertical = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                                Text(ev.displayName, color = if (sel) onAccentColor(accent) else rc.ink, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                Text(ev.hint(s.isEn), color = if (sel) onAccentColor(accent).copy(alpha = 0.72f) else rc.ink.copy(alpha = 0.55f), fontSize = 10.sp)
                             }
                         }
                     }
@@ -168,13 +169,13 @@ internal fun AiDjSettingsTab(st: DjUiState, accent: Color) {
                     val sel = cfg.voice == v
                     Column(
                         modifier = Modifier.clip(RoundedCornerShape(12.dp))
-                            .background(if (sel) accent else Color.White.copy(alpha = 0.07f))
+                            .background(if (sel) accent else rc.ink.copy(alpha = 0.07f))
                             .clickable { AiDjStore.update { it.copy(voice = v) } }
                             .padding(horizontal = 13.dp, vertical = 8.dp),
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
-                        Text(v.apiName, color = if (sel) Color(0xFF0A0B0F) else Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                        Text(s.voiceHint(v), color = if (sel) Color(0xFF0A0B0F).copy(alpha = 0.72f) else Color.White.copy(alpha = 0.55f), fontSize = 10.sp)
+                        Text(v.apiName, color = if (sel) onAccentColor(accent) else rc.ink, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        Text(s.voiceHint(v), color = if (sel) onAccentColor(accent).copy(alpha = 0.72f) else rc.ink.copy(alpha = 0.55f), fontSize = 10.sp)
                     }
                 }
             }
@@ -259,7 +260,7 @@ internal fun AiDjSettingsTab(st: DjUiState, accent: Color) {
             } else {
                 "Счётчик: ${st.tracksSinceLastDj} / ${st.nextDjTarget}" + if (nextSoon) " · на следующем переходе!" else ""
             },
-            color = if (nextSoon && cfg.enabled) accent else Color.White.copy(alpha = 0.62f),
+            color = if (nextSoon && cfg.enabled) accent else rc.ink.copy(alpha = 0.62f),
             fontSize = 11.5.sp,
             fontWeight = if (nextSoon) FontWeight.SemiBold else FontWeight.Normal,
             modifier = Modifier.weight(1f).padding(end = 8.dp)
@@ -287,7 +288,7 @@ internal fun AiDjSettingsTab(st: DjUiState, accent: Color) {
 
     Text(
         if (showAdvanced) s.hideAdvanced else s.showAdvanced,
-        color = Color.White.copy(alpha = 0.58f), fontSize = 11.sp, fontWeight = FontWeight.SemiBold,
+        color = rc.ink.copy(alpha = 0.58f), fontSize = 11.sp, fontWeight = FontWeight.SemiBold,
         modifier = Modifier.clickable { showAdvanced = !showAdvanced }.padding(vertical = 6.dp)
     )
     AnimatedVisibility(
@@ -304,7 +305,7 @@ internal fun AiDjSettingsTab(st: DjUiState, accent: Color) {
                 value = cfg.customTextModel,
                 onValueChange = { v -> AiDjStore.update { it.copy(customTextModel = v) } },
                 label = { Text(if (s.isEn) "Custom Text Model ID (optional)" else "Своя текстовая модель (необяз.)", fontSize = 12.sp) },
-                placeholder = { Text(cfg.textModel.modelId, color = Color.White.copy(alpha = 0.35f), fontSize = 11.sp) },
+                placeholder = { Text(cfg.textModel.modelId, color = rc.ink.copy(alpha = 0.35f), fontSize = 11.sp) },
                 singleLine = true, shape = RoundedCornerShape(12.dp), colors = fieldColors,
                 modifier = Modifier.fillMaxWidth()
             )
@@ -317,7 +318,7 @@ internal fun AiDjSettingsTab(st: DjUiState, accent: Color) {
                 value = cfg.customTtsModel,
                 onValueChange = { v -> AiDjStore.update { it.copy(customTtsModel = v) } },
                 label = { Text(if (s.isEn) "Custom TTS Model ID (optional)" else "Своя TTS-модель (необяз.)", fontSize = 12.sp) },
-                placeholder = { Text(cfg.ttsModel.modelId, color = Color.White.copy(alpha = 0.35f), fontSize = 11.sp) },
+                placeholder = { Text(cfg.ttsModel.modelId, color = rc.ink.copy(alpha = 0.35f), fontSize = 11.sp) },
                 singleLine = true, shape = RoundedCornerShape(12.dp), colors = fieldColors,
                 modifier = Modifier.fillMaxWidth()
             )
@@ -326,7 +327,7 @@ internal fun AiDjSettingsTab(st: DjUiState, accent: Color) {
                 value = cfg.baseUrl,
                 onValueChange = { v -> AiDjStore.update { it.copy(baseUrl = v) } },
                 label = { Text(s.proxyUrlLabel, fontSize = 12.sp) },
-                placeholder = { Text("https://generativelanguage.googleapis.com", color = Color.White.copy(alpha = 0.35f), fontSize = 11.sp) },
+                placeholder = { Text("https://generativelanguage.googleapis.com", color = rc.ink.copy(alpha = 0.35f), fontSize = 11.sp) },
                 singleLine = true, shape = RoundedCornerShape(12.dp), colors = fieldColors,
                 modifier = Modifier.fillMaxWidth()
             )
@@ -339,7 +340,7 @@ internal fun AiDjSettingsTab(st: DjUiState, accent: Color) {
     }
 
     if (aiUi.lastEngine.isNotEmpty() && aiUi.lastError == null) {
-        Text("${s.lastBroadcast}: ${aiUi.lastEngine}", color = Color.White.copy(alpha = 0.52f), fontSize = 11.sp, lineHeight = 15.sp)
+        Text("${s.lastBroadcast}: ${aiUi.lastEngine}", color = rc.ink.copy(alpha = 0.52f), fontSize = 11.sp, lineHeight = 15.sp)
     }
 
     Spacer(Modifier.height(10.dp))
@@ -351,11 +352,11 @@ internal fun AiDjSettingsTab(st: DjUiState, accent: Color) {
             colors = ButtonDefaults.buttonColors(containerColor = accent)
         ) {
             if (aiUi.isLiveLoading) {
-                CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = Color(0xFF0A0B0F))
+                CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = onAccentColor(accent))
                 Spacer(Modifier.width(8.dp))
-                Text(s.generating, color = Color(0xFF0A0B0F), fontWeight = FontWeight.Bold)
+                Text(s.generating, color = onAccentColor(accent), fontWeight = FontWeight.Bold)
             } else {
-                Text(s.testOnAir, color = Color(0xFF0A0B0F), fontWeight = FontWeight.Bold)
+                Text(s.testOnAir, color = onAccentColor(accent), fontWeight = FontWeight.Bold)
             }
         }
         if (aiUi.isSpeaking) {
@@ -368,16 +369,18 @@ internal fun AiDjSettingsTab(st: DjUiState, accent: Color) {
 
 @Composable
 internal fun SectionLabel(text: String) {
-    Text(text, color = Color.White.copy(alpha = 0.6f), fontSize = 12.sp, fontWeight = FontWeight.Medium)
+    val rc = LocalResonaColors.current
+    Text(text, color = rc.ink.copy(alpha = 0.6f), fontSize = 12.sp, fontWeight = FontWeight.Medium)
     Spacer(Modifier.height(6.dp))
 }
 
 @Composable
 internal fun <T> SegmentedChoice(options: List<Pair<T, String>>, selected: T, accent: Color, onSelect: (T) -> Unit) {
+    val rc = LocalResonaColors.current
     val selIdx = options.indexOfFirst { it.first == selected }.coerceAtLeast(0)
     BoxWithConstraints(
         Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
-            .background(Color.White.copy(alpha = 0.07f)).padding(3.dp)
+            .background(rc.ink.copy(alpha = 0.07f)).padding(3.dp)
     ) {
         val count = options.size.coerceAtLeast(1)
         val slotW = maxWidth / count
@@ -394,7 +397,7 @@ internal fun <T> SegmentedChoice(options: List<Pair<T, String>>, selected: T, ac
             options.forEach { (v, lbl) ->
                 val sel = v == selected
                 val txtCol by animateColorAsState(
-                    if (sel) Color(0xFF0A0B0F) else Color.White.copy(alpha = 0.78f),
+                    if (sel) onAccentColor(accent) else rc.ink.copy(alpha = 0.78f),
                     tween(220), label = "segTxt"
                 )
                 Box(
@@ -414,20 +417,22 @@ internal fun <T> SegmentedChoice(options: List<Pair<T, String>>, selected: T, ac
 
 @Composable
 internal fun ToggleRow(title: String, sub: String, checked: Boolean, accent: Color, onChange: (Boolean) -> Unit) {
+    val rc = LocalResonaColors.current
     Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
         Column(Modifier.weight(1f).padding(end = 10.dp)) {
-            Text(title, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-            Text(sub, color = Color.White.copy(alpha = 0.55f), fontSize = 11.sp)
+            Text(title, color = rc.ink, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+            Text(sub, color = rc.ink.copy(alpha = 0.55f), fontSize = 11.sp)
         }
-        Switch(checked = checked, onCheckedChange = onChange, colors = SwitchDefaults.colors(checkedTrackColor = accent, checkedThumbColor = Color(0xFF0A0B0F)))
+        Switch(checked = checked, onCheckedChange = onChange, colors = SwitchDefaults.colors(checkedTrackColor = accent, checkedThumbColor = onAccentColor(accent), uncheckedTrackColor = rc.chipBg, uncheckedThumbColor = rc.inkAlpha(0.55f), uncheckedBorderColor = rc.cardBorder))
     }
 }
 
 @Composable
 internal fun SliderRow(title: String, valueText: String, value: Float, range: ClosedFloatingPointRange<Float>, accent: Color, onChange: (Float) -> Unit) {
+    val rc = LocalResonaColors.current
     Column(Modifier.fillMaxWidth().padding(top = 4.dp)) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            Text(title, color = Color.White, fontSize = 13.sp)
+            Text(title, color = rc.ink, fontSize = 13.sp)
             Text(valueText, color = accent, fontSize = 13.sp, fontWeight = FontWeight.Bold)
         }
         Slider(value = value, onValueChange = onChange, valueRange = range, colors = SliderDefaults.colors(thumbColor = accent, activeTrackColor = accent))
@@ -436,6 +441,7 @@ internal fun SliderRow(title: String, valueText: String, value: Float, range: Cl
 
 @Composable
 internal fun AudioAnalyzerCard(st: DjUiState, accent: Color) {
+    val rc = LocalResonaColors.current
     val en = LocalStrings.current.isEn
     val ctx = LocalContext.current
     val ana by TrackAnalyzer.state.collectAsState()
@@ -444,15 +450,15 @@ internal fun AudioAnalyzerCard(st: DjUiState, accent: Color) {
 
     Column(
         modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
-            .background(Color.White.copy(alpha = 0.05f))
-            .border(0.6.dp, if (ana.isRunning) accent.copy(alpha = 0.45f) else Color.White.copy(alpha = 0.10f), RoundedCornerShape(12.dp))
+            .background(rc.ink.copy(alpha = 0.05f))
+            .border(0.6.dp, if (ana.isRunning) accent.copy(alpha = 0.45f) else rc.ink.copy(alpha = 0.10f), RoundedCornerShape(12.dp))
             .padding(horizontal = 14.dp, vertical = 12.dp)
     ) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
             Column(Modifier.weight(1f).padding(end = 10.dp)) {
                 Text(
                     if (en) "Built-in Audio Analyzer" else "Встроенный анализ треков",
-                    color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold
+                    color = rc.ink, fontSize = 14.sp, fontWeight = FontWeight.SemiBold
                 )
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                     if (missing == 0 && st.tracksCount > 0 && !ana.isRunning) IconCheck(accent, 12.dp)
@@ -474,7 +480,7 @@ internal fun AudioAnalyzerCard(st: DjUiState, accent: Color) {
                             if (en) "Analyzed ${st.indexedCount} / ${st.tracksCount} · background auto-scan"
                             else "Готово ${st.indexedCount} / ${st.tracksCount} · авто-анализ в фоне"
                     },
-                    color = if (missing == 0 && st.tracksCount > 0 && !ana.isRunning) accent else Color.White.copy(alpha = 0.62f),
+                    color = if (missing == 0 && st.tracksCount > 0 && !ana.isRunning) accent else rc.ink.copy(alpha = 0.62f),
                     fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis
                 )
                 }
@@ -504,7 +510,7 @@ internal fun AudioAnalyzerCard(st: DjUiState, accent: Color) {
             LinearProgressIndicator(
                 progress = { (ana.done.toFloat() / ana.total).coerceIn(0f, 1f) },
                 color = accent,
-                trackColor = Color.White.copy(alpha = 0.12f),
+                trackColor = rc.ink.copy(alpha = 0.12f),
                 modifier = Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(50))
             )
         }
@@ -512,12 +518,12 @@ internal fun AudioAnalyzerCard(st: DjUiState, accent: Color) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
             Text(
                 if (en) "Auto-analyze new tracks" else "Авто-анализ новых треков",
-                color = Color.White.copy(alpha = 0.72f), fontSize = 11.5.sp, fontWeight = FontWeight.Medium
+                color = rc.ink.copy(alpha = 0.72f), fontSize = 11.5.sp, fontWeight = FontWeight.Medium
             )
             Switch(
                 checked = st.autoAnalyze,
                 onCheckedChange = { DjEngine.setAutoAnalyze(it) },
-                colors = SwitchDefaults.colors(checkedTrackColor = accent, checkedThumbColor = Color(0xFF0A0B0F))
+                colors = SwitchDefaults.colors(checkedTrackColor = accent, checkedThumbColor = onAccentColor(accent), uncheckedTrackColor = rc.chipBg, uncheckedThumbColor = rc.inkAlpha(0.55f), uncheckedBorderColor = rc.cardBorder)
             )
         }
     }

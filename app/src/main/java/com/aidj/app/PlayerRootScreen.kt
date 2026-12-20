@@ -85,16 +85,24 @@ internal fun PlayerBackground(
         if (cached != null) value = cached
         else value = withContext(Dispatchers.Default) { ArtworkLoader.getBlurredBg(trackId, src, blurLvl, detLvl) }
     }
+    val rc = LocalResonaColors.current
+    val isLight = rc.isLight
     val isMono = theme.colorMode == ThemeColorMode.MONOCHROME
-    val blurColorFilter = remember(theme.bgSaturation, theme.bgIntensity, isMono) {
-        val satM = ColorMatrix().apply { setToSaturation(if (isMono) 0f else theme.bgSaturation.coerceIn(0f, 2f)) }
-        val k = (theme.bgIntensity * 0.88f).coerceIn(0.15f, 1.25f)
+    val blurColorFilter = remember(theme.bgSaturation, theme.bgIntensity, isMono, isLight) {
+        val sat = if (isMono) 0f else if (isLight) (theme.bgSaturation * 0.72f).coerceIn(0f, 1.6f) else theme.bgSaturation.coerceIn(0f, 2f)
+        val satM = ColorMatrix().apply { setToSaturation(sat) }
+        val k = if (isLight) (0.75f + theme.bgIntensity * 0.28f).coerceIn(0.65f, 1.25f) else (theme.bgIntensity * 0.88f).coerceIn(0.15f, 1.25f)
         satM.timesAssign(ColorMatrix(floatArrayOf(k,0f,0f,0f,0f, 0f,k,0f,0f,0f, 0f,0f,k,0f,0f, 0f,0f,0f,1f,0f)))
         ColorFilter.colorMatrix(satM)
     }
 
     val baseBg by animateColorAsState(
-        if (theme.colorMode == ThemeColorMode.AMOLED || isMono) Color.Black else Color(0xFF0A0B0F),
+        when {
+            isLight && (theme.colorMode == ThemeColorMode.AMOLED || isMono) -> Color.White
+            isLight -> rc.bgBase
+            theme.colorMode == ThemeColorMode.AMOLED || isMono -> Color.Black
+            else -> Color(0xFF0A0B0F)
+        },
         tween(380), label = "basebg"
     )
     val showBlur = theme.bgStyle == BgStyle.BLUR_COVER && blurred != null
@@ -120,7 +128,12 @@ internal fun PlayerBackground(
                 }
                 Box(
                     Modifier.fillMaxSize().background(
-                        Brush.verticalGradient(
+                        if (isLight) Brush.verticalGradient(
+                            0f to Color(0xFFF7F8FC).copy(alpha = 0.68f),
+                            0.36f to Color(0xFFF5F6FA).copy(alpha = 0.62f),
+                            0.74f to Color(0xFFF3F5FA).copy(alpha = 0.78f),
+                            1f to Color(0xFFF1F3F9).copy(alpha = 0.88f)
+                        ) else Brush.verticalGradient(
                             0f to Color.Black.copy(alpha = 0.24f),
                             0.28f to Color.Transparent,
                             0.68f to Color.Black.copy(alpha = 0.08f),
@@ -131,21 +144,23 @@ internal fun PlayerBackground(
             }
         }
         if (gradAlpha > 0.01f) {
-            val topC = lerp(bgTop, accent, (theme.gradientTint * 0.35f).coerceIn(0f, 0.45f))
-            val botC = Color.Black.copy(alpha = (0.35f + theme.scrimDarkness * 0.65f).coerceIn(0.3f, 1f))
-            val grad = if (theme.gradientAngled) Brush.linearGradient(listOf(topC, bgMid, botC), Offset.Zero, Offset(1100f, 2200f))
-            else Brush.verticalGradient(0f to topC, 0.55f to bgMid, 1f to botC)
+            val topC = if (isLight) lerp(rc.bgBase, accent, (0.10f + theme.gradientTint * 0.22f).coerceIn(0.06f, 0.34f)) else lerp(bgTop, accent, (theme.gradientTint * 0.35f).coerceIn(0f, 0.45f))
+            val midC = if (isLight) lerp(rc.bgBase, bgTop, 0.22f) else bgMid
+            val botC = if (isLight) rc.bgBase else Color.Black.copy(alpha = (0.35f + theme.scrimDarkness * 0.65f).coerceIn(0.3f, 1f))
+            val grad = if (theme.gradientAngled) Brush.linearGradient(listOf(topC, midC, botC), Offset.Zero, Offset(1100f, 2200f))
+            else Brush.verticalGradient(0f to topC, 0.55f to midC, 1f to botC)
             Box(Modifier.fillMaxSize().graphicsLayer { alpha = gradAlpha }.background(grad))
         }
         if (solidAlpha > 0.01f) {
             Box(
                 Modifier.fillMaxSize().graphicsLayer { alpha = solidAlpha }
-                    .background(Brush.verticalGradient(0f to bgTop.copy(alpha = 0.28f), 0.45f to Color(0xFF0A0B0F)))
+                    .background(if (isLight) Brush.verticalGradient(0f to lerp(rc.bgBase, accent, 0.12f), 0.45f to rc.bgBase) else Brush.verticalGradient(0f to bgTop.copy(alpha = 0.28f), 0.45f to Color(0xFF0A0B0F)))
             )
         }
         val showBotGrad = theme.bottomGradStrength > 0 && (isPlayerScreen || theme.bottomGradForLists)
-        val botTarget = remember(theme.bottomGradColor, bgTop, accent) {
-            if (theme.bottomGradColor != 0) Color(theme.bottomGradColor) else lerp(bgTop, accent, 0.22f)
+        val botTarget = remember(theme.bottomGradColor, bgTop, accent, isLight) {
+            val raw = if (theme.bottomGradColor != 0) Color(theme.bottomGradColor) else lerp(bgTop, accent, 0.22f)
+            if (isLight) lerp(rc.bgBase, raw, 0.26f) else raw
         }
         val botColor by animateColorAsState(botTarget, tween(380), label = "botgcol")
         val botFrac by animateFloatAsState(if (showBotGrad) theme.bottomGradStrength / 10f else 0f, tween(320), label = "botgfrac")
@@ -274,6 +289,7 @@ internal fun DjScreen(
     val updState by AppUpdater.state.collectAsState()
     val favIds by FavoritesStore.ids.collectAsState()
     val theme by ThemeStore.config.collectAsState()
+    val rc = LocalResonaColors.current
     val eqActive by remember { EqStore.config.map { it.anyDspActive }.distinctUntilChanged() }
         .collectAsState(initial = EqStore.config.value.anyDspActive)
     val pcConnected by remember { PhoneConnectManager.state.map { it.pcConnected }.distinctUntilChanged() }
@@ -327,7 +343,9 @@ internal fun DjScreen(
     val isLand = isLandscapeLayout()
     val playerUiActive = isForeground && !showDeskMode && !showLyricsEditor && !showOnboarding
 
-    SyncSystemBarsForMode(isLand = isLand, isDeskMode = showDeskMode || isVisStageOpen)
+    val darkImmersiveNow = activeScreen == ActiveScreen.LYRICS || showDeskMode || isVisStageOpen || showOnboarding || showLyricsEditor
+    val fullBleedTopDark = !isLand && activeScreen == ActiveScreen.PLAYER && theme.coverStyle == CoverStyle.FULL_BLEED
+    SyncSystemBarsForMode(isLand = isLand, isDeskMode = showDeskMode || isVisStageOpen, isLightBars = rc.isLight && !darkImmersiveNow && !fullBleedTopDark, isLightNav = rc.isLight && !darkImmersiveNow)
     LaunchedEffect(isLand) {
         if (isLand && activeScreen == ActiveScreen.LYRICS) {
             activeScreen = ActiveScreen.PLAYER
@@ -490,19 +508,38 @@ internal fun DjScreen(
     }
     val visuals = if (unified.isPcRemote) unified.toTrackVisuals() else localVisuals
 
-    val palette = remember(theme.colorMode, theme.customAccentColor, visuals.bgTop, visuals.bgMid, visuals.accent) {
-        when (theme.colorMode) {
-            ThemeColorMode.COVER -> Triple(visuals.bgTop, visuals.bgMid, visuals.accent)
-            ThemeColorMode.AMOLED -> Triple(Color.Black, Color.Black, visuals.accent)
-            ThemeColorMode.MATERIAL_YOU -> if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                val dyn = dynamicDarkColorScheme(ctx)
-                Triple(dyn.primaryContainer, dyn.secondaryContainer, dyn.primary)
-            } else Triple(Color(0xFF2B2340), Color(0xFF171324), Color(0xFFD0BCFF))
-            ThemeColorMode.CUSTOM -> {
-                val acc = Color(if (theme.customAccentColor != 0) theme.customAccentColor else 0xFF6366F1.toInt())
-                Triple(lerp(acc, Color(0xFF0E1119), 0.72f), lerp(acc, Color(0xFF0A0B0F), 0.86f), acc)
+    val palette = remember(rc.isLight, theme.colorMode, theme.customAccentColor, visuals.bgTop, visuals.bgMid, visuals.accent) {
+        if (rc.isLight) {
+            when (theme.colorMode) {
+                ThemeColorMode.COVER -> {
+                    val acc = adaptAccentForLight(visuals.accent)
+                    Triple(lerp(rc.bgBase, acc, 0.22f), rc.bgBase, acc)
+                }
+                ThemeColorMode.AMOLED -> Triple(Color.White, Color.White, adaptAccentForLight(visuals.accent))
+                ThemeColorMode.MATERIAL_YOU -> if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    val dyn = dynamicLightColorScheme(ctx)
+                    Triple(dyn.primaryContainer, dyn.background, dyn.primary)
+                } else Triple(Color(0xFFE7E0FF), rc.bgBase, Color(0xFF5A44A6))
+                ThemeColorMode.CUSTOM -> {
+                    val acc = adaptAccentForLight(Color(if (theme.customAccentColor != 0) theme.customAccentColor else 0xFF6366F1.toInt()), preserveCustom = true)
+                    Triple(lerp(rc.bgBase, acc, 0.18f), rc.bgBase, acc)
+                }
+                ThemeColorMode.MONOCHROME -> Triple(Color(0xFFE9ECF2), rc.bgBase, Color(0xFF1A1D26))
             }
-            ThemeColorMode.MONOCHROME -> Triple(Color(0xFF1C1E24), Color(0xFF0A0B0F), Color(0xFFE5E7EB))
+        } else {
+            when (theme.colorMode) {
+                ThemeColorMode.COVER -> Triple(visuals.bgTop, visuals.bgMid, visuals.accent)
+                ThemeColorMode.AMOLED -> Triple(Color.Black, Color.Black, visuals.accent)
+                ThemeColorMode.MATERIAL_YOU -> if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    val dyn = dynamicDarkColorScheme(ctx)
+                    Triple(dyn.primaryContainer, dyn.secondaryContainer, dyn.primary)
+                } else Triple(Color(0xFF2B2340), Color(0xFF171324), Color(0xFFD0BCFF))
+                ThemeColorMode.CUSTOM -> {
+                    val acc = Color(if (theme.customAccentColor != 0) theme.customAccentColor else 0xFF6366F1.toInt())
+                    Triple(lerp(acc, Color(0xFF0E1119), 0.72f), lerp(acc, Color(0xFF0A0B0F), 0.86f), acc)
+                }
+                ThemeColorMode.MONOCHROME -> Triple(Color(0xFF1C1E24), Color(0xFF0A0B0F), Color(0xFFE5E7EB))
+            }
         }
     }
     val bgTop by animateColorAsState(palette.first, tween(420), label = "top")
@@ -510,6 +547,8 @@ internal fun DjScreen(
     val accent by animateColorAsState(palette.third, tween(420), label = "acc")
     val dockBg by animateColorAsState(
         when {
+            rc.isLight && activeScreen == ActiveScreen.PLAYER -> rc.dockSolid.copy(alpha = 0.76f)
+            rc.isLight -> rc.dockSolid.copy(alpha = 0.95f)
             activeScreen == ActiveScreen.PLAYER && theme.bottomGradStrength > 0 -> Color.Black.copy(alpha = 0.20f)
             activeScreen == ActiveScreen.PLAYER -> Color.Black.copy(alpha = 0.28f)
             theme.bottomGradStrength > 0 && theme.bottomGradForLists -> Color(0xFF0A0D14).copy(alpha = 0.52f)
@@ -894,7 +933,7 @@ internal fun DjScreen(
                                             Column(Modifier.weight(1f)) {
                                                 val titleMarq = if (theme.marqueeTrackTitle) Modifier.basicMarquee(iterations = Int.MAX_VALUE) else Modifier
                                                 val titleOvf = if (theme.marqueeTrackTitle) TextOverflow.Clip else TextOverflow.Ellipsis
-                                                Text(unified.title, color = Color.White, fontSize = 21.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = titleOvf, modifier = titleMarq)
+                                                Text(unified.title, color = rc.ink, fontSize = 21.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = titleOvf, modifier = titleMarq)
                                                 Spacer(Modifier.height(2.dp))
                                                 val subLine = if (unified.isPcRemote) {
                                                     buildString {
@@ -903,7 +942,7 @@ internal fun DjScreen(
                                                         if (unified.key.isNotBlank()) append(" · ${unified.key}")
                                                     }
                                                 } else unified.artist
-                                                Text(subLine, color = Color.White.copy(alpha = 0.78f), fontSize = 14.sp, maxLines = 1, overflow = titleOvf, modifier = titleMarq)
+                                                Text(subLine, color = rc.inkAlpha(if (rc.isLight) 0.66f else 0.78f), fontSize = 14.sp, maxLines = 1, overflow = titleOvf, modifier = titleMarq)
                                             }
                                             if (!unified.isPcRemote && shownTrack?.isRadio == true) {
                                                 val isLiked = RadioStore.normKey(shownTrack.artist, shownTrack.title) in radioLikedKeys
@@ -1140,8 +1179,8 @@ internal fun DjScreen(
                                 Modifier.fillMaxSize().background(
                                     Brush.verticalGradient(
                                         0f to Color.Transparent,
-                                        0.52f to Color(0xFF0A0D14).copy(alpha = 0.56f),
-                                        1f to Color(0xFF0A0D14).copy(alpha = 0.90f)
+                                        0.52f to rc.surface.copy(alpha = 0.56f),
+                                        1f to rc.surface.copy(alpha = 0.90f)
                                     )
                                 )
                             )
@@ -1188,7 +1227,7 @@ internal fun DjScreen(
                             .background(dockBg)
                             .navigationBarsPadding()
                     ) {
-                        Box(Modifier.fillMaxWidth().height(0.6.dp).background(Color.White.copy(alpha = 0.09f)))
+                        Box(Modifier.fillMaxWidth().height(0.6.dp).background(rc.divider))
                         Row(
                             modifier = Modifier.fillMaxWidth().height(56.dp).padding(horizontal = 8.dp).tourTarget("nav"),
                             verticalAlignment = Alignment.CenterVertically,
@@ -1598,9 +1637,9 @@ internal fun DjScreen(
         autoUpdatePromptTag?.let { tag ->
             AlertDialog(
                 onDismissRequest = { autoUpdatePromptTag = null },
-                containerColor = Color(0xFF141824),
-                titleContentColor = Color.White,
-                textContentColor = Color.White.copy(alpha = 0.82f),
+                containerColor = rc.dialogBg,
+                titleContentColor = rc.ink,
+                textContentColor = rc.inkAlpha(0.82f),
                 title = {
                     Column {
                         Text(if (s.isEn) "Update available" else "Доступно обновление", fontSize = 18.sp, fontWeight = FontWeight.Bold)
@@ -1616,7 +1655,7 @@ internal fun DjScreen(
                         )
                         Text(
                             if (s.isEn) "Skip this version" else "Пропустить эту версию",
-                            color = Color.White.copy(alpha = 0.48f), fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
+                            color = rc.inkAlpha(0.52f), fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
                             modifier = Modifier.clickable {
                                 Haptics.tick(ctx, view)
                                 ctx.applicationContext.getSharedPreferences("ai_dj_theme", Context.MODE_PRIVATE)
@@ -1630,11 +1669,11 @@ internal fun DjScreen(
                     Button(
                         onClick = { Haptics.snap(ctx, view); autoUpdatePromptTag = null; showUpdateSheet = true },
                         colors = ButtonDefaults.buttonColors(containerColor = accent)
-                    ) { Text(if (s.isEn) "Update" else "Обновить", color = Color(0xFF0A0B0F), fontWeight = FontWeight.Bold) }
+                    ) { Text(if (s.isEn) "Update" else "Обновить", color = onAccentColor(accent), fontWeight = FontWeight.Bold) }
                 },
                 dismissButton = {
                     TextButton(onClick = { autoUpdatePromptTag = null }) {
-                        Text(if (s.isEn) "Later" else "Позже", color = Color.White.copy(alpha = 0.72f))
+                        Text(if (s.isEn) "Later" else "Позже", color = rc.inkAlpha(0.72f))
                     }
                 }
             )
@@ -1659,12 +1698,13 @@ internal fun BottomNavItem(
     onLongClick: (() -> Unit)? = null,
     icon: @Composable (Color) -> Unit
 ) {
+    val rc = LocalResonaColors.current
     val pillBg by animateColorAsState(
         if (selected) accent.copy(alpha = 0.16f) else Color.Transparent,
         tween(180), label = "navpill"
     )
     val tint by animateColorAsState(
-        if (selected) accent else Color.White.copy(alpha = 0.84f),
+        if (selected) accent else rc.inkAlpha(if (rc.isLight) 0.74f else 0.84f),
         tween(180), label = "navtint"
     )
     val navScale by animateFloatAsState(

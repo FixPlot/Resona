@@ -93,6 +93,7 @@ private data class GroupCardInfo(val key: String, val title: String, val subtitl
 
 @Composable
 fun TrackThumb(track: Track, accent: Color, size: Dp = 44.dp) {
+    val rc = LocalResonaColors.current
     val ctx = LocalContext.current
     val artRev by TrackMetaStore.artworkRevision.collectAsState()
     var bmp by remember(track.id, artRev) { mutableStateOf(ArtworkLoader.getCachedThumb(track.id)) }
@@ -106,12 +107,13 @@ fun TrackThumb(track: Track, accent: Color, size: Dp = 44.dp) {
 
 @Composable
 fun ArtistAvatarThumb(artistName: String, fallbackTrack: Track?, accent: Color, size: Dp = 44.dp) {
+    val rc = LocalResonaColors.current
     val ctx = LocalContext.current
     var avatar by remember(artistName) { mutableStateOf(ArtistAvatarLoader.getCached(artistName)) }
     var fb by remember(fallbackTrack?.id) { mutableStateOf(fallbackTrack?.let { ArtworkLoader.getCachedThumb(it.id) }) }
     LaunchedEffect(artistName) { if (avatar == null) avatar = ArtistAvatarLoader.load(ctx, artistName) }
     LaunchedEffect(fallbackTrack?.id) { if (fb == null && fallbackTrack != null) fb = ArtworkLoader.loadThumb(ctx, fallbackTrack) }
-    Box(Modifier.size(size).clip(CircleShape).background(accent.copy(alpha = 0.16f)).border(0.6.dp, Color.White.copy(alpha = 0.14f), CircleShape), contentAlignment = Alignment.Center) {
+    Box(Modifier.size(size).clip(CircleShape).background(accent.copy(alpha = 0.16f)).border(0.6.dp, rc.ink.copy(alpha = 0.14f), CircleShape), contentAlignment = Alignment.Center) {
         val img = avatar ?: fb
         if (img != null) Image(img, artistName, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
         else Text(artistName.take(1).uppercase(), color = accent, fontSize = 15.sp, fontWeight = FontWeight.Bold)
@@ -239,6 +241,7 @@ fun LibraryScreenContent(
     onOpenTrackModal: (Track, TrackModalKind) -> Unit = { _, _ -> },
     onOpenTrackMenu: (Track, UserPlaylist?) -> Unit = { tr, _ -> onOpenTrackModal(tr, TrackModalKind.MENU) }
 ) {
+    val rc = LocalResonaColors.current
     val s = LocalStrings.current; val en = s.isEn; val ctx = LocalContext.current; val view = LocalView.current
     val th by ThemeStore.config.collectAsState()
     val favIds by FavoritesStore.ids.collectAsState()
@@ -267,7 +270,7 @@ fun LibraryScreenContent(
     val miniPad = LocalMiniPlayerBottomInset.current
 
 
-    Column(Modifier.fillMaxSize().background(Color(0xFF0A0D14).copy(alpha = if (th.bottomGradStrength > 0 && th.bottomGradForLists) 0.44f else 0.72f)).statusBarsPadding().padding(horizontal = 16.dp).padding(top = 12.dp, bottom = 6.dp)) {
+    Column(Modifier.fillMaxSize().background(rc.surface.copy(alpha = if (rc.isLight) (if (th.bottomGradStrength > 0 && th.bottomGradForLists) 0.76f else 0.92f) else if (th.bottomGradStrength > 0 && th.bottomGradForLists) 0.44f else 0.72f)).statusBarsPadding().padding(horizontal = 16.dp).padding(top = 12.dp, bottom = 6.dp)) {
         LazyRow(horizontalArrangement = Arrangement.spacedBy(7.dp), modifier = Modifier.fillMaxWidth()) {
             items(LibCategory.entries, key = { it.name }) { c ->
                 val sel = drill == null && cat == c
@@ -276,8 +279,8 @@ fun LibraryScreenContent(
                     LibCategory.PLAYLISTS -> if (playlists.isNotEmpty()) " (${playlists.size})" else ""
                     else -> ""
                 }
-                val chipBg by animateColorAsState(if (sel) accent else Color.White.copy(alpha = 0.08f), tween(180), label = "libChipBg")
-                val chipTxt by animateColorAsState(if (sel) Color(0xFF0A0B0F) else Color.White.copy(alpha = 0.86f), tween(180), label = "libChipTxt")
+                val chipBg by animateColorAsState(if (sel) accent else rc.ink.copy(alpha = 0.08f), tween(180), label = "libChipBg")
+                val chipTxt by animateColorAsState(if (sel) onAccentColor(accent) else rc.ink.copy(alpha = 0.86f), tween(180), label = "libChipTxt")
                 Box(Modifier.clip(RoundedCornerShape(50)).background(chipBg).clickable { Haptics.tick(ctx, view); UiSessionState.libReturnToSearch = false; drill = null; cat = c }.padding(horizontal = 13.dp, vertical = 7.dp)) {
                     Text((if (en) c.en else c.ru) + suf, color = chipTxt, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                 }
@@ -356,7 +359,7 @@ fun LibraryScreenContent(
             val isLandDrill = isLandscapeLayout()
             Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Box(
-                    Modifier.size(34.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.08f)).clickable {
+                    Modifier.size(34.dp).clip(CircleShape).background(rc.ink.copy(alpha = 0.08f)).clickable {
                         drill = null
                         if (UiSessionState.libReturnToSearch) {
                             UiSessionState.libReturnToSearch = false
@@ -364,11 +367,11 @@ fun LibraryScreenContent(
                         }
                     },
                     contentAlignment = Alignment.Center
-                ) { IconBack(Color.White, 18.dp) }
+                ) { IconBack(rc.ink, 18.dp) }
                 if (curDrill is LibDrillDown.ArtistView) ArtistAvatarThumb(curDrill.name, list.firstOrNull(), accent, 38.dp)
                 Column(Modifier.weight(1f)) {
-                    Text(hdrTitle, color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text(hdrSub, color = Color.White.copy(alpha = 0.56f), fontSize = 11.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(hdrTitle, color = rc.ink, fontSize = 17.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(hdrSub, color = rc.ink.copy(alpha = 0.56f), fontSize = 11.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 if (isLandDrill && list.isNotEmpty()) {
                     Button(
@@ -376,12 +379,12 @@ fun LibraryScreenContent(
                         colors = ButtonDefaults.buttonColors(containerColor = accent),
                         contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
                         modifier = Modifier.height(34.dp)
-                    ) { Text(if (en) "Play" else "Играть", color = Color(0xFF0A0B0F), fontSize = 12.sp, fontWeight = FontWeight.Bold) }
+                    ) { Text(if (en) "Play" else "Играть", color = onAccentColor(accent), fontSize = 12.sp, fontWeight = FontWeight.Bold) }
                     OutlinedButton(
                         onClick = { PlaybackRouter.playCollection(list, shuffle = true, label = drillCtxLabel); onOpenPlayer() },
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
                         modifier = Modifier.height(34.dp)
-                    ) { IconShuffle(Color.White, 14.dp); Spacer(Modifier.width(5.dp)); Text(if (en) "Shuffle" else "Микс", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold) }
+                    ) { IconShuffle(rc.ink, 14.dp); Spacer(Modifier.width(5.dp)); Text(if (en) "Shuffle" else "Микс", color = rc.ink, fontSize = 12.sp, fontWeight = FontWeight.SemiBold) }
                 }
                 if (activeCustomPlaylist != null) {
                     Box(
@@ -392,17 +395,17 @@ fun LibraryScreenContent(
                     ) { IconPlus(accent, 17.dp) }
                     Box {
                         Box(
-                            Modifier.size(34.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.08f))
+                            Modifier.size(34.dp).clip(CircleShape).background(rc.ink.copy(alpha = 0.08f))
                                 .clickable { Haptics.tick(ctx, view); showPlaylistActions = true },
                             contentAlignment = Alignment.Center
-                        ) { IconMoreVert(Color.White, 17.dp) }
-                        DropdownMenu(expanded = showPlaylistActions, onDismissRequest = { showPlaylistActions = false }, containerColor = Color(0xFF151924), shape = RoundedCornerShape(14.dp)) {
+                        ) { IconMoreVert(rc.ink, 17.dp) }
+                        DropdownMenu(expanded = showPlaylistActions, onDismissRequest = { showPlaylistActions = false }, containerColor = rc.menuBg, shape = RoundedCornerShape(14.dp)) {
                             DropdownMenuItem(
                                 text = { Text(if (en) "Add tracks" else "Добавить треки", color = accent, fontSize = 13.sp, fontWeight = FontWeight.SemiBold) },
                                 onClick = { showPlaylistActions = false; pickTracksForPlaylist = activeCustomPlaylist }
                             )
                             DropdownMenuItem(
-                                text = { Text(if (en) "Rename" else "Переименовать", color = Color.White, fontSize = 13.sp) },
+                                text = { Text(if (en) "Rename" else "Переименовать", color = rc.ink, fontSize = 13.sp) },
                                 onClick = { showPlaylistActions = false; renameTarget = activeCustomPlaylist }
                             )
                             DropdownMenuItem(
@@ -417,30 +420,30 @@ fun LibraryScreenContent(
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp)) {
                     items(TrackSort.entries, key = { it.name }) { opt ->
                         val sel = sortBy == opt
-                        Box(Modifier.clip(RoundedCornerShape(50)).background(if (sel) accent else Color.White.copy(alpha = 0.09f)).clickable {
+                        Box(Modifier.clip(RoundedCornerShape(50)).background(if (sel) accent else rc.ink.copy(alpha = 0.09f)).clickable {
                             if (sortBy == opt) sortAsc = !sortAsc
                             else { sortBy = opt; sortAsc = opt != TrackSort.BPM && opt != TrackSort.ENERGY && opt != TrackSort.DATE_ADDED }
                         }.padding(horizontal = 12.dp, vertical = 6.dp)) {
-                            Text("${opt.label(s)}${if (sel) (if (sortAsc) " ↑" else " ↓") else ""}", color = if (sel) Color(0xFF0A0B0F) else Color.White.copy(alpha = 0.84f), fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                            Text("${opt.label(s)}${if (sel) (if (sortAsc) " ↑" else " ↓") else ""}", color = if (sel) onAccentColor(accent) else rc.ink.copy(alpha = 0.84f), fontSize = 11.sp, fontWeight = FontWeight.Bold)
                         }
                     }
                 }
             }
             if (!isLandDrill) {
                 Row(Modifier.fillMaxWidth().padding(bottom = 10.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Button(onClick = { PlaybackRouter.playCollection(list, shuffle = false, label = drillCtxLabel); onOpenPlayer() }, enabled = list.isNotEmpty(), modifier = Modifier.weight(1f), colors = ButtonDefaults.buttonColors(containerColor = accent)) { Text(if (en) "Play" else "Играть", color = Color(0xFF0A0B0F), fontWeight = FontWeight.Bold) }
-                    OutlinedButton(onClick = { PlaybackRouter.playCollection(list, shuffle = true, label = drillCtxLabel); onOpenPlayer() }, enabled = list.isNotEmpty(), modifier = Modifier.weight(1f)) { IconShuffle(Color.White, 15.dp); Spacer(Modifier.width(6.dp)); Text(if (en) "Shuffle" else "Микс", color = Color.White, fontWeight = FontWeight.SemiBold) }
+                    Button(onClick = { PlaybackRouter.playCollection(list, shuffle = false, label = drillCtxLabel); onOpenPlayer() }, enabled = list.isNotEmpty(), modifier = Modifier.weight(1f), colors = ButtonDefaults.buttonColors(containerColor = accent)) { Text(if (en) "Play" else "Играть", color = onAccentColor(accent), fontWeight = FontWeight.Bold) }
+                    OutlinedButton(onClick = { PlaybackRouter.playCollection(list, shuffle = true, label = drillCtxLabel); onOpenPlayer() }, enabled = list.isNotEmpty(), modifier = Modifier.weight(1f)) { IconShuffle(rc.ink, 15.dp); Spacer(Modifier.width(6.dp)); Text(if (en) "Shuffle" else "Микс", color = rc.ink, fontWeight = FontWeight.SemiBold) }
                 }
             }
             if (list.isEmpty()) {
                 Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text(if (en) "No tracks in this list yet" else "В этом разделе пока пусто", color = Color.White.copy(alpha = 0.52f), fontSize = 13.sp)
+                        Text(if (en) "No tracks in this list yet" else "В этом разделе пока пусто", color = rc.ink.copy(alpha = 0.52f), fontSize = 13.sp)
                         if (activeCustomPlaylist != null) {
                             Button(
                                 onClick = { Haptics.tick(ctx, view); pickTracksForPlaylist = activeCustomPlaylist },
                                 colors = ButtonDefaults.buttonColors(containerColor = accent)
-                            ) { Text(if (en) "+ Add tracks" else "+ Добавить треки", color = Color(0xFF0A0B0F), fontWeight = FontWeight.Bold) }
+                            ) { Text(if (en) "+ Add tracks" else "+ Добавить треки", color = onAccentColor(accent), fontWeight = FontWeight.Bold) }
                         }
                     }
                 }
@@ -531,21 +534,21 @@ fun LibraryScreenContent(
                             colors = ButtonDefaults.buttonColors(containerColor = accent),
                             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                             modifier = Modifier.weight(1f).height(36.dp)
-                        ) { Text(if (en) "+ New Playlist" else "+ Создать", color = Color(0xFF0A0B0F), fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1) }
+                        ) { Text(if (en) "+ New Playlist" else "+ Создать", color = onAccentColor(accent), fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1) }
 
                         Box {
                             OutlinedButton(
                                 onClick = { Haptics.tick(ctx, view); showM3uMenu = true },
                                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                                 modifier = Modifier.height(36.dp)
-                            ) { Text("+ .m3u8", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold) }
-                            DropdownMenu(expanded = showM3uMenu, onDismissRequest = { showM3uMenu = false }, containerColor = Color(0xFF151924), shape = RoundedCornerShape(14.dp)) {
+                            ) { Text("+ .m3u8", color = rc.ink, fontSize = 12.sp, fontWeight = FontWeight.SemiBold) }
+                            DropdownMenu(expanded = showM3uMenu, onDismissRequest = { showM3uMenu = false }, containerColor = rc.menuBg, shape = RoundedCornerShape(14.dp)) {
                                 DropdownMenuItem(
-                                    text = { Text(if (en) "Add .m3u8 folder" else "Подключить папку .m3u8", color = Color.White, fontSize = 13.sp) },
+                                    text = { Text(if (en) "Add .m3u8 folder" else "Подключить папку .m3u8", color = rc.ink, fontSize = 13.sp) },
                                     onClick = { showM3uMenu = false; onAddPlaylistFolder() }
                                 )
                                 DropdownMenuItem(
-                                    text = { Text(if (en) "Add .m3u8 file" else "Добавить файл .m3u8", color = Color.White, fontSize = 13.sp) },
+                                    text = { Text(if (en) "Add .m3u8 file" else "Добавить файл .m3u8", color = rc.ink, fontSize = 13.sp) },
                                     onClick = { showM3uMenu = false; onAddPlaylistFile() }
                                 )
                                 if (customPlCnt > 0) {
@@ -561,11 +564,11 @@ fun LibraryScreenContent(
                             }
                         }
 
-                        Box(Modifier.size(36.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.08f)).clickable { Haptics.tick(ctx, view); PlaylistStore.refresh(ctx, st.allTracks) }, contentAlignment = Alignment.Center) { IconRefresh(Color.White.copy(alpha = 0.88f), 18.dp) }
+                        Box(Modifier.size(36.dp).clip(CircleShape).background(rc.ink.copy(alpha = 0.08f)).clickable { Haptics.tick(ctx, view); PlaylistStore.refresh(ctx, st.allTracks) }, contentAlignment = Alignment.Center) { IconRefresh(rc.ink.copy(alpha = 0.88f), 18.dp) }
                     }
                     if (playlists.isEmpty()) {
                         Box(Modifier.fillMaxSize().padding(horizontal = 16.dp), contentAlignment = Alignment.Center) {
-                            Text(if (en) "Create your own playlist or import .m3u8 playlists" else "Создай свой плейлист кнопкой выше или импортируй .m3u8", color = Color.White.copy(alpha = 0.56f), fontSize = 13.sp)
+                            Text(if (en) "Create your own playlist or import .m3u8 playlists" else "Создай свой плейлист кнопкой выше или импортируй .m3u8", color = rc.ink.copy(alpha = 0.56f), fontSize = 13.sp)
                         }
                     } else {
                         val groups = remember(playlists, tracksWord) {
@@ -622,7 +625,7 @@ fun LibraryScreenContent(
                                     IconGenreTag(accent, 15.dp)
                                     Text(
                                         groups.count { it.key.isNotEmpty() }.toString() + (if (en) " genres · Tags, MusicBrainz & AI" else " жанров · Теги, MusicBrainz и AI"),
-                                        color = Color.White.copy(alpha = 0.62f), fontSize = 11.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis
+                                        color = rc.ink.copy(alpha = 0.62f), fontSize = 11.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis
                                     )
                                 }
                             }
@@ -631,7 +634,7 @@ fun LibraryScreenContent(
                             }
                         }
                         Box(
-                            Modifier.size(34.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.08f)).clickable {
+                            Modifier.size(34.dp).clip(CircleShape).background(rc.ink.copy(alpha = 0.08f)).clickable {
                                 Haptics.tick(ctx, view)
                                 if (genreScan.isScanning) GenreStore.stopScan()
                                 else GenreStore.ensureResolved(ctx, st.allTracks, force = true)
@@ -639,7 +642,7 @@ fun LibraryScreenContent(
                             contentAlignment = Alignment.Center
                         ) {
                             if (genreScan.isScanning) IconClose(Color(0xFFF87171), 14.dp)
-                            else IconRefresh(Color.White.copy(alpha = 0.88f), 17.dp)
+                            else IconRefresh(rc.ink.copy(alpha = 0.88f), 17.dp)
                         }
                     }
                     GroupList(groups, accent, "lib_genres") { drill = LibDrillDown.GenreView(it.key) }
@@ -648,7 +651,7 @@ fun LibraryScreenContent(
                 LibCategory.FAVORITES -> {
                     val favList = remember(st.allTracks, favIds) { st.allTracks.filter { it.id in favIds } }
                     val favCtx = if (en) "Favorites" else "Избранное"
-                    if (favList.isEmpty()) Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Text(if (en) "Tap the heart on any track to save it here" else "Нажми сердечко на треке, чтобы добавить сюда", color = Color.White.copy(alpha = 0.55f), fontSize = 13.sp) }
+                    if (favList.isEmpty()) Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Text(if (en) "Tap the heart on any track to save it here" else "Нажми сердечко на треке, чтобы добавить сюда", color = rc.ink.copy(alpha = 0.55f), fontSize = 13.sp) }
                     else {
                         val favListState = rememberSessionLazyListState("lib_favs")
                         Box(Modifier.fillMaxWidth().weight(1f)) {
@@ -717,9 +720,9 @@ fun LibraryScreenContent(
     deleteTarget?.let { pl ->
         AlertDialog(
             onDismissRequest = { deleteTarget = null },
-            containerColor = Color(0xFF141824),
-            titleContentColor = Color.White,
-            textContentColor = Color.White.copy(alpha = 0.8f),
+            containerColor = rc.dialogBg,
+            titleContentColor = rc.ink,
+            textContentColor = rc.ink.copy(alpha = 0.8f),
             title = { Text(if (en) "Delete playlist?" else "Удалить плейлист?", fontSize = 17.sp, fontWeight = FontWeight.Bold) },
             text = { Text("«${pl.name}»") },
             confirmButton = {
@@ -732,7 +735,7 @@ fun LibraryScreenContent(
                 }) { Text(if (en) "Delete" else "Удалить", color = Color(0xFFF87171), fontWeight = FontWeight.Bold) }
             },
             dismissButton = {
-                TextButton(onClick = { deleteTarget = null }) { Text(if (en) "Cancel" else "Отмена", color = Color.White.copy(alpha = 0.7f)) }
+                TextButton(onClick = { deleteTarget = null }) { Text(if (en) "Cancel" else "Отмена", color = rc.ink.copy(alpha = 0.7f)) }
             }
         )
     }
@@ -761,6 +764,7 @@ internal fun PlaylistNameDialog(
     onConfirm: (String) -> Unit,
     onDismiss: () -> Unit
 ) {
+    val rc = LocalResonaColors.current
     val en = LocalStrings.current.isEn
     val ctx = LocalContext.current
     val view = LocalView.current
@@ -770,20 +774,20 @@ internal fun PlaylistNameDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = Color(0xFF141824),
-        titleContentColor = Color.White,
-        textContentColor = Color.White,
+        containerColor = rc.dialogBg,
+        titleContentColor = rc.ink,
+        textContentColor = rc.ink,
         title = { Text(title, fontSize = 17.sp, fontWeight = FontWeight.Bold) },
         text = {
             OutlinedTextField(
                 value = name,
                 onValueChange = { if (it.length <= 48) name = it },
-                placeholder = { Text(if (en) "Playlist name..." else "Название плейлиста...", color = Color.White.copy(alpha = 0.4f)) },
+                placeholder = { Text(if (en) "Playlist name..." else "Название плейлиста...", color = rc.ink.copy(alpha = 0.4f)) },
                 singleLine = true,
                 shape = RoundedCornerShape(12.dp),
                 colors = OutlinedTextFieldDefaults.colors(
-                    focusedBorderColor = accent, unfocusedBorderColor = Color.White.copy(alpha = 0.22f),
-                    focusedTextColor = Color.White, unfocusedTextColor = Color.White, cursorColor = accent
+                    focusedBorderColor = accent, unfocusedBorderColor = rc.ink.copy(alpha = 0.22f),
+                    focusedTextColor = rc.ink, unfocusedTextColor = rc.ink, cursorColor = accent
                 ),
                 modifier = Modifier.fillMaxWidth().focusRequester(focusReq)
             )
@@ -793,10 +797,10 @@ internal fun PlaylistNameDialog(
                 onClick = { if (name.isNotBlank()) { Haptics.snap(ctx, view); onConfirm(name.trim()) } },
                 enabled = name.isNotBlank(),
                 colors = ButtonDefaults.buttonColors(containerColor = accent)
-            ) { Text(confirmLabel, color = Color(0xFF0A0B0F), fontWeight = FontWeight.Bold) }
+            ) { Text(confirmLabel, color = onAccentColor(accent), fontWeight = FontWeight.Bold) }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text(if (en) "Cancel" else "Отмена", color = Color.White.copy(alpha = 0.7f)) }
+            TextButton(onClick = onDismiss) { Text(if (en) "Cancel" else "Отмена", color = rc.ink.copy(alpha = 0.7f)) }
         }
     )
 }
@@ -809,6 +813,7 @@ fun AddToPlaylistSheet(
     accent: Color,
     onDismiss: () -> Unit
 ) {
+    val rc = LocalResonaColors.current
     val en = LocalStrings.current.isEn
     val ctx = LocalContext.current
     val view = LocalView.current
@@ -818,24 +823,24 @@ fun AddToPlaylistSheet(
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        containerColor = Color(0xFF141824),
-        contentColor = Color.White
+        containerColor = rc.dialogBg,
+        contentColor = rc.ink
     ) {
         BindWindowVolumeKeys(accent = accent)
         Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 20.dp).padding(bottom = 22.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(if (en) "Add to playlist" else "Добавить в плейлист", fontSize = 18.sp, fontWeight = FontWeight.Bold)
-            Text("${track.artist} — ${track.title}", color = Color.White.copy(alpha = 0.58f), fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text("${track.artist} — ${track.title}", color = rc.ink.copy(alpha = 0.58f), fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
 
             Button(
                 onClick = { Haptics.tick(ctx, view); showCreate = true },
                 colors = ButtonDefaults.buttonColors(containerColor = accent),
                 modifier = Modifier.fillMaxWidth()
-            ) { Text(if (en) "+ Create new playlist" else "+ Новый плейлист", color = Color(0xFF0A0B0F), fontWeight = FontWeight.Bold) }
+            ) { Text(if (en) "+ Create new playlist" else "+ Новый плейлист", color = onAccentColor(accent), fontWeight = FontWeight.Bold) }
 
             if (customOnly.isEmpty()) {
                 Text(
                     if (en) "No custom playlists yet — create one above" else "Своих плейлистов пока нет — создай выше",
-                    color = Color.White.copy(alpha = 0.50f), fontSize = 12.5.sp, modifier = Modifier.padding(vertical = 8.dp)
+                    color = rc.ink.copy(alpha = 0.50f), fontSize = 12.5.sp, modifier = Modifier.padding(vertical = 8.dp)
                 )
             } else {
                 LazyColumn(Modifier.fillMaxWidth().heightIn(max = 320.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -843,8 +848,8 @@ fun AddToPlaylistSheet(
                         val hasTrack = pl.tracks.any { it.id == track.id }
                         Row(
                             Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
-                                .background(if (hasTrack) accent.copy(alpha = 0.16f) else Color.White.copy(alpha = 0.05f))
-                                .border(0.6.dp, if (hasTrack) accent.copy(alpha = 0.45f) else Color.White.copy(alpha = 0.09f), RoundedCornerShape(12.dp))
+                                .background(if (hasTrack) accent.copy(alpha = 0.16f) else rc.ink.copy(alpha = 0.05f))
+                                .border(0.6.dp, if (hasTrack) accent.copy(alpha = 0.45f) else rc.ink.copy(alpha = 0.09f), RoundedCornerShape(12.dp))
                                 .clickable {
                                     Haptics.tick(ctx, view)
                                     if (hasTrack) {
@@ -864,8 +869,8 @@ fun AddToPlaylistSheet(
                             else Box(Modifier.size(38.dp).clip(RoundedCornerShape(9.dp)).background(accent.copy(alpha = 0.16f)), contentAlignment = Alignment.Center) { IconMusicNote(accent, 16.dp) }
                             Spacer(Modifier.width(12.dp))
                             Column(Modifier.weight(1f)) {
-                                Text(pl.name, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Text("${pl.tracks.size} ${if (en) "tracks" else "треков"}", color = Color.White.copy(alpha = 0.55f), fontSize = 11.5.sp)
+                                Text(pl.name, color = rc.ink, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text("${pl.tracks.size} ${if (en) "tracks" else "треков"}", color = rc.ink.copy(alpha = 0.55f), fontSize = 11.5.sp)
                             }
                             if (hasTrack) IconCheck(accent, 16.dp)
                         }
@@ -903,6 +908,7 @@ private fun PickTracksForPlaylistSheet(
     onAddSelected: (List<Track>) -> Unit,
     onDismiss: () -> Unit
 ) {
+    val rc = LocalResonaColors.current
     val en = LocalStrings.current.isEn
     val ctx = LocalContext.current
     val view = LocalView.current
@@ -919,8 +925,8 @@ private fun PickTracksForPlaylistSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        containerColor = Color(0xFF11141D),
-        contentColor = Color.White
+        containerColor = rc.sheetBg,
+        contentColor = rc.ink
     ) {
         BindWindowVolumeKeys(accent = accent)
         Column(Modifier.fillMaxWidth().fillMaxHeight(0.84f).navigationBarsPadding().padding(horizontal = 18.dp).padding(bottom = 16.dp)) {
@@ -928,10 +934,10 @@ private fun PickTracksForPlaylistSheet(
             Spacer(Modifier.height(10.dp))
             OutlinedTextField(
                 value = q, onValueChange = { q = it },
-                placeholder = { Text(if (en) "Search track, artist or album..." else "Поиск трека, артиста, альбома...", color = Color.White.copy(alpha = 0.45f), fontSize = 13.5.sp) },
+                placeholder = { Text(if (en) "Search track, artist or album..." else "Поиск трека, артиста, альбома...", color = rc.ink.copy(alpha = 0.45f), fontSize = 13.5.sp) },
                 singleLine = true, shape = RoundedCornerShape(12.dp),
-                trailingIcon = { if (q.isNotEmpty()) IconButton(onClick = { q = "" }) { IconClose(Color.White.copy(alpha = 0.7f), 15.dp) } },
-                colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = accent, unfocusedBorderColor = Color.White.copy(alpha = 0.18f), focusedTextColor = Color.White, unfocusedTextColor = Color.White, cursorColor = accent),
+                trailingIcon = { if (q.isNotEmpty()) IconButton(onClick = { q = "" }) { IconClose(rc.ink.copy(alpha = 0.7f), 15.dp) } },
+                colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = accent, unfocusedBorderColor = rc.ink.copy(alpha = 0.18f), focusedTextColor = rc.ink, unfocusedTextColor = rc.ink, cursorColor = accent),
                 modifier = Modifier.fillMaxWidth()
             )
             Spacer(Modifier.height(10.dp))
@@ -942,7 +948,7 @@ private fun PickTracksForPlaylistSheet(
                     val checked = tr.id in selectedIds
                     Row(
                         Modifier.fillMaxWidth().clip(RoundedCornerShape(11.dp))
-                            .background(if (checked) accent.copy(alpha = 0.15f) else Color.White.copy(alpha = 0.04f))
+                            .background(if (checked) accent.copy(alpha = 0.15f) else rc.ink.copy(alpha = 0.04f))
                             .clickable {
                                 Haptics.tick(ctx, view)
                                 selectedIds = if (checked) selectedIds - tr.id else selectedIds + tr.id
@@ -952,14 +958,14 @@ private fun PickTracksForPlaylistSheet(
                     ) {
                         Checkbox(
                             checked = checked, onCheckedChange = null,
-                            colors = CheckboxDefaults.colors(checkedColor = accent, checkmarkColor = Color(0xFF0A0B0F), uncheckedColor = Color.White.copy(alpha = 0.45f))
+                            colors = CheckboxDefaults.colors(checkedColor = accent, checkmarkColor = onAccentColor(accent), uncheckedColor = rc.ink.copy(alpha = 0.45f))
                         )
                         Spacer(Modifier.width(8.dp))
                         TrackThumb(tr, accent, 38.dp)
                         Spacer(Modifier.width(10.dp))
                         Column(Modifier.weight(1f)) {
-                            Text(tr.title, color = Color.White, fontSize = 13.5.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text(tr.artist, color = Color.White.copy(alpha = 0.56f), fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(tr.title, color = rc.ink, fontSize = 13.5.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(tr.artist, color = rc.ink.copy(alpha = 0.56f), fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                     }
                 }
@@ -984,7 +990,7 @@ private fun PickTracksForPlaylistSheet(
             ) {
                 Text(
                     if (en) "Add (${selectedIds.size})" else "Добавить (${selectedIds.size})",
-                    color = Color(0xFF0A0B0F), fontWeight = FontWeight.Bold
+                    color = onAccentColor(accent), fontWeight = FontWeight.Bold
                 )
             }
         }
@@ -1002,13 +1008,14 @@ private fun TracksHubCard(
     onPlayOrder: () -> Unit,
     onPlayShuffle: () -> Unit
 ) {
+    val rc = LocalResonaColors.current
     val ctx = LocalContext.current
     val view = LocalView.current
     var rowMenu by remember { mutableStateOf(false) }
     Row(
         modifier.clip(RoundedCornerShape(14.dp))
-            .background(Color.White.copy(alpha = 0.048f))
-            .border(0.5.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(14.dp))
+            .background(rc.cardBg)
+            .border(0.5.dp, rc.cardBorder, RoundedCornerShape(14.dp))
             .clickable { onOpen() }
             .padding(start = 12.dp, end = 6.dp, top = 12.dp, bottom = 12.dp),
         verticalAlignment = Alignment.CenterVertically
@@ -1025,15 +1032,15 @@ private fun TracksHubCard(
         }
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
-            Text(if (en) kind.en else kind.ru, color = Color.White, fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text((if (en) "Tracks: " else "Треков: ") + count, color = Color.White.copy(alpha = 0.56f), fontSize = 11.5.sp)
+            Text(if (en) kind.en else kind.ru, color = rc.ink, fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text((if (en) "Tracks: " else "Треков: ") + count, color = rc.ink.copy(alpha = 0.56f), fontSize = 11.5.sp)
         }
         Box {
             Box(Modifier.size(34.dp).clip(CircleShape).clickable(enabled = count > 0) { Haptics.tick(ctx, view); rowMenu = true }, contentAlignment = Alignment.Center) {
-                IconMoreVert(Color.White.copy(alpha = if (count > 0) 0.72f else 0.24f), 18.dp)
+                IconMoreVert(rc.ink.copy(alpha = if (count > 0) 0.72f else 0.24f), 18.dp)
             }
-            DropdownMenu(expanded = rowMenu, onDismissRequest = { rowMenu = false }, containerColor = Color(0xFF151924), shape = RoundedCornerShape(14.dp)) {
-                DropdownMenuItem(text = { Text(if (en) "Play in order" else "Играть по порядку", color = Color.White, fontSize = 13.sp) }, onClick = { rowMenu = false; onPlayOrder() })
+            DropdownMenu(expanded = rowMenu, onDismissRequest = { rowMenu = false }, containerColor = rc.menuBg, shape = RoundedCornerShape(14.dp)) {
+                DropdownMenuItem(text = { Text(if (en) "Play in order" else "Играть по порядку", color = rc.ink, fontSize = 13.sp) }, onClick = { rowMenu = false; onPlayOrder() })
                 DropdownMenuItem(text = { Text(if (en) "Shuffle" else "Перемешать", color = accent, fontSize = 13.sp, fontWeight = FontWeight.SemiBold) }, onClick = { rowMenu = false; onPlayShuffle() })
             }
         }
@@ -1042,22 +1049,24 @@ private fun TracksHubCard(
 
 @Composable
 private fun LibraryGroupRowCard(g: GroupCardInfo, isArtist: Boolean, accent: Color, modifier: Modifier, onClick: (GroupCardInfo) -> Unit) {
+    val rc = LocalResonaColors.current
     val first = g.tracks.firstOrNull()
-    Row(modifier.clip(RoundedCornerShape(12.dp)).background(Color.White.copy(alpha = 0.045f)).clickable { onClick(g) }.padding(horizontal = 10.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(modifier.clip(RoundedCornerShape(12.dp)).background(rc.cardBg).border(0.5.dp, rc.cardBorder, RoundedCornerShape(12.dp)).clickable { onClick(g) }.padding(horizontal = 10.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         if (isArtist) ArtistAvatarThumb(g.title, first, accent, 44.dp)
         else if (first != null) TrackThumb(first, accent, 44.dp)
         else Box(Modifier.size(44.dp).clip(RoundedCornerShape(10.dp)).background(accent.copy(alpha = 0.16f)), contentAlignment = Alignment.Center) { IconMusicNote(accent, 18.dp) }
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
-            Text(g.title, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(g.subtitle, color = Color.White.copy(alpha = 0.56f), fontSize = 11.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(g.title, color = rc.ink, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(g.subtitle, color = rc.ink.copy(alpha = 0.56f), fontSize = 11.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
-        IconChevronRight(Color.White.copy(alpha = 0.45f), 16.dp)
+        IconChevronRight(rc.ink.copy(alpha = 0.45f), 16.dp)
     }
 }
 
 @Composable
 private fun GroupList(groups: List<GroupCardInfo>, accent: Color, stateKey: String, isArtist: Boolean = false, onClick: (GroupCardInfo) -> Unit) {
+    val rc = LocalResonaColors.current
     val isLand = isLandscapeLayout()
     val groupListState = rememberSessionLazyListState(stateKey)
     val miniPad = LocalMiniPlayerBottomInset.current
@@ -1098,13 +1107,14 @@ private fun GroupList(groups: List<GroupCardInfo>, accent: Color, stateKey: Stri
 
 @Composable
 private fun TrackListRow(tr: Track, isCur: Boolean, isFav: Boolean, accent: Color, onPlay: () -> Unit, onToggleFav: () -> Unit, onMore: () -> Unit, playCount: Int = 0) {
-    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(if (isCur) accent.copy(alpha = 0.18f) else Color.White.copy(alpha = 0.04f)).clickable { onPlay() }.padding(start = 10.dp, end = 4.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+    val rc = LocalResonaColors.current
+    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(if (isCur) accent.copy(alpha = 0.16f) else rc.cardBg).clickable { onPlay() }.padding(start = 10.dp, end = 4.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         TrackThumb(tr, accent, 44.dp)
         Spacer(Modifier.width(10.dp))
         Column(Modifier.weight(1f).padding(end = 4.dp)) {
-            Text(tr.title, color = if (isCur) accent else Color.White, fontSize = 14.sp, fontWeight = if (isCur) FontWeight.Bold else FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(tr.title, color = if (isCur) accent else rc.ink, fontSize = 14.sp, fontWeight = if (isCur) FontWeight.Bold else FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
             val subLine = remember(tr.artist, tr.durationMs, tr.bpm, tr.key) { trackSubLine(tr) }
-            Text(subLine, color = Color.White.copy(alpha = 0.58f), fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(subLine, color = rc.ink.copy(alpha = 0.58f), fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         if (playCount > 0) {
             Row(
@@ -1121,8 +1131,8 @@ private fun TrackListRow(tr: Track, isCur: Boolean, isFav: Boolean, accent: Colo
                 Text("$playCount", color = accent, fontSize = 11.sp, fontWeight = FontWeight.Bold)
             }
         }
-        Box(Modifier.size(34.dp).clip(CircleShape).clickable { onToggleFav() }, contentAlignment = Alignment.Center) { IconHeart(if (isFav) Color(0xFFF43F5E) else Color.White.copy(alpha = 0.55f), filled = isFav, size = 17.dp) }
-        Box(Modifier.size(34.dp).clip(CircleShape).clickable { onMore() }, contentAlignment = Alignment.Center) { IconMoreVert(Color.White.copy(alpha = 0.72f), 17.dp) }
+        Box(Modifier.size(34.dp).clip(CircleShape).clickable { onToggleFav() }, contentAlignment = Alignment.Center) { IconHeart(if (isFav) Color(0xFFF43F5E) else rc.ink.copy(alpha = 0.55f), filled = isFav, size = 17.dp) }
+        Box(Modifier.size(34.dp).clip(CircleShape).clickable { onMore() }, contentAlignment = Alignment.Center) { IconMoreVert(rc.ink.copy(alpha = 0.72f), 17.dp) }
     }
 }
 
@@ -1134,6 +1144,7 @@ fun SearchScreenContent(
     onOpenAlbum: (String, String) -> Unit = { _, _ -> },
     onOpenTrackMenu: (Track) -> Unit = {}
 ) {
+    val rc = LocalResonaColors.current
     val s = LocalStrings.current; val en = s.isEn
     val ctx = LocalContext.current
     val view = LocalView.current
@@ -1218,13 +1229,13 @@ fun SearchScreenContent(
     }
     val (filteredTracks, matchedArtists, matchedAlbums) = searchState
 
-    Column(Modifier.fillMaxSize().background(Color(0xFF0A0D14).copy(alpha = if (th.bottomGradStrength > 0 && th.bottomGradForLists) 0.46f else 0.74f)).statusBarsPadding().padding(horizontal = 16.dp).padding(top = 12.dp, bottom = 6.dp)) {
+    Column(Modifier.fillMaxSize().background(rc.surface.copy(alpha = if (rc.isLight) (if (th.bottomGradStrength > 0 && th.bottomGradForLists) 0.78f else 0.93f) else if (th.bottomGradStrength > 0 && th.bottomGradForLists) 0.46f else 0.74f)).statusBarsPadding().padding(horizontal = 16.dp).padding(top = 12.dp, bottom = 6.dp)) {
         OutlinedTextField(
             value = query, onValueChange = { query = it },
-            placeholder = { Text(s.searchPlaceholder, color = Color.White.copy(alpha = 0.45f), fontSize = 14.sp) },
+            placeholder = { Text(s.searchPlaceholder, color = rc.ink.copy(alpha = 0.45f), fontSize = 14.sp) },
             singleLine = true, shape = RoundedCornerShape(14.dp),
-            trailingIcon = { if (query.isNotEmpty()) IconButton(onClick = { query = "" }) { IconClose(Color.White.copy(alpha = 0.7f), 16.dp) } },
-            colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = accent, unfocusedBorderColor = Color.White.copy(alpha = 0.2f), focusedTextColor = Color.White, unfocusedTextColor = Color.White, cursorColor = accent, focusedContainerColor = Color.White.copy(alpha = 0.07f), unfocusedContainerColor = Color.White.copy(alpha = 0.05f)),
+            trailingIcon = { if (query.isNotEmpty()) IconButton(onClick = { query = "" }) { IconClose(rc.ink.copy(alpha = 0.7f), 16.dp) } },
+            colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = accent, unfocusedBorderColor = rc.ink.copy(alpha = 0.2f), focusedTextColor = rc.ink, unfocusedTextColor = rc.ink, cursorColor = accent, focusedContainerColor = rc.ink.copy(alpha = 0.07f), unfocusedContainerColor = rc.ink.copy(alpha = 0.05f)),
             modifier = Modifier.fillMaxWidth().focusRequester(focusReq)
         )
         Spacer(Modifier.height(8.dp))
@@ -1232,8 +1243,8 @@ fun SearchScreenContent(
         LazyRow(horizontalArrangement = Arrangement.spacedBy(7.dp), modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp)) {
             items(chips, key = { it.first }) { (code, lbl) ->
                 val sel = smartFilter == code
-                Box(Modifier.clip(RoundedCornerShape(50)).background(if (sel) accent else Color.White.copy(alpha = 0.08f)).clickable { smartFilter = if (sel) null else code }.padding(horizontal = 12.dp, vertical = 6.dp)) {
-                    Text(lbl, color = if (sel) Color(0xFF0A0B0F) else Color.White.copy(alpha = 0.85f), fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+                Box(Modifier.clip(RoundedCornerShape(50)).background(if (sel) accent else rc.ink.copy(alpha = 0.08f)).clickable { smartFilter = if (sel) null else code }.padding(horizontal = 12.dp, vertical = 6.dp)) {
+                    Text(lbl, color = if (sel) onAccentColor(accent) else rc.ink.copy(alpha = 0.85f), fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
                 }
             }
         }
@@ -1256,15 +1267,15 @@ fun SearchScreenContent(
             verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
             if (matchedArtists.isNotEmpty()) {
-                item(key = "hdr_art") { Text(if (en) "Artists" else "Артисты", color = Color.White.copy(alpha = 0.55f), fontSize = 11.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(vertical = 4.dp)) }
+                item(key = "hdr_art") { Text(if (en) "Artists" else "Артисты", color = rc.ink.copy(alpha = 0.55f), fontSize = 11.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(vertical = 4.dp)) }
                 item(key = "row_art") {
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(bottom = 6.dp)) {
                         items(matchedArtists, key = { "a_${it.first}" }) { (artName, sample, cnt) ->
                             Row(
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(12.dp))
-                                    .background(Color.White.copy(alpha = 0.06f))
-                                    .border(0.6.dp, Color.White.copy(alpha = 0.10f), RoundedCornerShape(12.dp))
+                                    .background(rc.ink.copy(alpha = 0.06f))
+                                    .border(0.6.dp, rc.ink.copy(alpha = 0.10f), RoundedCornerShape(12.dp))
                                     .clickable {
                                         Haptics.tick(ctx, view)
                                         keyboard?.hide()
@@ -1276,25 +1287,25 @@ fun SearchScreenContent(
                             ) {
                                 ArtistAvatarThumb(artName, sample, accent, 32.dp)
                                 Column {
-                                    Text(artName, color = Color.White, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
-                                    Text("$cnt $tracksWord", color = Color.White.copy(alpha = 0.52f), fontSize = 10.sp, maxLines = 1)
+                                    Text(artName, color = rc.ink, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                                    Text("$cnt $tracksWord", color = rc.ink.copy(alpha = 0.52f), fontSize = 10.sp, maxLines = 1)
                                 }
-                                IconChevronRight(Color.White.copy(alpha = 0.45f), 13.dp)
+                                IconChevronRight(rc.ink.copy(alpha = 0.45f), 13.dp)
                             }
                         }
                     }
                 }
             }
             if (matchedAlbums.isNotEmpty()) {
-                item(key = "hdr_alb") { Text(if (en) "Albums" else "Альбомы", color = Color.White.copy(alpha = 0.55f), fontSize = 11.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(vertical = 4.dp)) }
+                item(key = "hdr_alb") { Text(if (en) "Albums" else "Альбомы", color = rc.ink.copy(alpha = 0.55f), fontSize = 11.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(vertical = 4.dp)) }
                 item(key = "row_alb") {
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(bottom = 6.dp)) {
                         items(matchedAlbums, key = { "al_${it.first}" }) { (albName, albSub, sample) ->
                             Row(
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(12.dp))
-                                    .background(Color.White.copy(alpha = 0.06f))
-                                    .border(0.6.dp, Color.White.copy(alpha = 0.10f), RoundedCornerShape(12.dp))
+                                    .background(rc.ink.copy(alpha = 0.06f))
+                                    .border(0.6.dp, rc.ink.copy(alpha = 0.10f), RoundedCornerShape(12.dp))
                                     .clickable {
                                         Haptics.tick(ctx, view)
                                         keyboard?.hide()
@@ -1306,16 +1317,16 @@ fun SearchScreenContent(
                             ) {
                                 TrackThumb(sample, accent, 32.dp)
                                 Column(Modifier.widthIn(max = 170.dp)) {
-                                    Text(albName, color = Color.White, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    Text(albSub, color = Color.White.copy(alpha = 0.52f), fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text(albName, color = rc.ink, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text(albSub, color = rc.ink.copy(alpha = 0.52f), fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 }
-                                IconChevronRight(Color.White.copy(alpha = 0.45f), 13.dp)
+                                IconChevronRight(rc.ink.copy(alpha = 0.45f), 13.dp)
                             }
                         }
                     }
                 }
             }
-            item(key = "cnt_hdr") { Text(if (q.isBlank() && smartFilter == null) String.format(s.quickPickTotal, allTracks.size) else String.format(s.foundCount, filteredTracks.size), color = Color.White.copy(alpha = 0.55f), fontSize = 11.sp, modifier = Modifier.padding(vertical = 2.dp)) }
+            item(key = "cnt_hdr") { Text(if (q.isBlank() && smartFilter == null) String.format(s.quickPickTotal, allTracks.size) else String.format(s.foundCount, filteredTracks.size), color = rc.ink.copy(alpha = 0.55f), fontSize = 11.sp, modifier = Modifier.padding(vertical = 2.dp)) }
             items(shownList, key = { it.id }, contentType = { "track" }) { tr ->
                 val isCur = tr.id == currentId
                 TrackListRow(

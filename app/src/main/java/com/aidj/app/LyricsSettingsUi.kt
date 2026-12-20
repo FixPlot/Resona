@@ -46,6 +46,7 @@ private val savedLyricsSettingsTab = mutableStateOf(LyricsSettingsTab.INTERFACE)
 
 @Composable
 internal fun LyricsSettingsPanel(st: DjUiState, theme: ThemeConfig, accent: Color) {
+    val rc = LocalResonaColors.current
     val s = LocalStrings.current
     val en = s.isEn
     val ctx = LocalContext.current
@@ -87,8 +88,8 @@ internal fun LyricsSettingsPanel(st: DjUiState, theme: ThemeConfig, accent: Colo
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(14.dp))
-                            .background(if (trCfg.autoTranslate) accent.copy(alpha = 0.12f) else Color.White.copy(alpha = 0.045f))
-                            .border(0.7.dp, if (trCfg.autoTranslate) accent.copy(alpha = 0.45f) else Color.White.copy(alpha = 0.09f), RoundedCornerShape(14.dp))
+                            .background(if (trCfg.autoTranslate) accent.copy(alpha = 0.12f) else rc.ink.copy(alpha = 0.045f))
+                            .border(0.7.dp, if (trCfg.autoTranslate) accent.copy(alpha = 0.45f) else rc.ink.copy(alpha = 0.09f), RoundedCornerShape(14.dp))
                             .padding(horizontal = 14.dp, vertical = 11.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
@@ -107,7 +108,7 @@ internal fun LyricsSettingsPanel(st: DjUiState, theme: ThemeConfig, accent: Colo
                                 Text(
                                     if (trCfg.autoTranslate) (if (en) "Auto-translation on" else "Автоперевод включён")
                                     else (if (en) "Auto-translation off" else "Автоперевод выключен"),
-                                    color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold,
+                                    color = rc.ink, fontSize = 14.sp, fontWeight = FontWeight.Bold,
                                     maxLines = 1, overflow = TextOverflow.Ellipsis
                                 )
                                 val langOpt = TranslateLangCatalog.byCode(trCfg.targetLang)
@@ -118,7 +119,7 @@ internal fun LyricsSettingsPanel(st: DjUiState, theme: ThemeConfig, accent: Colo
                                 }
                                 Text(
                                     sub,
-                                    color = if (trCfg.autoTranslate) accent else Color.White.copy(alpha = 0.56f),
+                                    color = if (trCfg.autoTranslate) accent else rc.ink.copy(alpha = 0.56f),
                                     fontSize = 11.sp, fontWeight = if (trCfg.autoTranslate) FontWeight.SemiBold else FontWeight.Normal,
                                     maxLines = 1, overflow = TextOverflow.Ellipsis
                                 )
@@ -127,7 +128,7 @@ internal fun LyricsSettingsPanel(st: DjUiState, theme: ThemeConfig, accent: Colo
                         Switch(
                             checked = trCfg.autoTranslate,
                             onCheckedChange = { on -> Haptics.tick(ctx, view); LyricsTranslateStore.update { it.copy(autoTranslate = on) } },
-                            colors = SwitchDefaults.colors(checkedTrackColor = accent, checkedThumbColor = Color(0xFF0A0B0F))
+                            colors = SwitchDefaults.colors(checkedTrackColor = accent, checkedThumbColor = onAccentColor(accent), uncheckedTrackColor = rc.chipBg, uncheckedThumbColor = rc.inkAlpha(0.55f), uncheckedBorderColor = rc.cardBorder)
                         )
                     }
                 }
@@ -145,19 +146,20 @@ internal fun LyricsSettingsPanel(st: DjUiState, theme: ThemeConfig, accent: Colo
 
 @Composable
 private fun LyrCard(title: String? = null, content: @Composable ColumnScope.() -> Unit) {
+    val rc = LocalResonaColors.current
     Column(
         Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(14.dp))
-            .background(Color.White.copy(alpha = 0.045f))
-            .border(0.6.dp, Color.White.copy(alpha = 0.09f), RoundedCornerShape(14.dp))
+            .background(rc.cardBg)
+            .border(0.6.dp, rc.cardBorder, RoundedCornerShape(14.dp))
             .padding(horizontal = 14.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         if (!title.isNullOrBlank()) {
             Text(
                 text = title.uppercase(Locale.getDefault()),
-                color = Color.White.copy(alpha = 0.46f),
+                color = rc.ink.copy(alpha = 0.46f),
                 fontSize = 10.5.sp,
                 fontWeight = FontWeight.Bold,
                 letterSpacing = 0.9.sp
@@ -169,6 +171,7 @@ private fun LyrCard(title: String? = null, content: @Composable ColumnScope.() -
 
 @Composable
 private fun LyricsTranslationTab(cfg: LyricsTranslateConfig, accent: Color) {
+    val rc = LocalResonaColors.current
     val en = LocalStrings.current.isEn
     val ctx = LocalContext.current
     val view = LocalView.current
@@ -176,12 +179,12 @@ private fun LyricsTranslationTab(cfg: LyricsTranslateConfig, accent: Color) {
 
     val fieldColors = OutlinedTextFieldDefaults.colors(
         focusedBorderColor = accent,
-        unfocusedBorderColor = Color.White.copy(alpha = 0.18f),
-        focusedTextColor = Color.White,
-        unfocusedTextColor = Color.White,
+        unfocusedBorderColor = rc.ink.copy(alpha = 0.18f),
+        focusedTextColor = rc.ink,
+        unfocusedTextColor = rc.ink,
         cursorColor = accent,
-        focusedContainerColor = Color.White.copy(alpha = 0.05f),
-        unfocusedContainerColor = Color.White.copy(alpha = 0.03f)
+        focusedContainerColor = rc.ink.copy(alpha = 0.05f),
+        unfocusedContainerColor = rc.ink.copy(alpha = 0.03f)
     )
 
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -193,7 +196,7 @@ private fun LyricsTranslationTab(cfg: LyricsTranslateConfig, accent: Color) {
                     Box(
                         Modifier
                             .clip(RoundedCornerShape(50))
-                            .background(if (sel) accent else Color.White.copy(alpha = 0.08f))
+                            .background(if (sel) accent else rc.ink.copy(alpha = 0.08f))
                             .clickable {
                                 Haptics.tick(ctx, view)
                                 LyricsTranslateStore.update { it.copy(targetLang = opt.code) }
@@ -202,7 +205,7 @@ private fun LyricsTranslationTab(cfg: LyricsTranslateConfig, accent: Color) {
                     ) {
                         Text(
                             if (en) opt.labelEn else opt.labelRu,
-                            color = if (sel) Color(0xFF0A0B0F) else Color.White.copy(alpha = 0.86f),
+                            color = if (sel) onAccentColor(accent) else rc.ink.copy(alpha = 0.86f),
                             fontSize = 11.5.sp,
                             fontWeight = FontWeight.Bold
                         )
@@ -231,7 +234,7 @@ private fun LyricsTranslationTab(cfg: LyricsTranslateConfig, accent: Color) {
                     if (en) "Replaces main lyric lines with translated text"
                     else "Показывает перевод вместо основных строк текста"
                 },
-                color = Color.White.copy(alpha = 0.52f),
+                color = rc.ink.copy(alpha = 0.52f),
                 fontSize = 11.sp
             )
         }
@@ -268,7 +271,7 @@ private fun LyricsTranslationTab(cfg: LyricsTranslateConfig, accent: Color) {
                 Text(
                     if (en) "Auto detects singer/character & duet gender from artist names and lore"
                     else "Авто определяет род исполнителя, персонажа и дуэта по артисту и контексту",
-                    color = Color.White.copy(alpha = 0.50f),
+                    color = rc.ink.copy(alpha = 0.50f),
                     fontSize = 10.5.sp
                 )
 
@@ -285,7 +288,7 @@ private fun LyricsTranslationTab(cfg: LyricsTranslateConfig, accent: Color) {
                 Text(
                     if (showCustomPrompt) (if (en) "▾ Hide custom prompt instruction" else "▾ Скрыть свою инструкцию")
                     else (if (en) "▸ Custom AI instruction (optional)" else "▸ Своя инструкция для AI (необяз.)"),
-                    color = Color.White.copy(alpha = 0.60f),
+                    color = rc.ink.copy(alpha = 0.60f),
                     fontSize = 11.5.sp,
                     fontWeight = FontWeight.SemiBold,
                     modifier = Modifier
@@ -301,7 +304,7 @@ private fun LyricsTranslationTab(cfg: LyricsTranslateConfig, accent: Color) {
                             Text(
                                 if (en) "e.g. Keep slang and informal tone"
                                 else "Напр.: Сохраняй сленг и разговорный стиль",
-                                color = Color.White.copy(alpha = 0.36f),
+                                color = rc.ink.copy(alpha = 0.36f),
                                 fontSize = 11.5.sp
                             )
                         },
@@ -318,7 +321,7 @@ private fun LyricsTranslationTab(cfg: LyricsTranslateConfig, accent: Color) {
                 Text(
                     if (en) "Using fast machine translator (" + cfg.provider.title + "). Switch to Gemini, OpenAI, Grok or Claude in Providers for poetic style and word-by-word breakdown."
                     else "Выбран быстрый переводчик (" + cfg.provider.title + "). Для поэтичного перевода и пословного разбора выбери Gemini, OpenAI, Grok или Claude во вкладке «Провайдеры».",
-                    color = Color.White.copy(alpha = 0.62f),
+                    color = rc.ink.copy(alpha = 0.62f),
                     fontSize = 11.5.sp,
                     lineHeight = 16.sp
                 )
@@ -329,6 +332,7 @@ private fun LyricsTranslationTab(cfg: LyricsTranslateConfig, accent: Color) {
 
 @Composable
 private fun LyricsProvidersTab(cfg: LyricsTranslateConfig, accent: Color) {
+    val rc = LocalResonaColors.current
     val s = LocalStrings.current
     val en = s.isEn
     val ctx = LocalContext.current
@@ -350,12 +354,12 @@ private fun LyricsProvidersTab(cfg: LyricsTranslateConfig, accent: Color) {
 
     val fieldColors = OutlinedTextFieldDefaults.colors(
         focusedBorderColor = accent,
-        unfocusedBorderColor = Color.White.copy(alpha = 0.18f),
-        focusedTextColor = Color.White,
-        unfocusedTextColor = Color.White,
+        unfocusedBorderColor = rc.ink.copy(alpha = 0.18f),
+        focusedTextColor = rc.ink,
+        unfocusedTextColor = rc.ink,
         cursorColor = accent,
-        focusedContainerColor = Color.White.copy(alpha = 0.05f),
-        unfocusedContainerColor = Color.White.copy(alpha = 0.03f)
+        focusedContainerColor = rc.ink.copy(alpha = 0.05f),
+        unfocusedContainerColor = rc.ink.copy(alpha = 0.03f)
     )
 
     fun triggerFetchModels(openPicker: Boolean) {
@@ -380,7 +384,7 @@ private fun LyricsProvidersTab(cfg: LyricsTranslateConfig, accent: Color) {
         LyrCard(if (en) "Provider" else "Провайдер") {
             Text(
                 if (en) "Translation API" else "Сервис перевода (API)",
-                color = Color.White,
+                color = rc.ink,
                 fontSize = 13.sp,
                 fontWeight = FontWeight.SemiBold
             )
@@ -388,7 +392,7 @@ private fun LyricsProvidersTab(cfg: LyricsTranslateConfig, accent: Color) {
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(12.dp))
-                    .background(Color.White.copy(alpha = 0.06f))
+                    .background(rc.ink.copy(alpha = 0.06f))
                     .border(0.7.dp, accent.copy(alpha = 0.36f), RoundedCornerShape(12.dp))
                     .clickable { Haptics.tick(ctx, view); showProviderDialog = true }
                     .padding(horizontal = 13.dp, vertical = 12.dp),
@@ -400,7 +404,7 @@ private fun LyricsProvidersTab(cfg: LyricsTranslateConfig, accent: Color) {
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     modifier = Modifier.weight(1f)
                 ) {
-                    Text(cfg.provider.title, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                    Text(cfg.provider.title, color = rc.ink, fontSize = 14.sp, fontWeight = FontWeight.Bold)
                     val tag = when {
                         !cfg.provider.needsKey -> if (en) "FREE" else "БЕСПЛ."
                         cfg.provider.isAi -> "AI"
@@ -421,14 +425,14 @@ private fun LyricsProvidersTab(cfg: LyricsTranslateConfig, accent: Color) {
             Spacer(Modifier.height(2.dp))
             Text(
                 if (en) "Parallel Translation Requests" else "Параллельные запросы перевода",
-                color = Color.White,
+                color = rc.ink,
                 fontSize = 13.sp,
                 fontWeight = FontWeight.SemiBold
             )
             Text(
                 if (en) "Splits long songs across concurrent requests for faster translation. Lower it (or set Off) if you hit rate limits on free tiers."
                 else "Делит длинные песни на несколько одновременных запросов для ускорения. Понизь (или выключи), если ловишь лимиты бесплатного тарифа.",
-                color = Color.White.copy(alpha = 0.54f),
+                color = rc.ink.copy(alpha = 0.54f),
                 fontSize = 11.sp,
                 lineHeight = 15.sp
             )
@@ -441,15 +445,15 @@ private fun LyricsProvidersTab(cfg: LyricsTranslateConfig, accent: Color) {
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(12.dp))
-                    .background(Color.White.copy(alpha = 0.055f))
-                    .border(0.6.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(12.dp))
+                    .background(rc.ink.copy(alpha = 0.055f))
+                    .border(0.6.dp, rc.ink.copy(alpha = 0.14f), RoundedCornerShape(12.dp))
                     .clickable { Haptics.tick(ctx, view); showParallelDialog = true }
                     .padding(horizontal = 13.dp, vertical = 11.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Text(parLabel, color = Color.White, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold)
-                IconChevronDown(Color.White.copy(alpha = 0.72f), 16.dp)
+                Text(parLabel, color = rc.ink, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold)
+                IconChevronDown(rc.ink.copy(alpha = 0.72f), 16.dp)
             }
         }
 
@@ -459,7 +463,7 @@ private fun LyricsProvidersTab(cfg: LyricsTranslateConfig, accent: Color) {
                 Text(
                     if (en) "Free built-in Google Translate endpoint. No API key required — ready out of the box."
                     else "Бесплатный Google Translate без API-ключа — работает сразу из коробки.",
-                    color = Color.White.copy(alpha = 0.68f),
+                    color = rc.ink.copy(alpha = 0.68f),
                     fontSize = 12.sp,
                     lineHeight = 17.sp
                 )
@@ -474,7 +478,7 @@ private fun LyricsProvidersTab(cfg: LyricsTranslateConfig, accent: Color) {
                     ) {
                         Text(
                             cfg.provider.title + " API Key",
-                            color = Color.White.copy(alpha = 0.70f),
+                            color = rc.ink.copy(alpha = 0.70f),
                             fontSize = 11.5.sp,
                             fontWeight = FontWeight.SemiBold
                         )
@@ -508,7 +512,7 @@ private fun LyricsProvidersTab(cfg: LyricsTranslateConfig, accent: Color) {
                             fontSize = 12.sp
                         )
                     },
-                    placeholder = { Text(fbHint, color = Color.White.copy(alpha = 0.36f), fontSize = 12.sp) },
+                    placeholder = { Text(fbHint, color = rc.ink.copy(alpha = 0.36f), fontSize = 12.sp) },
                     singleLine = true,
                     visualTransformation = if (showKey) VisualTransformation.None else PasswordVisualTransformation(),
                     trailingIcon = {
@@ -523,7 +527,7 @@ private fun LyricsProvidersTab(cfg: LyricsTranslateConfig, accent: Color) {
                                             statusText = null
                                         },
                                     contentAlignment = Alignment.Center
-                                ) { IconClose(Color.White.copy(alpha = 0.55f), 12.dp) }
+                                ) { IconClose(rc.ink.copy(alpha = 0.55f), 12.dp) }
                             }
                             Text(
                                 if (showKey) s.hide else s.show,
@@ -545,7 +549,7 @@ private fun LyricsProvidersTab(cfg: LyricsTranslateConfig, accent: Color) {
                     Text(
                         if (en) "Free keys ending in :fx and Pro keys are detected automatically."
                         else "Бесплатные ключи (:fx) и Pro-ключи определяются автоматически.",
-                        color = Color.White.copy(alpha = 0.50f),
+                        color = rc.ink.copy(alpha = 0.50f),
                         fontSize = 11.sp
                     )
                 }
@@ -562,7 +566,7 @@ private fun LyricsProvidersTab(cfg: LyricsTranslateConfig, accent: Color) {
                                 fontSize = 12.sp
                             )
                         },
-                        placeholder = { Text(cfg.provider.defaultBaseUrl(), color = Color.White.copy(alpha = 0.35f), fontSize = 11.sp) },
+                        placeholder = { Text(cfg.provider.defaultBaseUrl(), color = rc.ink.copy(alpha = 0.35f), fontSize = 11.sp) },
                         singleLine = true,
                         shape = RoundedCornerShape(12.dp),
                         colors = fieldColors,
@@ -575,7 +579,7 @@ private fun LyricsProvidersTab(cfg: LyricsTranslateConfig, accent: Color) {
                                 Box(
                                     Modifier
                                         .clip(RoundedCornerShape(50))
-                                        .background(if (sel) accent else Color.White.copy(alpha = 0.08f))
+                                        .background(if (sel) accent else rc.ink.copy(alpha = 0.08f))
                                         .clickable {
                                             Haptics.tick(ctx, view)
                                             LyricsTranslateStore.updateSlot(cfg.provider) {
@@ -587,7 +591,7 @@ private fun LyricsProvidersTab(cfg: LyricsTranslateConfig, accent: Color) {
                                 ) {
                                     Text(
                                         pr.label,
-                                        color = if (sel) Color(0xFF0A0B0F) else Color.White.copy(alpha = 0.84f),
+                                        color = if (sel) onAccentColor(accent) else rc.ink.copy(alpha = 0.84f),
                                         fontSize = 10.5.sp,
                                         fontWeight = FontWeight.Bold
                                     )
@@ -599,7 +603,7 @@ private fun LyricsProvidersTab(cfg: LyricsTranslateConfig, accent: Color) {
                     Text(
                         if (showCustomBase) (if (en) "▾ Hide custom Base URL / Proxy" else "▾ Скрыть свой Base URL / Прокси")
                         else (if (en) "▸ Custom Base URL / Proxy (optional)" else "▸ Свой Base URL / Прокси (необяз.)"),
-                        color = Color.White.copy(alpha = 0.56f),
+                        color = rc.ink.copy(alpha = 0.56f),
                         fontSize = 11.sp,
                         fontWeight = FontWeight.SemiBold,
                         modifier = Modifier
@@ -611,7 +615,7 @@ private fun LyricsProvidersTab(cfg: LyricsTranslateConfig, accent: Color) {
                             value = slot.baseUrl,
                             onValueChange = { v -> LyricsTranslateStore.updateSlot(cfg.provider) { it.copy(baseUrl = v) } },
                             label = { Text("Base URL", fontSize = 12.sp) },
-                            placeholder = { Text(cfg.provider.defaultBaseUrl(), color = Color.White.copy(alpha = 0.35f), fontSize = 11.sp) },
+                            placeholder = { Text(cfg.provider.defaultBaseUrl(), color = rc.ink.copy(alpha = 0.35f), fontSize = 11.sp) },
                             singleLine = true,
                             shape = RoundedCornerShape(12.dp),
                             colors = fieldColors,
@@ -630,7 +634,7 @@ private fun LyricsProvidersTab(cfg: LyricsTranslateConfig, accent: Color) {
                     ) {
                         Text(
                             cfg.provider.shortLabel + (if (en) " Model" else " Модель"),
-                            color = Color.White,
+                            color = rc.ink,
                             fontSize = 13.sp,
                             fontWeight = FontWeight.SemiBold
                         )
@@ -670,8 +674,8 @@ private fun LyricsProvidersTab(cfg: LyricsTranslateConfig, accent: Color) {
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(12.dp))
-                            .background(Color.White.copy(alpha = 0.055f))
-                            .border(0.6.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(12.dp))
+                            .background(rc.ink.copy(alpha = 0.055f))
+                            .border(0.6.dp, rc.ink.copy(alpha = 0.14f), RoundedCornerShape(12.dp))
                             .clickable { Haptics.tick(ctx, view); showModelPicker = true }
                             .padding(horizontal = 12.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically,
@@ -680,7 +684,7 @@ private fun LyricsProvidersTab(cfg: LyricsTranslateConfig, accent: Color) {
                         Column(Modifier.weight(1f).padding(end = 8.dp)) {
                             Text(
                                 activeModelDisplay,
-                                color = Color.White,
+                                color = rc.ink,
                                 fontSize = 13.5.sp,
                                 fontWeight = FontWeight.Bold,
                                 maxLines = 1,
@@ -688,7 +692,7 @@ private fun LyricsProvidersTab(cfg: LyricsTranslateConfig, accent: Color) {
                             )
                             Text(
                                 resolved.model,
-                                color = Color.White.copy(alpha = 0.50f),
+                                color = rc.ink.copy(alpha = 0.50f),
                                 fontSize = 10.5.sp,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
@@ -704,7 +708,7 @@ private fun LyricsProvidersTab(cfg: LyricsTranslateConfig, accent: Color) {
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                             Text(
                                 cfg.provider.shortLabel + (if (en) " Temperature" else " Температура"),
-                                color = Color.White,
+                                color = rc.ink,
                                 fontSize = 13.sp,
                                 fontWeight = FontWeight.SemiBold
                             )
@@ -718,7 +722,7 @@ private fun LyricsProvidersTab(cfg: LyricsTranslateConfig, accent: Color) {
                         Text(
                             if (en) ("Controls output randomness (0.0 = deterministic, " + String.format(Locale.US, "%.1f", maxT) + " = highly creative)")
                             else ("Креативность перевода (0.0 = точнее и строже, " + String.format(Locale.US, "%.1f", maxT) + " = свободнее)"),
-                            color = Color.White.copy(alpha = 0.50f),
+                            color = rc.ink.copy(alpha = 0.50f),
                             fontSize = 10.5.sp
                         )
                         Slider(
@@ -770,11 +774,11 @@ private fun LyricsProvidersTab(cfg: LyricsTranslateConfig, accent: Color) {
                 modifier = Modifier.fillMaxWidth().height(42.dp)
             ) {
                 if (testing) {
-                    CircularProgressIndicator(Modifier.size(15.dp), strokeWidth = 2.dp, color = Color(0xFF0A0B0F))
+                    CircularProgressIndicator(Modifier.size(15.dp), strokeWidth = 2.dp, color = onAccentColor(accent))
                     Spacer(Modifier.width(8.dp))
-                    Text(if (en) "Testing..." else "Проверка...", color = Color(0xFF0A0B0F), fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                    Text(if (en) "Testing..." else "Проверка...", color = onAccentColor(accent), fontWeight = FontWeight.Bold, fontSize = 13.sp)
                 } else {
-                    Text(if (en) "Test translation" else "Проверить перевод", color = Color(0xFF0A0B0F), fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                    Text(if (en) "Test translation" else "Проверить перевод", color = onAccentColor(accent), fontWeight = FontWeight.Bold, fontSize = 13.sp)
                 }
             }
         }
@@ -783,9 +787,9 @@ private fun LyricsProvidersTab(cfg: LyricsTranslateConfig, accent: Color) {
     if (showProviderDialog) {
         AlertDialog(
             onDismissRequest = { showProviderDialog = false },
-            containerColor = Color(0xFF141824),
-            titleContentColor = Color.White,
-            textContentColor = Color.White,
+            containerColor = rc.dialogBg,
+            titleContentColor = rc.ink,
+            textContentColor = rc.ink,
             title = { Text(if (en) "Translation API" else "Сервис перевода", fontSize = 17.sp, fontWeight = FontWeight.Bold) },
             text = {
                 LazyColumn(
@@ -808,8 +812,8 @@ private fun LyricsProvidersTab(cfg: LyricsTranslateConfig, accent: Color) {
                             Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(11.dp))
-                                .background(if (sel) accent.copy(alpha = 0.18f) else Color.White.copy(alpha = 0.045f))
-                                .border(0.7.dp, if (sel) accent.copy(alpha = 0.55f) else Color.White.copy(alpha = 0.08f), RoundedCornerShape(11.dp))
+                                .background(if (sel) accent.copy(alpha = 0.18f) else rc.ink.copy(alpha = 0.045f))
+                                .border(0.7.dp, if (sel) accent.copy(alpha = 0.55f) else rc.ink.copy(alpha = 0.08f), RoundedCornerShape(11.dp))
                                 .clickable {
                                     Haptics.tick(ctx, view)
                                     LyricsTranslateStore.update { it.copy(provider = pr) }
@@ -820,8 +824,8 @@ private fun LyricsProvidersTab(cfg: LyricsTranslateConfig, accent: Color) {
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
                             Column(Modifier.weight(1f).padding(end = 8.dp)) {
-                                Text(pr.title, color = if (sel) accent else Color.White, fontSize = 13.5.sp, fontWeight = FontWeight.Bold)
-                                Text(sub, color = Color.White.copy(alpha = 0.55f), fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(pr.title, color = if (sel) accent else rc.ink, fontSize = 13.5.sp, fontWeight = FontWeight.Bold)
+                                Text(sub, color = rc.ink.copy(alpha = 0.55f), fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
                             if (sel) IconCheck(accent, 15.dp)
                         }
@@ -830,7 +834,7 @@ private fun LyricsProvidersTab(cfg: LyricsTranslateConfig, accent: Color) {
             },
             confirmButton = {
                 TextButton(onClick = { showProviderDialog = false }) {
-                    Text(if (en) "Close" else "Закрыть", color = Color.White.copy(alpha = 0.72f))
+                    Text(if (en) "Close" else "Закрыть", color = rc.ink.copy(alpha = 0.72f))
                 }
             }
         )
@@ -839,9 +843,9 @@ private fun LyricsProvidersTab(cfg: LyricsTranslateConfig, accent: Color) {
     if (showParallelDialog) {
         AlertDialog(
             onDismissRequest = { showParallelDialog = false },
-            containerColor = Color(0xFF141824),
-            titleContentColor = Color.White,
-            textContentColor = Color.White,
+            containerColor = rc.dialogBg,
+            titleContentColor = rc.ink,
+            textContentColor = rc.ink,
             title = { Text(if (en) "Parallel Requests" else "Параллельные запросы", fontSize = 17.sp, fontWeight = FontWeight.Bold) },
             text = {
                 Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -853,8 +857,8 @@ private fun LyricsProvidersTab(cfg: LyricsTranslateConfig, accent: Color) {
                             Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(11.dp))
-                                .background(if (sel) accent.copy(alpha = 0.18f) else Color.White.copy(alpha = 0.045f))
-                                .border(0.7.dp, if (sel) accent.copy(alpha = 0.55f) else Color.White.copy(alpha = 0.08f), RoundedCornerShape(11.dp))
+                                .background(if (sel) accent.copy(alpha = 0.18f) else rc.ink.copy(alpha = 0.045f))
+                                .border(0.7.dp, if (sel) accent.copy(alpha = 0.55f) else rc.ink.copy(alpha = 0.08f), RoundedCornerShape(11.dp))
                                 .clickable {
                                     Haptics.tick(ctx, view)
                                     LyricsTranslateStore.update { it.copy(parallelRequests = n) }
@@ -864,7 +868,7 @@ private fun LyricsProvidersTab(cfg: LyricsTranslateConfig, accent: Color) {
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
-                            Text(label, color = if (sel) accent else Color.White, fontSize = 13.5.sp, fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium)
+                            Text(label, color = if (sel) accent else rc.ink, fontSize = 13.5.sp, fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium)
                             if (sel) IconCheck(accent, 15.dp)
                         }
                     }
@@ -872,7 +876,7 @@ private fun LyricsProvidersTab(cfg: LyricsTranslateConfig, accent: Color) {
             },
             confirmButton = {
                 TextButton(onClick = { showParallelDialog = false }) {
-                    Text(if (en) "Close" else "Закрыть", color = Color.White.copy(alpha = 0.72f))
+                    Text(if (en) "Close" else "Закрыть", color = rc.ink.copy(alpha = 0.72f))
                 }
             }
         )
@@ -906,6 +910,7 @@ private fun TranslateModelPickerDialog(
     onSelect: (String) -> Unit,
     onDismiss: () -> Unit
 ) {
+    val rc = LocalResonaColors.current
     val en = LocalStrings.current.isEn
     val ctx = LocalContext.current
     val view = LocalView.current
@@ -936,9 +941,9 @@ private fun TranslateModelPickerDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = Color(0xFF141824),
-        titleContentColor = Color.White,
-        textContentColor = Color.White,
+        containerColor = rc.dialogBg,
+        titleContentColor = rc.ink,
+        textContentColor = rc.ink,
         title = {
             Row(
                 Modifier.fillMaxWidth(),
@@ -959,7 +964,7 @@ private fun TranslateModelPickerDialog(
                     Modifier
                         .size(34.dp)
                         .clip(CircleShape)
-                        .background(Color.White.copy(alpha = 0.08f))
+                        .background(rc.ink.copy(alpha = 0.08f))
                         .clickable(enabled = !fetching) { Haptics.tick(ctx, view); onRefresh() },
                     contentAlignment = Alignment.Center
                 ) {
@@ -976,22 +981,22 @@ private fun TranslateModelPickerDialog(
                     placeholder = {
                         Text(
                             if (en) "Search or enter custom model ID..." else "Поиск или свой ID модели...",
-                            color = Color.White.copy(alpha = 0.40f),
+                            color = rc.ink.copy(alpha = 0.40f),
                             fontSize = 12.5.sp
                         )
                     },
                     singleLine = true,
                     trailingIcon = {
                         if (query.isNotEmpty()) {
-                            IconButton(onClick = { query = "" }) { IconClose(Color.White.copy(alpha = 0.65f), 14.dp) }
+                            IconButton(onClick = { query = "" }) { IconClose(rc.ink.copy(alpha = 0.65f), 14.dp) }
                         }
                     },
                     shape = RoundedCornerShape(12.dp),
                     colors = OutlinedTextFieldDefaults.colors(
                         focusedBorderColor = accent,
-                        unfocusedBorderColor = Color.White.copy(alpha = 0.18f),
-                        focusedTextColor = Color.White,
-                        unfocusedTextColor = Color.White,
+                        unfocusedBorderColor = rc.ink.copy(alpha = 0.18f),
+                        focusedTextColor = rc.ink,
+                        unfocusedTextColor = rc.ink,
                         cursorColor = accent
                     ),
                     modifier = Modifier.fillMaxWidth()
@@ -1032,10 +1037,10 @@ private fun TranslateModelPickerDialog(
                             Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(10.dp))
-                                .background(if (sel) accent.copy(alpha = 0.18f) else Color.White.copy(alpha = 0.045f))
+                                .background(if (sel) accent.copy(alpha = 0.18f) else rc.ink.copy(alpha = 0.045f))
                                 .border(
                                     0.6.dp,
-                                    if (sel) accent.copy(alpha = 0.55f) else Color.White.copy(alpha = 0.08f),
+                                    if (sel) accent.copy(alpha = 0.55f) else rc.ink.copy(alpha = 0.08f),
                                     RoundedCornerShape(10.dp)
                                 )
                                 .clickable { Haptics.tick(ctx, view); onSelect(m.id) }
@@ -1046,7 +1051,7 @@ private fun TranslateModelPickerDialog(
                             Column(Modifier.weight(1f).padding(end = 6.dp)) {
                                 Text(
                                     m.prettyLabel,
-                                    color = if (sel) accent else Color.White,
+                                    color = if (sel) accent else rc.ink,
                                     fontSize = 13.sp,
                                     fontWeight = if (sel) FontWeight.Bold else FontWeight.SemiBold,
                                     maxLines = 1,
@@ -1054,7 +1059,7 @@ private fun TranslateModelPickerDialog(
                                 )
                                 Text(
                                     m.id,
-                                    color = Color.White.copy(alpha = 0.48f),
+                                    color = rc.ink.copy(alpha = 0.48f),
                                     fontSize = 10.5.sp,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
@@ -1068,7 +1073,7 @@ private fun TranslateModelPickerDialog(
         },
         confirmButton = {
             TextButton(onClick = onDismiss) {
-                Text(if (en) "Close" else "Закрыть", color = Color.White.copy(alpha = 0.72f))
+                Text(if (en) "Close" else "Закрыть", color = rc.ink.copy(alpha = 0.72f))
             }
         }
     )
@@ -1076,6 +1081,7 @@ private fun TranslateModelPickerDialog(
 
 @Composable
 private fun LyricsInterfaceTab(theme: ThemeConfig, trCfg: LyricsTranslateConfig, accent: Color) {
+    val rc = LocalResonaColors.current
     val s = LocalStrings.current
     val en = s.isEn
     val ctx = LocalContext.current
@@ -1175,7 +1181,7 @@ private fun LyricsInterfaceTab(theme: ThemeConfig, trCfg: LyricsTranslateConfig,
             AnimatedVisibility(visible = theme.lyricsFontFamily == LyricsFontFamily.CUSTOM) {
                 Row(
                     Modifier.fillMaxWidth().padding(top = 6.dp).clip(RoundedCornerShape(12.dp))
-                        .background(Color.White.copy(alpha = 0.06f))
+                        .background(rc.ink.copy(alpha = 0.06f))
                         .border(0.6.dp, accent.copy(alpha = 0.35f), RoundedCornerShape(12.dp))
                         .clickable { Haptics.tick(ctx, view); fontPicker.launch(arrayOf("*/*")) }
                         .padding(horizontal = 12.dp, vertical = 10.dp),
@@ -1185,7 +1191,7 @@ private fun LyricsInterfaceTab(theme: ThemeConfig, trCfg: LyricsTranslateConfig,
                     Column(Modifier.weight(1f).padding(end = 8.dp)) {
                         Text(
                             customFontName.ifBlank { if (en) "No font selected" else "Шрифт не выбран" },
-                            color = Color.White, fontSize = 12.5.sp, fontWeight = FontWeight.Bold,
+                            color = rc.ink, fontSize = 12.5.sp, fontWeight = FontWeight.Bold,
                             maxLines = 1, overflow = TextOverflow.Ellipsis
                         )
                         Text(
@@ -1195,7 +1201,7 @@ private fun LyricsInterfaceTab(theme: ThemeConfig, trCfg: LyricsTranslateConfig,
                     }
                     if (customFontName.isNotBlank()) {
                         Box(
-                            Modifier.size(28.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.09f))
+                            Modifier.size(28.dp).clip(CircleShape).background(rc.ink.copy(alpha = 0.09f))
                                 .clickable {
                                     Haptics.tick(ctx, view)
                                     CustomLyricsFontStore.clear(ctx)
@@ -1264,7 +1270,7 @@ private fun LyricsInterfaceTab(theme: ThemeConfig, trCfg: LyricsTranslateConfig,
 
         LyrCard(if (en) "Spicy Lyrics Key" else "Ключ Spicy Lyrics") {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                Text(if (en) "Community API Key" else "Ключ Spicy Lyrics (Community)", color = Color.White.copy(alpha = 0.72f), fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
+                Text(if (en) "Community API Key" else "Ключ Spicy Lyrics (Community)", color = rc.ink.copy(alpha = 0.72f), fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
                 Text(
                     if (en) "Get free key →" else "Получить ключ →",
                     color = accent,
@@ -1282,7 +1288,7 @@ private fun LyricsInterfaceTab(theme: ThemeConfig, trCfg: LyricsTranslateConfig,
                     ThemeStore.update { it.copy(spicyLyricsKey = clean) }
                     if (clean.length >= 12) LyricsLoader.clearAllMisses(ctx)
                 },
-                placeholder = { Text("sl_sk_... / sl_pk_...", color = Color.White.copy(alpha = 0.35f), fontSize = 12.sp) },
+                placeholder = { Text("sl_sk_... / sl_pk_...", color = rc.ink.copy(alpha = 0.35f), fontSize = 12.sp) },
                 singleLine = true,
                 visualTransformation = if (showSpicyKey) VisualTransformation.None else PasswordVisualTransformation(),
                 trailingIcon = {
@@ -1297,12 +1303,12 @@ private fun LyricsInterfaceTab(theme: ThemeConfig, trCfg: LyricsTranslateConfig,
                 shape = RoundedCornerShape(12.dp),
                 colors = OutlinedTextFieldDefaults.colors(
                     focusedBorderColor = accent,
-                    unfocusedBorderColor = Color.White.copy(alpha = 0.18f),
-                    focusedTextColor = Color.White,
-                    unfocusedTextColor = Color.White,
+                    unfocusedBorderColor = rc.ink.copy(alpha = 0.18f),
+                    focusedTextColor = rc.ink,
+                    unfocusedTextColor = rc.ink,
                     cursorColor = accent,
-                    focusedContainerColor = Color.White.copy(alpha = 0.05f),
-                    unfocusedContainerColor = Color.White.copy(alpha = 0.03f)
+                    focusedContainerColor = rc.ink.copy(alpha = 0.05f),
+                    unfocusedContainerColor = rc.ink.copy(alpha = 0.03f)
                 ),
                 modifier = Modifier.fillMaxWidth()
             )
@@ -1313,6 +1319,7 @@ private fun LyricsInterfaceTab(theme: ThemeConfig, trCfg: LyricsTranslateConfig,
 
 @Composable
 private fun LyricsCacheTab(st: DjUiState, accent: Color) {
+    val rc = LocalResonaColors.current
     val en = LocalStrings.current.isEn
     val ctx = LocalContext.current
     val view = LocalView.current
@@ -1350,7 +1357,7 @@ private fun LyricsCacheTab(st: DjUiState, accent: Color) {
                 Column(Modifier.weight(1f)) {
                     Text(
                         if (en) (trStats.first.toString() + " cached songs") else ("Кэшировано треков: " + trStats.first),
-                        color = Color.White,
+                        color = rc.ink,
                         fontSize = 14.sp,
                         fontWeight = FontWeight.Bold
                     )
@@ -1386,26 +1393,26 @@ private fun LyricsCacheTab(st: DjUiState, accent: Color) {
                             Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(10.dp))
-                                .background(Color.White.copy(alpha = 0.04f))
+                                .background(rc.ink.copy(alpha = 0.04f))
                                 .padding(horizontal = 10.dp, vertical = 8.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
                             Column(Modifier.weight(1f).padding(end = 8.dp)) {
-                                Text(title, color = Color.White, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(title, color = rc.ink, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 val meta = buildString {
                                     if (artist.isNotBlank()) append(artist + " · ")
                                     append(entry.targetLang.uppercase(Locale.ROOT))
                                     if (entry.providerLabel.isNotBlank()) append(" · " + entry.providerLabel)
                                     append(" · " + entry.lineCount + (if (en) " lines" else " стр."))
                                 }
-                                Text(meta, color = Color.White.copy(alpha = 0.54f), fontSize = 10.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(meta, color = rc.ink.copy(alpha = 0.54f), fontSize = 10.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
                             Box(
                                 Modifier
                                     .size(28.dp)
                                     .clip(CircleShape)
-                                    .background(Color.White.copy(alpha = 0.07f))
+                                    .background(rc.ink.copy(alpha = 0.07f))
                                     .clickable {
                                         Haptics.tick(ctx, view)
                                         LyricsTranslator.deleteCachedFile(ctx, entry.fileName)
@@ -1418,7 +1425,7 @@ private fun LyricsCacheTab(st: DjUiState, accent: Color) {
                     if (trEntries.size > 25) {
                         Text(
                             if (en) ("+ " + (trEntries.size - 25) + " more cached entries") else ("+ ещё в кэше: " + (trEntries.size - 25)),
-                            color = Color.White.copy(alpha = 0.48f),
+                            color = rc.ink.copy(alpha = 0.48f),
                             fontSize = 11.sp
                         )
                     }
@@ -1431,13 +1438,13 @@ private fun LyricsCacheTab(st: DjUiState, accent: Color) {
                 Column(Modifier.weight(1f)) {
                     Text(
                         if (en) (lyrStats.first.toString() + " downloaded lyrics") else ("Скачано текстов: " + lyrStats.first),
-                        color = Color.White,
+                        color = rc.ink,
                         fontSize = 13.5.sp,
                         fontWeight = FontWeight.Bold
                     )
                     Text(
                         fmtBytes(lyrStats.second) + (if (en) " · Custom/Studio lyrics are kept safe" else " · Тексты из Студии и .lrc не удаляются"),
-                        color = Color.White.copy(alpha = 0.54f),
+                        color = rc.ink.copy(alpha = 0.54f),
                         fontSize = 11.sp
                     )
                 }
@@ -1453,7 +1460,7 @@ private fun LyricsCacheTab(st: DjUiState, accent: Color) {
                     contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
                     modifier = Modifier.weight(1f)
                 ) {
-                    Text(if (en) "Retry misses" else "Сброс промахов", color = Color.White, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                    Text(if (en) "Retry misses" else "Сброс промахов", color = rc.ink, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
                 }
                 OutlinedButton(
                     onClick = {
@@ -1477,7 +1484,7 @@ private fun LyricsCacheTab(st: DjUiState, accent: Color) {
                 Column(Modifier.weight(1f)) {
                     Text(
                         if (en) (alignStats.first.toString() + " aligned tracks") else ("Выровнено треков: " + alignStats.first),
-                        color = Color.White, fontSize = 13.5.sp, fontWeight = FontWeight.Bold
+                        color = rc.ink, fontSize = 13.5.sp, fontWeight = FontWeight.Bold
                     )
                     Text(fmtBytes(alignStats.second), color = accent, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
                 }

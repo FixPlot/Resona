@@ -70,7 +70,7 @@ internal tailrec fun Context.findActivity(): Activity? = when (this) {
 }
 
 @Composable
-internal fun SyncSystemBarsForMode(isLand: Boolean, isDeskMode: Boolean) {
+internal fun SyncSystemBarsForMode(isLand: Boolean, isDeskMode: Boolean, isLightBars: Boolean = false, isLightNav: Boolean = isLightBars) {
     val ctx = LocalContext.current
     val view = LocalView.current
     val activity = remember(ctx) { ctx.findActivity() }
@@ -80,6 +80,8 @@ internal fun SyncSystemBarsForMode(isLand: Boolean, isDeskMode: Boolean) {
         val win = activity?.window ?: return
         val controller = WindowCompat.getInsetsController(win, view)
         controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        controller.isAppearanceLightStatusBars = isLightBars && !isDeskMode
+        controller.isAppearanceLightNavigationBars = isLightNav && !isDeskMode
         when {
             isDeskMode -> {
                 controller.hide(WindowInsetsCompat.Type.systemBars())
@@ -94,7 +96,7 @@ internal fun SyncSystemBarsForMode(isLand: Boolean, isDeskMode: Boolean) {
         }
     }
 
-    LaunchedEffect(isLand, isDeskMode, windowFocused) {
+    LaunchedEffect(isLand, isDeskMode, isLightBars, isLightNav, windowFocused) {
         applyBars()
     }
 }
@@ -111,6 +113,7 @@ internal fun SleepTimerActionButton(
     val s = LocalStrings.current
     val ctx = LocalContext.current
     val view = LocalView.current
+    val rc = LocalResonaColors.current
     val sleepTimer by DjEngine.sleepTimer.collectAsState()
 
     Box(
@@ -151,7 +154,7 @@ internal fun SleepTimerActionButton(
                 )
             }
         } else {
-            IconClock(Color.White.copy(alpha = 0.65f), iconSize)
+            IconClock(rc.inkAlpha(0.65f), iconSize)
         }
     }
 }
@@ -180,6 +183,7 @@ internal fun LandscapeNavigationRail(
 ) {
     val ctx = LocalContext.current
     val view = LocalView.current
+    val rc = LocalResonaColors.current
     var showOutputPopup by remember { mutableStateOf(false) }
 
     val isPcActive = !jam.isActive && pcRemoteActive
@@ -195,7 +199,7 @@ internal fun LandscapeNavigationRail(
             .windowInsetsPadding(WindowInsets.navigationBars.only(WindowInsetsSides.End + WindowInsetsSides.Bottom))
             .statusBarsPadding()
     ) {
-        Box(Modifier.fillMaxHeight().width(0.6.dp).background(Color.White.copy(alpha = 0.09f)))
+        Box(Modifier.fillMaxHeight().width(0.6.dp).background(rc.divider))
         Column(
             modifier = Modifier
                 .width(60.dp)
@@ -270,16 +274,16 @@ internal fun LandscapeNavigationRail(
                         modifier = Modifier
                             .size(38.dp)
                             .clip(RoundedCornerShape(12.dp))
-                            .background(if (isExternalActive || showOutputPopup) accent.copy(alpha = 0.16f) else Color.White.copy(alpha = 0.07f))
+                            .background(if (isExternalActive || showOutputPopup) accent.copy(alpha = 0.16f) else rc.chipBg)
                             .border(
                                 0.7.dp,
-                                if (isExternalActive || showOutputPopup) accent.copy(alpha = 0.46f) else Color.White.copy(alpha = 0.12f),
+                                if (isExternalActive || showOutputPopup) accent.copy(alpha = 0.46f) else rc.cardBorder,
                                 RoundedCornerShape(12.dp)
                             )
                             .clickable { Haptics.tick(ctx, view); showOutputPopup = true },
                         contentAlignment = Alignment.Center
                     ) {
-                        val iconTint = if (isExternalActive || showOutputPopup) accent else Color.White.copy(alpha = 0.82f)
+                        val iconTint = if (isExternalActive || showOutputPopup) accent else rc.inkAlpha(0.82f)
                         when {
                             jam.isActive -> IconRadio(iconTint, 18.dp)
                             isPcActive -> IconLaptop(iconTint, 18.dp)
@@ -339,8 +343,9 @@ internal fun RailNavButton(
     onLongClick: (() -> Unit)? = null,
     icon: @Composable (Color) -> Unit
 ) {
+    val rc = LocalResonaColors.current
     val pillBg by animateColorAsState(if (selected) accent.copy(alpha = 0.18f) else Color.Transparent, tween(180), label = "rbg")
-    val tint by animateColorAsState(if (selected) accent else Color.White.copy(alpha = 0.82f), tween(180), label = "rtint")
+    val tint by animateColorAsState(if (selected) accent else rc.inkAlpha(0.80f), tween(180), label = "rtint")
     val clickMod = if (onLongClick != null) Modifier.combinedClickable(onClick = onClick, onLongClick = onLongClick)
     else Modifier.clickable(onClick = onClick)
 
@@ -379,10 +384,11 @@ internal fun OrderOptionsDropdownMenu(
     val ctx = LocalContext.current
     val view = LocalView.current
 
+    val rc = LocalResonaColors.current
     DropdownMenu(
         expanded = expanded,
         onDismissRequest = onDismiss,
-        containerColor = Color(0xFF151924),
+        containerColor = rc.menuBg,
         shape = RoundedCornerShape(16.dp)
     ) {
         BindWindowVolumeKeys(accent = accent, showHudPopup = false)
@@ -397,13 +403,13 @@ internal fun OrderOptionsDropdownMenu(
                 text = {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         when (mode) {
-                            DjOrderMode.SEQUENTIAL -> IconOrderList(if (sel) accent else Color.White.copy(alpha = 0.78f), 19.dp)
-                            DjOrderMode.SHUFFLE -> IconShuffle(if (sel) accent else Color.White.copy(alpha = 0.78f), 19.dp)
-                            DjOrderMode.SMART_SHUFFLE -> IconSmartShuffle(if (sel) accent else Color.White.copy(alpha = 0.78f), 20.dp)
+                            DjOrderMode.SEQUENTIAL -> IconOrderList(if (sel) accent else rc.ink.copy(alpha = 0.78f), 19.dp)
+                            DjOrderMode.SHUFFLE -> IconShuffle(if (sel) accent else rc.ink.copy(alpha = 0.78f), 19.dp)
+                            DjOrderMode.SMART_SHUFFLE -> IconSmartShuffle(if (sel) accent else rc.ink.copy(alpha = 0.78f), 20.dp)
                         }
                         Column(Modifier.weight(1f)) {
-                            Text(title, color = if (sel) accent else Color.White, fontSize = 13.5.sp, fontWeight = if (sel) FontWeight.Bold else FontWeight.SemiBold)
-                            Text(sub, color = Color.White.copy(alpha = 0.55f), fontSize = 11.sp)
+                            Text(title, color = if (sel) accent else rc.ink, fontSize = 13.5.sp, fontWeight = if (sel) FontWeight.Bold else FontWeight.SemiBold)
+                            Text(sub, color = rc.ink.copy(alpha = 0.55f), fontSize = 11.sp)
                         }
                         if (sel) IconCheck(accent, 14.dp)
                     }
@@ -416,24 +422,24 @@ internal fun OrderOptionsDropdownMenu(
                 .fillMaxWidth()
                 .padding(horizontal = 12.dp, vertical = 4.dp)
                 .height(0.6.dp)
-                .background(Color.White.copy(alpha = 0.10f))
+                .background(rc.ink.copy(alpha = 0.10f))
         )
         val repOn = st.repeatMode == DjRepeatMode.ONE
         DropdownMenuItem(
             text = {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    IconRepeat(if (repOn) accent else Color.White.copy(alpha = 0.78f), one = repOn, size = 19.dp)
+                    IconRepeat(if (repOn) accent else rc.ink.copy(alpha = 0.78f), one = repOn, size = 19.dp)
                     Column(Modifier.weight(1f)) {
                         Text(
                             if (s.isEn) "Repeat track" else "Повтор трека",
-                            color = if (repOn) accent else Color.White,
+                            color = if (repOn) accent else rc.ink,
                             fontSize = 13.5.sp,
                             fontWeight = if (repOn) FontWeight.Bold else FontWeight.SemiBold
                         )
                         Text(
                             if (repOn) (if (s.isEn) "Looping current track" else "Зациклен текущий трек")
                             else (if (s.isEn) "Off" else "Выключен"),
-                            color = Color.White.copy(alpha = 0.55f),
+                            color = rc.ink.copy(alpha = 0.55f),
                             fontSize = 11.sp
                         )
                     }
@@ -453,18 +459,18 @@ internal fun OrderOptionsDropdownMenu(
         DropdownMenuItem(
             text = {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    IconCrossfade(if (st.autoMix || st.isMixing) accent else Color.White.copy(alpha = 0.78f), 19.dp)
+                    IconCrossfade(if (st.autoMix || st.isMixing) accent else rc.ink.copy(alpha = 0.78f), 19.dp)
                     Column(Modifier.weight(1f)) {
                         Text(
                             "Auto-Mix",
-                            color = if (st.autoMix) accent else Color.White,
+                            color = if (st.autoMix) accent else rc.ink,
                             fontSize = 13.5.sp,
                             fontWeight = if (st.autoMix) FontWeight.Bold else FontWeight.SemiBold
                         )
                         Text(
                             if (st.autoMix) (if (s.isEn) "Smart DJ transitions" else "Умные переходы")
                             else (if (s.isEn) "Classic fade" else "Обычный фейд"),
-                            color = Color.White.copy(alpha = 0.55f),
+                            color = rc.ink.copy(alpha = 0.55f),
                             fontSize = 11.sp
                         )
                     }
@@ -490,10 +496,10 @@ internal fun OrderOptionsDropdownMenu(
                     MixLengthMode.DYNAMIC_AI -> if (s.isEn) "Dynamic full & mid-track" else "Динамика: полные и перехват"
                 }
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    IconEqBars(if (st.mixLengthMode != MixLengthMode.FULL) accent else Color.White.copy(alpha = 0.78f), 19.dp)
+                    IconEqBars(if (st.mixLengthMode != MixLengthMode.FULL) accent else rc.ink.copy(alpha = 0.78f), 19.dp)
                     Column(Modifier.weight(1f)) {
-                        Text(mlLabel, color = if (st.mixLengthMode != MixLengthMode.FULL) accent else Color.White, fontSize = 13.5.sp, fontWeight = if (st.mixLengthMode != MixLengthMode.FULL) FontWeight.Bold else FontWeight.SemiBold)
-                        Text(mlSub, color = Color.White.copy(alpha = 0.55f), fontSize = 11.sp)
+                        Text(mlLabel, color = if (st.mixLengthMode != MixLengthMode.FULL) accent else rc.ink, fontSize = 13.5.sp, fontWeight = if (st.mixLengthMode != MixLengthMode.FULL) FontWeight.Bold else FontWeight.SemiBold)
+                        Text(mlSub, color = rc.ink.copy(alpha = 0.55f), fontSize = 11.sp)
                     }
                 }
             },
@@ -555,6 +561,7 @@ internal fun LandscapePlayerView(
     visPreset: VisualizerPreset? = null,
     visKeepAlive: Boolean = false
 ) {
+    val rc = LocalResonaColors.current
     val s = LocalStrings.current
     val ctx = LocalContext.current
     val view = LocalView.current
@@ -851,7 +858,7 @@ internal fun LandscapePlayerView(
                                 val landOvf = if (theme.marqueeTrackTitle) TextOverflow.Clip else TextOverflow.Ellipsis
                                 Text(
                                     unified.title,
-                                    color = Color.White,
+                                    color = rc.ink,
                                     fontSize = if (compactH) 21.sp else 24.sp,
                                     fontWeight = FontWeight.Bold,
                                     maxLines = 1,
@@ -865,7 +872,7 @@ internal fun LandscapePlayerView(
                                         if (unified.bpm > 0f) append(" · ${unified.bpm.toInt()} BPM")
                                         if (unified.key.isNotEmpty()) append(" · ${unified.key}")
                                     },
-                                    color = Color.White.copy(alpha = 0.78f),
+                                    color = rc.ink.copy(alpha = 0.78f),
                                     fontSize = 14.sp,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
@@ -874,8 +881,8 @@ internal fun LandscapePlayerView(
                             if (shownTrack?.isRadio == true) {
                                 val isLiked = RadioStore.normKey(shownTrack.artist, shownTrack.title) in radioLikedKeys
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(start = 8.dp)) {
-                                    Box(Modifier.size(36.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.09f)).clickable { Haptics.snap(ctx, view); RadioEngine.dislikeTrack(ctx, shownTrack); AppToast.show(if (s.isEn) "Skipped & hidden" else "Пропущено и скрыто") }, contentAlignment = Alignment.Center) { IconThumbDown(Color.White.copy(alpha = 0.84f), 16.dp) }
-                                    Box(Modifier.size(36.dp).clip(CircleShape).background(if (isLiked) Color(0xFFF43F5E).copy(alpha = 0.22f) else Color.White.copy(alpha = 0.09f)).clickable { Haptics.snap(ctx, view); RadioEngine.likeTrack(ctx, shownTrack) }, contentAlignment = Alignment.Center) { IconHeart(if (isLiked) Color(0xFFF43F5E) else Color.White.copy(alpha = 0.90f), filled = isLiked, size = 17.dp) }
+                                    Box(Modifier.size(36.dp).clip(CircleShape).background(rc.ink.copy(alpha = 0.09f)).clickable { Haptics.snap(ctx, view); RadioEngine.dislikeTrack(ctx, shownTrack); AppToast.show(if (s.isEn) "Skipped & hidden" else "Пропущено и скрыто") }, contentAlignment = Alignment.Center) { IconThumbDown(rc.ink.copy(alpha = 0.84f), 16.dp) }
+                                    Box(Modifier.size(36.dp).clip(CircleShape).background(if (isLiked) Color(0xFFF43F5E).copy(alpha = 0.22f) else rc.ink.copy(alpha = 0.09f)).clickable { Haptics.snap(ctx, view); RadioEngine.likeTrack(ctx, shownTrack) }, contentAlignment = Alignment.Center) { IconHeart(if (isLiked) Color(0xFFF43F5E) else rc.ink.copy(alpha = 0.90f), filled = isLiked, size = 17.dp) }
                                 }
                             }
                         }

@@ -236,6 +236,7 @@ fun PowerampTapeWaveform(
     externalSyncedAtMs: Long = 0L,
     onToggle: () -> Unit, onPrev: () -> Unit, onNext: () -> Unit, onSeek: (Long) -> Unit
 ) {
+    val rc = LocalResonaColors.current
     val bars = remember(trackId, peaks) { decodeBars(trackId, peaks, 220) }
     val dragState = remember { mutableStateOf<Long?>(null) }
     LaunchedEffect(trackId) { dragState.value = null }
@@ -284,14 +285,14 @@ fun PowerampTapeWaveform(
             val pos = dragState.value ?: smoothPosState.longValue
             val frac = if (curDur > 0L) (pos.toFloat() / curDur).coerceIn(0f, 1f) else 0f
             val headX = frac * totalW
-            val upcomingCol = if (isMixing) accent else Color.White
+            val upcomingCol = if (isMixing) accent else rc.ink
 
             for (i in bars.indices) {
                 val x = cx + (i * step - headX)
                 if (x < -barW || x > size.width + barW) continue
                 val edge = (minOf(x, size.width - x) / (size.width * 0.14f)).coerceIn(0.10f, 1f)
                 val h = (size.height * 0.84f * bars[i]).coerceAtLeast(barW)
-                val col = if (x <= cx) Color.White.copy(alpha = 0.24f * edge) else upcomingCol.copy(alpha = 0.88f * edge)
+                val col = if (x <= cx) rc.ink.copy(alpha = (if (rc.isLight) 0.20f else 0.24f) * edge) else upcomingCol.copy(alpha = (if (rc.isLight) 0.82f else 0.88f) * edge)
                 drawRoundRect(col, Offset(x - barW / 2f, cy - h / 2f), Size(barW, h), CornerRadius(barW / 2f, barW / 2f))
             }
             if (curMarker in 1L until curDur) {
@@ -310,7 +311,7 @@ fun PowerampTapeWaveform(
             }
             if (scrubAlpha > 0.02f) {
                 drawLine(
-                    Color.White.copy(alpha = 0.95f * scrubAlpha),
+                    rc.ink.copy(alpha = 0.95f * scrubAlpha),
                     Offset(cx, 12.dp.toPx()), Offset(cx, size.height - 12.dp.toPx()),
                     strokeWidth = 2.4.dp.toPx(), cap = StrokeCap.Round
                 )
@@ -334,13 +335,13 @@ fun PowerampTapeWaveform(
             Modifier.align(Alignment.CenterStart).padding(start = 10.dp).alpha(ovAlpha * 0.78f)
                 .size(40.dp).clip(CircleShape).clickable(enabled = !isScrubbing) { onPrev() },
             contentAlignment = Alignment.Center
-        ) { IconPrev(Color.White, 19.dp) }
+        ) { IconPrev(rc.ink, 19.dp) }
 
         Box(
             Modifier.align(Alignment.CenterEnd).padding(end = 10.dp).alpha(ovAlpha * 0.78f)
                 .size(40.dp).clip(CircleShape).clickable(enabled = !isScrubbing) { onNext() },
             contentAlignment = Alignment.Center
-        ) { IconNext(Color.White, 19.dp) }
+        ) { IconNext(rc.ink, 19.dp) }
 
         // Seamless Play <-> Pause pill morph isolated in its own recomposition scope
         TapePlayPauseMorphPill(
@@ -394,6 +395,7 @@ private fun TapePlayPauseMorphPill(
         var leftPillW by remember { mutableIntStateOf(0) }
         var rightPillW by remember { mutableIntStateOf(0) }
         val density = LocalDensity.current
+        val rc = LocalResonaColors.current
 
         Box(
             modifier = Modifier.graphicsLayer {
@@ -435,7 +437,7 @@ private fun TapePlayPauseMorphPill(
                     val cx = if (lw > 0f) lw + gapPx + cWPx / 2f else w / 2f
                     val pillH = with(density) { (30f + 2f * p).dp.toPx() }
                     val pillR = CornerRadius(pillH / 2f, pillH / 2f)
-                    val bgCol = Color(0xFF06070B)
+                    val bgCol = rc.playPillBg
                     val cScale = if (!isPlaying) pressScale else 1f
                     val cRad = ((cHPx / 2f) * cScale).coerceAtLeast(pillH / 2f)
 
@@ -615,6 +617,7 @@ fun StaticWaveformControls(
     externalSyncedAtMs: Long = 0L,
     onToggle: () -> Unit, onPrev: () -> Unit, onNext: () -> Unit, onSeek: (Long) -> Unit
 ) {
+    val rc = LocalResonaColors.current
     val bars = remember(trackId, peaks) { decodeBars(trackId, peaks, 64) }
     var widthPx by remember { mutableFloatStateOf(1f) }
     val dragMsState = remember { mutableStateOf<Long?>(null) }
@@ -653,7 +656,7 @@ fun StaticWaveformControls(
             val pos = dragMsState.value ?: smoothPosState.longValue
             val frac = if (curDur > 0L) (pos.toFloat() / curDur).coerceIn(0f, 1f) else 0f
             val slot = size.width / bars.size; val barW = (slot * 0.56f).coerceAtLeast(2f); val cy = size.height / 2f
-            val actCol = if (isMixing) accent else Color.White; val inactCol = Color.White.copy(alpha = 0.28f)
+            val actCol = if (isMixing) accent else rc.ink; val inactCol = rc.ink.copy(alpha = if (rc.isLight) 0.22f else 0.28f)
             for (i in bars.indices) {
                 val h = (size.height * bars[i]).coerceAtLeast(barW); val x = i * slot + (slot - barW) / 2f
                 drawRoundRect(if ((i + 0.5f) / bars.size <= frac) actCol else inactCol, Offset(x, cy - h / 2f), Size(barW, h), CornerRadius(barW / 2f, barW / 2f))
@@ -670,16 +673,16 @@ fun StaticWaveformControls(
         }
         Spacer(Modifier.height(4.dp))
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            LiveTimeText(smoothPosState, dragMsState, durationMs, isRight = false, showRemaining = false, color = Color.White.copy(alpha = 0.78f), fontWeight = FontWeight.Medium)
-            LiveTimeText(smoothPosState, dragMsState, durationMs, isRight = true, showRemaining = showRemaining, color = Color.White.copy(alpha = 0.65f), fontWeight = FontWeight.Medium)
+            LiveTimeText(smoothPosState, dragMsState, durationMs, isRight = false, showRemaining = false, color = rc.inkAlpha(0.78f), fontWeight = FontWeight.Medium)
+            LiveTimeText(smoothPosState, dragMsState, durationMs, isRight = true, showRemaining = showRemaining, color = rc.inkAlpha(0.62f), fontWeight = FontWeight.Medium)
         }
         Spacer(Modifier.height(10.dp))
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceEvenly) {
-            IconButton(onClick = onPrev, modifier = Modifier.size(48.dp)) { IconPrev(Color.White, 26.dp) }
-            Box(Modifier.size(64.dp).shadow(12.dp, CircleShape).clip(CircleShape).background(Color.White).clickable { onToggle() }, contentAlignment = Alignment.Center) {
-                if (isPlaying) IconPause(Color(0xFF0A0B0F), 28.dp) else IconPlay(Color(0xFF0A0B0F), 28.dp)
+            IconButton(onClick = onPrev, modifier = Modifier.size(48.dp)) { IconPrev(rc.ink, 26.dp) }
+            Box(Modifier.size(64.dp).shadow(if (rc.isLight) 6.dp else 12.dp, CircleShape).clip(CircleShape).background(rc.primaryBtnBg).clickable { onToggle() }, contentAlignment = Alignment.Center) {
+                MorphingPlayPauseIcon(isPlaying = isPlaying, tint = rc.primaryBtnFg, size = 28.dp)
             }
-            IconButton(onClick = onNext, modifier = Modifier.size(48.dp)) { IconNext(Color.White, 26.dp) }
+            IconButton(onClick = onNext, modifier = Modifier.size(48.dp)) { IconNext(rc.ink, 26.dp) }
         }
     }
 }
@@ -706,6 +709,7 @@ fun SquigglySeekbarControls(
     externalPosMs: Long? = null, externalSyncedAtMs: Long = 0L,
     onToggle: () -> Unit, onPrev: () -> Unit, onNext: () -> Unit, onSeek: (Long) -> Unit
 ) {
+    val rc = LocalResonaColors.current
     var widthPx by remember { mutableFloatStateOf(1f) }
     val dragMsState = remember { mutableStateOf<Long?>(null) }
     LaunchedEffect(trackId) { dragMsState.value = null }
@@ -748,9 +752,9 @@ fun SquigglySeekbarControls(
             val frac = if (curDur > 0L) (pos.toFloat() / curDur).coerceIn(0f, 1f) else 0f
             val padX = 8.dp.toPx(); val usableW = (size.width - padX * 2f).coerceAtLeast(1f)
             val cy = size.height / 2f; val activeEnd = padX + usableW * frac
-            val actCol = if (isMixing) accent else Color.White; val strokeW = 3.0.dp.toPx()
+            val actCol = if (isMixing) accent else rc.ink; val strokeW = 3.0.dp.toPx()
             val inactStart = (activeEnd + 5.dp.toPx()).coerceAtMost(padX + usableW)
-            if (inactStart < padX + usableW) drawLine(Color.White.copy(alpha = 0.26f), Offset(inactStart, cy), Offset(padX + usableW, cy), 2.6.dp.toPx(), StrokeCap.Round)
+            if (inactStart < padX + usableW) drawLine(rc.ink.copy(alpha = if (rc.isLight) 0.20f else 0.26f), Offset(inactStart, cy), Offset(padX + usableW, cy), 2.6.dp.toPx(), StrokeCap.Round)
             if (activeEnd - padX > 1f) {
                 val amp = 3.3.dp.toPx() * ampFactor
                 if (amp < 0.15f) drawLine(actCol, Offset(padX, cy), Offset(activeEnd, cy), strokeW, StrokeCap.Round)
@@ -773,16 +777,16 @@ fun SquigglySeekbarControls(
         }
         Spacer(Modifier.height(4.dp))
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            LiveTimeText(smoothPosState, dragMsState, durationMs, false, false, Color.White.copy(alpha = 0.78f), FontWeight.Medium)
-            LiveTimeText(smoothPosState, dragMsState, durationMs, true, showRemaining, Color.White.copy(alpha = 0.65f), FontWeight.Medium)
+            LiveTimeText(smoothPosState, dragMsState, durationMs, false, false, rc.inkAlpha(0.78f), FontWeight.Medium)
+            LiveTimeText(smoothPosState, dragMsState, durationMs, true, showRemaining, rc.inkAlpha(0.62f), FontWeight.Medium)
         }
         Spacer(Modifier.height(10.dp))
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceEvenly) {
-            IconButton(onClick = onPrev, modifier = Modifier.size(48.dp)) { IconPrev(Color.White, 26.dp) }
-            Box(Modifier.size(64.dp).shadow(12.dp, CircleShape).clip(CircleShape).background(Color.White).clickable { onToggle() }, contentAlignment = Alignment.Center) {
-                MorphingPlayPauseIcon(isPlaying = isPlaying, tint = Color(0xFF0A0B0F), size = 28.dp)
+            IconButton(onClick = onPrev, modifier = Modifier.size(48.dp)) { IconPrev(rc.ink, 26.dp) }
+            Box(Modifier.size(64.dp).shadow(12.dp, CircleShape).clip(CircleShape).background(rc.primaryBtnBg).clickable { onToggle() }, contentAlignment = Alignment.Center) {
+                MorphingPlayPauseIcon(isPlaying = isPlaying, tint = rc.primaryBtnFg, size = 28.dp)
             }
-            IconButton(onClick = onNext, modifier = Modifier.size(48.dp)) { IconNext(Color.White, 26.dp) }
+            IconButton(onClick = onNext, modifier = Modifier.size(48.dp)) { IconNext(rc.ink, 26.dp) }
         }
     }
 }
@@ -794,6 +798,7 @@ fun MinimalSeekbarControls(
     externalPosMs: Long? = null, externalSyncedAtMs: Long = 0L,
     onToggle: () -> Unit, onPrev: () -> Unit, onNext: () -> Unit, onSeek: (Long) -> Unit
 ) {
+    val rc = LocalResonaColors.current
     var widthPx by remember { mutableFloatStateOf(1f) }
     val dragMsState = remember { mutableStateOf<Long?>(null) }
     LaunchedEffect(trackId) { dragMsState.value = null }
@@ -827,8 +832,8 @@ fun MinimalSeekbarControls(
             val frac = if (curDur > 0L) (pos.toFloat() / curDur).coerceIn(0f, 1f) else 0f
             val padX = 7.dp.toPx(); val usableW = (size.width - padX * 2f).coerceAtLeast(1f)
             val cy = size.height / 2f; val th = trackH.toPx(); val rad = CornerRadius(th / 2f, th / 2f)
-            val actCol = if (isMixing) accent else Color.White
-            drawRoundRect(Color.White.copy(alpha = if (isScrubbing) 0.28f else 0.20f), Offset(padX, cy - th / 2f), Size(usableW, th), rad)
+            val actCol = if (isMixing) accent else rc.ink
+            drawRoundRect(rc.ink.copy(alpha = if (isScrubbing) 0.28f else 0.20f), Offset(padX, cy - th / 2f), Size(usableW, th), rad)
             val fillW = usableW * frac
             if (fillW > 0.5f) drawRoundRect(actCol, Offset(padX, cy - th / 2f), Size(fillW, th), rad)
             if (curMarker in 1L until curDur) drawCircle(accent, 2.8.dp.toPx(), Offset(padX + (curMarker.toFloat() / curDur).coerceIn(0f, 1f) * usableW, cy))
@@ -838,16 +843,16 @@ fun MinimalSeekbarControls(
         }
         Spacer(Modifier.height(4.dp))
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            LiveTimeText(smoothPosState, dragMsState, durationMs, false, false, Color.White.copy(alpha = 0.72f), FontWeight.Medium)
-            LiveTimeText(smoothPosState, dragMsState, durationMs, true, showRemaining, Color.White.copy(alpha = 0.58f), FontWeight.Medium)
+            LiveTimeText(smoothPosState, dragMsState, durationMs, false, false, rc.inkAlpha(0.74f), FontWeight.Medium)
+            LiveTimeText(smoothPosState, dragMsState, durationMs, true, showRemaining, rc.inkAlpha(0.58f), FontWeight.Medium)
         }
         Spacer(Modifier.height(12.dp))
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceEvenly) {
-            IconButton(onClick = onPrev, modifier = Modifier.size(48.dp)) { IconPrev(Color.White, 25.dp) }
-            Box(Modifier.size(62.dp).shadow(10.dp, CircleShape).clip(CircleShape).background(Color.White).clickable { onToggle() }, contentAlignment = Alignment.Center) {
-                MorphingPlayPauseIcon(isPlaying = isPlaying, tint = Color(0xFF0A0B0F), size = 27.dp)
+            IconButton(onClick = onPrev, modifier = Modifier.size(48.dp)) { IconPrev(rc.ink, 25.dp) }
+            Box(Modifier.size(62.dp).shadow(10.dp, CircleShape).clip(CircleShape).background(rc.primaryBtnBg).clickable { onToggle() }, contentAlignment = Alignment.Center) {
+                MorphingPlayPauseIcon(isPlaying = isPlaying, tint = rc.primaryBtnFg, size = 27.dp)
             }
-            IconButton(onClick = onNext, modifier = Modifier.size(48.dp)) { IconNext(Color.White, 25.dp) }
+            IconButton(onClick = onNext, modifier = Modifier.size(48.dp)) { IconNext(rc.ink, 25.dp) }
         }
     }
 }

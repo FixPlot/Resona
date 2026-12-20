@@ -38,7 +38,7 @@ internal fun PlayerActionRow(
     onOpenDeskMode: () -> Unit, onOpenLyrics: () -> Unit, onOpenEqualizer: () -> Unit,
     onOpenOutputSheet: () -> Unit, onOpenPcSettings: () -> Unit, modifier: Modifier = Modifier
 ) {
-    val s = LocalStrings.current; val ctx = LocalContext.current; val view = LocalView.current
+    val s = LocalStrings.current; val ctx = LocalContext.current; val view = LocalView.current; val rc = LocalResonaColors.current
     var showOrderMenu by remember { mutableStateOf(false) }
     val effectiveActions = remember(actions) { actions.distinct().take(5).let { if (it.size >= 3) it else DEFAULT_PLAYER_ACTIONS } }
 
@@ -82,7 +82,7 @@ internal fun PlayerActionRow(
                         contentAlignment = Alignment.Center
                     ) {
                         Box(Modifier.graphicsLayer { scaleX = heartScale; scaleY = heartScale }) {
-                            IconHeart(when { likeTarget == null -> Color.White.copy(alpha = 0.28f); isFavNow -> Color(0xFFF43F5E); else -> Color.White.copy(alpha = 0.68f) }, filled = isFavNow, size = iconSize)
+                            IconHeart(when { likeTarget == null -> rc.ink.copy(alpha = 0.28f); isFavNow -> Color(0xFFF43F5E); else -> rc.ink.copy(alpha = 0.68f) }, filled = isFavNow, size = iconSize)
                         }
                     }
                 }
@@ -100,7 +100,7 @@ internal fun PlayerActionRow(
                                 if (ctxCnt > 0) "${(st.queueIndex % ctxCnt) + 1} / $ctxCnt" else "${st.queueIndex + 1} / ${st.tracksCount}"
                             }
                         }
-                        Text(cntText, color = Color.White.copy(alpha = 0.9f), fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        Text(cntText, color = rc.ink.copy(alpha = 0.9f), fontSize = 12.sp, fontWeight = FontWeight.Bold)
                     }
                 }
                 PlayerActionSlot.SLEEP -> SleepTimerActionButton(
@@ -130,10 +130,10 @@ internal fun PlayerActionRow(
                         ),
                         contentAlignment = Alignment.Center
                     ) {
-                        if (unified.isPcRemote) IconCrossfade(if (unified.autoMix || unified.isMixing) accent else Color.White.copy(alpha = 0.50f), iconSize)
+                        if (unified.isPcRemote) IconCrossfade(if (unified.autoMix || unified.isMixing) accent else rc.ink.copy(alpha = 0.50f), iconSize)
                         else {
                             when (st.orderMode) {
-                                DjOrderMode.SEQUENTIAL -> IconShuffle(Color.White.copy(alpha = 0.42f), iconSize)
+                                DjOrderMode.SEQUENTIAL -> IconShuffle(rc.ink.copy(alpha = 0.42f), iconSize)
                                 DjOrderMode.SHUFFLE -> IconShuffle(accent, iconSize)
                                 DjOrderMode.SMART_SHUFFLE -> IconSmartShuffle(accent, iconSize + 1.dp)
                             }
@@ -153,25 +153,25 @@ internal fun PlayerActionRow(
                                 else onOpenLyrics()
                             },
                         contentAlignment = Alignment.Center
-                    ) { IconLyrics(when { unified.isPcRemote -> Color.White.copy(alpha = 0.30f); showInlineLyrics || hasLyr -> accent; else -> Color.White.copy(alpha = 0.72f) }, iconSize - 1.dp) }
+                    ) { IconLyrics(when { unified.isPcRemote -> rc.ink.copy(alpha = 0.30f); showInlineLyrics || hasLyr -> accent; else -> rc.ink.copy(alpha = 0.72f) }, iconSize - 1.dp) }
                 }
                 PlayerActionSlot.EQUALIZER -> Box(
                     Modifier.size(btnSize).clip(CircleShape)
                         .then(if (eqActive) Modifier.background(accent.copy(alpha = 0.16f)).border(0.7.dp, accent.copy(alpha = 0.46f), CircleShape) else Modifier)
                         .clickable { Haptics.tick(ctx, view); onOpenEqualizer() },
                     contentAlignment = Alignment.Center
-                ) { IconEqBars(if (eqActive) accent else Color.White.copy(alpha = 0.72f), iconSize) }
+                ) { IconEqBars(if (eqActive) accent else rc.ink.copy(alpha = 0.72f), iconSize) }
                 PlayerActionSlot.DESK_MODE -> Box(
                     Modifier.size(btnSize).clip(CircleShape).clickable { Haptics.snap(ctx, view); onOpenDeskMode() },
                     contentAlignment = Alignment.Center
-                ) { IconDeskMode(Color.White.copy(alpha = 0.76f), iconSize) }
+                ) { IconDeskMode(rc.ink.copy(alpha = 0.76f), iconSize) }
                 PlayerActionSlot.PC_CONNECT -> Box(
                     Modifier.size(btnSize).clip(CircleShape)
                         .then(if (unified.isPcRemote) Modifier.background(accent.copy(alpha = 0.18f)).border(0.8.dp, accent.copy(alpha = 0.52f), CircleShape) else Modifier)
                         .combinedClickable(onClick = { Haptics.tick(ctx, view); onOpenOutputSheet() }, onLongClick = { Haptics.snap(ctx, view); onOpenPcSettings() }),
                     contentAlignment = Alignment.Center
                 ) {
-                    IconLaptop(if (unified.isPcRemote || pcConnected) accent else Color.White.copy(alpha = 0.72f), iconSize)
+                    IconLaptop(if (unified.isPcRemote || pcConnected) accent else rc.ink.copy(alpha = 0.72f), iconSize)
                     if (pcConnected && !unified.isPcRemote) Box(Modifier.align(Alignment.TopEnd).padding(8.dp).size(6.dp).clip(CircleShape).background(Color(0xFF34D399)))
                 }
             }
@@ -197,22 +197,22 @@ private fun ActionSlotPreviewIcon(slot: PlayerActionSlot, tint: Color, accent: C
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun PlayerActionsCustomizerCard(theme: ThemeConfig, accent: Color) {
-    val en = LocalStrings.current.isEn; val ctx = LocalContext.current; val view = LocalView.current
+    val en = LocalStrings.current.isEn; val ctx = LocalContext.current; val view = LocalView.current; val rc = LocalResonaColors.current
     val cur = theme.playerActions.ifEmpty { DEFAULT_PLAYER_ACTIONS }
     var selectedSlot by remember { mutableStateOf<PlayerActionSlot?>(null) }
     LaunchedEffect(cur) { if (selectedSlot != null && selectedSlot !in cur) selectedSlot = null }
 
     Column(
         Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
-            .background(Color.White.copy(alpha = 0.045f))
-            .border(0.6.dp, Color.White.copy(alpha = 0.09f), RoundedCornerShape(14.dp))
+            .background(rc.cardBg)
+            .border(0.6.dp, rc.cardBorder, RoundedCornerShape(14.dp))
             .padding(horizontal = 14.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
             Column(Modifier.weight(1f)) {
-                Text((if (en) "Player Action Bar" else "Панель кнопок плеера").uppercase(), color = Color.White.copy(alpha = 0.46f), fontSize = 10.5.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.9.sp)
-                Text(if (en) "Choose 3–5 quick actions · tap preview to reorder" else "Выбери 3–5 кнопок · нажми на превью, чтобы двигать", color = Color.White.copy(alpha = 0.56f), fontSize = 11.sp)
+                Text((if (en) "Player Action Bar" else "Панель кнопок плеера").uppercase(), color = rc.ink.copy(alpha = 0.46f), fontSize = 10.5.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.9.sp)
+                Text(if (en) "Choose 3–5 quick actions · tap preview to reorder" else "Выбери 3–5 кнопок · нажми на превью, чтобы двигать", color = rc.ink.copy(alpha = 0.56f), fontSize = 11.sp)
             }
             if (cur != DEFAULT_PLAYER_ACTIONS) {
                 Text(
@@ -225,19 +225,19 @@ internal fun PlayerActionsCustomizerCard(theme: ThemeConfig, accent: Color) {
             }
         }
         Row(
-            Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Color.Black.copy(alpha = 0.28f))
-                .border(0.6.dp, Color.White.copy(alpha = 0.09f), RoundedCornerShape(14.dp)).padding(horizontal = 10.dp, vertical = 8.dp),
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(if (rc.isLight) rc.chipBg else Color.Black.copy(alpha = 0.28f))
+                .border(0.6.dp, rc.ink.copy(alpha = 0.09f), RoundedCornerShape(14.dp)).padding(horizontal = 10.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween
         ) {
             cur.forEach { slot ->
                 val isSel = selectedSlot == slot
                 Box(
                     Modifier.size(38.dp).clip(CircleShape)
-                        .background(if (isSel) accent.copy(alpha = 0.24f) else Color.White.copy(alpha = 0.06f))
-                        .border(if (isSel) 1.dp else 0.5.dp, if (isSel) accent else Color.White.copy(alpha = 0.10f), CircleShape)
+                        .background(if (isSel) accent.copy(alpha = 0.24f) else rc.ink.copy(alpha = 0.06f))
+                        .border(if (isSel) 1.dp else 0.5.dp, if (isSel) accent else rc.ink.copy(alpha = 0.10f), CircleShape)
                         .clickable { Haptics.tick(ctx, view); selectedSlot = if (isSel) null else slot },
                     contentAlignment = Alignment.Center
-                ) { ActionSlotPreviewIcon(slot, if (isSel) accent else Color.White.copy(alpha = 0.88f), accent) }
+                ) { ActionSlotPreviewIcon(slot, if (isSel) accent else rc.ink.copy(alpha = 0.88f), accent) }
             }
         }
         selectedSlot?.let { sel ->
@@ -251,21 +251,21 @@ internal fun PlayerActionsCustomizerCard(theme: ThemeConfig, accent: Color) {
                     Text("${idx + 1}. ${if (en) sel.en else sel.ru}", color = accent, fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         Box(
-                            Modifier.size(30.dp).clip(CircleShape).background(Color.White.copy(alpha = if (idx > 0) 0.12f else 0.04f))
+                            Modifier.size(30.dp).clip(CircleShape).background(rc.ink.copy(alpha = if (idx > 0) 0.12f else 0.04f))
                                 .clickable(enabled = idx > 0) {
                                     Haptics.tick(ctx, view); val m = cur.toMutableList()
                                     m[idx] = m[idx - 1].also { m[idx - 1] = m[idx] }
                                     ThemeStore.update { it.copy(playerActions = m) }
                                 }, contentAlignment = Alignment.Center
-                        ) { Text("←", color = Color.White.copy(alpha = if (idx > 0) 0.92f else 0.28f), fontSize = 13.sp, fontWeight = FontWeight.Bold) }
+                        ) { Text("←", color = rc.ink.copy(alpha = if (idx > 0) 0.92f else 0.28f), fontSize = 13.sp, fontWeight = FontWeight.Bold) }
                         Box(
-                            Modifier.size(30.dp).clip(CircleShape).background(Color.White.copy(alpha = if (idx < cur.lastIndex) 0.12f else 0.04f))
+                            Modifier.size(30.dp).clip(CircleShape).background(rc.ink.copy(alpha = if (idx < cur.lastIndex) 0.12f else 0.04f))
                                 .clickable(enabled = idx < cur.lastIndex) {
                                     Haptics.tick(ctx, view); val m = cur.toMutableList()
                                     m[idx] = m[idx + 1].also { m[idx + 1] = m[idx] }
                                     ThemeStore.update { it.copy(playerActions = m) }
                                 }, contentAlignment = Alignment.Center
-                        ) { Text("→", color = Color.White.copy(alpha = if (idx < cur.lastIndex) 0.92f else 0.28f), fontSize = 13.sp, fontWeight = FontWeight.Bold) }
+                        ) { Text("→", color = rc.ink.copy(alpha = if (idx < cur.lastIndex) 0.92f else 0.28f), fontSize = 13.sp, fontWeight = FontWeight.Bold) }
                     }
                 }
             }
@@ -275,8 +275,8 @@ internal fun PlayerActionsCustomizerCard(theme: ThemeConfig, accent: Color) {
                 val activeIdx = cur.indexOf(slot); val active = activeIdx >= 0
                 Row(
                     Modifier.clip(RoundedCornerShape(50))
-                        .background(if (active) accent.copy(alpha = 0.18f) else Color.White.copy(alpha = 0.06f))
-                        .border(0.7.dp, if (active) accent.copy(alpha = 0.55f) else Color.White.copy(alpha = 0.12f), RoundedCornerShape(50))
+                        .background(if (active) accent.copy(alpha = 0.18f) else rc.ink.copy(alpha = 0.06f))
+                        .border(0.7.dp, if (active) accent.copy(alpha = 0.55f) else rc.ink.copy(alpha = 0.12f), RoundedCornerShape(50))
                         .clickable {
                             Haptics.tick(ctx, view)
                             if (active) {
@@ -290,7 +290,7 @@ internal fun PlayerActionsCustomizerCard(theme: ThemeConfig, accent: Color) {
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     if (active) Text("${activeIdx + 1}", color = accent, fontSize = 10.5.sp, fontWeight = FontWeight.ExtraBold)
-                    Text(if (en) slot.en else slot.ru, color = if (active) Color.White else Color.White.copy(alpha = 0.68f), fontSize = 11.5.sp, fontWeight = if (active) FontWeight.Bold else FontWeight.Medium)
+                    Text(if (en) slot.en else slot.ru, color = if (active) rc.ink else rc.ink.copy(alpha = 0.68f), fontSize = 11.5.sp, fontWeight = if (active) FontWeight.Bold else FontWeight.Medium)
                 }
             }
         }

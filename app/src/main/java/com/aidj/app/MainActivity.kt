@@ -408,11 +408,19 @@ class MainActivity : ComponentActivity() {
                     labelSmall = d.labelSmall.copy(fontFamily = uiFontFamily)
                 )
             }
+            val isLightTheme = rememberIsLightTheme(themeCfg.themeMode)
+            val resonaColors = if (isLightTheme) LightResonaColors else DarkResonaColors
+            val appColorScheme = if (isLightTheme) {
+                lightColorScheme(background = resonaColors.bgBase, surface = resonaColors.dialogBg, onBackground = resonaColors.ink, onSurface = resonaColors.ink)
+            } else {
+                darkColorScheme(background = resonaColors.bgBase, surface = resonaColors.dialogBg, onBackground = resonaColors.ink, onSurface = resonaColors.ink)
+            }
+            CompositionLocalProvider(LocalResonaColors provides resonaColors) {
             MaterialTheme(
-                colorScheme = darkColorScheme(background = Color(0xFF0A0B0F), surface = Color(0xFF141720)),
+                colorScheme = appColorScheme,
                 typography = appTypography
             ) {
-                ProvideTextStyle(value = TextStyle(fontFamily = uiFontFamily)) {
+                ProvideTextStyle(value = TextStyle(fontFamily = uiFontFamily, color = resonaColors.ink)) {
                 DjScreen(
                     hasAudioPerm = hasAudioPermState.value,
                     isForeground = isAppForegroundState.value,
@@ -446,6 +454,7 @@ class MainActivity : ComponentActivity() {
                     onExportVisualizerPreset = { name, body -> pendingVisualizerExportText = body; visualizerExportLauncher.launch(name) }
                 )
                 }
+            }
             }
         }
     }

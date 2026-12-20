@@ -78,6 +78,7 @@ fun SettingsScreenContent(
     onOpenVisualizer: () -> Unit = {},
     onOpenPlayer: () -> Unit = {}
 ) {
+    val rc = LocalResonaColors.current
     val s = LocalStrings.current
     val en = s.isEn
     val ctx = LocalContext.current
@@ -130,7 +131,7 @@ fun SettingsScreenContent(
     Box(
         Modifier
             .fillMaxSize()
-            .background(Color(0xFF0A0D14).copy(alpha = if (theme.bottomGradStrength > 0 && theme.bottomGradForLists) 0.50f else 0.84f))
+            .background(rc.surface.copy(alpha = if (rc.isLight) (if (theme.bottomGradStrength > 0 && theme.bottomGradForLists) 0.78f else 0.94f) else if (theme.bottomGradStrength > 0 && theme.bottomGradForLists) 0.50f else 0.84f))
             .statusBarsPadding()
     ) {
         if (isLand) {
@@ -151,15 +152,15 @@ fun SettingsScreenContent(
                         onSelectSection(target)
                     }
                 }
-                Box(Modifier.fillMaxHeight().width(0.6.dp).background(Color.White.copy(alpha = 0.09f)))
+                Box(Modifier.fillMaxHeight().width(0.6.dp).background(rc.ink.copy(alpha = 0.09f)))
                 Column(Modifier.weight(0.59f).fillMaxHeight()) {
                     Row(
                         modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(sectionTitle(activeSec, en), color = Color.White, fontSize = 19.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(sectionTitle(activeSec, en), color = rc.ink, fontSize = 19.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
-                    Box(Modifier.fillMaxWidth().height(0.6.dp).background(Color.White.copy(alpha = 0.08f)))
+                    Box(Modifier.fillMaxWidth().height(0.6.dp).background(rc.ink.copy(alpha = 0.08f)))
                     AnimatedContent(
                         targetState = activeSec,
                         transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(120)) },
@@ -211,13 +212,13 @@ fun SettingsScreenContent(
                         ) {
                             Box(
                                 modifier = Modifier.size(36.dp).clip(CircleShape)
-                                    .background(Color.White.copy(alpha = 0.08f))
+                                    .background(rc.ink.copy(alpha = 0.08f))
                                     .clickable { Haptics.tick(ctx, view); onSelectSection(null) },
                                 contentAlignment = Alignment.Center
-                            ) { IconBack(Color.White, 19.dp) }
-                            Text(sectionTitle(cur, en), color = Color.White, fontSize = 19.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            ) { IconBack(rc.ink, 19.dp) }
+                            Text(sectionTitle(cur, en), color = rc.ink, fontSize = 19.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
-                        Box(Modifier.fillMaxWidth().height(0.6.dp).background(Color.White.copy(alpha = 0.08f)))
+                        Box(Modifier.fillMaxWidth().height(0.6.dp).background(rc.ink.copy(alpha = 0.08f)))
                         sectionBody(cur)
                     }
                 }
@@ -259,6 +260,7 @@ private fun SettingsRootMenu(
     onOpenVisualizer: () -> Unit = {},
     onOpen: (SettingsSection) -> Unit
 ) {
+    val rc = LocalResonaColors.current
     val s = LocalStrings.current
     val en = s.isEn
 
@@ -291,7 +293,7 @@ private fun SettingsRootMenu(
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-            Text(if (en) "Settings" else "Настройки", color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.Bold)
+            Text(if (en) "Settings" else "Настройки", color = rc.ink, fontSize = 24.sp, fontWeight = FontWeight.Bold)
             SettingsVersionBadgeSlot(accent = accent, onOpenUpdateSheet = onOpenUpdateSheet)
         }
 
@@ -353,7 +355,7 @@ private fun SettingsRootMenu(
         Spacer(Modifier.height(6.dp))
         Text(
             text = "C++ Engine v2 · 64-bit DSP · Lookahead Limiter" + if (st.activeOutputSpec.isNotBlank()) "\n${st.activeOutputSpec}" else "",
-            color = Color.White.copy(alpha = 0.36f),
+            color = rc.ink.copy(alpha = 0.36f),
             fontSize = 11.sp,
             lineHeight = 16.sp,
             modifier = Modifier.padding(horizontal = 6.dp)
@@ -364,6 +366,7 @@ private fun SettingsRootMenu(
 
 @Composable
 private fun SettingsVersionBadgeSlot(accent: Color, onOpenUpdateSheet: () -> Unit) {
+    val rc = LocalResonaColors.current
     val ctx = LocalContext.current
     val upd by AppUpdater.state.collectAsState()
     val pkgVer = remember(ctx) { runCatching { ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName ?: "" }.getOrDefault("") }
@@ -372,7 +375,7 @@ private fun SettingsVersionBadgeSlot(accent: Color, onOpenUpdateSheet: () -> Uni
         Row(
             modifier = Modifier
                 .clip(RoundedCornerShape(50))
-                .background(if (upd.hasUpdate) accent.copy(alpha = 0.22f) else Color.White.copy(alpha = 0.08f))
+                .background(if (upd.hasUpdate) accent.copy(alpha = 0.22f) else rc.ink.copy(alpha = 0.08f))
                 .border(0.7.dp, if (upd.hasUpdate) accent.copy(alpha = 0.6f) else Color.Transparent, RoundedCornerShape(50))
                 .clickable {
                     if (upd.latest == null && !upd.isChecking) AppUpdater.checkNow(ctx, silent = false)
@@ -390,6 +393,7 @@ private fun SettingsVersionBadgeSlot(accent: Color, onOpenUpdateSheet: () -> Uni
 
 @Composable
 private fun SettingsUpdateBannerSlot(en: Boolean, accent: Color, onOpenUpdateSheet: () -> Unit) {
+    val rc = LocalResonaColors.current
     val upd by AppUpdater.state.collectAsState()
     if (upd.hasUpdate && upd.latest != null) {
         Row(
@@ -406,7 +410,7 @@ private fun SettingsUpdateBannerSlot(en: Boolean, accent: Color, onOpenUpdateShe
             Column(Modifier.weight(1f).padding(end = 8.dp)) {
                 Text(
                     if (en) "Update available: ${upd.latest!!.tagName}" else "Доступна Resona ${upd.latest!!.tagName}",
-                    color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold
+                    color = rc.ink, fontSize = 14.sp, fontWeight = FontWeight.Bold
                 )
                 Text(
                     if (en) "Tap to see changelog and install APK" else "Нажми, чтобы посмотреть изменения и скачать APK",
@@ -420,6 +424,7 @@ private fun SettingsUpdateBannerSlot(en: Boolean, accent: Color, onOpenUpdateShe
 
 @Composable
 private fun SettingsAudioRowSlot(en: Boolean, accent: Color, selected: Boolean, onClick: () -> Unit) {
+    val rc = LocalResonaColors.current
     val eq by EqStore.config.collectAsState()
     val sub = remember(eq.driver, eq.dvcEnabled, eq.aaudioExclusive) {
         buildString {
@@ -433,6 +438,7 @@ private fun SettingsAudioRowSlot(en: Boolean, accent: Color, selected: Boolean, 
 
 @Composable
 private fun SettingsLibraryRowSlot(tracksCount: Int, indexedCount: Int, en: Boolean, accent: Color, selected: Boolean, onClick: () -> Unit) {
+    val rc = LocalResonaColors.current
     val libAi by LibraryAiStore.config.collectAsState()
     val ana by TrackAnalyzer.state.collectAsState()
     val sub = when {
@@ -445,6 +451,7 @@ private fun SettingsLibraryRowSlot(tracksCount: Int, indexedCount: Int, en: Bool
 
 @Composable
 private fun SettingsVisualizerRowSlot(en: Boolean, accent: Color, onClick: () -> Unit) {
+    val rc = LocalResonaColors.current
     val visCfg by VisualizerStore.config.collectAsState()
     val visPresets by VisualizerStore.presets.collectAsState()
     val activeVis = remember(visCfg.activePresetId, visPresets) { VisualizerStore.activePreset(visCfg, visPresets) }
@@ -462,6 +469,7 @@ private fun SettingsVisualizerRowSlot(en: Boolean, accent: Color, onClick: () ->
 
 @Composable
 private fun SettingsLyricsRowSlot(theme: ThemeConfig, en: Boolean, accent: Color, selected: Boolean, onClick: () -> Unit) {
+    val rc = LocalResonaColors.current
     val trCfg by LyricsTranslateStore.config.collectAsState()
     val sub = remember(theme.lyricsOnlineRich, theme.lyricsOffsetMs, trCfg.provider, trCfg.autoTranslate, en) {
         buildString {
@@ -476,6 +484,7 @@ private fun SettingsLyricsRowSlot(theme: ThemeConfig, en: Boolean, accent: Color
 
 @Composable
 private fun SettingsAiDjRowSlot(s: Strings, en: Boolean, accent: Color, selected: Boolean, onClick: () -> Unit) {
+    val rc = LocalResonaColors.current
     val ai by AiDjStore.config.collectAsState()
     val sub = if (ai.enabled) (if (en) "On · " else "Вкл · ") + s.personaLabel(ai.persona)
     else (if (en) "Off · Optional AI voice host" else "Выкл · Голосовой ведущий (Deck C)")
@@ -484,6 +493,7 @@ private fun SettingsAiDjRowSlot(s: Strings, en: Boolean, accent: Color, selected
 
 @Composable
 private fun SettingsRadioRowSlot(en: Boolean, accent: Color, selected: Boolean, onClick: () -> Unit) {
+    val rc = LocalResonaColors.current
     val radio by RadioStore.config.collectAsState()
     val sub = when (radio.mode) {
         RadioMode.MIX -> if (en) "Mix 1:${radio.mixEveryN}" else "Микс 1:${radio.mixEveryN}"
@@ -495,6 +505,7 @@ private fun SettingsRadioRowSlot(en: Boolean, accent: Color, selected: Boolean, 
 
 @Composable
 private fun SettingsLocalStatsRowSlot(en: Boolean, accent: Color, selected: Boolean, onClick: () -> Unit) {
+    val rc = LocalResonaColors.current
     val localHist by LocalStatsStore.events.collectAsState()
     val sub = if (localHist.isNotEmpty()) {
         if (en) "${localHist.size} plays · charts & history" else "${localHist.size} просл. · графики и хронология"
@@ -504,6 +515,7 @@ private fun SettingsLocalStatsRowSlot(en: Boolean, accent: Color, selected: Bool
 
 @Composable
 private fun SettingsLastFmRowSlot(en: Boolean, accent: Color, selected: Boolean, onClick: () -> Unit) {
+    val rc = LocalResonaColors.current
     val lfm by LastFmStore.state.collectAsState()
     val sub = if (lfm.profile != null) {
         "@${lfm.profile!!.username}" + if (lfm.isScrobbleAuthorized && lfm.scrobbleEnabled) (if (en) " · Scrobbling" else " · Скробблинг") else ""
@@ -513,6 +525,7 @@ private fun SettingsLastFmRowSlot(en: Boolean, accent: Color, selected: Boolean,
 
 @Composable
 private fun SettingsPcConnectRowSlot(en: Boolean, accent: Color, selected: Boolean, onClick: () -> Unit) {
+    val rc = LocalResonaColors.current
     val conn by PhoneConnectManager.state.collectAsState()
     val sub = when {
         conn.pcConnected -> conn.pcState.deviceName
@@ -524,6 +537,7 @@ private fun SettingsPcConnectRowSlot(en: Boolean, accent: Color, selected: Boole
 
 @Composable
 private fun SettingsAppSystemRowSlot(en: Boolean, accent: Color, selected: Boolean, onClick: () -> Unit) {
+    val rc = LocalResonaColors.current
     val upd by AppUpdater.state.collectAsState()
     val sub = when {
         upd.hasUpdate && upd.latest != null -> if (en) "New version ${upd.latest!!.tagName} · Backup .json" else "Новое обновление ${upd.latest!!.tagName} · Бэкап"
@@ -534,6 +548,7 @@ private fun SettingsAppSystemRowSlot(en: Boolean, accent: Color, selected: Boole
 
 @Composable
 private fun SettingsAppIconRowSlot(en: Boolean, accent: Color, selected: Boolean, onClick: () -> Unit) {
+    val rc = LocalResonaColors.current
     val appId by AppIconManager.state.collectAsState()
     SettingsMenuRow(
         title = sectionTitle(SettingsSection.APP_ICON, en),
@@ -548,6 +563,7 @@ private fun SettingsAppIconRowSlot(en: Boolean, accent: Color, selected: Boolean
 
 @Composable
 private fun SettingsPluginsRowSlot(en: Boolean, accent: Color, selected: Boolean, onClick: () -> Unit) {
+    val rc = LocalResonaColors.current
     val plugSt by PluginManager.state.collectAsState()
     val sub = if (plugSt.installed.isNotEmpty()) {
         val onCnt = plugSt.installed.count { it.enabled }
@@ -568,9 +584,10 @@ private fun SettingsPluginsRowSlot(en: Boolean, accent: Color, selected: Boolean
 
 @Composable
 private fun SettingsGroupHeader(title: String) {
+    val rc = LocalResonaColors.current
     Text(
         text = title,
-        color = Color.White.copy(alpha = 0.48f),
+        color = rc.ink.copy(alpha = 0.48f),
         fontSize = 11.sp,
         fontWeight = FontWeight.Bold,
         letterSpacing = 1.0.sp,
@@ -580,17 +597,19 @@ private fun SettingsGroupHeader(title: String) {
 
 @Composable
 private fun SettingsCategoryGroup(content: @Composable ColumnScope.() -> Unit) {
+    val rc = LocalResonaColors.current
     Column(
         Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))
-            .background(Color.White.copy(alpha = 0.045f))
-            .border(0.6.dp, Color.White.copy(alpha = 0.09f), RoundedCornerShape(16.dp)),
+            .background(rc.cardBg)
+            .border(0.6.dp, rc.cardBorder, RoundedCornerShape(16.dp)),
         content = content
     )
 }
 
 @Composable
 private fun SettingsDivider() {
-    Box(Modifier.fillMaxWidth().padding(start = 60.dp).height(0.6.dp).background(Color.White.copy(alpha = 0.07f)))
+    val rc = LocalResonaColors.current
+    Box(Modifier.fillMaxWidth().padding(start = 60.dp).height(0.6.dp).background(rc.ink.copy(alpha = 0.07f)))
 }
 
 @Composable
@@ -603,6 +622,7 @@ private fun SettingsMenuRow(
     icon: @Composable () -> Unit,
     onClick: () -> Unit
 ) {
+    val rc = LocalResonaColors.current
     Row(
         modifier = Modifier.fillMaxWidth()
             .background(if (selected) accent.copy(alpha = 0.14f) else Color.Transparent)
@@ -618,17 +638,18 @@ private fun SettingsMenuRow(
         ) { icon() }
         Column(Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(title, color = Color.White, fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(title, color = rc.ink, fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 if (active) Box(Modifier.size(6.dp).clip(CircleShape).background(accent))
             }
-            Text(subtitle, color = Color.White.copy(alpha = 0.56f), fontSize = 11.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(subtitle, color = rc.ink.copy(alpha = 0.56f), fontSize = 11.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
-        IconChevronRight(Color.White.copy(alpha = 0.42f), 16.dp)
+        IconChevronRight(rc.ink.copy(alpha = 0.42f), 16.dp)
     }
 }
 
 @Composable
 private fun AppearanceSettingsContent(theme: ThemeConfig, accent: Color, onOpenColorPicker: () -> Unit, onOpenAccentPicker: () -> Unit) {
+    val rc = LocalResonaColors.current
     val s = LocalStrings.current
     val en = s.isEn
     val ctx = LocalContext.current
@@ -650,6 +671,16 @@ private fun AppearanceSettingsContent(theme: ThemeConfig, accent: Color, onOpenC
             SectionLabel(s.appLanguage)
             SegmentedChoice(listOf(AppLanguage.RU to "Русский", AppLanguage.EN to "English"), theme.appLanguage, accent) { lang -> ThemeStore.update { it.copy(appLanguage = lang) } }
             Spacer(Modifier.height(10.dp))
+            SectionLabel(if (en) "Appearance" else "Тема оформления")
+            SegmentedChoice(
+                listOf(
+                    AppThemeMode.DARK to (if (en) "Dark" else "Тёмная"),
+                    AppThemeMode.LIGHT to (if (en) "Light" else "Светлая"),
+                    AppThemeMode.SYSTEM to (if (en) "System" else "Система")
+                ),
+                theme.themeMode, accent
+            ) { tm -> ThemeStore.update { it.copy(themeMode = tm) } }
+            Spacer(Modifier.height(10.dp))
             SectionLabel(s.colorPalette)
             SegmentedChoice(
                 listOf(
@@ -666,15 +697,15 @@ private fun AppearanceSettingsContent(theme: ThemeConfig, accent: Color, onOpenC
                 val accHex = String.format(Locale.US, "#%06X", theme.customAccentColor and 0xFFFFFF)
                 Row(
                     modifier = Modifier.fillMaxWidth().padding(top = 8.dp).clip(RoundedCornerShape(12.dp))
-                        .background(Color.White.copy(alpha = 0.05f)).border(0.6.dp, Color.White.copy(alpha = 0.10f), RoundedCornerShape(12.dp))
+                        .background(rc.ink.copy(alpha = 0.05f)).border(0.6.dp, rc.ink.copy(alpha = 0.10f), RoundedCornerShape(12.dp))
                         .clickable { Haptics.tick(ctx, view); onOpenAccentPicker() }.padding(horizontal = 12.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Column(Modifier.weight(1f)) {
-                        Text(if (en) "Accent color" else "Цвет акцента", color = Color.White, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold)
-                        Text(accHex, color = Color.White.copy(alpha = 0.56f), fontSize = 11.sp)
+                        Text(if (en) "Accent color" else "Цвет акцента", color = rc.ink, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold)
+                        Text(accHex, color = rc.ink.copy(alpha = 0.56f), fontSize = 11.sp)
                     }
-                    Box(Modifier.width(40.dp).height(22.dp).clip(RoundedCornerShape(50)).background(accPreview).border(0.8.dp, Color.White.copy(alpha = 0.25f), RoundedCornerShape(50)))
+                    Box(Modifier.width(40.dp).height(22.dp).clip(RoundedCornerShape(50)).background(accPreview).border(0.8.dp, rc.ink.copy(alpha = 0.25f), RoundedCornerShape(50)))
                 }
             }
             Spacer(Modifier.height(10.dp))
@@ -706,15 +737,15 @@ private fun AppearanceSettingsContent(theme: ThemeConfig, accent: Color, onOpenC
                     val colorLabel = if (theme.bottomGradColor == 0) (if (s.isEn) "Auto · Cover" else "Авто · Обложка") else String.format(Locale.US, "#%06X", theme.bottomGradColor and 0xFFFFFF)
                     Row(
                         modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp).clip(RoundedCornerShape(12.dp))
-                            .background(Color.White.copy(alpha = 0.05f)).border(0.6.dp, Color.White.copy(alpha = 0.10f), RoundedCornerShape(12.dp))
+                            .background(rc.ink.copy(alpha = 0.05f)).border(0.6.dp, rc.ink.copy(alpha = 0.10f), RoundedCornerShape(12.dp))
                             .clickable { onOpenColorPicker() }.padding(horizontal = 12.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Column(Modifier.weight(1f)) {
-                            Text(if (s.isEn) "Bottom gradient color" else "Цвет нижнего градиента", color = Color.White, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold)
-                            Text(colorLabel, color = Color.White.copy(alpha = 0.56f), fontSize = 11.sp)
+                            Text(if (s.isEn) "Bottom gradient color" else "Цвет нижнего градиента", color = rc.ink, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold)
+                            Text(colorLabel, color = rc.ink.copy(alpha = 0.56f), fontSize = 11.sp)
                         }
-                        Box(Modifier.width(40.dp).height(22.dp).clip(RoundedCornerShape(50)).background(previewCol).border(0.8.dp, Color.White.copy(alpha = 0.25f), RoundedCornerShape(50)))
+                        Box(Modifier.width(40.dp).height(22.dp).clip(RoundedCornerShape(50)).background(previewCol).border(0.8.dp, rc.ink.copy(alpha = 0.25f), RoundedCornerShape(50)))
                     }
                     ToggleRow(if (s.isEn) "Gradient for lists & EQ" else "Градиент в списках и EQ", if (s.isEn) "Apply to library, search & equalizer" else "Применять в библиотеке, поиске и EQ", theme.bottomGradForLists, accent) { v -> ThemeStore.update { it.copy(bottomGradForLists = v) } }
                 }
@@ -772,18 +803,18 @@ private fun AppearanceSettingsContent(theme: ThemeConfig, accent: Color, onOpenC
             AnimatedVisibility(visible = theme.lyricsFontFamily == LyricsFontFamily.CUSTOM) {
                 Row(
                     Modifier.fillMaxWidth().padding(top = 8.dp).clip(RoundedCornerShape(12.dp))
-                        .background(Color.White.copy(alpha = 0.06f)).border(0.6.dp, accent.copy(alpha = 0.35f), RoundedCornerShape(12.dp))
+                        .background(rc.ink.copy(alpha = 0.06f)).border(0.6.dp, accent.copy(alpha = 0.35f), RoundedCornerShape(12.dp))
                         .clickable { Haptics.tick(ctx, view); fontPicker.launch(arrayOf("*/*")) }
                         .padding(horizontal = 12.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Column(Modifier.weight(1f).padding(end = 8.dp)) {
-                        Text(customFontName.ifBlank { if (en) "No font selected" else "Шрифт не выбран" }, color = Color.White, fontSize = 12.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(customFontName.ifBlank { if (en) "No font selected" else "Шрифт не выбран" }, color = rc.ink, fontSize = 12.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Text(if (en) "Tap to pick .ttf or .otf file" else "Нажми, чтобы выбрать .ttf или .otf", color = accent, fontSize = 11.sp)
                     }
                     if (customFontName.isNotBlank()) {
                         Box(
-                            Modifier.size(28.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.09f))
+                            Modifier.size(28.dp).clip(CircleShape).background(rc.ink.copy(alpha = 0.09f))
                                 .clickable { Haptics.tick(ctx, view); CustomLyricsFontStore.clear(ctx); ThemeStore.update { it.copy(lyricsFontFamily = LyricsFontFamily.SYSTEM) } },
                             contentAlignment = Alignment.Center
                         ) { IconClose(Color(0xFFF87171), 12.dp) }
@@ -819,23 +850,24 @@ private fun AppearanceSettingsContent(theme: ThemeConfig, accent: Color, onOpenC
         }
 
         Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
-            TextButton(onClick = { ThemeStore.reset() }) { Text(s.resetTheme, color = Color.White.copy(alpha = 0.65f)) }
+            TextButton(onClick = { ThemeStore.reset() }) { Text(s.resetTheme, color = rc.ink.copy(alpha = 0.65f)) }
         }
     }
 }
 
 @Composable
 private fun SettingsCard(title: String? = null, content: @Composable ColumnScope.() -> Unit) {
+    val rc = LocalResonaColors.current
     Column(
         Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
-            .background(Color.White.copy(alpha = 0.045f))
-            .border(0.6.dp, Color.White.copy(alpha = 0.09f), RoundedCornerShape(14.dp))
+            .background(rc.cardBg)
+            .border(0.6.dp, rc.cardBorder, RoundedCornerShape(14.dp))
             .padding(horizontal = 14.dp, vertical = 12.dp)
     ) {
         if (!title.isNullOrBlank()) {
             Text(
                 text = title.uppercase(Locale.getDefault()),
-                color = Color.White.copy(alpha = 0.46f),
+                color = rc.ink.copy(alpha = 0.46f),
                 fontSize = 10.5.sp,
                 fontWeight = FontWeight.Bold,
                 letterSpacing = 0.9.sp,
@@ -848,6 +880,7 @@ private fun SettingsCard(title: String? = null, content: @Composable ColumnScope
 
 @Composable
 private fun AudioOutputSettingsContent(st: DjUiState, accent: Color) {
+    val rc = LocalResonaColors.current
     val en = LocalStrings.current.isEn
     val ctx = LocalContext.current
     val view = LocalView.current
@@ -928,7 +961,7 @@ private fun AudioOutputSettingsContent(st: DjUiState, accent: Color) {
                         Text(modeTag, color = stCol, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
                         Text(
                             if (dvcHeadroom > 0.1f) String.format(Locale.US, "+%.1f dB Headroom", dvcHeadroom) else "0 dBFS · No System FX",
-                            color = if (dvcHeadroom > 0.1f) stCol else Color.White.copy(alpha = 0.65f),
+                            color = if (dvcHeadroom > 0.1f) stCol else rc.ink.copy(alpha = 0.65f),
                             fontSize = 10.5.sp, fontWeight = if (dvcHeadroom > 0.1f) FontWeight.Bold else FontWeight.Normal
                         )
                     }
@@ -942,8 +975,8 @@ private fun AudioOutputSettingsContent(st: DjUiState, accent: Color) {
                     }
                     Row(
                         Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
-                            .background(Color.White.copy(alpha = 0.05f))
-                            .border(0.6.dp, if (activeRoute == AudioOutputRoute.BLUETOOTH) accent.copy(alpha = 0.42f) else Color.White.copy(alpha = 0.11f), RoundedCornerShape(10.dp))
+                            .background(rc.ink.copy(alpha = 0.05f))
+                            .border(0.6.dp, if (activeRoute == AudioOutputRoute.BLUETOOTH) accent.copy(alpha = 0.42f) else rc.ink.copy(alpha = 0.11f), RoundedCornerShape(10.dp))
                             .clickable {
                                 Haptics.tick(ctx, view)
                                 val opened = runCatching {
@@ -972,15 +1005,15 @@ private fun AudioOutputSettingsContent(st: DjUiState, accent: Color) {
                         Column(Modifier.weight(1f).padding(end = 8.dp)) {
                             Text(
                                 if (en) "Bluetooth Absolute Volume" else "Абсолютная громкость Bluetooth",
-                                color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold
+                                color = rc.ink, fontSize = 12.sp, fontWeight = FontWeight.SemiBold
                             )
                             Text(
                                 if (en) "Open Developer Options → Disable absolute volume for max BT headroom"
                                 else "Открыть «Для разработчиков» → отключить для макс. запаса на BT",
-                                color = Color.White.copy(alpha = 0.56f), fontSize = 10.5.sp, lineHeight = 14.sp
+                                color = rc.ink.copy(alpha = 0.56f), fontSize = 10.5.sp, lineHeight = 14.sp
                             )
                         }
-                        IconChevronRight(if (activeRoute == AudioOutputRoute.BLUETOOTH) accent else Color.White.copy(alpha = 0.55f), 15.dp)
+                        IconChevronRight(if (activeRoute == AudioOutputRoute.BLUETOOTH) accent else rc.ink.copy(alpha = 0.55f), 15.dp)
                     }
                 }
             }
@@ -1014,6 +1047,7 @@ private fun AudioOutputSettingsContent(st: DjUiState, accent: Color) {
 
 @Composable
 private fun MixerSettingsContent(st: DjUiState, accent: Color) {
+    val rc = LocalResonaColors.current
     val s = LocalStrings.current
     val ctx = LocalContext.current
     val view = LocalView.current
@@ -1038,7 +1072,7 @@ private fun MixerSettingsContent(st: DjUiState, accent: Color) {
                             MixLengthMode.CLUB_MID -> if (s.isEn) "Mixes mid-track on breakdowns (~45–65%) & skips long intros" else "Сводит в середине на яме (~45–65%) и пропускает долгие интро"
                             MixLengthMode.DYNAMIC_AI -> if (s.isEn) "Plays favorites in full, cuts other tracks mid-way (AI-directed when enabled)" else "Избранное и хиты доигрывает до конца, остальные перехватывает в середине"
                         },
-                        color = Color.White.copy(alpha = 0.52f),
+                        color = rc.ink.copy(alpha = 0.52f),
                         fontSize = 11.sp,
                         modifier = Modifier.padding(top = 5.dp)
                     )
@@ -1057,7 +1091,7 @@ private fun MixerSettingsContent(st: DjUiState, accent: Color) {
                             MixFxProfile.SMOOTH -> if (s.isEn) "Musical blends, soft filters & airy echo — no abrupt tape stops" else "Мягкие музыкальные стыки и лёгкое эхо — без резких тормозов пластинки"
                             MixFxProfile.CLUB_FX -> if (s.isEn) "Adds resonant sweeps, drop swaps & occasional tape stops" else "Добавляет резонансные фильтры, drop swap и редкий tape stop"
                         },
-                        color = Color.White.copy(alpha = 0.52f),
+                        color = rc.ink.copy(alpha = 0.52f),
                         fontSize = 11.sp,
                         modifier = Modifier.padding(top = 5.dp)
                     )
@@ -1087,7 +1121,7 @@ private fun MixerSettingsContent(st: DjUiState, accent: Color) {
                     DjDiscoveryMode.FRESH -> if (s.isEn) "Pushes down overplayed hits, surfaces fresh & forgotten tracks" else "Прижимает заезженный Топ-100, поднимает новое и забытое"
                     DjDiscoveryMode.FAVORITES -> if (s.isEn) "Boosts loved & Top-100 tracks while keeping anti-repeat cooldowns" else "Приоритет избранному и Топ-100, но без повторов подряд"
                 },
-                color = Color.White.copy(alpha = 0.52f),
+                color = rc.ink.copy(alpha = 0.52f),
                 fontSize = 11.sp,
                 modifier = Modifier.padding(top = 5.dp, bottom = 6.dp)
             )
@@ -1124,6 +1158,7 @@ private fun LibrarySettingsContent(
     onImportIndex: () -> Unit,
     onRescan: () -> Unit
 ) {
+    val rc = LocalResonaColors.current
     val s = LocalStrings.current
     val ctx = LocalContext.current
     val folderLabel = remember(st.tracksCount, theme.appLanguage) { TrackRepository.folderSummary(ctx) }
@@ -1131,18 +1166,18 @@ private fun LibrarySettingsContent(
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Row(
             modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
-                .background(Color.White.copy(alpha = 0.05f))
-                .border(0.6.dp, Color.White.copy(alpha = 0.10f), RoundedCornerShape(14.dp))
+                .background(rc.ink.copy(alpha = 0.05f))
+                .border(0.6.dp, rc.ink.copy(alpha = 0.10f), RoundedCornerShape(14.dp))
                 .clickable { onOpenFolders() }
                 .padding(horizontal = 14.dp, vertical = 14.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
             Column(Modifier.weight(1f)) {
-                Text(s.musicFolders, color = Color.White, fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold)
+                Text(s.musicFolders, color = rc.ink, fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold)
                 Text(folderLabel, color = accent, fontSize = 11.5.sp, fontWeight = FontWeight.Medium)
             }
-            Text(s.selectArrow, color = Color.White.copy(alpha = 0.72f), fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+            Text(s.selectArrow, color = rc.ink.copy(alpha = 0.72f), fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
         }
 
         AudioAnalyzerCard(st, accent)
@@ -1150,11 +1185,11 @@ private fun LibrarySettingsContent(
         LibraryAiSettingsCard(st, accent)
 
         SettingsCard {
-            Text("BPM: ${st.indexedCount} / ${st.tracksCount} · EQ: ${if (st.eqSessionCount > 0) s.eqActive else s.eqWaiting}", color = Color.White.copy(alpha = 0.65f), fontSize = 12.sp)
+            Text("BPM: ${st.indexedCount} / ${st.tracksCount} · EQ: ${if (st.eqSessionCount > 0) s.eqActive else s.eqWaiting}", color = rc.ink.copy(alpha = 0.65f), fontSize = 12.sp)
             Spacer(Modifier.height(8.dp))
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                OutlinedButton(onClick = onImportIndex, modifier = Modifier.weight(1f)) { Text(s.indexJsonBtn, color = Color.White, fontSize = 12.5.sp) }
-                Button(onClick = onRescan, modifier = Modifier.weight(1f), colors = ButtonDefaults.buttonColors(containerColor = accent)) { Text(s.refreshBtn, color = Color(0xFF0A0B0F), fontWeight = FontWeight.Bold, fontSize = 12.5.sp) }
+                OutlinedButton(onClick = onImportIndex, modifier = Modifier.weight(1f)) { Text(s.indexJsonBtn, color = rc.ink, fontSize = 12.5.sp) }
+                Button(onClick = onRescan, modifier = Modifier.weight(1f), colors = ButtonDefaults.buttonColors(containerColor = accent)) { Text(s.refreshBtn, color = onAccentColor(accent), fontWeight = FontWeight.Bold, fontSize = 12.5.sp) }
             }
         }
     }
@@ -1167,6 +1202,7 @@ private fun AppSystemSettingsContent(
     onImportBackup: () -> Unit,
     onOpenUpdateSheet: () -> Unit
 ) {
+    val rc = LocalResonaColors.current
     val en = LocalStrings.current.isEn
     val ctx = LocalContext.current
     val view = LocalView.current
@@ -1180,7 +1216,7 @@ private fun AppSystemSettingsContent(
                 Column(Modifier.weight(1f).padding(end = 8.dp)) {
                     Text(
                         if (en) "App Updates (GitHub)" else "Обновления (GitHub Releases)",
-                        color = Color.White, fontSize = 14.5.sp, fontWeight = FontWeight.Bold
+                        color = rc.ink, fontSize = 14.5.sp, fontWeight = FontWeight.Bold
                     )
                     Text(
                         when {
@@ -1192,7 +1228,7 @@ private fun AppSystemSettingsContent(
                         color = when {
                             upd.hasUpdate -> accent
                             upd.lastError != null -> Color(0xFFF87171)
-                            else -> Color.White.copy(alpha = 0.58f)
+                            else -> rc.ink.copy(alpha = 0.58f)
                         },
                         fontSize = 11.5.sp
                     )
@@ -1218,13 +1254,13 @@ private fun AppSystemSettingsContent(
                     Text(
                         if (upd.hasUpdate && upd.latest != null) (if (en) "Update ${upd.latest!!.tagName}" else "Обновить ${upd.latest!!.tagName}")
                         else (if (en) "Check for updates" else "Проверить обновления"),
-                        color = Color(0xFF0A0B0F), fontSize = 12.5.sp, fontWeight = FontWeight.Bold, maxLines = 1
+                        color = onAccentColor(accent), fontSize = 12.5.sp, fontWeight = FontWeight.Bold, maxLines = 1
                     )
                 }
                 OutlinedButton(
                     onClick = { Haptics.tick(ctx, view); AppUpdater.openReleasePage(ctx) },
                     modifier = Modifier.weight(0.75f)
-                ) { Text("GitHub", color = Color.White, fontSize = 12.5.sp) }
+                ) { Text("GitHub", color = rc.ink, fontSize = 12.5.sp) }
             }
             Spacer(Modifier.height(6.dp))
             ToggleRow(
@@ -1238,13 +1274,13 @@ private fun AppSystemSettingsContent(
         SettingsCard {
             Text(
                 if (en) "One-file Backup & Restore" else "Бэкап и восстановление в один файл",
-                color = Color.White, fontSize = 14.5.sp, fontWeight = FontWeight.Bold
+                color = rc.ink, fontSize = 14.5.sp, fontWeight = FontWeight.Bold
             )
             Spacer(Modifier.height(4.dp))
             Text(
                 if (en) "Saves theme, EQ/DSP & device profiles, presets, mixer, folders, custom playlists, favorites, listening stats, AI DJ & Radio into a single portable .json file."
                 else "Сохраняет тему, EQ/DSP и профили устройств, пресеты, микшер, папки, свои плейлисты, избранное, статистику, AI DJ и Радио в один портативный .json файл.",
-                color = Color.White.copy(alpha = 0.60f), fontSize = 11.5.sp, lineHeight = 16.sp
+                color = rc.ink.copy(alpha = 0.60f), fontSize = 11.5.sp, lineHeight = 16.sp
             )
             Spacer(Modifier.height(6.dp))
             ToggleRow(
@@ -1261,13 +1297,13 @@ private fun AppSystemSettingsContent(
                     colors = ButtonDefaults.buttonColors(containerColor = accent),
                     modifier = Modifier.weight(1f)
                 ) {
-                    Text(if (en) "Export .json" else "Экспорт .json", color = Color(0xFF0A0B0F), fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
+                    Text(if (en) "Export .json" else "Экспорт .json", color = onAccentColor(accent), fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
                 }
                 OutlinedButton(
                     onClick = { Haptics.tick(ctx, view); onImportBackup() },
                     modifier = Modifier.weight(1f)
                 ) {
-                    Text(if (en) "Import .json" else "Импорт .json", color = Color.White, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+                    Text(if (en) "Import .json" else "Импорт .json", color = rc.ink, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
                 }
             }
         }

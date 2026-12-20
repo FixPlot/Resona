@@ -63,6 +63,7 @@ fun BottomGradientColorDialog(
     val ctx = LocalContext.current
     val view = LocalView.current
     val en = LocalStrings.current.isEn
+    val rc = LocalResonaColors.current
     val swatches = remember(ctx) { loadMaterialYouSwatches(ctx) }
 
     val startArgb = if (initialArgb != 0) initialArgb else fallbackCoverColor.toArgb()
@@ -86,15 +87,15 @@ fun BottomGradientColorDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = Color(0xFF141824),
-        titleContentColor = Color.White,
-        textContentColor = Color.White,
+        containerColor = rc.dialogBg,
+        titleContentColor = rc.ink,
+        textContentColor = rc.ink,
         title = {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
                 Text(titleText ?: (if (en) "Gradient Color" else "Цвет градиента"), fontSize = 16.sp, fontWeight = FontWeight.Bold)
                 if (allowAuto) Box(
                     modifier = Modifier.clip(RoundedCornerShape(50))
-                        .background(if (isAuto) accent else Color.White.copy(alpha = 0.10f))
+                        .background(if (isAuto) accent else rc.chipBg)
                         .clickable {
                             Haptics.tick(ctx, view)
                             isAuto = true
@@ -107,7 +108,7 @@ fun BottomGradientColorDialog(
                 ) {
                     Text(
                         if (en) "Auto · Cover" else "Авто · Обложка",
-                        color = if (isAuto) Color(0xFF0A0B0F) else Color.White.copy(alpha = 0.82f),
+                        color = if (isAuto) onAccentColor(accent) else rc.inkAlpha(0.82f),
                         fontSize = 10.5.sp, fontWeight = FontWeight.Bold
                     )
                 }
@@ -199,12 +200,12 @@ fun BottomGradientColorDialog(
                                 }
                             }
                         },
-                        prefix = { Text("#", color = Color.White.copy(alpha = 0.5f), fontSize = 13.sp) },
+                        prefix = { Text("#", color = rc.inkAlpha(0.5f), fontSize = 13.sp) },
                         singleLine = true,
                         shape = RoundedCornerShape(10.dp),
                         colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = accent, unfocusedBorderColor = Color.White.copy(alpha = 0.2f),
-                            focusedTextColor = Color.White, unfocusedTextColor = Color.White, cursorColor = accent
+                            focusedBorderColor = accent, unfocusedBorderColor = rc.inkAlpha(0.22f),
+                            focusedTextColor = rc.ink, unfocusedTextColor = rc.ink, cursorColor = accent
                         ),
                         modifier = Modifier.weight(1f)
                     )
@@ -213,7 +214,7 @@ fun BottomGradientColorDialog(
                 Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(
                         if (en) "Material You colors" else "Цвета Material You",
-                        color = Color.White.copy(alpha = 0.62f), fontSize = 11.sp, fontWeight = FontWeight.Medium
+                        color = rc.inkAlpha(0.62f), fontSize = 11.sp, fontWeight = FontWeight.Medium
                     )
                     swatches.forEach { row ->
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
@@ -224,7 +225,7 @@ fun BottomGradientColorDialog(
                                         .background(Color(argb))
                                         .border(
                                             if (sel) 2.2.dp else 0.6.dp,
-                                            if (sel) Color.White else Color.White.copy(alpha = 0.16f),
+                                            if (sel) rc.ink else rc.inkAlpha(0.18f),
                                             CircleShape
                                         )
                                         .clickable {
@@ -246,11 +247,11 @@ fun BottomGradientColorDialog(
                     onDismiss()
                 },
                 colors = ButtonDefaults.buttonColors(containerColor = accent)
-            ) { Text("OK", color = Color(0xFF0A0B0F), fontWeight = FontWeight.Bold) }
+            ) { Text("OK", color = onAccentColor(accent), fontWeight = FontWeight.Bold) }
         },
         dismissButton = {
             TextButton(onClick = onDismiss) {
-                Text(if (en) "Cancel" else "Отмена", color = Color.White.copy(alpha = 0.7f))
+                Text(if (en) "Cancel" else "Отмена", color = rc.inkAlpha(0.7f))
             }
         }
     )
