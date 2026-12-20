@@ -15,6 +15,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
@@ -237,7 +238,8 @@ fun MiniPlayerBar(
                                         fontSize = 13.5.sp,
                                         fontWeight = FontWeight.Bold,
                                         maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
+                                        overflow = if (th.marqueeTrackTitle) TextOverflow.Clip else TextOverflow.Ellipsis,
+                                        modifier = if (th.marqueeTrackTitle) Modifier.basicMarquee(iterations = Int.MAX_VALUE) else Modifier
                                     )
                                     Text(
                                         text = "PC · ${pc.artist.ifBlank { pc.deviceName }}",
@@ -280,7 +282,8 @@ fun MiniPlayerBar(
                                                     fontSize = 13.5.sp,
                                                     fontWeight = FontWeight.Bold,
                                                     maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis
+                                                    overflow = if (th.marqueeTrackTitle) TextOverflow.Clip else TextOverflow.Ellipsis,
+                                                    modifier = if (th.marqueeTrackTitle) Modifier.basicMarquee(iterations = Int.MAX_VALUE) else Modifier
                                                 )
                                             }
                                             Text(

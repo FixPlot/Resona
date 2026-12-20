@@ -152,6 +152,9 @@ object BackupManager {
             .put("deskClockStyle", th.deskClockStyle.name)
             .put("deskShowSeconds", th.deskShowSeconds)
             .put("deskShowDate", th.deskShowDate)
+            .put("customAccentColor", th.customAccentColor)
+            .put("applyFontToUi", th.applyFontToUi)
+            .put("marqueeTrackTitle", th.marqueeTrackTitle)
 
         val foldersObj = JSONObject()
             .put("mode", TrackRepository.getFolderMode(app).name)
@@ -359,7 +362,10 @@ object BackupManager {
                         lyricsFontFamily = runCatching { LyricsFontFamily.valueOf(t.optString("lyricsFontFamily", cur.lyricsFontFamily.name)) }.getOrDefault(cur.lyricsFontFamily),
                         deskClockStyle = runCatching { DeskClockStyle.valueOf(t.optString("deskClockStyle", cur.deskClockStyle.name)) }.getOrDefault(cur.deskClockStyle),
                         deskShowSeconds = t.optBoolean("deskShowSeconds", cur.deskShowSeconds),
-                        deskShowDate = t.optBoolean("deskShowDate", cur.deskShowDate)
+                        deskShowDate = t.optBoolean("deskShowDate", cur.deskShowDate),
+                        customAccentColor = t.optInt("customAccentColor", cur.customAccentColor),
+                        applyFontToUi = t.optBoolean("applyFontToUi", cur.applyFontToUi),
+                        marqueeTrackTitle = t.optBoolean("marqueeTrackTitle", cur.marqueeTrackTitle)
                     )
                 }
                 applied++

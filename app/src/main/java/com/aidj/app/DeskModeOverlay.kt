@@ -254,6 +254,7 @@ internal fun DeskModeOverlay(
                             contentDescription = null,
                             contentScale = ContentScale.Crop,
                             filterQuality = FilterQuality.Low,
+                            colorFilter = if (theme.colorMode == ThemeColorMode.MONOCHROME) ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(0f) }) else null,
                             modifier = Modifier.fillMaxSize()
                         )
                         Box(
@@ -487,7 +488,7 @@ internal fun DeskModeOverlay(
                                         }
                                         DeskSpectrumCanvas(bars = displayBars, peaks = peakBars, frameTickState = specFrame, accent = accent, mirrored = true, modifier = Modifier.fillMaxWidth().height(specH))
                                         Column {
-                                            Text(effTitle, color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            Text(effTitle, color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = if (theme.marqueeTrackTitle) TextOverflow.Clip else TextOverflow.Ellipsis, modifier = if (theme.marqueeTrackTitle) Modifier.basicMarquee(iterations = Int.MAX_VALUE) else Modifier)
                                             Text(effArtist, color = Color.White.copy(alpha = 0.68f), fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                         }
                                     }
@@ -512,7 +513,7 @@ internal fun DeskModeOverlay(
                                     Column(Modifier.fillMaxWidth().fillMaxHeight(), verticalArrangement = Arrangement.SpaceBetween) {
                                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
                                             Column(Modifier.weight(1f)) {
-                                                Text(effTitle, color = Color.White, fontSize = 19.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                Text(effTitle, color = Color.White, fontSize = 19.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = if (theme.marqueeTrackTitle) TextOverflow.Clip else TextOverflow.Ellipsis, modifier = if (theme.marqueeTrackTitle) Modifier.basicMarquee(iterations = Int.MAX_VALUE) else Modifier)
                                                 Text(effArtist, color = Color.White.copy(alpha = 0.70f), fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                             }
                                             Text(timeStr, color = Color.White.copy(alpha = 0.72f), fontSize = 16.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace)

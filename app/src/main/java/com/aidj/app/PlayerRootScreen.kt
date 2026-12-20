@@ -85,20 +85,21 @@ internal fun PlayerBackground(
         if (cached != null) value = cached
         else value = withContext(Dispatchers.Default) { ArtworkLoader.getBlurredBg(trackId, src, blurLvl, detLvl) }
     }
-    val blurColorFilter = remember(theme.bgSaturation, theme.bgIntensity) {
-        val satM = ColorMatrix().apply { setToSaturation(theme.bgSaturation.coerceIn(0f, 2f)) }
+    val isMono = theme.colorMode == ThemeColorMode.MONOCHROME
+    val blurColorFilter = remember(theme.bgSaturation, theme.bgIntensity, isMono) {
+        val satM = ColorMatrix().apply { setToSaturation(if (isMono) 0f else theme.bgSaturation.coerceIn(0f, 2f)) }
         val k = (theme.bgIntensity * 0.88f).coerceIn(0.15f, 1.25f)
         satM.timesAssign(ColorMatrix(floatArrayOf(k,0f,0f,0f,0f, 0f,k,0f,0f,0f, 0f,0f,k,0f,0f, 0f,0f,0f,1f,0f)))
         ColorFilter.colorMatrix(satM)
     }
 
     val baseBg by animateColorAsState(
-        if (theme.colorMode == ThemeColorMode.AMOLED) Color.Black else Color(0xFF0A0B0F),
+        if (theme.colorMode == ThemeColorMode.AMOLED || isMono) Color.Black else Color(0xFF0A0B0F),
         tween(380), label = "basebg"
     )
     val showBlur = theme.bgStyle == BgStyle.BLUR_COVER && blurred != null
     val showGrad = theme.bgStyle == BgStyle.GRADIENT || (theme.bgStyle == BgStyle.BLUR_COVER && blurred == null)
-    val showSolid = theme.bgStyle == BgStyle.SOLID && theme.colorMode != ThemeColorMode.AMOLED
+    val showSolid = theme.bgStyle == BgStyle.SOLID && theme.colorMode != ThemeColorMode.AMOLED && !isMono
 
     val blurAlpha by animateFloatAsState(if (showBlur) 1f else 0f, tween(380), label = "ba")
     val gradAlpha by animateFloatAsState(if (showGrad) 1f else 0f, tween(380), label = "ga")
@@ -301,6 +302,20 @@ internal fun DjScreen(
     var showOnboarding by remember { mutableStateOf(initialOnboarding) }
     var showSpotlightTour by remember { mutableStateOf(false) }
     var showUpdateSheet by remember { mutableStateOf(false) }
+    var autoUpdatePromptTag by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(updState.hasUpdate, updState.latest?.tagName, showOnboarding, showDeskMode, showLyricsEditor, showUpdateSheet) {
+        val tag = updState.latest?.tagName?.trim().orEmpty()
+        if (!updState.hasUpdate || tag.isEmpty() || showOnboarding || showDeskMode || showLyricsEditor || showUpdateSheet) return@LaunchedEffect
+        val pr = ctx.applicationContext.getSharedPreferences("ai_dj_theme", Context.MODE_PRIVATE)
+        if (pr.getString("upd_prompt_skip_tag", "") == tag) return@LaunchedEffect
+        val lastTag = pr.getString("upd_prompt_last_tag", "") ?: ""
+        val lastMs = pr.getLong("upd_prompt_last_ms", 0L)
+        val now = System.currentTimeMillis()
+        if (tag != lastTag || (now - lastMs) >= 24L * 3600_000L) {
+            pr.edit().putLong("upd_prompt_last_ms", now).putString("upd_prompt_last_tag", tag).apply()
+            autoUpdatePromptTag = tag
+        }
+    }
     var showDeskMode by remember { mutableStateOf(false) }
     var showInlineLyrics by remember { mutableStateOf(false) }
     var showVisualizerSheet by remember { mutableStateOf(false) }
@@ -475,7 +490,7 @@ internal fun DjScreen(
     }
     val visuals = if (unified.isPcRemote) unified.toTrackVisuals() else localVisuals
 
-    val palette = remember(theme.colorMode, visuals.bgTop, visuals.bgMid, visuals.accent) {
+    val palette = remember(theme.colorMode, theme.customAccentColor, visuals.bgTop, visuals.bgMid, visuals.accent) {
         when (theme.colorMode) {
             ThemeColorMode.COVER -> Triple(visuals.bgTop, visuals.bgMid, visuals.accent)
             ThemeColorMode.AMOLED -> Triple(Color.Black, Color.Black, visuals.accent)
@@ -483,6 +498,11 @@ internal fun DjScreen(
                 val dyn = dynamicDarkColorScheme(ctx)
                 Triple(dyn.primaryContainer, dyn.secondaryContainer, dyn.primary)
             } else Triple(Color(0xFF2B2340), Color(0xFF171324), Color(0xFFD0BCFF))
+            ThemeColorMode.CUSTOM -> {
+                val acc = Color(if (theme.customAccentColor != 0) theme.customAccentColor else 0xFF6366F1.toInt())
+                Triple(lerp(acc, Color(0xFF0E1119), 0.72f), lerp(acc, Color(0xFF0A0B0F), 0.86f), acc)
+            }
+            ThemeColorMode.MONOCHROME -> Triple(Color(0xFF1C1E24), Color(0xFF0A0B0F), Color(0xFFE5E7EB))
         }
     }
     val bgTop by animateColorAsState(palette.first, tween(420), label = "top")
@@ -673,9 +693,11 @@ internal fun DjScreen(
                                                             onDragStart = { dy = 0f },
                                                             onVerticalDrag = { _, a -> dy += a },
                                                             onDragEnd = {
-                                                                if (dy < -100f || dy > 100f) {
+                                                                if (dy < -100f) {
                                                                     libraryTab = 1
                                                                     activeScreen = ActiveScreen.LIBRARY
+                                                                } else if (dy > 100f) {
+                                                                    AppToast.show(if (s.isEn) "Lyrics are available on phone playback" else "Тексты доступны при игре на телефоне")
                                                                 }
                                                             }
                                                         )
@@ -768,9 +790,12 @@ internal fun DjScreen(
                                                         onDragStart = { dy = 0f },
                                                         onVerticalDrag = { _, a -> dy += a },
                                                         onDragEnd = {
-                                                            if (dy < -100f || dy > 100f) {
+                                                            if (dy < -100f) {
                                                                 libraryTab = 1
                                                                 activeScreen = ActiveScreen.LIBRARY
+                                                            } else if (dy > 100f) {
+                                                                Haptics.tick(ctx, view)
+                                                                activeScreen = ActiveScreen.LYRICS
                                                             }
                                                         }
                                                     )
@@ -867,7 +892,9 @@ internal fun DjScreen(
 
                                         Row(Modifier.fillMaxWidth().padding(horizontal = 22.dp), verticalAlignment = Alignment.CenterVertically) {
                                             Column(Modifier.weight(1f)) {
-                                                Text(unified.title, color = Color.White, fontSize = 21.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                val titleMarq = if (theme.marqueeTrackTitle) Modifier.basicMarquee(iterations = Int.MAX_VALUE) else Modifier
+                                                val titleOvf = if (theme.marqueeTrackTitle) TextOverflow.Clip else TextOverflow.Ellipsis
+                                                Text(unified.title, color = Color.White, fontSize = 21.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = titleOvf, modifier = titleMarq)
                                                 Spacer(Modifier.height(2.dp))
                                                 val subLine = if (unified.isPcRemote) {
                                                     buildString {
@@ -876,7 +903,7 @@ internal fun DjScreen(
                                                         if (unified.key.isNotBlank()) append(" · ${unified.key}")
                                                     }
                                                 } else unified.artist
-                                                Text(subLine, color = Color.White.copy(alpha = 0.78f), fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                Text(subLine, color = Color.White.copy(alpha = 0.78f), fontSize = 14.sp, maxLines = 1, overflow = titleOvf, modifier = titleMarq)
                                             }
                                             if (!unified.isPcRemote && shownTrack?.isRadio == true) {
                                                 val isLiked = RadioStore.normKey(shownTrack.artist, shownTrack.title) in radioLikedKeys
@@ -1566,6 +1593,50 @@ internal fun DjScreen(
                 onExportRvis = onExportVisualizerPreset,
                 onEnterStage = { activeScreen = ActiveScreen.PLAYER },
                 onDismiss = { showVisualizerSheet = false }
+            )
+        }
+        autoUpdatePromptTag?.let { tag ->
+            AlertDialog(
+                onDismissRequest = { autoUpdatePromptTag = null },
+                containerColor = Color(0xFF141824),
+                titleContentColor = Color.White,
+                textContentColor = Color.White.copy(alpha = 0.82f),
+                title = {
+                    Column {
+                        Text(if (s.isEn) "Update available" else "Доступно обновление", fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                        Text("Resona $tag", color = accent, fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
+                    }
+                },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text(
+                            if (s.isEn) "A new version of Resona is ready on GitHub. Open changelog and install?"
+                            else "На GitHub вышла новая версия Resona. Посмотреть изменения и обновиться?",
+                            fontSize = 13.sp, lineHeight = 18.sp
+                        )
+                        Text(
+                            if (s.isEn) "Skip this version" else "Пропустить эту версию",
+                            color = Color.White.copy(alpha = 0.48f), fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.clickable {
+                                Haptics.tick(ctx, view)
+                                ctx.applicationContext.getSharedPreferences("ai_dj_theme", Context.MODE_PRIVATE)
+                                    .edit().putString("upd_prompt_skip_tag", tag).apply()
+                                autoUpdatePromptTag = null
+                            }.padding(vertical = 2.dp)
+                        )
+                    }
+                },
+                confirmButton = {
+                    Button(
+                        onClick = { Haptics.snap(ctx, view); autoUpdatePromptTag = null; showUpdateSheet = true },
+                        colors = ButtonDefaults.buttonColors(containerColor = accent)
+                    ) { Text(if (s.isEn) "Update" else "Обновить", color = Color(0xFF0A0B0F), fontWeight = FontWeight.Bold) }
+                },
+                dismissButton = {
+                    TextButton(onClick = { autoUpdatePromptTag = null }) {
+                        Text(if (s.isEn) "Later" else "Позже", color = Color.White.copy(alpha = 0.72f))
+                    }
+                }
             )
         }
         if (showUpdateSheet) {

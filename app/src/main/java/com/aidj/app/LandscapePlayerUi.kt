@@ -613,7 +613,13 @@ internal fun LandscapePlayerView(
                         detectVerticalDragGestures(
                             onDragStart = { dy = 0f },
                             onVerticalDrag = { _, a -> dy += a },
-                            onDragEnd = { if (dy < -80f || dy > 80f) onOpenLibrary() }
+                            onDragEnd = {
+                                if (dy < -80f) onOpenLibrary()
+                                else if (dy > 80f) {
+                                    if (unified.isPcRemote) AppToast.show(if (s.isEn) "Lyrics are available on phone playback" else "Тексты доступны при игре на телефоне")
+                                    else { Haptics.tick(ctx, view); onToggleInlineLyrics() }
+                                }
+                            }
                         )
                     },
                 contentAlignment = Alignment.Center
@@ -841,13 +847,16 @@ internal fun LandscapePlayerView(
                         // Clean Top Track Meta (Output & Desk moved to right Navigation Rail)
                         Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                             Column(Modifier.weight(1f)) {
+                                val landMarq = if (theme.marqueeTrackTitle) Modifier.basicMarquee(iterations = Int.MAX_VALUE) else Modifier
+                                val landOvf = if (theme.marqueeTrackTitle) TextOverflow.Clip else TextOverflow.Ellipsis
                                 Text(
                                     unified.title,
                                     color = Color.White,
                                     fontSize = if (compactH) 21.sp else 24.sp,
                                     fontWeight = FontWeight.Bold,
                                     maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
+                                    overflow = landOvf,
+                                    modifier = landMarq
                                 )
                                 Spacer(Modifier.height(3.dp))
                                 Text(

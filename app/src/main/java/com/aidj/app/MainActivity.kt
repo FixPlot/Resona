@@ -42,6 +42,8 @@ import androidx.compose.ui.graphics.*
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -62,6 +64,7 @@ class MainActivity : ComponentActivity() {
     private val hasAudioPermState = mutableStateOf(false)
     private val isAppForegroundState = mutableStateOf(true)
     private var onboardingAtStart = false
+    @Volatile private var updaterReady = false
     private var pendingBackupSecrets = false
     private val pendingBackupImportState = mutableStateOf<Pair<String, BackupPreview>?>(null)
 
@@ -309,6 +312,7 @@ class MainActivity : ComponentActivity() {
         PhoneConnectManager.setAppForeground(true)
         hasAudioPermState.value = hasAudioPermissionNow()
         DjEngine.checkLibraryUpdates(this)
+        if (updaterReady) AppUpdater.checkIfDue(applicationContext)
     }
 
     override fun onStop() {
@@ -351,6 +355,7 @@ class MainActivity : ComponentActivity() {
             PhoneConnectManager.init(app)
             JamManager.init(app)
             AppUpdater.init(app)
+            updaterReady = true
             LyricsForcedAligner.cleanupLegacyOnnxAsync(app)
             withContext(Dispatchers.Main) {
                 if (launchData != null) JamManager.handleDeepLink(launchData)
@@ -376,7 +381,38 @@ class MainActivity : ComponentActivity() {
         }
 
         setContent {
-            MaterialTheme(colorScheme = darkColorScheme(background = Color(0xFF0A0B0F), surface = Color(0xFF141720))) {
+            val themeCfg by ThemeStore.config.collectAsState()
+            val customUiFont by CustomLyricsFontStore.fontFamily.collectAsState()
+            val uiFontFamily = remember(themeCfg.applyFontToUi, themeCfg.lyricsFontFamily, customUiFont) {
+                if (!themeCfg.applyFontToUi) FontFamily.Default
+                else if (themeCfg.lyricsFontFamily == LyricsFontFamily.CUSTOM) (customUiFont ?: FontFamily.Default)
+                else themeCfg.lyricsFontFamily.composeFamily
+            }
+            val appTypography = remember(uiFontFamily) {
+                val d = Typography()
+                if (uiFontFamily == FontFamily.Default) d else Typography(
+                    displayLarge = d.displayLarge.copy(fontFamily = uiFontFamily),
+                    displayMedium = d.displayMedium.copy(fontFamily = uiFontFamily),
+                    displaySmall = d.displaySmall.copy(fontFamily = uiFontFamily),
+                    headlineLarge = d.headlineLarge.copy(fontFamily = uiFontFamily),
+                    headlineMedium = d.headlineMedium.copy(fontFamily = uiFontFamily),
+                    headlineSmall = d.headlineSmall.copy(fontFamily = uiFontFamily),
+                    titleLarge = d.titleLarge.copy(fontFamily = uiFontFamily),
+                    titleMedium = d.titleMedium.copy(fontFamily = uiFontFamily),
+                    titleSmall = d.titleSmall.copy(fontFamily = uiFontFamily),
+                    bodyLarge = d.bodyLarge.copy(fontFamily = uiFontFamily),
+                    bodyMedium = d.bodyMedium.copy(fontFamily = uiFontFamily),
+                    bodySmall = d.bodySmall.copy(fontFamily = uiFontFamily),
+                    labelLarge = d.labelLarge.copy(fontFamily = uiFontFamily),
+                    labelMedium = d.labelMedium.copy(fontFamily = uiFontFamily),
+                    labelSmall = d.labelSmall.copy(fontFamily = uiFontFamily)
+                )
+            }
+            MaterialTheme(
+                colorScheme = darkColorScheme(background = Color(0xFF0A0B0F), surface = Color(0xFF141720)),
+                typography = appTypography
+            ) {
+                ProvideTextStyle(value = TextStyle(fontFamily = uiFontFamily)) {
                 DjScreen(
                     hasAudioPerm = hasAudioPermState.value,
                     isForeground = isAppForegroundState.value,
@@ -409,6 +445,7 @@ class MainActivity : ComponentActivity() {
                     onImportVisualizerPreset = { visualizerImportLauncher.launch(arrayOf("*/*")) },
                     onExportVisualizerPreset = { name, body -> pendingVisualizerExportText = body; visualizerExportLauncher.launch(name) }
                 )
+                }
             }
         }
     }

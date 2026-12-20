@@ -56,7 +56,9 @@ fun BottomGradientColorDialog(
     fallbackCoverColor: Color,
     accent: Color,
     onSelect: (Int) -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    titleText: String? = null,
+    allowAuto: Boolean = true
 ) {
     val ctx = LocalContext.current
     val view = LocalView.current
@@ -68,7 +70,7 @@ fun BottomGradientColorDialog(
     var hue by remember { mutableFloatStateOf(initHsv[0]) }
     var sat by remember { mutableFloatStateOf(initHsv[1]) }
     var value by remember { mutableFloatStateOf(initHsv[2]) }
-    var isAuto by remember { mutableStateOf(initialArgb == 0) }
+    var isAuto by remember { mutableStateOf(allowAuto && initialArgb == 0) }
     var hexInput by remember { mutableStateOf(argbToHex(startArgb)) }
 
     val pickedColor = Color.hsv(hue.coerceIn(0f, 359.9f), sat.coerceIn(0f, 1f), value.coerceIn(0f, 1f))
@@ -89,8 +91,8 @@ fun BottomGradientColorDialog(
         textContentColor = Color.White,
         title = {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                Text(if (en) "Gradient Color" else "Цвет градиента", fontSize = 16.sp, fontWeight = FontWeight.Bold)
-                Box(
+                Text(titleText ?: (if (en) "Gradient Color" else "Цвет градиента"), fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                if (allowAuto) Box(
                     modifier = Modifier.clip(RoundedCornerShape(50))
                         .background(if (isAuto) accent else Color.White.copy(alpha = 0.10f))
                         .clickable {

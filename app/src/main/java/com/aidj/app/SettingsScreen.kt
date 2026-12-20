@@ -2,6 +2,8 @@ package com.aidj.app
 
 import android.content.Intent
 import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.*
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
@@ -81,6 +83,7 @@ fun SettingsScreenContent(
     val ctx = LocalContext.current
     val view = LocalView.current
     var showGradColorPicker by remember { mutableStateOf(false) }
+    var showAccentColorPicker by remember { mutableStateOf(false) }
 
     val isLand = isLandscapeLayout()
     val sectionBody: @Composable (SettingsSection) -> Unit = { cur ->
@@ -99,7 +102,7 @@ fun SettingsScreenContent(
                 SettingsSection.AUDIO_OUTPUT -> AudioOutputSettingsContent(st, accent)
                 SettingsSection.MIXER -> MixerSettingsContent(st, accent)
                 SettingsSection.LIBRARY -> LibrarySettingsContent(st, theme, accent, onOpenFolders, onImportIndex, onRescan)
-                SettingsSection.APPEARANCE -> AppearanceSettingsContent(theme, accent) { showGradColorPicker = true }
+                SettingsSection.APPEARANCE -> AppearanceSettingsContent(theme, accent, { showGradColorPicker = true }, { showAccentColorPicker = true })
                 SettingsSection.APP_ICON -> AppIconSettingsContent(accent = accent, onPickGalleryImage = onPickIconImage)
                 SettingsSection.PLUGINS -> PluginsSettingsContent(accent = accent)
                 SettingsSection.LYRICS -> LyricsSettingsPanel(st, theme, accent)
@@ -231,6 +234,17 @@ fun SettingsScreenContent(
             onDismiss = { showGradColorPicker = false }
         )
     }
+    if (showAccentColorPicker) {
+        BottomGradientColorDialog(
+            initialArgb = theme.customAccentColor,
+            fallbackCoverColor = accent,
+            accent = accent,
+            titleText = if (en) "Accent Color" else "Цвет акцента",
+            allowAuto = false,
+            onSelect = { argb -> if (argb != 0) ThemeStore.update { it.copy(customAccentColor = argb) } },
+            onDismiss = { showAccentColorPicker = false }
+        )
+    }
 }
 
 @Composable
@@ -261,7 +275,7 @@ private fun SettingsRootMenu(
     }
     val lookSub = remember(theme.colorMode, theme.bgStyle, theme.waveformStyle, s) {
         buildString {
-            append(when (theme.colorMode) { ThemeColorMode.COVER -> s.paletteCover; ThemeColorMode.MATERIAL_YOU -> "Material You"; ThemeColorMode.AMOLED -> "AMOLED" })
+            append(when (theme.colorMode) { ThemeColorMode.COVER -> s.paletteCover; ThemeColorMode.MATERIAL_YOU -> "Material You"; ThemeColorMode.AMOLED -> "AMOLED"; ThemeColorMode.CUSTOM -> if (en) "Custom" else "Свой цвет"; ThemeColorMode.MONOCHROME -> if (en) "Mono" else "Монохром" })
             append(" · ")
             append(when (theme.bgStyle) { BgStyle.BLUR_COVER -> s.bgBlur; BgStyle.GRADIENT -> s.bgGradient; BgStyle.SOLID -> s.bgSolid })
             append(" · ")
@@ -614,8 +628,22 @@ private fun SettingsMenuRow(
 }
 
 @Composable
-private fun AppearanceSettingsContent(theme: ThemeConfig, accent: Color, onOpenColorPicker: () -> Unit) {
+private fun AppearanceSettingsContent(theme: ThemeConfig, accent: Color, onOpenColorPicker: () -> Unit, onOpenAccentPicker: () -> Unit) {
     val s = LocalStrings.current
+    val en = s.isEn
+    val ctx = LocalContext.current
+    val view = LocalView.current
+    val customFontName by CustomLyricsFontStore.fontName.collectAsState()
+    val fontPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            CustomLyricsFontStore.installFromUri(ctx, uri)
+                .onSuccess { name ->
+                    ThemeStore.update { it.copy(lyricsFontFamily = LyricsFontFamily.CUSTOM, applyFontToUi = true) }
+                    AppToast.show(if (en) "Font installed: $name" else "Шрифт установлен: $name")
+                }
+                .onFailure { err -> AppToast.show(err.message ?: (if (en) "Invalid font" else "Неверный файл шрифта"), isError = true) }
+        }
+    }
 
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         SettingsCard(if (s.isEn) "Theme & Background" else "Тема и фон") {
@@ -623,7 +651,32 @@ private fun AppearanceSettingsContent(theme: ThemeConfig, accent: Color, onOpenC
             SegmentedChoice(listOf(AppLanguage.RU to "Русский", AppLanguage.EN to "English"), theme.appLanguage, accent) { lang -> ThemeStore.update { it.copy(appLanguage = lang) } }
             Spacer(Modifier.height(10.dp))
             SectionLabel(s.colorPalette)
-            SegmentedChoice(listOf(ThemeColorMode.COVER to s.paletteCover, ThemeColorMode.MATERIAL_YOU to "Material You", ThemeColorMode.AMOLED to "AMOLED"), theme.colorMode, accent) { m -> ThemeStore.update { it.copy(colorMode = m) } }
+            SegmentedChoice(
+                listOf(
+                    ThemeColorMode.COVER to s.paletteCover,
+                    ThemeColorMode.MATERIAL_YOU to "System",
+                    ThemeColorMode.AMOLED to "AMOLED",
+                    ThemeColorMode.CUSTOM to (if (en) "Custom" else "Свой"),
+                    ThemeColorMode.MONOCHROME to (if (en) "Mono" else "Моно")
+                ),
+                theme.colorMode, accent
+            ) { m -> ThemeStore.update { it.copy(colorMode = m) } }
+            AnimatedVisibility(visible = theme.colorMode == ThemeColorMode.CUSTOM) {
+                val accPreview = Color(if (theme.customAccentColor != 0) theme.customAccentColor else 0xFF6366F1.toInt())
+                val accHex = String.format(Locale.US, "#%06X", theme.customAccentColor and 0xFFFFFF)
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(top = 8.dp).clip(RoundedCornerShape(12.dp))
+                        .background(Color.White.copy(alpha = 0.05f)).border(0.6.dp, Color.White.copy(alpha = 0.10f), RoundedCornerShape(12.dp))
+                        .clickable { Haptics.tick(ctx, view); onOpenAccentPicker() }.padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text(if (en) "Accent color" else "Цвет акцента", color = Color.White, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold)
+                        Text(accHex, color = Color.White.copy(alpha = 0.56f), fontSize = 11.sp)
+                    }
+                    Box(Modifier.width(40.dp).height(22.dp).clip(RoundedCornerShape(50)).background(accPreview).border(0.8.dp, Color.White.copy(alpha = 0.25f), RoundedCornerShape(50)))
+                }
+            }
             Spacer(Modifier.height(10.dp))
             SectionLabel(s.bgStyle)
             SegmentedChoice(listOf(BgStyle.BLUR_COVER to s.bgBlur, BgStyle.GRADIENT to s.bgGradient, BgStyle.SOLID to s.bgSolid), theme.bgStyle, accent) { b -> ThemeStore.update { it.copy(bgStyle = b) } }
@@ -680,6 +733,11 @@ private fun AppearanceSettingsContent(theme: ThemeConfig, accent: Color, onOpenC
             Spacer(Modifier.height(6.dp))
             ToggleRow(s.showRemTitle, s.showRemSub, theme.showRemaining, accent) { v -> ThemeStore.update { it.copy(showRemaining = v) } }
             ToggleRow(
+                if (en) "Scrolling track titles" else "Бегущая строка названий",
+                if (en) "Smoothly scrolls long track titles instead of cutting off" else "Плавно прокручивает длинные названия треков вместо обрезки",
+                theme.marqueeTrackTitle, accent
+            ) { v -> ThemeStore.update { it.copy(marqueeTrackTitle = v) } }
+            ToggleRow(
                 if (s.isEn) "Custom volume bar" else "Кастомная панель громкости",
                 if (s.isEn) "Replaces system volume popup inside Resona" else "Заменяет системную полоску внутри плеера на раскрывающуюся пилюлю",
                 theme.customVolumeHud,
@@ -687,6 +745,50 @@ private fun AppearanceSettingsContent(theme: ThemeConfig, accent: Color, onOpenC
             ) { v ->
                 ThemeStore.update { it.copy(customVolumeHud = v) }
                 if (!v) VolumeHudController.dismiss()
+            }
+        }
+
+        SettingsCard(if (en) "Font & Typography" else "Шрифт интерфейса") {
+            ToggleRow(
+                if (en) "Apply font to entire UI" else "Применять шрифт в интерфейсе",
+                if (en) "Uses selected font across player, lists & Desk Mode" else "Применяет выбранный шрифт ко всему плееру и Desk Mode",
+                theme.applyFontToUi, accent
+            ) { v -> ThemeStore.update { it.copy(applyFontToUi = v) } }
+            Spacer(Modifier.height(6.dp))
+            SectionLabel(if (en) "Font family" else "Гарнитура шрифта")
+            SegmentedChoice(
+                listOf(
+                    LyricsFontFamily.SYSTEM to (if (en) "Bold" else "Стандарт"),
+                    LyricsFontFamily.AIRY to (if (en) "Light" else "Лёгкий"),
+                    LyricsFontFamily.SERIF to "Serif",
+                    LyricsFontFamily.MONO to (if (en) "Mono" else "Моно"),
+                    LyricsFontFamily.CUSTOM to (if (en) "Custom" else "Свой")
+                ),
+                theme.lyricsFontFamily, accent
+            ) { ff ->
+                ThemeStore.update { it.copy(lyricsFontFamily = ff) }
+                if (ff == LyricsFontFamily.CUSTOM && customFontName.isBlank()) fontPicker.launch(arrayOf("*/*"))
+            }
+            AnimatedVisibility(visible = theme.lyricsFontFamily == LyricsFontFamily.CUSTOM) {
+                Row(
+                    Modifier.fillMaxWidth().padding(top = 8.dp).clip(RoundedCornerShape(12.dp))
+                        .background(Color.White.copy(alpha = 0.06f)).border(0.6.dp, accent.copy(alpha = 0.35f), RoundedCornerShape(12.dp))
+                        .clickable { Haptics.tick(ctx, view); fontPicker.launch(arrayOf("*/*")) }
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(Modifier.weight(1f).padding(end = 8.dp)) {
+                        Text(customFontName.ifBlank { if (en) "No font selected" else "Шрифт не выбран" }, color = Color.White, fontSize = 12.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(if (en) "Tap to pick .ttf or .otf file" else "Нажми, чтобы выбрать .ttf или .otf", color = accent, fontSize = 11.sp)
+                    }
+                    if (customFontName.isNotBlank()) {
+                        Box(
+                            Modifier.size(28.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.09f))
+                                .clickable { Haptics.tick(ctx, view); CustomLyricsFontStore.clear(ctx); ThemeStore.update { it.copy(lyricsFontFamily = LyricsFontFamily.SYSTEM) } },
+                            contentAlignment = Alignment.Center
+                        ) { IconClose(Color(0xFFF87171), 12.dp) }
+                    }
+                }
             }
         }
 
@@ -1127,7 +1229,7 @@ private fun AppSystemSettingsContent(
             Spacer(Modifier.height(6.dp))
             ToggleRow(
                 if (en) "Check on startup" else "Проверять при запуске",
-                if (en) "Quietly checks GitHub once every 12 hours" else "Тихая проверка новых релизов раз в 12 часов",
+                if (en) "Checks GitHub automatically & prompts once a day" else "Автоматически проверяет GitHub и предлагает обновиться раз в сутки",
                 upd.autoCheck, accent
             ) { AppUpdater.setAutoCheck(it) }
         }

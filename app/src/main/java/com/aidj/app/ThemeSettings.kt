@@ -8,7 +8,7 @@ import androidx.compose.ui.text.font.FontWeight
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
-enum class ThemeColorMode { COVER, MATERIAL_YOU, AMOLED }
+enum class ThemeColorMode { COVER, MATERIAL_YOU, AMOLED, CUSTOM, MONOCHROME }
 enum class BgStyle { BLUR_COVER, GRADIENT, SOLID }
 enum class CoverStyle { CARD, FULL_BLEED }
 enum class WaveformStyle { TAPE, STATIC, SQUIGGLY, MINIMAL }
@@ -103,6 +103,9 @@ data class ThemeConfig(
     val deskClockStyle: DeskClockStyle = DeskClockStyle.CLASSIC,
     val deskShowSeconds: Boolean = true,
     val deskShowDate: Boolean = true,
+    val customAccentColor: Int = 0xFF6366F1.toInt(),
+    val applyFontToUi: Boolean = false,
+    val marqueeTrackTitle: Boolean = true,
 )
 
 object ThemeStore {
@@ -160,6 +163,9 @@ object ThemeStore {
             deskClockStyle = runCatching { DeskClockStyle.valueOf(p.getString("deskClockStyle", "CLASSIC")!!) }.getOrDefault(DeskClockStyle.CLASSIC),
             deskShowSeconds = p.getBoolean("deskShowSeconds", true),
             deskShowDate = p.getBoolean("deskShowDate", true),
+            customAccentColor = p.getInt("customAccentColor", 0xFF6366F1.toInt()),
+            applyFontToUi = p.getBoolean("applyFontToUi", false),
+            marqueeTrackTitle = p.getBoolean("marqueeTrackTitle", true),
         )
     }
 
@@ -216,6 +222,9 @@ object ThemeStore {
             ?.putString("deskClockStyle", next.deskClockStyle.name)
             ?.putBoolean("deskShowSeconds", next.deskShowSeconds)
             ?.putBoolean("deskShowDate", next.deskShowDate)
+            ?.putInt("customAccentColor", next.customAccentColor)
+            ?.putBoolean("applyFontToUi", next.applyFontToUi)
+            ?.putBoolean("marqueeTrackTitle", next.marqueeTrackTitle)
             ?.apply()
     }
 
