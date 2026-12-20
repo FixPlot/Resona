@@ -623,8 +623,8 @@ private fun SpicyLyricsHeader(
             }
 
             if (canAlign) {
-                val alBg by animateColorAsState(if (alignActive) accent else Color.White.copy(alpha = 0.10f), tween(200), label = "alBg")
-                val alTint by animateColorAsState(if (alignActive) Color(0xFF0A0B0F) else accent, tween(200), label = "alTint")
+                val alBg by animateColorAsState(if (alignActive) accent else Color.White.copy(alpha = 0.14f), tween(200), label = "alBg")
+                val alTint by animateColorAsState(if (alignActive) onAccentColor(accent) else Color.White.copy(alpha = 0.94f), tween(200), label = "alTint")
                 Box(
                     modifier = Modifier.size(34.dp).clip(CircleShape).background(alBg)
                         .combinedClickable(onClick = onToggleAlign, onLongClick = onForceRealign),
@@ -644,7 +644,7 @@ private fun SpicyLyricsHeader(
                     tween(200), label = "trBg"
                 )
                 val trTint by animateColorAsState(
-                    if (translateOn) Color(0xFF0A0B0F) else Color.White.copy(alpha = 0.90f),
+                    if (translateOn) onAccentColor(accent) else Color.White.copy(alpha = 0.90f),
                     tween(200), label = "trTint"
                 )
                 Box(
@@ -774,7 +774,7 @@ private fun SpicyLyricsLandscapeSidebar(
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
             if (canAlign) {
                 val alBg by animateColorAsState(if (alignActive) accent else Color.White.copy(alpha = 0.12f), tween(200), label = "alBgL")
-                val alTint by animateColorAsState(if (alignActive) Color(0xFF0A0B0F) else accent, tween(200), label = "alTintL")
+                val alTint by animateColorAsState(if (alignActive) onAccentColor(accent) else Color.White.copy(alpha = 0.94f), tween(200), label = "alTintL")
                 Box(
                     modifier = Modifier.size(38.dp).clip(CircleShape).background(alBg)
                         .combinedClickable(onClick = onToggleAlign, onLongClick = onForceRealign),
@@ -789,7 +789,7 @@ private fun SpicyLyricsLandscapeSidebar(
             }
             if (lyrics != null && lyrics.hasLyrics) {
                 val trBg by animateColorAsState(if (translateOn) accent else Color.White.copy(alpha = 0.12f), tween(200), label = "trBgL")
-                val trTint by animateColorAsState(if (translateOn) Color(0xFF0A0B0F) else Color.White.copy(alpha = 0.90f), tween(200), label = "trTintL")
+                val trTint by animateColorAsState(if (translateOn) onAccentColor(accent) else Color.White.copy(alpha = 0.90f), tween(200), label = "trTintL")
                 Box(
                     modifier = Modifier.size(38.dp).clip(CircleShape).background(trBg)
                         .combinedClickable(onClick = onToggleTranslate, onLongClick = onForceRetranslate),

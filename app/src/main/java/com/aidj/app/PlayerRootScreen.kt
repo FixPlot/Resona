@@ -345,7 +345,7 @@ internal fun DjScreen(
 
     val darkImmersiveNow = activeScreen == ActiveScreen.LYRICS || showDeskMode || isVisStageOpen || showLyricsEditor
     val fullBleedTopDark = !isLand && activeScreen == ActiveScreen.PLAYER && theme.coverStyle == CoverStyle.FULL_BLEED
-    SyncSystemBarsForMode(isLand = isLand, isDeskMode = showDeskMode || isVisStageOpen, isLightBars = rc.isLight && !darkImmersiveNow && !fullBleedTopDark, isLightNav = rc.isLight && !darkImmersiveNow)
+    SyncSystemBarsForMode(isLand = isLand, isDeskMode = showDeskMode || isVisStageOpen, isLightBars = rc.isLight && !darkImmersiveNow && !fullBleedTopDark, isLightNav = rc.isLight && !showDeskMode && !isVisStageOpen && !showLyricsEditor)
     LaunchedEffect(isLand) {
         if (isLand && activeScreen == ActiveScreen.LYRICS) {
             activeScreen = ActiveScreen.PLAYER
@@ -547,7 +547,6 @@ internal fun DjScreen(
     val accent by animateColorAsState(palette.third, tween(420), label = "acc")
     val dockBg by animateColorAsState(
         when {
-            activeScreen == ActiveScreen.LYRICS -> Color(0xFF0A0D14).copy(alpha = 0.94f)
             rc.isLight && activeScreen == ActiveScreen.PLAYER -> rc.dockSolid.copy(alpha = 0.76f)
             rc.isLight -> rc.dockSolid.copy(alpha = 0.95f)
             activeScreen == ActiveScreen.PLAYER && theme.bottomGradStrength > 0 -> Color.Black.copy(alpha = 0.20f)
@@ -1222,7 +1221,7 @@ internal fun DjScreen(
                     }
 
                     // Full-width permanent Poweramp-style Bottom Navigation Bar
-val dockResonaColors = if (activeScreen == ActiveScreen.LYRICS) DarkResonaColors else rc
+val dockResonaColors = rc
 CompositionLocalProvider(LocalResonaColors provides dockResonaColors) {
                     Column(
                         modifier = Modifier
@@ -1230,7 +1229,7 @@ CompositionLocalProvider(LocalResonaColors provides dockResonaColors) {
                             .background(dockBg)
                             .navigationBarsPadding()
                     ) {
-                        Box(Modifier.fillMaxWidth().height(0.6.dp).background(if (activeScreen == ActiveScreen.LYRICS) DarkResonaColors.divider else rc.divider))
+                        Box(Modifier.fillMaxWidth().height(0.6.dp).background(rc.divider))
                         Row(
                             modifier = Modifier.fillMaxWidth().height(56.dp).padding(horizontal = 8.dp).tourTarget("nav"),
                             verticalAlignment = Alignment.CenterVertically,

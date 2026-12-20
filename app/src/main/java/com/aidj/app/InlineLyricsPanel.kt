@@ -327,8 +327,8 @@ internal fun InlineLyricsPanel(
 
             if (canAlign) {
                 val alActive = alignedOn && alignedLyrics != null
-                val alBg by animateColorAsState(if (alActive) accent else Color.White.copy(alpha = 0.10f), tween(200), label = "inAlBg")
-                val alTint by animateColorAsState(if (alActive) Color(0xFF0A0B0F) else accent, tween(200), label = "inAlTint")
+                val alBg by animateColorAsState(if (alActive) accent else Color.White.copy(alpha = 0.14f), tween(200), label = "inAlBg")
+                val alTint by animateColorAsState(if (alActive) onAccentColor(accent) else Color.White.copy(alpha = 0.94f), tween(200), label = "inAlTint")
                 Box(
                     modifier = Modifier.size(32.dp).clip(CircleShape).background(alBg)
                         .combinedClickable(
@@ -351,7 +351,7 @@ internal fun InlineLyricsPanel(
                     tween(200), label = "inTrBg"
                 )
                 val trTint by animateColorAsState(
-                    if (translateOn) Color(0xFF0A0B0F) else Color.White.copy(alpha = 0.90f),
+                    if (translateOn) onAccentColor(accent) else Color.White.copy(alpha = 0.90f),
                     tween(200), label = "inTrTint"
                 )
                 Box(

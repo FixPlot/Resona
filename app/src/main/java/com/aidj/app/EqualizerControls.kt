@@ -140,7 +140,7 @@ internal fun GraphicFaderBank(
                         lastTapMs = now
 
                         fun applyTouch(pos: Offset) {
-                            val idx = ((pos.x / size.width) * 10f).toInt().coerceIn(0, 9)
+                            val idx = downBand
                             onActiveBandChange(idx)
                             val norm = 1f - ((pos.y - padY) / trackH).coerceIn(0f, 1f)
                             val rawDb = norm * 24f - 12f
