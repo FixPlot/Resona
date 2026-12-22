@@ -445,6 +445,7 @@ object TrackRepository {
         var ancE = 0f; for (tr in anchorList) ancE += tr.energy; val anchorEnergy = ancE / anchorList.size
         val curScript = detectScript(current)
 
+        val graphQuery = TasteGraph.prepareQuery(current, anchorList, pool)
         val topK = 20
         val topT = arrayOfNulls<Track>(topK)
         val topS = FloatArray(topK) { Float.NEGATIVE_INFINITY }
@@ -458,15 +459,18 @@ object TrackRepository {
             if (t.id == current.id) continue
             var score = (Math.random() * jitterMax).toFloat()
 
+            val graphScore = TasteGraph.scoreCandidate(graphQuery, t, allowDrift)
             val candGenre = GenreStore.genreFor(t, genreCache)
             val genreCompat = GenreStore.genreCompatibility(curGenre, candGenre)
             val anchorCompat = if (anchorGenre.isNotEmpty() && anchorGenre != curGenre) {
                 GenreStore.genreCompatibility(anchorGenre, candGenre)
             } else genreCompat
 
-            // 1. Genre & rolling anchor coherence (softened on drift bridge slots)
-            score += genreCompat * genreW
-            score += anchorCompat * anchorW
+            // 1. Genre & rolling anchor coherence (personal TasteGraph bridges soften artificial genre walls)
+            val bridgeRelax = if (graphScore >= 9f) 0.25f else if (graphScore >= 5f) 0.55f else 1f
+            score += (if (genreCompat < 0f) genreCompat * bridgeRelax else genreCompat) * genreW
+            score += (if (anchorCompat < 0f) anchorCompat * bridgeRelax else anchorCompat) * anchorW
+            score += graphScore
 
             // 2. Energy flow (current + anchor + whiplash guard)
             val eDiff = abs(t.energy - current.energy)

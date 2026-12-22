@@ -458,6 +458,7 @@ object DjEngine {
                 LyricsTranslateStore.init(c)
                 RadioStore.init(c)
                 RadioEngine.init(c)
+                TasteGraph.init(c)
                 PluginManager.init(c)
             }
         }
@@ -1514,6 +1515,7 @@ object DjEngine {
 
     fun playTrackFromLibrary(track: Track) {
         val ctx = appCtx ?: return
+        queue.getOrNull(queueIndex)?.takeIf { it.id != track.id }?.let { TasteGraph.recordManualTransition(it, track, weight = 1.4f) }
         PlaybackStatsStore.recordManualPick(track)
         if (PhoneConnectManager.state.value.controlPcMode) PhoneConnectManager.setControlPcMode(false)
         contextSource = null; contextLabel = ""; contextPlayedCount = 0
@@ -1533,6 +1535,7 @@ object DjEngine {
         if (queue.isEmpty()) { queue.add(track); queueIndex = 0; ensureQueueAhead(); syncQueueState(_state.value.isPlaying, _state.value.isMixing); return true }
         if (queue.getOrNull(queueIndex)?.id == track.id) return false
         if (queue.getOrNull(queueIndex + 1)?.id == track.id) return false
+        queue.getOrNull(queueIndex)?.let { TasteGraph.recordManualTransition(it, track, weight = 1.7f) }
         queue.add((queueIndex + 1).coerceAtMost(queue.size), track)
         if (_sleepTimer.value.mode == SleepTimerMode.END_OF_QUEUE) {
             sleepTracksAfterCurrent++
@@ -1596,6 +1599,7 @@ object DjEngine {
         if (index !in list.indices) return
         if (PhoneConnectManager.state.value.controlPcMode) PhoneConnectManager.setControlPcMode(false)
         val track = list[index]
+        queue.getOrNull(queueIndex)?.takeIf { it.id != track.id }?.let { TasteGraph.recordManualTransition(it, track, weight = 1.15f) }
         PlaybackStatsStore.recordManualPick(track)
         contextSource = list
         contextLabel = label
@@ -2638,6 +2642,7 @@ object DjEngine {
         savePlaybackCheckpoint()
         EqStore.flushNow()
         PlaybackStatsStore.flushNow()
+        TasteGraph.flushNow()
         JamManager.stopSession(silent = true, fromRelease = true)
         PhoneConnectManager.stopLibraryServer(fromServiceStop = true)
         pendingVibeTrackId = -1L
