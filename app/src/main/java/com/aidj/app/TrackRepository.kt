@@ -403,13 +403,19 @@ object TrackRepository {
         discoveryMode: DjDiscoveryMode = DjDiscoveryMode.BALANCED,
         recentArtists: List<String> = emptyList(),
         ignoreTopPenalty: Boolean = false,
-        vibeAnchor: List<Track> = emptyList()
+        vibeAnchor: List<Track> = emptyList(),
+        allowDrift: Boolean = false
     ): Track? {
         if (pool.isEmpty()) return null
         val noCur = if (current != null && pool.size > 1) pool.filter { it.id != current.id } else pool
         val fresh = noCur.filter { it.id !in recent }.ifEmpty { noCur }
         val genreCache = GenreStore.artistGenres.value
         val curGenre = current?.let { GenreStore.genreFor(it, genreCache) }.orEmpty()
+        val temp = when (discoveryMode) {
+            DjDiscoveryMode.FRESH -> 19f
+            DjDiscoveryMode.FAVORITES -> 9.5f
+            DjDiscoveryMode.BALANCED -> 13.5f
+        }
 
         if (current == null || vibeShift) {
             val diff = if (current != null) fresh.filter {
@@ -421,12 +427,12 @@ object TrackRepository {
             } else fresh
             val base = diff.ifEmpty { fresh }
             val scored = base.map { t ->
-                t to (PlaybackStatsStore.scoreTrackRotation(t, pool.size, discoveryMode, recentArtists, ignoreTopPenalty) + (Math.random() * 18.0).toFloat())
+                t to (PlaybackStatsStore.scoreTrackRotation(t, pool.size, discoveryMode, recentArtists, ignoreTopPenalty, allowDrift = true) + (Math.random() * 16.0).toFloat())
             }
-            return PlaybackStatsStore.weightedPick(scored, topK = 10) ?: base.random()
+            return PlaybackStatsStore.weightedPick(scored, topK = 16, temperature = temp + 3f) ?: base.random()
         }
 
-        // Build vibe anchor profile from the last 3-4 played tracks to prevent genre/energy drift
+        // Rolling vibe anchor profile from recent tracks
         val anchorList = vibeAnchor.ifEmpty { listOf(current) }
         val anchorGenre = run {
             val counts = HashMap<String, Int>()
@@ -439,12 +445,18 @@ object TrackRepository {
         var ancE = 0f; for (tr in anchorList) ancE += tr.energy; val anchorEnergy = ancE / anchorList.size
         val curScript = detectScript(current)
 
-        val topT = arrayOfNulls<Track>(8)
-        val topS = FloatArray(8) { Float.NEGATIVE_INFINITY }
+        val topK = 20
+        val topT = arrayOfNulls<Track>(topK)
+        val topS = FloatArray(topK) { Float.NEGATIVE_INFINITY }
         var found = 0
+        val jitterMax = if (discoveryMode == DjDiscoveryMode.FRESH) 16.0 else if (allowDrift) 14.0 else 11.0
+        val genreW = if (allowDrift) 20f else 33f
+        val anchorW = if (allowDrift) 8f else 15f
+        val bpmW = if (allowDrift) 26f else 38f
+
         for (t in fresh) {
             if (t.id == current.id) continue
-            var score = (Math.random() * 8.0).toFloat()
+            var score = (Math.random() * jitterMax).toFloat()
 
             val candGenre = GenreStore.genreFor(t, genreCache)
             val genreCompat = GenreStore.genreCompatibility(curGenre, candGenre)
@@ -452,53 +464,53 @@ object TrackRepository {
                 GenreStore.genreCompatibility(anchorGenre, candGenre)
             } else genreCompat
 
-            // 1. Genre & anchor coherence
-            score += genreCompat * 46f
-            score += anchorCompat * 22f
+            // 1. Genre & rolling anchor coherence (softened on drift bridge slots)
+            score += genreCompat * genreW
+            score += anchorCompat * anchorW
 
             // 2. Energy flow (current + anchor + whiplash guard)
             val eDiff = abs(t.energy - current.energy)
-            score += (1f - eDiff.coerceIn(0f, 1f)) * 18f
-            score += (1f - abs(t.energy - anchorEnergy).coerceIn(0f, 1f)) * 10f
+            score += (1f - eDiff.coerceIn(0f, 1f)) * 16f
+            score += (1f - abs(t.energy - anchorEnergy).coerceIn(0f, 1f)) * 8f
             if (eDiff > 0.34f) {
-                score -= ((eDiff - 0.34f) / 0.34f).coerceAtMost(1.5f) * 16f
+                score -= ((eDiff - 0.34f) / 0.34f).coerceAtMost(1.5f) * 14f
             }
 
-            // 3. BPM matching: 1:1 strongly preferred; 0.5x/2x ONLY allowed if genre & energy match
+            // 3. BPM matching: smooth DJ flow without trapping small libraries in one BPM island
             if (current.bpm > 0f && t.bpm > 0f) {
                 val ratio = t.bpm / current.bpm
                 val d1 = abs(ratio - 1f)
-                val directScore = (1f - (d1 / 0.14f).coerceIn(0f, 1f)) * 52f
+                val directScore = (1f - (d1 / 0.16f).coerceIn(0f, 1f)) * bpmW
                 val allowHalfDouble = (curGenre.isEmpty() || candGenre.isEmpty() || genreCompat >= 0.25f) && eDiff <= 0.24f
                 val hdScore = if (allowHalfDouble) {
                     val dHd = minOf(abs(ratio - 0.5f), abs(ratio - 2f))
-                    (1f - (dHd / 0.08f).coerceIn(0f, 1f)) * 26f
+                    (1f - (dHd / 0.08f).coerceIn(0f, 1f)) * 20f
                 } else 0f
                 val bpmBonus = maxOf(directScore, hdScore)
                 score += bpmBonus
-                if (bpmBonus < 1f && d1 > 0.28f) score -= 10f
+                if (bpmBonus < 1f && d1 > 0.30f && !allowDrift) score -= 8f
             } else {
-                score += 18f
+                score += 14f
             }
 
             // 4. Harmonic Camelot key
-            score += camelotScore(current.key, t.key)
+            score += camelotScore(current.key, t.key) * 0.75f
 
-            // 5. Outro -> Intro bass handoff for smooth Auto-Mix transitions
-            score += (1f - abs(current.outroBass - t.introBass).coerceIn(0f, 1f)) * 10f
+            // 5. Outro -> Intro bass handoff
+            score += (1f - abs(current.outroBass - t.introBass).coerceIn(0f, 1f)) * 8f
 
             // 6. Soft script/language affinity
-            if (curScript != 0) {
+            if (curScript != 0 && !allowDrift) {
                 val candScript = detectScript(t)
-                if (candScript == curScript) score += 7f
-                else if (candScript != 0) score -= 4f
+                if (candScript == curScript) score += 5f
+                else if (candScript != 0) score -= 3f
             }
 
-            // 7. Rotation, artist cooldown & session skip feedback
-            score += PlaybackStatsStore.scoreTrackRotation(t, pool.size, discoveryMode, recentArtists, ignoreTopPenalty)
+            // 7. Taste, daypart profile, session steering, anti-repeat & discovery
+            score += PlaybackStatsStore.scoreTrackRotation(t, pool.size, discoveryMode, recentArtists, ignoreTopPenalty, allowDrift)
 
             var minIdx = 0
-            for (i in 1 until 8) if (topS[i] < topS[minIdx]) minIdx = i
+            for (i in 1 until topK) if (topS[i] < topS[minIdx]) minIdx = i
             if (score > topS[minIdx]) {
                 if (topT[minIdx] == null) found++
                 topS[minIdx] = score; topT[minIdx] = t
@@ -506,8 +518,8 @@ object TrackRepository {
         }
         if (found > 0) {
             val cands = ArrayList<Pair<Track, Float>>(found)
-            for (i in 0 until 8) topT[i]?.let { cands.add(it to topS[i]) }
-            return PlaybackStatsStore.weightedPick(cands, topK = 8)
+            for (i in 0 until topK) topT[i]?.let { cands.add(it to topS[i]) }
+            return PlaybackStatsStore.weightedPick(cands, topK = topK, temperature = if (allowDrift) temp + 3.5f else temp)
         }
         return fresh.filter { !it.artist.equals(current.artist, true) }.ifEmpty { fresh }.random()
     }

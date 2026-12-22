@@ -807,15 +807,16 @@ object DjEngine {
         discMode: DjDiscoveryMode = _state.value.discoveryMode,
         recentArts: List<String> = recentArtistChain(),
         ignoreTop: Boolean = activeMood?.let { it.preferLastFmTop || it.listFilter == "top" || it.listFilter == "favorites" } ?: false,
-        vibeAnchor: List<Track> = emptyList()
+        vibeAnchor: List<Track> = emptyList(),
+        allowDrift: Boolean = false
     ): Track? = when (mode) {
-        DjOrderMode.SMART_SHUFFLE -> TrackRepository.pickNext(last, pool, recentIds, false, discMode, recentArts, ignoreTop, vibeAnchor)
+        DjOrderMode.SMART_SHUFFLE -> TrackRepository.pickNext(last, pool, recentIds, false, discMode, recentArts, ignoreTop, vibeAnchor, allowDrift)
         DjOrderMode.SHUFFLE -> {
             val fresh = pool.filter { it.id !in recentIds }.ifEmpty { pool }
             val scored = fresh.map { t ->
-                t to (PlaybackStatsStore.scoreTrackRotation(t, pool.size, discMode, recentArts, ignoreTop) + (Math.random() * 24.0).toFloat())
+                t to (PlaybackStatsStore.scoreTrackRotation(t, pool.size, discMode, recentArts, ignoreTop, allowDrift) + (Math.random() * 26.0).toFloat())
             }
-            PlaybackStatsStore.weightedPick(scored, topK = 12) ?: fresh.randomOrNull()
+            PlaybackStatsStore.weightedPick(scored, topK = 16, temperature = 16f) ?: fresh.randomOrNull()
         }
         DjOrderMode.SEQUENTIAL -> {
             val ord = ordered ?: pool.sortedWith(compareBy<Track>({ it.folderPath.lowercase() }, { it.title.lowercase() }))
@@ -860,7 +861,7 @@ object DjEngine {
         } else {
             recent.addAll(tail)
         }
-        val statsCooldown = PlaybackStatsStore.getRecentCooldownIds(pool, maxFraction = 0.65f)
+        val statsCooldown = PlaybackStatsStore.getRecentCooldownIds(pool, maxFraction = 0.60f, mode = _state.value.discoveryMode)
         for (cid in statsCooldown) {
             if (recent.size >= (pool.size * 0.78f).toInt().coerceAtLeast(1)) break
             recent.add(cid)
@@ -894,7 +895,9 @@ object DjEngine {
             else activePool.sortedWith(compareBy<Track>({ it.folderPath.lowercase() }, { it.title.lowercase() }))
         } else null
         val recentIds = buildCycleRecentIds(activePool)
-        val anchorSnap = vibeAnchorWindow(queueIndex)
+        val anchorWindow = ArrayDeque<Track>().apply { vibeAnchorWindow(queueIndex).forEach { addLast(it) } }
+        val canDrift = mood == null && ctxPool == null && mode == DjOrderMode.SMART_SHUFFLE && activePool.size >= 40
+        var genStep = 0
         while (queue.size - queueIndex < 4) {
             val last = queue.lastOrNull()
             if (activePool.size > 1 && activePool.all { it.id in recentIds }) {
@@ -902,8 +905,12 @@ object DjEngine {
                 last?.id?.let { recentIds.add(it) }
             }
             val tailArts = recentArtistChain(5, queue.lastIndex)
-            val nxt = pickPoolTrack(last, activePool, recentIds, mode, orderedPool, recentArts = tailArts, vibeAnchor = anchorSnap) ?: break
+            val driftNow = canDrift && genStep > 0 && genStep % 5 == 0
+            val nxt = pickPoolTrack(last, activePool, recentIds, mode, orderedPool, recentArts = tailArts, vibeAnchor = anchorWindow.toList(), allowDrift = driftNow) ?: break
             queue.add(nxt); recentIds.add(nxt.id)
+            anchorWindow.addLast(nxt)
+            while (anchorWindow.size > 4) anchorWindow.removeFirst()
+            genStep++
         }
         val gen = ++queueGen
         queueFillJob?.cancel()
@@ -916,18 +923,23 @@ object DjEngine {
         val discSnap = _state.value.discoveryMode
         val ignoreTopSnap = activeMood?.let { it.preferLastFmTop || it.listFilter == "top" || it.listFilter == "favorites" } ?: false
         val artWindow = ArrayDeque<String>().apply { recentArtistChain(5, queue.lastIndex).asReversed().forEach { addLast(it) } }
+        val bgAnchor = ArrayDeque<Track>(anchorWindow)
+        val stepBase = genStep
         queueFillJob = scope.launch {
             val extra = withContext(Dispatchers.Default) {
                 val res = ArrayList<Track>(need)
                 var prev = seedLast
-                repeat(need) {
+                repeat(need) { idx ->
                     if (poolSnap.size > 1 && poolSnap.all { it.id in recentSnap }) {
                         recentSnap.clear()
                         prev?.id?.let { recentSnap.add(it) }
                     }
                     val curArts = artWindow.toList().asReversed()
-                    val nxt = pickPoolTrack(prev, poolSnap, recentSnap, mode, ordSnap, discSnap, curArts, ignoreTopSnap, anchorSnap) ?: return@withContext res
+                    val driftNow = canDrift && (stepBase + idx) > 0 && (stepBase + idx) % 5 == 0
+                    val nxt = pickPoolTrack(prev, poolSnap, recentSnap, mode, ordSnap, discSnap, curArts, ignoreTopSnap, bgAnchor.toList(), allowDrift = driftNow) ?: return@withContext res
                     res.add(nxt); recentSnap.add(nxt.id); prev = nxt
+                    bgAnchor.addLast(nxt)
+                    while (bgAnchor.size > 4) bgAnchor.removeFirst()
                     splitTrackArtists(nxt.artist).firstOrNull()?.takeIf { it.isNotBlank() && !it.equals("Unknown", true) }?.let { a ->
                         artWindow.removeAll { it.equals(a, true) }
                         artWindow.addLast(a)
@@ -1502,6 +1514,7 @@ object DjEngine {
 
     fun playTrackFromLibrary(track: Track) {
         val ctx = appCtx ?: return
+        PlaybackStatsStore.recordManualPick(track)
         if (PhoneConnectManager.state.value.controlPcMode) PhoneConnectManager.setControlPcMode(false)
         contextSource = null; contextLabel = ""; contextPlayedCount = 0
         if (activeMood != null) {
@@ -1583,6 +1596,7 @@ object DjEngine {
         if (index !in list.indices) return
         if (PhoneConnectManager.state.value.controlPcMode) PhoneConnectManager.setControlPcMode(false)
         val track = list[index]
+        PlaybackStatsStore.recordManualPick(track)
         contextSource = list
         contextLabel = label
         contextPlayedCount = index.coerceAtLeast(0)
@@ -1788,8 +1802,12 @@ object DjEngine {
         val prevTrackId = prevTrack?.id
         val nextTrackId = queue.getOrNull(targetIdx)?.id
         val isQuickSkip = wasPlaying && !keepDj && targetIdx > queueIndex && prevTrack != null && prevTrackId != nextTrackId && _playbackPosMs.value in 1500L..15_000L
+        val isMidSkip = !isQuickSkip && wasPlaying && !keepDj && targetIdx > queueIndex && prevTrack != null && prevTrackId != nextTrackId &&
+            prevTrack.durationMs > 40_000L && _playbackPosMs.value in 15_001L..(prevTrack.durationMs * 0.45).toLong()
         if (isQuickSkip) {
             PlaybackStatsStore.recordQuickSkip(prevTrack!!)
+        } else if (isMidSkip) {
+            PlaybackStatsStore.recordMidSkip(prevTrack!!, _playbackPosMs.value)
         }
         if (AiDjStore.config.value.enabled && AiDjStore.config.value.effectiveDjKey.isNotBlank() && wasPlaying && !keepDj && _playbackPosMs.value >= 15_000L && prevTrackId != null && prevTrackId != nextTrackId) {
             val maxBeforeAuto = (nextDjTarget - 1).coerceAtLeast(0)
@@ -1803,7 +1821,7 @@ object DjEngine {
         }
         val prevQueueIdx = queueIndex
         queueIndex = targetIdx
-        if (isQuickSkip && targetIdx == prevQueueIdx + 1 && _state.value.orderMode == DjOrderMode.SMART_SHUFFLE) {
+        if ((isQuickSkip || isMidSkip) && targetIdx == prevQueueIdx + 1 && _state.value.orderMode == DjOrderMode.SMART_SHUFFLE) {
             val keepUntil = (queueIndex + 1).coerceAtMost(queue.size)
             while (queue.size > keepUntil) queue.removeAt(queue.lastIndex)
         }
@@ -2134,7 +2152,7 @@ object DjEngine {
             mixJob?.cancel(); mixJob = null; tailJob?.cancel(); tailJob = null
             val recentIds = HashSet<Long>().apply {
                 queue.takeLast(35).forEach { add(it.id) }
-                addAll(PlaybackStatsStore.getRecentCooldownIds(tracks, 0.65f))
+                addAll(PlaybackStatsStore.getRecentCooldownIds(tracks, 0.60f, _state.value.discoveryMode))
             }
             val vibePool = mergedJamPool()
             val vibeT = TrackRepository.pickNext(queue.getOrNull(queueIndex), vibePool, recentIds, true, _state.value.discoveryMode, recentArtistChain()) ?: return
