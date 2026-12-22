@@ -17,7 +17,7 @@ object TasteGraph {
 
     private data class ManualEdge(val weight: Float, val lastMs: Long)
 
-    private class GraphSnapshot(
+    internal class GraphSnapshot(
         val eventsSig: Long,
         val playlistsSig: Int,
         val manualRev: Int,
