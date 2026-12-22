@@ -38,6 +38,7 @@ object ResonaPluginContract {
     const val CAP_LYRICS_ALIGN = "lyrics_align"
     const val CAP_DUET_SPLIT = "duet_split"
     const val CAP_STEM_SPLIT = "stem_separation"
+    const val CAP_RADIO_RESOLVER = "radio_resolver"
 
     const val MSG_PING = 1
     const val MSG_ALIGN_LYRICS = 10
@@ -45,6 +46,7 @@ object ResonaPluginContract {
     const val MSG_RESULT = 12
     const val MSG_SEPARATE_STEMS = 20
     const val MSG_CLEAR_STEM_CACHE = 21
+    const val MSG_RESOLVE_RADIO_AUDIO = 30
 }
 
 @Immutable

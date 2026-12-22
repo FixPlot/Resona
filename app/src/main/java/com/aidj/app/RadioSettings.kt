@@ -28,6 +28,23 @@ data class RadioConfig(
 )
 
 @Immutable
+data class ServedRadioEntry(
+    val key: String,
+    val artistLow: String,
+    val artist: String,
+    val title: String,
+    val tsMs: Long
+)
+
+@Immutable
+data class RadioFeedbackEntry(
+    val artist: String,
+    val title: String,
+    val liked: Boolean,
+    val tsMs: Long
+)
+
+@Immutable
 data class PendingRadioLike(
     val id: String,
     val artist: String,
@@ -60,6 +77,8 @@ object RadioStore {
     val likedKeys = _liked.asStateFlow()
     private val _pendingLikes = MutableStateFlow<List<PendingRadioLike>>(emptyList())
     val pendingLikes = _pendingLikes.asStateFlow()
+    private val _served = MutableStateFlow<List<ServedRadioEntry>>(emptyList())
+    private val _feedback = MutableStateFlow<List<RadioFeedbackEntry>>(emptyList())
 
     private var prefs: SharedPreferences? = null
     private var appCtx: Context? = null
@@ -73,6 +92,10 @@ object RadioStore {
     private var likesSavedSeq = 0L
     private var pendingSeq = 0L
     private var pendingSavedSeq = 0L
+    private var servedSeq = 0L
+    private var servedSavedSeq = 0L
+    private var feedbackSeq = 0L
+    private var feedbackSavedSeq = 0L
     private var dislikesReplaced = false
     private var likesReplaced = false
 
@@ -105,12 +128,22 @@ object RadioStore {
             val dis = loadStringSet(app, "radio_dislikes.json")
             val lik = loadStringSet(app, "radio_likes.json")
             val pend = loadPendingLikesFile(app)
+            val srv = loadServedFile(app)
+            val fb = loadFeedbackFile(app)
             synchronized(ioLock) {
                 if (!dislikesReplaced && dis.isNotEmpty()) _disliked.value = dis + _disliked.value
                 if (!likesReplaced && lik.isNotEmpty()) _liked.value = lik + _liked.value
                 if (pend.isNotEmpty()) {
                     val curIds = _pendingLikes.value.mapTo(HashSet()) { it.id }
                     _pendingLikes.value = (pend.filterNot { it.id in curIds } + _pendingLikes.value).takeLast(300)
+                }
+                if (srv.isNotEmpty()) {
+                    val curKeys = _served.value.mapTo(HashSet()) { it.key }
+                    _served.value = (srv.filterNot { it.key in curKeys } + _served.value).takeLast(500)
+                }
+                if (fb.isNotEmpty()) {
+                    val curFb = _feedback.value
+                    _feedback.value = (fb + curFb).distinctBy { "${it.liked}::${normKey(it.artist, it.title)}" }.takeLast(120)
                 }
             }
             loadedDeferred.complete(Unit)
@@ -141,8 +174,14 @@ object RadioStore {
         synchronized(ioLock) {
             _disliked.value = _disliked.value + k
             dislikesSeq++
+            _feedback.value = (_feedback.value.filterNot { normKey(it.artist, it.title) == k } +
+                RadioFeedbackEntry(artist.trim(), title.trim(), liked = false, tsMs = System.currentTimeMillis())).takeLast(120)
+            feedbackSeq++
         }
-        appCtx?.let { scheduleFlushStringSet(it, isDislikes = true) }
+        appCtx?.let {
+            scheduleFlushStringSet(it, isDislikes = true)
+            scheduleFlushFeedback(it)
+        }
     }
 
     fun clearDislikes() {
@@ -185,8 +224,54 @@ object RadioStore {
         synchronized(ioLock) {
             _liked.value = _liked.value + k
             likesSeq++
+            _feedback.value = (_feedback.value.filterNot { normKey(it.artist, it.title) == k } +
+                RadioFeedbackEntry(artist.trim(), title.trim(), liked = true, tsMs = System.currentTimeMillis())).takeLast(120)
+            feedbackSeq++
         }
-        appCtx?.let { scheduleFlushStringSet(it, isDislikes = false) }
+        appCtx?.let {
+            scheduleFlushStringSet(it, isDislikes = false)
+            scheduleFlushFeedback(it)
+        }
+    }
+
+    fun markServed(artist: String, title: String) {
+        val k = normKey(artist, title)
+        if (k.isEmpty()) return
+        val artLow = splitTrackArtists(artist).firstOrNull()?.trim()?.lowercase(Locale.ROOT).orEmpty()
+        val now = System.currentTimeMillis()
+        val cutoff = now - 30L * 86_400_000L
+        synchronized(ioLock) {
+            val cleaned = _served.value.filter { it.tsMs >= cutoff && it.key != k }
+            _served.value = (cleaned + ServedRadioEntry(k, artLow, artist.trim(), title.trim(), now)).takeLast(500)
+            servedSeq++
+        }
+        appCtx?.let { scheduleFlushServed(it) }
+    }
+
+    fun recentlyServedKeys(withinDays: Int = 21): Set<String> {
+        val cutoff = System.currentTimeMillis() - withinDays.toLong() * 86_400_000L
+        return _served.value.filter { it.tsMs >= cutoff }.mapTo(HashSet()) { it.key }
+    }
+
+    fun recentlyServedArtists(withinHours: Int = 18): Set<String> {
+        val cutoff = System.currentTimeMillis() - withinHours.toLong() * 3_600_000L
+        return _served.value.filter { it.tsMs >= cutoff && it.artistLow.isNotBlank() }.mapTo(HashSet()) { it.artistLow }
+    }
+
+    fun recentLikedFeedback(limit: Int = 10): List<RadioFeedbackEntry> =
+        _feedback.value.filter { it.liked }.takeLast(limit).reversed()
+
+    fun recentDislikedFeedback(limit: Int = 10): List<RadioFeedbackEntry> =
+        _feedback.value.filter { !it.liked }.takeLast(limit).reversed()
+
+    fun heavilyDislikedArtists(): Set<String> {
+        val counts = HashMap<String, Int>()
+        for (fb in _feedback.value) {
+            if (fb.liked) continue
+            val a = splitTrackArtists(fb.artist).firstOrNull()?.trim()?.lowercase(Locale.ROOT).orEmpty()
+            if (a.isNotEmpty() && a != "unknown") counts[a] = (counts[a] ?: 0) + 1
+        }
+        return counts.filterValues { it >= 2 }.keys
     }
 
     fun enqueueLike(item: PendingRadioLike) {
@@ -245,6 +330,81 @@ object RadioStore {
                         if (!isDislikes && seq > likesSavedSeq) likesSavedSeq = seq
                     }
                 }
+            }
+        }
+    }
+
+    private fun loadServedFile(ctx: Context): List<ServedRadioEntry> = runCatching {
+        val f = File(ctx.filesDir, "radio_served.json")
+        if (!f.exists()) return emptyList()
+        val cutoff = System.currentTimeMillis() - 30L * 86_400_000L
+        val arr = JSONArray(f.readText())
+        val out = ArrayList<ServedRadioEntry>(arr.length())
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            val ts = o.optLong("ts", 0L)
+            val k = o.optString("k", "")
+            if (ts >= cutoff && k.isNotBlank()) {
+                out.add(ServedRadioEntry(k, o.optString("al", ""), o.optString("a", ""), o.optString("t", ""), ts))
+            }
+        }
+        out.takeLast(500)
+    }.getOrDefault(emptyList())
+
+    private fun scheduleFlushServed(ctx: Context) {
+        val app = ctx.applicationContext
+        ioScope.launch {
+            loadedDeferred.await()
+            synchronized(fileLock) {
+                val (seq, snap) = synchronized(ioLock) {
+                    if (servedSeq <= servedSavedSeq) return@launch
+                    servedSeq to _served.value.toList()
+                }
+                val ok = runCatching {
+                    val arr = JSONArray()
+                    snap.forEach {
+                        arr.put(JSONObject().put("k", it.key).put("al", it.artistLow).put("a", it.artist).put("t", it.title).put("ts", it.tsMs))
+                    }
+                    val f = File(app.filesDir, "radio_served.json")
+                    val tmp = File(app.filesDir, "radio_served.json.tmp")
+                    tmp.writeText(arr.toString())
+                    if (!tmp.renameTo(f)) { tmp.copyTo(f, overwrite = true); tmp.delete() }
+                }.isSuccess
+                if (ok) synchronized(ioLock) { if (seq > servedSavedSeq) servedSavedSeq = seq }
+            }
+        }
+    }
+
+    private fun loadFeedbackFile(ctx: Context): List<RadioFeedbackEntry> = runCatching {
+        val f = File(ctx.filesDir, "radio_feedback.json")
+        if (!f.exists()) return emptyList()
+        val arr = JSONArray(f.readText())
+        List(arr.length()) { i ->
+            val o = arr.getJSONObject(i)
+            RadioFeedbackEntry(o.optString("a"), o.optString("t"), o.optBoolean("l", true), o.optLong("ts", 0L))
+        }.filter { it.artist.isNotBlank() && it.title.isNotBlank() }.takeLast(120)
+    }.getOrDefault(emptyList())
+
+    private fun scheduleFlushFeedback(ctx: Context) {
+        val app = ctx.applicationContext
+        ioScope.launch {
+            loadedDeferred.await()
+            synchronized(fileLock) {
+                val (seq, snap) = synchronized(ioLock) {
+                    if (feedbackSeq <= feedbackSavedSeq) return@launch
+                    feedbackSeq to _feedback.value.toList()
+                }
+                val ok = runCatching {
+                    val arr = JSONArray()
+                    snap.forEach {
+                        arr.put(JSONObject().put("a", it.artist).put("t", it.title).put("l", it.liked).put("ts", it.tsMs))
+                    }
+                    val f = File(app.filesDir, "radio_feedback.json")
+                    val tmp = File(app.filesDir, "radio_feedback.json.tmp")
+                    tmp.writeText(arr.toString())
+                    if (!tmp.renameTo(f)) { tmp.copyTo(f, overwrite = true); tmp.delete() }
+                }.isSuccess
+                if (ok) synchronized(ioLock) { if (seq > feedbackSavedSeq) feedbackSavedSeq = seq }
             }
         }
     }

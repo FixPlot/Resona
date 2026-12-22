@@ -47,6 +47,7 @@ private fun capabilityLabel(cap: String, en: Boolean): String = when (cap) {
     ResonaPluginContract.CAP_LYRICS_ALIGN -> if (en) "Neural Sync" else "Нейро-синк"
     ResonaPluginContract.CAP_DUET_SPLIT -> if (en) "Duet L/R" else "Дуэты Л/П"
     ResonaPluginContract.CAP_STEM_SPLIT -> if (en) "Stems" else "Стемы"
+    ResonaPluginContract.CAP_RADIO_RESOLVER -> if (en) "Radio yt-dlp" else "Радио yt-dlp"
     else -> cap
 }
 

@@ -36,3 +36,16 @@
 -keep class com.aidj.app.LyricsTranslateConfig { *; }
 -keep class com.aidj.app.VisualizerConfig { *; }
 -keep class com.aidj.app.VisualizerPreset { *; }
+
+# NewPipeExtractor & Rhino JS engine
+-keep class org.schabi.newpipe.extractor.** { *; }
+-keep class org.mozilla.javascript.** { *; }
+-keep class com.grack.nanojson.** { *; }
+-dontwarn org.schabi.newpipe.**
+-dontwarn org.mozilla.**
+-dontwarn org.jsoup.**
+-dontwarn com.grack.nanojson.**
+-dontwarn javax.xml.**
+-dontwarn java.beans.**
+-dontwarn java.awt.**
+-dontwarn sun.misc.**
