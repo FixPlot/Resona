@@ -447,6 +447,7 @@ object DjEngine {
         TrackMetaStore.init(c)
         PlaybackStatsStore.init(c)
         GenreStore.init(c)
+        TrackMoodStore.init(c)
         EqStore.init(c)
         AiDjStore.init(c)
         AiDjController.init(c)

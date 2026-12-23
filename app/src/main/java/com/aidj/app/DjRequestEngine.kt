@@ -22,7 +22,11 @@ data class DjMoodPlan(
     val listFilter: String = "",
     val speech: String = "",
     val mixDirective: AiMixDirective? = null,
-    val excludedGenres: List<String> = emptyList()
+    val excludedGenres: List<String> = emptyList(),
+    val valenceMin: Float? = null,
+    val valenceMax: Float? = null,
+    val preferredMoods: List<String> = emptyList(),
+    val excludedMoods: List<String> = emptyList()
 )
 
 object DjRequestEngine {
@@ -79,7 +83,9 @@ object DjRequestEngine {
         val lfm = LastFmStore.state.value.profile
         val lfmTop = lfm?.topArtistsOverall?.take(25)?.mapTo(HashSet()) { it.name.lowercase(Locale.ROOT) } ?: emptySet()
         val genreMap = GenreStore.artistGenres.value
+        val moodMap = TrackMoodStore.trackMoods.value
         val promptLow = prompt.lowercase(Locale.ROOT).trim()
+        val promptMood = TrackMoodStore.detectPromptMood(promptLow)
         val promptTokens = promptLow.split(Regex("""[^\p{L}\p{N}]+""")).filter { it.length >= 3 }.distinct()
 
         // 1. Genres summary
@@ -99,6 +105,18 @@ object DjRequestEngine {
             ).take(26)
             sb.append("Library genres (use exact names in 'genres' / 'excludeGenres'): ")
             sb.appendLine(topGenres.joinToString(", ") { "${it.key}(${it.value})" })
+        }
+
+        if (moodMap.isNotEmpty()) {
+            val byMood = LinkedHashMap<String, Int>()
+            for (tr in allTracks) {
+                TrackMoodStore.moodFor(tr, moodMap)?.tags?.forEach { m -> byMood[m] = (byMood[m] ?: 0) + 1 }
+            }
+            if (byMood.isNotEmpty()) {
+                val topMoods = byMood.entries.sortedByDescending { it.value }.take(15)
+                sb.append("Library emotional moods (use exact names in 'moods' / 'excludeMoods'): ")
+                sb.appendLine(topMoods.joinToString(", ") { "${it.key}(${it.value})" })
+            }
         }
 
         // 2. Artists (prioritize prompt-matched artists, prompt-matched genres, and closely related genres)
@@ -137,6 +155,17 @@ object DjRequestEngine {
                         promptTokens.any { hay.contains(it) }
                     }
                     if (hitTracks > 0) rel += minOf(40, 15 + hitTracks * 5)
+                }
+                if (promptMood.isActive && moodMap.isNotEmpty()) {
+                    var moodHits = 0
+                    for (tr in list) {
+                        val tm = TrackMoodStore.moodFor(tr, moodMap) ?: continue
+                        val tagOk = promptMood.preferredMoods.isNotEmpty() && tm.tags.any { it in promptMood.preferredMoods }
+                        val valOk = (promptMood.valenceMin == null || tm.valence >= promptMood.valenceMin) &&
+                            (promptMood.valenceMax == null || tm.valence <= promptMood.valenceMax)
+                        if (tagOk || (promptMood.preferredMoods.isEmpty() && valOk)) moodHits++
+                    }
+                    if (moodHits > 0) rel += minOf(55, 22 + moodHits * 6)
                 }
             }
             artRelevance[k] = rel
@@ -185,9 +214,12 @@ object DjRequestEngine {
                 val avgBpm = if (bpms.isNotEmpty()) bpms.average().toInt() else 0
                 val avgE = (list.map { it.energy }.average() * 100).toInt()
                 val g = artPrimaryGenre[k].orEmpty()
+                val vals = if (moodMap.isNotEmpty()) list.mapNotNull { TrackMoodStore.moodFor(it, moodMap)?.valence } else emptyList()
+                val avgV = if (vals.isNotEmpty()) (vals.average() * 100).toInt() else -1
                 buildString {
                     append(name).append('(').append(list.size).append('t')
                     if (avgBpm > 0) append(',').append(avgBpm).append("bpm,e").append(avgE)
+                    if (avgV >= 0) append(",v").append(avgV)
                     if (g.isNotEmpty()) append(',').append(g)
                     append(')')
                 }
@@ -228,25 +260,42 @@ object DjRequestEngine {
             sb.appendLine(playlists.joinToString(", ") { "${it.name}(${it.tracks.size}t)" })
         }
 
-        // 5. Direct query & genre matches
-        if (promptTokens.isNotEmpty() || promptGenres.isNotEmpty()) {
+        // 5. Direct query, genre & emotional mood matches
+        if (promptTokens.isNotEmpty() || promptGenres.isNotEmpty() || (promptMood.isActive && moodMap.isNotEmpty())) {
             val hits = allTracks.mapNotNull { t ->
                 val g = GenreStore.genreFor(t, genreMap)
+                val tm = TrackMoodStore.moodFor(t, moodMap)
                 val hay = "${t.artist} ${t.title} ${t.album} ${t.folderPath} $g".lowercase(Locale.ROOT)
                 var m = promptTokens.count { hay.contains(it) } * 2
                 if (g in promptGenres) m += 3
+                if (promptMood.isActive && tm != null) {
+                    val exclHit = promptMood.excludedMoods.any { it in tm.tags }
+                    if (!exclHit) {
+                        val tagHits = promptMood.preferredMoods.count { it in tm.tags }
+                        if (tagHits > 0) m += 3 + tagHits * 2
+                        val vMinOk = promptMood.valenceMin == null || tm.valence >= promptMood.valenceMin
+                        val vMaxOk = promptMood.valenceMax == null || tm.valence <= promptMood.valenceMax
+                        if ((promptMood.valenceMin != null || promptMood.valenceMax != null) && vMinOk && vMaxOk) m += 3
+                    }
+                }
                 if (m > 0) m to t else null
             }.sortedWith(
                 compareByDescending<Pair<Int, Track>> { it.first }
-                    .thenByDescending { it.second.energy }
+                    .thenBy { tr ->
+                        if (promptMood.valenceMax != null) (TrackMoodStore.moodFor(tr.second, moodMap)?.valence ?: 0.5f)
+                        else if (promptMood.valenceMin != null) -(TrackMoodStore.moodFor(tr.second, moodMap)?.valence ?: 0.5f)
+                        else -tr.second.energy
+                    }
             ).take(30).map { it.second }
             if (hits.isNotEmpty()) {
                 sb.appendLine("Direct matches in library (you can put IDs in 'pickIds'):")
                 hits.forEach { t ->
                     val b = if (t.bpm > 0f) ", ${t.bpm.toInt()}bpm" else ""
                     val g = GenreStore.genreFor(t, genreMap).takeIf { it.isNotEmpty() }?.let { ", $it" }.orEmpty()
+                    val tm = TrackMoodStore.moodFor(t, moodMap)
+                    val mv = tm?.let { ", v${(it.valence * 100).toInt()} [${it.tags.joinToString(",")}]" }.orEmpty()
                     val alb = t.album.trim().takeIf { it.isNotEmpty() }?.let { " [$it]" }.orEmpty()
-                    sb.appendLine("[id=${t.id}] ${t.artist} — ${t.title}$alb (e${(t.energy * 100).toInt()}$b$g)")
+                    sb.appendLine("[id=${t.id}] ${t.artist} — ${t.title}$alb (e${(t.energy * 100).toInt()}$b$g$mv)")
                 }
             }
         }
@@ -295,6 +344,12 @@ object DjRequestEngine {
             if (eMin != null && eMax != null && eMin > eMax) { val t = eMin; eMin = eMax; eMax = t }
             val pickIds = ArrayList<Long>()
             o.optJSONArray("pickIds")?.let { a -> for (i in 0 until a.length()) { val id = a.optLong(i, -1L); if (id in validIds && id !in pickIds) pickIds.add(id) } }
+            fun moodList(k: String) = strList(k).map { TrackMoodStore.normalizeMood(it) }.filter { it.isNotEmpty() }.distinct()
+            var vMin = if (!o.isNull("valenceMin")) o.optDouble("valenceMin", -1.0).let { if (it > 1.0 && it <= 100.0) it / 100.0 else it }.toFloat().takeIf { it in 0f..1f } else null
+            var vMax = if (!o.isNull("valenceMax")) o.optDouble("valenceMax", -1.0).let { if (it > 1.0 && it <= 100.0) it / 100.0 else it }.toFloat().takeIf { it in 0f..1f } else null
+            if (vMin != null && vMax != null && vMin > vMax) { val tmp = vMin; vMin = vMax; vMax = tmp }
+            val prefMoods = moodList("moods")
+            val exclMoods = moodList("excludeMoods").filter { it !in prefMoods }
             val prefGenres = genreList("genres")
             val exclGenres = genreList("excludeGenres").filter { eg -> prefGenres.none { it.equals(eg, true) } }
             DjMoodPlan(
@@ -311,7 +366,11 @@ object DjRequestEngine {
                 listFilter = o.optString("listFilter", "").trim().lowercase(Locale.ROOT).takeIf { it in setOf("recent", "top", "unplayed", "forgotten", "new", "favorites") } ?: "",
                 speech = o.optString("speech", "").replace(Regex("""[*_`#"]"""), "").replace("\n", " ").replace(Regex("""\s+"""), " ").trim(),
                 mixDirective = parseMixDirectiveFields(o),
-                excludedGenres = exclGenres
+                excludedGenres = exclGenres,
+                valenceMin = vMin,
+                valenceMax = vMax,
+                preferredMoods = prefMoods,
+                excludedMoods = exclMoods
             )
         }.getOrNull()
     }
@@ -332,9 +391,10 @@ object DjRequestEngine {
             plusM != null -> bMin = plusM.groupValues[1].toFloatOrNull()?.coerceIn(60f, 210f)
             oneM != null -> oneM.groupValues[1].toFloatOrNull()?.coerceIn(60f, 220f)?.let { bMin = (it - 12f).coerceAtLeast(60f); bMax = (it + 12f).coerceAtMost(220f) }
         }
+        val moodHint = TrackMoodStore.detectPromptMood(low)
         when {
             listOf("днб", "dnb", "drum and bass", "драм", "liquid", "нейро").any { low.contains(it) } -> { bMin = bMin ?: 158f; bMax = bMax ?: 188f; eMin = eMin ?: 0.58f }
-            listOf("чилл", "спокой", "ноч", "тих", "медлен", "сон", "груст", "chill", "calm", "night", "sleep", "slow", "sad", "ambient", "lofi").any { low.contains(it) } -> { eMax = eMax ?: 0.58f; bMax = bMax ?: 132f }
+            listOf("чилл", "спокой", "ноч", "тих", "медлен", "сон", "chill", "calm", "night", "sleep", "slow", "ambient", "lofi").any { low.contains(it) } -> { eMax = eMax ?: 0.58f; bMax = bMax ?: 132f }
             listOf("драйв", "бодр", "быстр", "кач", "энерг", "рейв", "спорт", "мощн", "гонк", "racing", "hype", "fast", "drive", "gym", "hard", "energy", "banger").any { low.contains(it) } -> { eMin = eMin ?: 0.64f; bMin = bMin ?: 122f }
             listOf("фокус", "учеб", "работ", "код", "фон", "focus", "study", "work", "coding", "flow").any { low.contains(it) } -> { eMin = eMin ?: 0.25f; eMax = eMax ?: 0.74f }
         }
@@ -356,7 +416,16 @@ object DjRequestEngine {
         val albums = allTracks.map { it.album.trim() }.filter { it.length >= 3 }.distinctBy { it.lowercase(Locale.ROOT) }
             .filter { alb -> val al = alb.lowercase(Locale.ROOT); low.contains(al) }.take(6)
         val pinned = if (tokens.isNotEmpty()) allTracks.mapNotNull { t -> val h = tokens.count { "${t.artist} ${t.title} ${t.album}".lowercase(Locale.ROOT).contains(it) }; if (h > 0) h to t.id else null }.sortedByDescending { it.first }.take(6).map { it.second } else emptyList()
-        return DjMoodPlan(prompt.trim(), deriveShortLabel(prompt), bMin, bMax, eMin, eMax, artists, emptyList(), genres, albums, tokens.take(6), pinned, preferLfm, listFilter)
+        return DjMoodPlan(
+            prompt = prompt.trim(), label = deriveShortLabel(prompt),
+            bpmMin = bMin, bpmMax = bMax, energyMin = eMin, energyMax = eMax,
+            preferredArtists = artists, excludedArtists = emptyList(),
+            preferredGenres = genres, preferredAlbums = albums,
+            keywords = tokens.take(6), pinnedTrackIds = pinned,
+            preferLastFmTop = preferLfm, listFilter = listFilter,
+            valenceMin = moodHint.valenceMin, valenceMax = moodHint.valenceMax,
+            preferredMoods = moodHint.preferredMoods, excludedMoods = moodHint.excludedMoods
+        )
     }
 
     private fun deriveShortLabel(prompt: String): String {
@@ -369,7 +438,8 @@ object DjRequestEngine {
         plan: DjMoodPlan,
         lfmArtists: Set<String>,
         lfmTracks: Set<String>,
-        genreMap: Map<String, String> = GenreStore.artistGenres.value
+        genreMap: Map<String, String> = GenreStore.artistGenres.value,
+        moodMap: Map<String, TrackMood> = TrackMoodStore.trackMoods.value
     ): Float {
         var score = 0f
         val artLow = t.artist.lowercase(Locale.ROOT)
@@ -463,6 +533,44 @@ object DjRequestEngine {
             val d = if (t.energy < lo) lo - t.energy else if (t.energy > hi) t.energy - hi else 0f
             score += if (d <= 0.001f) 30f else (30f - d * 130f).coerceAtLeast(-30f)
         }
+
+        // Emotional valence & lyrics-aware mood tags
+        val hasMoodFilter = plan.preferredMoods.isNotEmpty() || plan.excludedMoods.isNotEmpty() || plan.valenceMin != null || plan.valenceMax != null
+        if (hasMoodFilter) {
+            val tm = TrackMoodStore.moodFor(t, moodMap)
+            if (tm != null) {
+                val exactMoodHits = plan.preferredMoods.count { it in tm.tags }
+                val exclMoodHit = plan.excludedMoods.any { it in tm.tags }
+                if (exclMoodHit && exactMoodHits == 0 && !isPinned) return -500f
+
+                if (plan.preferredMoods.isNotEmpty()) {
+                    if (exactMoodHits > 0) {
+                        score += (92f + (exactMoodHits - 1) * 24f).coerceAtMost(134f)
+                    } else {
+                        var bestSim = 0f
+                        for (pm in plan.preferredMoods) {
+                            for (cm in tm.tags) {
+                                val sim = TrackMoodStore.moodTagCompatibility(pm, cm)
+                                if (sim > bestSim) bestSim = sim
+                            }
+                        }
+                        score += when {
+                            bestSim >= 0.60f -> bestSim * 52f
+                            bestSim >= 0.35f -> bestSim * 22f
+                            else -> if (matchedArtist || matchedAlbum || isPinned) -12f else -42f
+                        }
+                    }
+                }
+                if (plan.valenceMin != null || plan.valenceMax != null) {
+                    val vLo = plan.valenceMin ?: 0f
+                    val vHi = plan.valenceMax ?: 1f
+                    val vd = if (tm.valence < vLo) vLo - tm.valence else if (tm.valence > vHi) tm.valence - vHi else 0f
+                    score += if (vd <= 0.001f) 68f else (68f - vd * 250f).coerceAtLeast(-110f)
+                }
+            } else if (moodMap.isNotEmpty() && !isPinned && !matchedArtist && !matchedAlbum) {
+                score -= 18f
+            }
+        }
         if (plan.preferLastFmTop) {
             if (artLow in lfmArtists || splitArts.any { it in lfmArtists }) score += 48f
             if ("$artLow::$titLow" in lfmTracks) score += 62f
@@ -480,6 +588,7 @@ object DjRequestEngine {
             lfm?.lovedTracks?.forEach { add("${it.artist.lowercase(Locale.ROOT)}::${it.title.lowercase(Locale.ROOT)}") }
         }
         val genreMap = GenreStore.artistGenres.value
+        val moodMap = TrackMoodStore.trackMoods.value
         val stMap = PlaybackStatsStore.stats.value
         val favIds = FavoritesStore.ids.value
         val nowMs = System.currentTimeMillis()
@@ -504,7 +613,7 @@ object DjRequestEngine {
         } else allTracks
 
         val scored = basePool.filter { it.id != excludeTrackId }
-            .map { it to scoreTrack(it, plan, lfmArt, lfmTrk, genreMap) }
+            .map { it to scoreTrack(it, plan, lfmArt, lfmTrk, genreMap, moodMap) }
             .filter { it.second > -200f }
             .sortedByDescending { it.second }
         if (scored.isEmpty()) return basePool
@@ -513,7 +622,10 @@ object DjRequestEngine {
             plan.preferredAlbums.isNotEmpty() ||
             plan.preferredGenres.isNotEmpty() ||
             plan.preferredArtists.isNotEmpty() ||
-            plan.pinnedTrackIds.isNotEmpty()
+            plan.pinnedTrackIds.isNotEmpty() ||
+            plan.preferredMoods.isNotEmpty() ||
+            plan.valenceMin != null ||
+            plan.valenceMax != null
 
         val best = scored.first().second
         val cut = when {
@@ -574,8 +686,9 @@ object DjRequestEngine {
             lfm?.lovedTracks?.forEach { add("${it.artist.lowercase(Locale.ROOT)}::${it.title.lowercase(Locale.ROOT)}") }
         }
         val genreMap = GenreStore.artistGenres.value
+        val moodMap = TrackMoodStore.trackMoods.value
         val scored = candidates.map { t ->
-            val base = scoreTrack(t, plan, lfmArt, lfmTrk, genreMap)
+            val base = scoreTrack(t, plan, lfmArt, lfmTrk, genreMap, moodMap)
             val rot = PlaybackStatsStore.scoreTrackRotation(t, allTracks.size, discoveryMode, recentArtists, ignoreTop)
             t to (base + rot + (Math.random() * 14.0).toFloat())
         }.sortedByDescending { it.second }

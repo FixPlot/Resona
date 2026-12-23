@@ -104,6 +104,44 @@ object LyricsLoader {
         else -> 0
     }
 
+    fun extractMoodSnippet(ctx: Context, track: Track, maxLines: Int = 5, maxChars: Int = 210): String {
+        if (track.isRemoteJam) return ""
+        val app = ctx.applicationContext
+        val lyrics = cache.get(track.id)
+            ?: readRichCache(app, track.id)
+            ?: loadLocalParsed(app, track)
+        if (!lyrics.hasLyrics) return ""
+        val clean = ArrayList<String>(lyrics.lines.size)
+        val seen = HashSet<String>()
+        for (ln in lyrics.lines) {
+            if (ln.isInterlude) continue
+            val t = ln.text.replace(tsRegex, "").replace(Regex("""\s+"""), " ").trim()
+            if (t.length < 10) continue
+            val low = t.lowercase()
+            if (low.startsWith("written by") || low.startsWith("produced by") || low.startsWith("lyrics by")) continue
+            if (seen.add(low)) clean.add(t)
+        }
+        if (clean.isEmpty()) return ""
+        val picked = if (clean.size <= maxLines) clean else {
+            val out = ArrayList<String>(maxLines)
+            val step = (clean.size - 1).toFloat() / (maxLines - 1).coerceAtLeast(1)
+            for (k in 0 until maxLines) {
+                val idx = (k * step).toInt().coerceIn(0, clean.lastIndex)
+                val line = clean[idx]
+                if (line !in out) out.add(line)
+            }
+            out
+        }
+        val sb = StringBuilder(maxChars + 16)
+        for (line in picked) {
+            if (sb.isNotEmpty()) sb.append(" / ")
+            val remain = maxChars - sb.length
+            if (remain <= 12) break
+            sb.append(if (line.length <= remain) line else line.take(remain - 1) + "…")
+        }
+        return sb.toString().trim()
+    }
+
     fun loadRawText(ctx: Context, track: Track): String? =
         (if (track.isRemoteJam) fetchRemoteJamLyrics(track.jamLyricsUrl) else null)
             ?: (if (track.isRadio) RadioEngine.readRadioLrc(ctx, track.id) else null)

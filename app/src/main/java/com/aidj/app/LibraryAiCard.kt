@@ -40,6 +40,9 @@ internal fun LibraryAiSettingsCard(st: DjUiState, accent: Color) {
     val djCfg by AiDjStore.config.collectAsState()
     val genreScan by GenreStore.scanState.collectAsState()
     val genreMap by GenreStore.artistGenres.collectAsState()
+    val moodScan by TrackMoodStore.scanState.collectAsState()
+    val moodMap by TrackMoodStore.trackMoods.collectAsState()
+    val indexedMoods = remember(st.allTracks, moodMap) { TrackMoodStore.indexedCountFor(st.allTracks, moodMap) }
 
     var showKey by remember { mutableStateOf(false) }
     var showCustomBase by remember { mutableStateOf(cfg.baseUrl.isNotBlank()) }
@@ -399,6 +402,25 @@ internal fun LibraryAiSettingsCard(st: DjUiState, accent: Color) {
                 lineHeight = 14.sp
             )
         }
+        if (moodScan.isScanning) {
+            Text(
+                (if (en) "Moods: " else "Настроения: ") + moodScan.stage + " · " + moodScan.done + "/" + moodScan.total,
+                color = accent,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        if (moodScan.lastError.isNotBlank()) {
+            Text(
+                moodScan.lastError,
+                color = Color(0xFFF87171),
+                fontSize = 11.sp,
+                fontWeight = FontWeight.SemiBold,
+                lineHeight = 14.sp
+            )
+        }
 
         // Action buttons: Test key + Scan / Stop genres
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -473,6 +495,81 @@ internal fun LibraryAiSettingsCard(st: DjUiState, accent: Color) {
                         fontWeight = FontWeight.Bold,
                         maxLines = 1
                     )
+                }
+            }
+        }
+
+        // Emotional Mood & Lyrics Valence scanner row
+        Row(
+            Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            if (moodScan.isScanning) {
+                OutlinedButton(
+                    onClick = {
+                        Haptics.snap(ctx, view)
+                        TrackMoodStore.stopScan()
+                        AppToast.show(if (en) "Mood scan stopped" else "Скан настроений остановлен")
+                    },
+                    shape = RoundedCornerShape(12.dp),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                    modifier = Modifier.fillMaxWidth().height(40.dp)
+                ) {
+                    CircularProgressIndicator(Modifier.size(12.dp), strokeWidth = 1.8.dp, color = Color(0xFFF87171))
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        (if (en) "Stop moods · " else "Стоп настроений · ") + moodScan.done + "/" + moodScan.total,
+                        color = Color(0xFFF87171),
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1
+                    )
+                }
+            } else {
+                val allIndexed = st.allTracks.isNotEmpty() && indexedMoods >= st.allTracks.size
+                OutlinedButton(
+                    onClick = {
+                        Haptics.snap(ctx, view)
+                        TrackMoodStore.ensureResolved(ctx, st.allTracks, force = allIndexed)
+                        AppToast.show(
+                            if (allIndexed) (if (en) "Re-scanning track moods..." else "Пересканирую настроения треков...")
+                            else (if (en) "Scanning moods & lyrics valence..." else "Сканирую настроения и смысл текстов...")
+                        )
+                    },
+                    enabled = st.allTracks.isNotEmpty() && isActive,
+                    shape = RoundedCornerShape(12.dp),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                    modifier = Modifier.weight(1f).height(40.dp)
+                ) {
+                    Text(
+                        when {
+                            st.allTracks.isEmpty() -> if (en) "Scan moods" else "Скан настроений"
+                            allIndexed -> if (en) "Re-scan moods ($indexedMoods)" else "Настроения ($indexedMoods) · Обновить"
+                            indexedMoods > 0 -> if (en) "Continue moods ($indexedMoods/${st.allTracks.size})" else "Досканить настроения ($indexedMoods/${st.allTracks.size})"
+                            else -> if (en) "Scan moods & lyrics (0/${st.allTracks.size})" else "Скан настроений и текстов (0/${st.allTracks.size})"
+                        },
+                        color = if (isActive) accent else rc.ink.copy(alpha = 0.45f),
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                if (indexedMoods > 0 && !allIndexed) {
+                    Box(
+                        Modifier
+                            .size(40.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(rc.ink.copy(alpha = 0.06f))
+                            .border(0.6.dp, rc.cardBorder, RoundedCornerShape(12.dp))
+                            .clickable(enabled = isActive) {
+                                Haptics.snap(ctx, view)
+                                TrackMoodStore.ensureResolved(ctx, st.allTracks, force = true)
+                                AppToast.show(if (en) "Full mood re-scan started" else "Полный перескан настроений")
+                            },
+                        contentAlignment = Alignment.Center
+                    ) { IconRefresh(if (isActive) accent else rc.ink.copy(alpha = 0.4f), 16.dp) }
                 }
             }
         }

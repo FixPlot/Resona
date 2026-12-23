@@ -446,6 +446,12 @@ object TrackRepository {
         val curScript = detectScript(current)
 
         val graphQuery = TasteGraph.prepareQuery(current, anchorList, pool)
+        val moodCache = TrackMoodStore.trackMoods.value
+        val curMood = TrackMoodStore.moodFor(current, moodCache)
+        val anchorValence = if (moodCache.isNotEmpty()) {
+            val vs = anchorList.mapNotNull { TrackMoodStore.moodFor(it, moodCache)?.valence }
+            if (vs.isNotEmpty()) vs.average().toFloat() else curMood?.valence
+        } else null
         val topK = 20
         val topT = arrayOfNulls<Track>(topK)
         val topS = FloatArray(topK) { Float.NEGATIVE_INFINITY }
@@ -508,6 +514,29 @@ object TrackRepository {
                 val candScript = detectScript(t)
                 if (candScript == curScript) score += 5f
                 else if (candScript != 0) score -= 3f
+            }
+
+            // 6.5 Emotional valence & lyrics-mood coherence (guards against sad -> happy whiplash)
+            if (curMood != null) {
+                val candMood = TrackMoodStore.moodFor(t, moodCache)
+                if (candMood != null) {
+                    val vDiff = abs(candMood.valence - curMood.valence)
+                    score += (1f - vDiff.coerceIn(0f, 1f)) * (if (allowDrift) 7f else 13f)
+                    if (anchorValence != null) {
+                        score += (1f - abs(candMood.valence - anchorValence).coerceIn(0f, 1f)) * (if (allowDrift) 3f else 6f)
+                    }
+                    if (!allowDrift && vDiff > 0.48f) {
+                        score -= ((vDiff - 0.48f) / 0.52f).coerceAtMost(1f) * 18f
+                    }
+                    var bestTagSim = 0f
+                    for (m1 in curMood.tags) {
+                        for (m2 in candMood.tags) {
+                            val sim = TrackMoodStore.moodTagCompatibility(m1, m2)
+                            if (sim > bestTagSim) bestTagSim = sim
+                        }
+                    }
+                    if (bestTagSim > 0f) score += bestTagSim * (if (allowDrift) 4f else 8f)
+                }
             }
 
             // 7. Taste, daypart profile, session steering, anti-repeat & discovery

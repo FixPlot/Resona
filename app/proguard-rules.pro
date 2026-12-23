@@ -49,3 +49,6 @@
 -dontwarn java.beans.**
 -dontwarn java.awt.**
 -dontwarn sun.misc.**
+
+-keep class com.aidj.app.TrackMood { *; }
+-keep class com.aidj.app.MoodScanState { *; }
