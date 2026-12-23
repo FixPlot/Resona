@@ -84,6 +84,14 @@ fun TrackActionMenuSheet(
         contentColor = rc.ink
     ) {
         BindWindowVolumeKeys(accent = accent)
+        if (showMoodEditor) {
+            TrackMoodEditorDialog(
+                track = track,
+                initialMood = trackMood,
+                accent = accent,
+                onDismiss = { showMoodEditor = false }
+            )
+        }
         Column(
             Modifier.fillMaxWidth().navigationBarsPadding()
                 .verticalScroll(rememberScrollState())
@@ -231,6 +239,234 @@ private fun MenuLineDiv() {
     Box(Modifier.fillMaxWidth().padding(start = 42.dp).height(0.6.dp).background(rc.ink.copy(alpha = 0.07f)))
 }
 
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+@Composable
+private fun TrackMoodEditorDialog(
+    track: Track,
+    initialMood: TrackMood?,
+    accent: Color,
+    onDismiss: () -> Unit
+) {
+    val rc = LocalResonaColors.current
+    val en = LocalStrings.current.isEn
+    val ctx = LocalContext.current
+    val view = LocalView.current
+
+    val primaryArtist = remember(track.artist) {
+        splitTrackArtists(track.artist).firstOrNull()?.trim().orEmpty()
+    }
+    val allTracks = DjEngine.state.value.allTracks
+    val artistTrackCount = remember(primaryArtist, allTracks) {
+        if (primaryArtist.isEmpty() || primaryArtist.equals("Unknown", true)) 0
+        else allTracks.count { tr ->
+            !tr.isRadio && !tr.isRemoteJam &&
+                splitTrackArtists(tr.artist).firstOrNull()?.trim().equals(primaryArtist, ignoreCase = true)
+        }
+    }
+
+    var valence by remember(track.id) { mutableStateOf(initialMood?.valence ?: 0.50f) }
+    var selectedTags by remember(track.id) { mutableStateOf(initialMood?.tags.orEmpty()) }
+    var applyToArtist by remember(track.id) { mutableStateOf(false) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = rc.dialogBg,
+        titleContentColor = rc.ink,
+        textContentColor = rc.ink,
+        title = {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    if (en) "Mood & Valence" else "Настроение и Valence",
+                    fontSize = 17.sp,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    "${track.artist} — ${track.title}",
+                    color = rc.ink.copy(alpha = 0.62f),
+                    fontSize = 11.5.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        },
+        text = {
+            Column(
+                Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                // Valence slider
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            "Valence · ${(valence * 100f).roundToInt()}%",
+                            color = rc.ink,
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            TrackMoodStore.valenceLabel(valence, en),
+                            color = accent,
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                    Slider(
+                        value = valence,
+                        onValueChange = { valence = it },
+                        valueRange = 0f..1f,
+                        colors = SliderDefaults.colors(
+                            thumbColor = accent,
+                            activeTrackColor = accent,
+                            inactiveTrackColor = rc.ink.copy(alpha = 0.14f)
+                        )
+                    )
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text(if (en) "0% Sad / Bleak" else "0% Тоска", color = rc.ink.copy(alpha = 0.45f), fontSize = 10.sp)
+                        Text(if (en) "100% Joyful" else "100% Радость", color = rc.ink.copy(alpha = 0.45f), fontSize = 10.sp)
+                    }
+                }
+
+                // Mood tags grid (1..4 tags)
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        if (en) "Mood tags (pick 1–4)" else "Теги настроения (выбери 1–4)",
+                        color = rc.ink.copy(alpha = 0.68f),
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    androidx.compose.foundation.layout.FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        TrackMoodStore.ALLOWED_MOODS.forEach { tag ->
+                            val sel = tag in selectedTags
+                            Box(
+                                Modifier
+                                    .clip(RoundedCornerShape(50))
+                                    .background(if (sel) accent else rc.ink.copy(alpha = 0.08f))
+                                    .border(
+                                        0.7.dp,
+                                        if (sel) accent else rc.ink.copy(alpha = 0.14f),
+                                        RoundedCornerShape(50)
+                                    )
+                                    .clickable {
+                                        Haptics.tick(ctx, view)
+                                        selectedTags = if (sel) {
+                                            selectedTags.filterNot { it == tag }
+                                        } else if (selectedTags.size >= 4) {
+                                            AppToast.show(if (en) "Max 4 mood tags" else "Максимум 4 тега")
+                                            selectedTags
+                                        } else {
+                                            selectedTags + tag
+                                        }
+                                    }
+                                    .padding(horizontal = 10.dp, vertical = 6.dp)
+                            ) {
+                                Text(
+                                    TrackMoodStore.displayMood(tag, en),
+                                    color = if (sel) onAccentColor(accent) else rc.ink.copy(alpha = 0.86f),
+                                    fontSize = 11.sp,
+                                    fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // Apply to all tracks by artist
+                if (artistTrackCount > 1) {
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(rc.cardBg)
+                            .border(0.6.dp, rc.cardBorder, RoundedCornerShape(12.dp))
+                            .clickable { Haptics.tick(ctx, view); applyToArtist = !applyToArtist }
+                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(Modifier.weight(1f).padding(end = 8.dp)) {
+                            Text(
+                                if (en) "Apply to all by $primaryArtist" else "Ко всем трекам $primaryArtist",
+                                color = rc.ink,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                if (en) "$artistTrackCount tracks · locked from AI overwrite"
+                                else "$artistTrackCount треков · не перезапишется сканом",
+                                color = rc.ink.copy(alpha = 0.54f),
+                                fontSize = 10.5.sp
+                            )
+                        }
+                        Switch(
+                            checked = applyToArtist,
+                            onCheckedChange = { Haptics.tick(ctx, view); applyToArtist = it },
+                            colors = SwitchDefaults.colors(
+                                checkedTrackColor = accent,
+                                checkedThumbColor = onAccentColor(accent),
+                                uncheckedTrackColor = rc.chipBg,
+                                uncheckedThumbColor = rc.inkAlpha(0.55f),
+                                uncheckedBorderColor = rc.cardBorder
+                            )
+                        )
+                    }
+                }
+
+                if (initialMood != null) {
+                    Text(
+                        if (en) "Reset to re-scan with AI later" else "Сбросить (пересканируется ИИ позже)",
+                        color = Color(0xFFF87171),
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable {
+                                Haptics.tick(ctx, view)
+                                TrackMoodStore.clearTrackMood(ctx, track)
+                                AppToast.show(if (en) "Mood reset" else "Настроение сброшено")
+                                onDismiss()
+                            }
+                            .padding(vertical = 4.dp)
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    Haptics.snap(ctx, view)
+                    if (applyToArtist && artistTrackCount > 1) {
+                        val n = TrackMoodStore.saveManualMoodForArtist(ctx, primaryArtist, allTracks, valence, selectedTags)
+                        AppToast.show(if (en) "Mood saved for $n tracks" else "Настроение сохранено для $n треков")
+                    } else {
+                        TrackMoodStore.saveManualMood(ctx, track, valence, selectedTags)
+                        AppToast.show(if (en) "Mood saved" else "Настроение сохранено")
+                    }
+                    onDismiss()
+                },
+                colors = ButtonDefaults.buttonColors(containerColor = accent),
+                shape = RoundedCornerShape(10.dp)
+            ) {
+                Text(if (en) "Save" else "Сохранить", color = onAccentColor(accent), fontWeight = FontWeight.Bold)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(if (en) "Cancel" else "Отмена", color = rc.ink.copy(alpha = 0.72f))
+            }
+        }
+    )
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun TrackInfoDetailsSheet(
@@ -260,6 +496,12 @@ fun TrackInfoDetailsSheet(
     LaunchedEffect(track.id, track.title, track.artist, track.album, track.genre, artRev) {
         details = TrackFileTagger.readTrackTagDetails(ctx, track)
     }
+
+    val moodMap by TrackMoodStore.trackMoods.collectAsState()
+    val trackMood = remember(track.id, track.artist, track.title, moodMap) {
+        TrackMoodStore.moodFor(track, moodMap)
+    }
+    var showMoodEditor by remember(track.id) { mutableStateOf(false) }
 
     val stat = playStats[track.id]
     val plays = stat?.playCount ?: 0
@@ -347,6 +589,107 @@ fun TrackInfoDetailsSheet(
                             if (en) "Plays: $plays · Last played: $lastStr" else "Воспр. раз: $plays · Посл.: $lastStr",
                             color = rc.ink.copy(alpha = 0.68f), fontSize = 11.5.sp
                         )
+
+                        if (!track.isRadio) {
+                            Box(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 3.dp)
+                                    .height(0.6.dp)
+                                    .background(rc.ink.copy(alpha = 0.08f))
+                            )
+                            Row(
+                                Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                val srcBadge = when {
+                                    trackMood == null -> ""
+                                    trackMood.isManual -> if (en) " · Manual" else " · Вручную"
+                                    trackMood.hasLyrics -> if (en) " · Lyrics + AI" else " · Текст + AI"
+                                    else -> " · AI"
+                                }
+                                Text(
+                                    (if (en) "Mood & Valence" else "Настроение и Valence") + srcBadge,
+                                    color = rc.ink.copy(alpha = 0.56f),
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f).padding(end = 8.dp)
+                                )
+                                Text(
+                                    if (trackMood != null) (if (en) "Edit" else "Изменить") else (if (en) "Set" else "Задать"),
+                                    color = accent,
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .clickable { Haptics.tick(ctx, view); showMoodEditor = true }
+                                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                                )
+                            }
+                            if (trackMood != null) {
+                                val vPct = (trackMood.valence * 100f).roundToInt().coerceIn(0, 100)
+                                Row(
+                                    Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Box(
+                                        Modifier
+                                            .weight(1f)
+                                            .height(6.dp)
+                                            .clip(RoundedCornerShape(50))
+                                            .background(rc.ink.copy(alpha = 0.10f))
+                                    ) {
+                                        Box(
+                                            Modifier
+                                                .fillMaxWidth((trackMood.valence).coerceIn(0.04f, 1f))
+                                                .fillMaxHeight()
+                                                .clip(RoundedCornerShape(50))
+                                                .background(accent)
+                                        )
+                                    }
+                                    Text(
+                                        "$vPct% · ${TrackMoodStore.valenceLabel(trackMood.valence, en)}",
+                                        color = rc.ink.copy(alpha = 0.84f),
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1
+                                    )
+                                }
+                                if (trackMood.tags.isNotEmpty()) {
+                                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        items(trackMood.tags, key = { it }) { tag ->
+                                            Box(
+                                                Modifier
+                                                    .clip(RoundedCornerShape(50))
+                                                    .background(accent.copy(alpha = 0.16f))
+                                                    .border(0.6.dp, accent.copy(alpha = 0.36f), RoundedCornerShape(50))
+                                                    .clickable { Haptics.tick(ctx, view); showMoodEditor = true }
+                                                    .padding(horizontal = 9.dp, vertical = 3.dp)
+                                            ) {
+                                                Text(
+                                                    TrackMoodStore.displayMood(tag, en),
+                                                    color = accent,
+                                                    fontSize = 10.5.sp,
+                                                    fontWeight = FontWeight.Bold
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            } else {
+                                Text(
+                                    if (en) "Not indexed yet — tap Set or run Mood scan in AI settings"
+                                    else "Не определено — нажми «Задать» или запусти скан настроений в AI-настройках",
+                                    color = rc.ink.copy(alpha = 0.50f),
+                                    fontSize = 11.sp,
+                                    lineHeight = 14.sp
+                                )
+                            }
+                        }
                     }
 
                     Column(

@@ -18,7 +18,8 @@ import kotlin.math.roundToInt
 data class TrackMood(
     val valence: Float,
     val tags: List<String>,
-    val hasLyrics: Boolean = false
+    val hasLyrics: Boolean = false,
+    val isManual: Boolean = false
 )
 
 @Immutable
@@ -54,6 +55,56 @@ object TrackMoodStore {
         "uplifting", "happy", "hype", "epic", "focus"
     )
     private val ALLOWED_SET = ALLOWED_MOODS.toSet()
+
+    private val MOOD_RU = mapOf(
+        "sad" to "Грусть",
+        "melancholic" to "Меланхолия",
+        "nostalgic" to "Ностальгия",
+        "lonely" to "Одиночество",
+        "heartbreak" to "Разбитое сердце",
+        "dark" to "Мрак",
+        "angry" to "Злость",
+        "chill" to "Чилл",
+        "dreamy" to "Мечтательность",
+        "romantic" to "Романтика",
+        "uplifting" to "Воодушевление",
+        "happy" to "Радость",
+        "hype" to "Драйв / Кач",
+        "epic" to "Эпик",
+        "focus" to "Фокус"
+    )
+
+    private val MOOD_EN = mapOf(
+        "sad" to "Sad",
+        "melancholic" to "Melancholic",
+        "nostalgic" to "Nostalgic",
+        "lonely" to "Lonely",
+        "heartbreak" to "Heartbreak",
+        "dark" to "Dark",
+        "angry" to "Angry",
+        "chill" to "Chill",
+        "dreamy" to "Dreamy",
+        "romantic" to "Romantic",
+        "uplifting" to "Uplifting",
+        "happy" to "Happy",
+        "hype" to "Hype",
+        "epic" to "Epic",
+        "focus" to "Focus"
+    )
+
+    fun displayMood(tag: String, isEn: Boolean = AppStrings.current().isEn): String {
+        val norm = normalizeMood(tag).ifEmpty { tag.lowercase(Locale.ROOT) }
+        return if (isEn) (MOOD_EN[norm] ?: norm.replaceFirstChar { it.uppercase() })
+        else (MOOD_RU[norm] ?: norm.replaceFirstChar { it.uppercase() })
+    }
+
+    fun valenceLabel(valence: Float, isEn: Boolean = AppStrings.current().isEn): String = when {
+        valence < 0.24f -> if (isEn) "Bleak / Tearful" else "Глубокая тоска"
+        valence < 0.42f -> if (isEn) "Sad / Melancholic" else "Грустно / Меланхолия"
+        valence < 0.58f -> if (isEn) "Neutral / Atmospheric" else "Нейтрально / Атмосферно"
+        valence < 0.76f -> if (isEn) "Warm / Uplifting" else "Светло / Воодушевляет"
+        else -> if (isEn) "Joyful / Euphoric" else "Радостно / Эйфория"
+    }
 
     private val MOOD_ALIASES = mapOf(
         "depressing" to "sad", "cry" to "sad", "crying" to "sad", "sorrow" to "sad", "tragic" to "sad", "emotional" to "melancholic",
@@ -164,6 +215,78 @@ object TrackMoodStore {
         return MOOD_AFFINITY[a to b] ?: 0f
     }
 
+    fun saveManualMood(ctx: Context, track: Track, valence: Float, tags: List<String>) {
+        init(ctx)
+        val app = ctx.applicationContext
+        val v = valence.coerceIn(0f, 1f)
+        val clean = tags.map { normalizeMood(it) }.filter { it.isNotEmpty() }.distinct().take(4).ifEmpty {
+            listOf(when {
+                v <= 0.28f -> "sad"
+                v <= 0.44f -> "melancholic"
+                v <= 0.62f -> "chill"
+                v <= 0.78f -> "uplifting"
+                else -> "happy"
+            })
+        }
+        val key = trackKey(track)
+        val cur = HashMap(_trackMoods.value)
+        val prev = cur[key]
+        cur[key] = TrackMood(v, clean, hasLyrics = prev?.hasLyrics ?: false, isManual = true)
+        _trackMoods.value = cur
+        scope.launch { saveCache(app, cur) }
+    }
+
+    fun saveManualMoodForArtist(
+        ctx: Context,
+        artistName: String,
+        allTracks: List<Track>,
+        valence: Float,
+        tags: List<String>
+    ): Int {
+        init(ctx)
+        val app = ctx.applicationContext
+        val targetArt = splitTrackArtists(artistName).firstOrNull()?.trim()?.lowercase(Locale.ROOT).orEmpty()
+        if (targetArt.isEmpty() || targetArt == "unknown") return 0
+        val v = valence.coerceIn(0f, 1f)
+        val clean = tags.map { normalizeMood(it) }.filter { it.isNotEmpty() }.distinct().take(4).ifEmpty {
+            listOf(when {
+                v <= 0.28f -> "sad"
+                v <= 0.44f -> "melancholic"
+                v <= 0.62f -> "chill"
+                v <= 0.78f -> "uplifting"
+                else -> "happy"
+            })
+        }
+        val cur = HashMap(_trackMoods.value)
+        var count = 0
+        for (tr in allTracks) {
+            if (tr.isRadio || tr.isRemoteJam) continue
+            val pArt = splitTrackArtists(tr.artist).firstOrNull()?.trim()?.lowercase(Locale.ROOT).orEmpty()
+            if (pArt == targetArt) {
+                val k = trackKey(tr)
+                val prev = cur[k]
+                cur[k] = TrackMood(v, clean, hasLyrics = prev?.hasLyrics ?: false, isManual = true)
+                count++
+            }
+        }
+        if (count > 0) {
+            _trackMoods.value = cur
+            scope.launch { saveCache(app, cur) }
+        }
+        return count
+    }
+
+    fun clearTrackMood(ctx: Context, track: Track) {
+        init(ctx)
+        val app = ctx.applicationContext
+        val key = trackKey(track)
+        if (!_trackMoods.value.containsKey(key)) return
+        val cur = HashMap(_trackMoods.value)
+        cur.remove(key)
+        _trackMoods.value = cur
+        scope.launch { saveCache(app, cur) }
+    }
+
     fun detectPromptMood(prompt: String): PromptMoodHint {
         val low = prompt.lowercase(Locale.ROOT).trim()
         if (low.isEmpty()) return PromptMoodHint()
@@ -177,12 +300,12 @@ object TrackMoodStore {
         if (anyOf("поплак", "плакат", "слез", "слёз", "груст", "печал", "тоск", "депресс", "больно", "разбит", "расставан", "ныть", "sad", "cry", "depress", "heartbreak", "tear", "sorrow")) {
             vMax = minOf(vMax ?: 1f, 0.36f)
             pref.addAll(listOf("sad", "melancholic", "heartbreak", "lonely"))
-            excl.addAll(listOf("happy", "hype"))
+            excl.addAll(listOf("happy", "hype", "angry"))
         }
         if (anyOf("меланхол", "грустинк", "осен", "дожд", "melanchol", "bittersweet", "rainy")) {
             vMax = minOf(vMax ?: 1f, 0.46f)
             pref.addAll(listOf("melancholic", "nostalgic", "sad"))
-            excl.add("happy")
+            excl.addAll(listOf("happy", "angry"))
         }
         if (anyOf("ностальг", "воспоминан", "прошл", "nostalg", "memories", "throwback")) {
             pref.addAll(listOf("nostalgic", "melancholic", "dreamy"))
@@ -273,7 +396,10 @@ object TrackMoodStore {
                 val k = trackKey(t)
                 if (k !in byKey) byKey[k] = t
             }
-            val todo = byKey.entries.filter { (k, _) -> force || k !in curCache }.map { it.key to it.value }
+            val todo = byKey.entries.filter { (k, _) ->
+                val existing = curCache[k]
+                if (existing?.isManual == true) false else (force || existing == null)
+            }.map { it.key to it.value }
             if (todo.isEmpty()) {
                 if (scanJob === selfJob) _scanState.value = MoodScanState()
                 return@launch
@@ -344,7 +470,10 @@ object TrackMoodStore {
         val sys = buildString {
             appendLine("You are an emotional music & lyrics mood tagger (like Spotify valence + mood taxonomy).")
             appendLine("For each numbered track, estimate its TRUE emotional mood considering BOTH lyrics meaning (if provided) and sonic feel / artist knowledge.")
-            appendLine("CRITICAL: Fast/high-energy tracks with sad, desperate, or heartbroken lyrics MUST get low valence (0.10-0.38) and sad/melancholic/heartbreak tags — do NOT confuse high energy or fast BPM with happiness!")
+            appendLine("CRITICAL RULES:")
+            appendLine("1. Fast/high-energy tracks with genuinely sad, vulnerable, or heartbroken lyrics MUST get low valence (0.10-0.38) and sad/melancholic/heartbreak tags.")
+            appendLine("2. Distinguish tearful/vulnerable sadness (sad/melancholic/heartbreak/lonely) from aggressive, chaotic, violent, or edgy rock/metal/rap (use dark/angry/hype, NOT sad/heartbreak).")
+            appendLine("3. When lyrics are NOT provided and you do not recognize the song, NEVER guess sad/heartbreak purely from a dramatic title — rely on genre, energy, and key (minor keys 'A' on calm/ambient/post-rock/OST often lean melancholic/nostalgic/dreamy).")
             appendLine("Fields per item:")
             appendLine("- i: integer track index")
             appendLine("- v: valence float 0.00..1.00 (0.05-0.25 crying/bleak/devastated, 0.25-0.42 sad/melancholic/dark, 0.42-0.60 neutral/chill/nostalgic/dreamy, 0.60-0.80 warm/uplifting/hype, 0.80-0.98 joyful/euphoric)")
@@ -360,7 +489,14 @@ object TrackMoodStore {
                 append("[").append(idx).append("] ").append(t.artist).append(" — ").append(t.title)
                 if (g.isNotEmpty()) append(" | ").append(g)
                 if (t.bpm > 45f) append(" | ").append(t.bpm.toInt()).append("bpm")
-                if (t.key.isNotEmpty()) append(" | ").append(t.key)
+                if (t.key.isNotEmpty()) {
+                    val modeHint = when (t.key.lastOrNull()?.uppercaseChar()) {
+                        'A' -> " minor"
+                        'B' -> " major"
+                        else -> ""
+                    }
+                    append(" | ").append(t.key).append(modeHint)
+                }
                 append(" | e").append((t.energy * 100).roundToInt())
                 if (sn.isNotEmpty()) append(" | lyrics: \"").append(sn.replace('"', '\'')).append('"')
                 appendLine()
@@ -521,7 +657,7 @@ object TrackMoodStore {
                 }
             }
             if (tags.isNotEmpty()) {
-                map[k] = TrackMood(v, tags, o.optBoolean("l", false))
+                map[k] = TrackMood(v, tags, o.optBoolean("l", false), o.optBoolean("u", false))
             }
         }
         map
@@ -537,6 +673,7 @@ object TrackMoodStore {
                         .put("v", (m.valence * 100f).roundToInt() / 100.0)
                         .put("m", arr)
                     if (m.hasLyrics) jo.put("l", true)
+                    if (m.isManual) jo.put("u", true)
                     root.put(k, jo)
                 }
                 val f = File(ctx.filesDir, CACHE_FILE)
