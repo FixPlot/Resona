@@ -326,8 +326,8 @@ object GenreStore {
     }
 
     private fun refineCoarseTrackWithAudio(coarse: String, track: Track): String {
-        if (coarse == "Electronic" || coarse.isEmpty()) {
-            if (track.bpm in 165f..185f && track.energy >= 0.56f && maxOf(track.introBass, track.outroBass) >= 0.42f) {
+        if (coarse == "Electronic") {
+            if (track.bpm in 170f..180f && track.energy >= 0.65f && minOf(track.introBass, track.outroBass) >= 0.48f) {
                 return "Drum & Bass"
             }
         }
@@ -552,6 +552,7 @@ object GenreStore {
             appendLine("- 'Hyperpop / Digicore': hyperpop, digicore, glitchcore, krushclub, sigilkore (Odetari, 6arelyhuman, glaive, ericdoa, 100 gecs, brakence).")
             appendLine("- 'Drum & Bass': liquid DnB, neurofunk, jungle, breakcore (Netsky, Sub Focus, Pendulum, Noisia, Fox Stevenson, Feint, Wilkinson, Muzz, NCT, Rienk, Rameses B).")
             appendLine("- 'Soundtrack / OST': Vocaloid, VTubers, Anime & Game OST.")
+            appendLine("- 'Post-Punk': post-punk, darkwave, coldwave, goth-rock (Molchat Doma, Kino, Jfarrari, Mareux, Ploho, Lebanon Hanover) — NEVER label post-punk/darkwave as generic Electronic.")
             appendLine("""Output ONLY raw JSON (no markdown, no explanation): {"items":[{"i":0,"g":"Exact Genre"}]}""")
         }
 
@@ -751,18 +752,17 @@ object GenreStore {
     }
 
     private fun refineCoarseArtistWithAudio(coarse: String, tracks: List<Track>): String {
-        if (tracks.isEmpty()) return coarse
+        if (tracks.isEmpty() || coarse != "Electronic") return coarse
         val bpms = tracks.mapNotNull { it.bpm.takeIf { b -> b > 45f } }.sorted()
         val medBpm = if (bpms.isNotEmpty()) bpms[bpms.size / 2] else 0f
         val avgEnergy = tracks.map { it.energy }.average().toFloat()
         val avgBass = tracks.map { maxOf(it.introBass, it.outroBass) }.average().toFloat()
+        val dnbShare = if (bpms.isNotEmpty()) bpms.count { it in 168f..182f }.toFloat() / bpms.size else 0f
 
-        if (coarse == "Electronic" || coarse.isEmpty()) {
-            if (medBpm in 165f..185f && avgEnergy >= 0.55f) return "Drum & Bass"
-            if (medBpm in 138f..154f && avgEnergy >= 0.66f && avgBass >= 0.50f) return "Dubstep / Bass"
-            if (medBpm in 120f..132f && avgEnergy >= 0.56f && avgBass >= 0.54f) return "House"
-            if (medBpm in 68f..96f && avgEnergy <= 0.44f && coarse == "Electronic") return "Lo-Fi / Chill"
-        }
+        if (medBpm in 170f..180f && dnbShare >= 0.60f && avgEnergy >= 0.64f && avgBass >= 0.52f) return "Drum & Bass"
+        if (medBpm in 138f..154f && avgEnergy >= 0.68f && avgBass >= 0.54f) return "Dubstep / Bass"
+        if (medBpm in 120f..132f && avgEnergy >= 0.58f && avgBass >= 0.56f) return "House"
+        if (medBpm in 68f..96f && avgEnergy <= 0.44f) return "Lo-Fi / Chill"
         return coarse
     }
 

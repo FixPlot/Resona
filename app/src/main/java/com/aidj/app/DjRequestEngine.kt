@@ -113,7 +113,7 @@ object DjRequestEngine {
                 TrackMoodStore.moodFor(tr, moodMap)?.tags?.forEach { m -> byMood[m] = (byMood[m] ?: 0) + 1 }
             }
             if (byMood.isNotEmpty()) {
-                val topMoods = byMood.entries.sortedByDescending { it.value }.take(15)
+                val topMoods = byMood.entries.sortedByDescending { it.value }.take(24)
                 sb.append("Library emotional moods (use exact names in 'moods' / 'excludeMoods'): ")
                 sb.appendLine(topMoods.joinToString(", ") { "${it.key}(${it.value})" })
             }

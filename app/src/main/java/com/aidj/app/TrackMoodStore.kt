@@ -50,46 +50,59 @@ object TrackMoodStore {
     private const val CACHE_FILE = "track_moods_v1.json"
 
     val ALLOWED_MOODS: List<String> = listOf(
-        "sad", "melancholic", "nostalgic", "lonely", "heartbreak",
-        "dark", "angry", "chill", "dreamy", "romantic",
-        "uplifting", "happy", "hype", "epic", "focus"
+        "sad", "heartbreak", "lonely", "melancholic", "bittersweet", "nostalgic",
+        "dark", "anxious", "angry", "rebellious", "chaotic",
+        "chill", "dreamy", "focus", "romantic",
+        "confident", "playful", "uplifting", "happy", "hype", "epic"
     )
     private val ALLOWED_SET = ALLOWED_MOODS.toSet()
 
     private val MOOD_RU = mapOf(
         "sad" to "Грусть",
-        "melancholic" to "Меланхолия",
-        "nostalgic" to "Ностальгия",
-        "lonely" to "Одиночество",
         "heartbreak" to "Разбитое сердце",
+        "lonely" to "Одиночество",
+        "melancholic" to "Меланхолия",
+        "bittersweet" to "Светлая грусть",
+        "nostalgic" to "Ностальгия",
         "dark" to "Мрак",
+        "anxious" to "Тревога",
         "angry" to "Злость",
+        "rebellious" to "Бунт",
+        "chaotic" to "Хаос / Безумие",
         "chill" to "Чилл",
         "dreamy" to "Мечтательность",
+        "focus" to "Фокус",
         "romantic" to "Романтика",
+        "confident" to "Уверенность",
+        "playful" to "Ирония / Фан",
         "uplifting" to "Воодушевление",
         "happy" to "Радость",
         "hype" to "Драйв / Кач",
-        "epic" to "Эпик",
-        "focus" to "Фокус"
+        "epic" to "Эпик"
     )
 
     private val MOOD_EN = mapOf(
         "sad" to "Sad",
-        "melancholic" to "Melancholic",
-        "nostalgic" to "Nostalgic",
-        "lonely" to "Lonely",
         "heartbreak" to "Heartbreak",
+        "lonely" to "Lonely",
+        "melancholic" to "Melancholic",
+        "bittersweet" to "Bittersweet",
+        "nostalgic" to "Nostalgic",
         "dark" to "Dark",
+        "anxious" to "Anxious",
         "angry" to "Angry",
+        "rebellious" to "Rebellious",
+        "chaotic" to "Chaotic",
         "chill" to "Chill",
         "dreamy" to "Dreamy",
+        "focus" to "Focus",
         "romantic" to "Romantic",
+        "confident" to "Confident",
+        "playful" to "Playful",
         "uplifting" to "Uplifting",
         "happy" to "Happy",
         "hype" to "Hype",
-        "epic" to "Epic",
-        "focus" to "Focus"
+        "epic" to "Epic"
     )
 
     fun displayMood(tag: String, isEn: Boolean = AppStrings.current().isEn): String {
@@ -107,16 +120,22 @@ object TrackMoodStore {
     }
 
     private val MOOD_ALIASES = mapOf(
-        "depressing" to "sad", "cry" to "sad", "crying" to "sad", "sorrow" to "sad", "tragic" to "sad", "emotional" to "melancholic",
-        "bittersweet" to "melancholic", "wistful" to "nostalgic", "memories" to "nostalgic",
+        "depressing" to "sad", "cry" to "sad", "crying" to "sad", "sorrow" to "sad", "tragic" to "sad",
+        "emotional" to "melancholic", "poignant" to "bittersweet", "wistful" to "bittersweet",
+        "memories" to "nostalgic", "throwback" to "nostalgic",
         "alone" to "lonely", "isolated" to "lonely", "breakup" to "heartbreak", "heartbroken" to "heartbreak",
-        "gloomy" to "dark", "moody" to "dark", "brooding" to "dark", "eerie" to "dark", "intense" to "angry",
-        "aggressive" to "angry", "rage" to "angry", "rebellious" to "angry",
+        "gloomy" to "dark", "moody" to "dark", "brooding" to "dark", "eerie" to "dark", "gothic" to "dark",
+        "tense" to "anxious", "nervous" to "anxious", "paranoid" to "anxious", "overwhelmed" to "anxious", "panic" to "anxious", "uneasy" to "anxious", "stress" to "anxious",
+        "aggressive" to "angry", "rage" to "angry", "furious" to "angry", "intense" to "angry",
+        "defiant" to "rebellious", "protest" to "rebellious", "edgy" to "rebellious", "rebel" to "rebellious",
+        "manic" to "chaotic", "crazy" to "chaotic", "unhinged" to "chaotic", "frantic" to "chaotic", "weird" to "chaotic", "wild" to "chaotic", "glitchy" to "chaotic",
         "calm" to "chill", "relaxed" to "chill", "cozy" to "chill", "peaceful" to "chill", "mellow" to "chill",
         "ethereal" to "dreamy", "atmospheric" to "dreamy", "sleepy" to "dreamy", "night" to "dreamy",
         "love" to "romantic", "tender" to "romantic", "warm" to "romantic", "sensual" to "romantic",
+        "swagger" to "confident", "flex" to "confident", "bold" to "confident", "badass" to "confident", "cool" to "confident", "cocky" to "confident", "sassy" to "confident", "proud" to "confident",
+        "quirky" to "playful", "ironic" to "playful", "sarcastic" to "playful", "silly" to "playful", "cheeky" to "playful", "witty" to "playful", "fun" to "playful", "funny" to "playful", "groovy" to "playful",
         "hopeful" to "uplifting", "inspiring" to "uplifting", "euphoric" to "uplifting", "bright" to "uplifting",
-        "joyful" to "happy", "fun" to "happy", "cheerful" to "happy", "upbeat" to "happy", "playful" to "happy",
+        "joyful" to "happy", "cheerful" to "happy", "upbeat" to "happy",
         "energetic" to "hype", "party" to "hype", "club" to "hype", "driving" to "hype", "workout" to "hype", "banger" to "hype",
         "cinematic" to "epic", "heroic" to "epic", "dramatic" to "epic", "grand" to "epic",
         "instrumental" to "focus", "study" to "focus", "ambient" to "focus", "flow" to "focus"
@@ -127,31 +146,63 @@ object TrackMoodStore {
         link("sad", "melancholic", 0.85f)
         link("sad", "heartbreak", 0.85f)
         link("sad", "lonely", 0.82f)
-        link("sad", "nostalgic", 0.60f)
-        link("sad", "dark", 0.45f)
-        link("melancholic", "nostalgic", 0.78f)
+        link("sad", "bittersweet", 0.70f)
+        link("sad", "nostalgic", 0.58f)
+        link("sad", "dark", 0.42f)
+        link("melancholic", "bittersweet", 0.86f)
+        link("melancholic", "nostalgic", 0.76f)
         link("melancholic", "lonely", 0.75f)
         link("melancholic", "heartbreak", 0.72f)
-        link("melancholic", "dreamy", 0.50f)
+        link("melancholic", "anxious", 0.52f)
+        link("melancholic", "dreamy", 0.48f)
         link("melancholic", "chill", 0.35f)
+        link("bittersweet", "nostalgic", 0.82f)
+        link("bittersweet", "lonely", 0.60f)
+        link("bittersweet", "romantic", 0.55f)
+        link("bittersweet", "dreamy", 0.55f)
+        link("bittersweet", "uplifting", 0.35f)
         link("lonely", "heartbreak", 0.72f)
-        link("lonely", "nostalgic", 0.62f)
-        link("lonely", "dark", 0.55f)
-        link("lonely", "dreamy", 0.45f)
-        link("nostalgic", "dreamy", 0.60f)
+        link("lonely", "nostalgic", 0.60f)
+        link("lonely", "anxious", 0.52f)
+        link("lonely", "dark", 0.52f)
+        link("lonely", "dreamy", 0.44f)
+        link("nostalgic", "dreamy", 0.58f)
         link("nostalgic", "romantic", 0.45f)
         link("nostalgic", "chill", 0.45f)
-        link("dark", "angry", 0.70f)
+        link("dark", "anxious", 0.72f)
+        link("dark", "angry", 0.68f)
+        link("dark", "rebellious", 0.62f)
+        link("dark", "chaotic", 0.50f)
         link("dark", "epic", 0.45f)
-        link("angry", "hype", 0.62f)
-        link("angry", "epic", 0.55f)
-        link("chill", "dreamy", 0.78f)
+        link("anxious", "chaotic", 0.65f)
+        link("anxious", "angry", 0.48f)
+        link("anxious", "rebellious", 0.42f)
+        link("angry", "rebellious", 0.76f)
+        link("angry", "chaotic", 0.62f)
+        link("angry", "hype", 0.60f)
+        link("angry", "epic", 0.54f)
+        link("rebellious", "confident", 0.64f)
+        link("rebellious", "hype", 0.60f)
+        link("rebellious", "epic", 0.52f)
+        link("rebellious", "chaotic", 0.50f)
+        link("chaotic", "hype", 0.70f)
+        link("chaotic", "playful", 0.52f)
+        link("chill", "dreamy", 0.76f)
         link("chill", "focus", 0.72f)
         link("chill", "romantic", 0.52f)
+        link("chill", "playful", 0.36f)
         link("dreamy", "romantic", 0.58f)
-        link("dreamy", "focus", 0.55f)
+        link("dreamy", "focus", 0.54f)
         link("romantic", "uplifting", 0.45f)
         link("romantic", "happy", 0.40f)
+        link("confident", "hype", 0.74f)
+        link("confident", "playful", 0.54f)
+        link("confident", "uplifting", 0.55f)
+        link("confident", "happy", 0.48f)
+        link("confident", "epic", 0.50f)
+        link("playful", "happy", 0.76f)
+        link("playful", "hype", 0.56f)
+        link("playful", "romantic", 0.35f)
         link("uplifting", "happy", 0.78f)
         link("uplifting", "hype", 0.62f)
         link("uplifting", "epic", 0.65f)
@@ -300,56 +351,84 @@ object TrackMoodStore {
         if (anyOf("поплак", "плакат", "слез", "слёз", "груст", "печал", "тоск", "депресс", "больно", "разбит", "расставан", "ныть", "sad", "cry", "depress", "heartbreak", "tear", "sorrow")) {
             vMax = minOf(vMax ?: 1f, 0.36f)
             pref.addAll(listOf("sad", "melancholic", "heartbreak", "lonely"))
-            excl.addAll(listOf("happy", "hype", "angry"))
+            excl.addAll(listOf("happy", "hype", "angry", "playful", "confident"))
         }
-        if (anyOf("меланхол", "грустинк", "осен", "дожд", "melanchol", "bittersweet", "rainy")) {
-            vMax = minOf(vMax ?: 1f, 0.46f)
-            pref.addAll(listOf("melancholic", "nostalgic", "sad"))
-            excl.addAll(listOf("happy", "angry"))
+        if (anyOf("светлая грусть", "горько-слад", "bittersweet")) {
+            vMax = minOf(vMax ?: 1f, 0.54f)
+            pref.addAll(listOf("bittersweet", "melancholic", "nostalgic"))
+            excl.addAll(listOf("angry", "chaotic"))
+        }
+        if (anyOf("меланхол", "грустинк", "осен", "дожд", "melanchol", "rainy")) {
+            vMax = minOf(vMax ?: 1f, 0.48f)
+            pref.addAll(listOf("melancholic", "bittersweet", "nostalgic", "sad"))
+            excl.addAll(listOf("happy", "angry", "playful"))
         }
         if (anyOf("ностальг", "воспоминан", "прошл", "nostalg", "memories", "throwback")) {
-            pref.addAll(listOf("nostalgic", "melancholic", "dreamy"))
+            pref.addAll(listOf("nostalgic", "bittersweet", "melancholic"))
         }
         if (anyOf("одинок", "один дома", "lonely", "alone")) {
             vMax = minOf(vMax ?: 1f, 0.42f)
             pref.addAll(listOf("lonely", "melancholic", "sad"))
-            excl.add("happy")
+            excl.addAll(listOf("happy", "playful"))
         }
-        if (anyOf("мрачн", "тёмн", "темн", "тревож", "жутк", "dark", "gloomy", "creepy")) {
-            vMax = minOf(vMax ?: 1f, 0.38f)
-            pref.addAll(listOf("dark", "angry"))
-            excl.addAll(listOf("happy", "uplifting"))
+        if (anyOf("тревож", "напряж", "паник", "нервн", "перегруз", "anxious", "anxiety", "tense", "paranoid", "nervous")) {
+            vMax = minOf(vMax ?: 1f, 0.44f)
+            pref.addAll(listOf("anxious", "dark"))
+            excl.addAll(listOf("happy", "chill", "playful"))
+        }
+        if (anyOf("мрачн", "тёмн", "темн", "жутк", "готич", "dark", "gloomy", "creepy", "goth")) {
+            vMax = minOf(vMax ?: 1f, 0.40f)
+            pref.addAll(listOf("dark", "anxious", "rebellious"))
+            excl.addAll(listOf("happy", "uplifting", "playful"))
+        }
+        if (anyOf("бунт", "протест", "дерзк", "вызов", "rebel", "defiant", "protest", "edgy")) {
+            pref.addAll(listOf("rebellious", "angry", "confident"))
+            excl.addAll(listOf("chill", "romantic", "dreamy"))
+        }
+        if (anyOf("хаос", "безум", "сумасшед", "дичь", "угар", "chaotic", "manic", "crazy", "unhinged", "wild")) {
+            pref.addAll(listOf("chaotic", "hype", "rebellious"))
+            excl.addAll(listOf("chill", "focus", "romantic"))
         }
         if (anyOf("злой", "злост", "агресс", "разъёб", "разьеб", "мясо", "ярост", "angry", "rage", "aggress")) {
             vMax = minOf(vMax ?: 1f, 0.52f)
-            pref.addAll(listOf("angry", "dark", "hype"))
+            pref.addAll(listOf("angry", "rebellious", "dark", "chaotic"))
             excl.addAll(listOf("happy", "chill", "romantic"))
         }
+        if (anyOf("уверен", "флекс", "понт", "крут", "босс", "confident", "swagger", "flex", "badass", "boss")) {
+            vMin = maxOf(vMin ?: 0f, 0.48f)
+            pref.addAll(listOf("confident", "hype", "rebellious"))
+            excl.addAll(listOf("sad", "lonely", "heartbreak"))
+        }
+        if (anyOf("ирони", "стеб", "стёб", "прикол", "игрив", "странн", "фанов", "playful", "ironic", "quirky", "sarcastic", "funny")) {
+            vMin = maxOf(vMin ?: 0f, 0.50f)
+            pref.addAll(listOf("playful", "happy", "confident"))
+            excl.addAll(listOf("sad", "heartbreak", "lonely"))
+        }
         if (anyOf("романт", "любов", "нежн", "свидан", "romantic", "love", "tender")) {
-            pref.addAll(listOf("romantic", "dreamy"))
-            excl.add("angry")
+            pref.addAll(listOf("romantic", "dreamy", "bittersweet"))
+            excl.addAll(listOf("angry", "chaotic"))
         }
         if (anyOf("весел", "весё", "радост", "позитив", "счаст", "улыб", "happy", "joy", "cheerful", "sunny", "good vibes")) {
             vMin = maxOf(vMin ?: 0f, 0.62f)
-            pref.addAll(listOf("happy", "uplifting"))
-            excl.addAll(listOf("sad", "heartbreak", "dark", "lonely"))
+            pref.addAll(listOf("happy", "uplifting", "playful"))
+            excl.addAll(listOf("sad", "heartbreak", "dark", "lonely", "anxious"))
         }
         if (anyOf("воодуш", "мотивац", "вдохнов", "светл", "uplift", "inspir", "motivat", "euphor")) {
             vMin = maxOf(vMin ?: 0f, 0.56f)
             pref.addAll(listOf("uplifting", "epic", "happy"))
-            excl.addAll(listOf("sad", "heartbreak"))
+            excl.addAll(listOf("sad", "heartbreak", "anxious"))
         }
         if (anyOf("кач", "тусов", "вечерин", "клуб", "драйв", "рейв", "hype", "party", "banger", "club", "gym", "workout")) {
             vMin = maxOf(vMin ?: 0f, 0.45f)
-            pref.addAll(listOf("hype", "uplifting"))
+            pref.addAll(listOf("hype", "confident", "uplifting"))
             excl.addAll(listOf("sad", "lonely"))
         }
-        if (anyOf("эпич", "кино", "босс", "масштаб", "epic", "cinematic", "heroic")) {
+        if (anyOf("эпич", "кино", "масштаб", "epic", "cinematic", "heroic")) {
             pref.addAll(listOf("epic", "uplifting"))
         }
         if (anyOf("чилл", "спокой", "уют", "расслаб", "сон", "тих", "chill", "calm", "cozy", "relax", "sleep")) {
             pref.addAll(listOf("chill", "dreamy"))
-            excl.addAll(listOf("angry", "hype"))
+            excl.addAll(listOf("angry", "hype", "chaotic", "anxious"))
         }
         if (anyOf("ноч", "ночн", "мечта", "космос", "атмосфер", "dreamy", "late night", "midnight", "space")) {
             pref.addAll(listOf("dreamy", "chill", "nostalgic"))
@@ -468,17 +547,25 @@ object TrackMoodStore {
         genreCache: Map<String, String>
     ): AiMoodBatchResult {
         val sys = buildString {
-            appendLine("You are an emotional music & lyrics mood tagger (like Spotify valence + mood taxonomy).")
-            appendLine("For each numbered track, estimate its TRUE emotional mood considering BOTH lyrics meaning (if provided) and sonic feel / artist knowledge.")
+            appendLine("You are a sharp emotional music & lyrics mood tagger (like Spotify valence + nuanced mood taxonomy).")
+            appendLine("For each numbered track, estimate its TRUE emotional mood using lyrics meaning (if provided), sonic energy, key, genre, and artist knowledge.")
             appendLine("CRITICAL RULES:")
-            appendLine("1. Fast/high-energy tracks with genuinely sad, vulnerable, or heartbroken lyrics MUST get low valence (0.10-0.38) and sad/melancholic/heartbreak tags.")
-            appendLine("2. Distinguish tearful/vulnerable sadness (sad/melancholic/heartbreak/lonely) from aggressive, chaotic, violent, or edgy rock/metal/rap (use dark/angry/hype, NOT sad/heartbreak).")
-            appendLine("3. When lyrics are NOT provided and you do not recognize the song, NEVER guess sad/heartbreak purely from a dramatic title — rely on genre, energy, and key (minor keys 'A' on calm/ambient/post-rock/OST often lean melancholic/nostalgic/dreamy).")
+            appendLine("1. Use the FULL 21-tag vocabulary accurately — DO NOT default to generic combos like melancholic+dreamy+nostalgic for every minor-key song!")
+            appendLine("2. Pick the most specific emotion:")
+            appendLine("   - sad / heartbreak / lonely: genuinely vulnerable, grieving, tearful (even if fast/high-energy).")
+            appendLine("   - bittersweet: warm yet aching (not bleak, not purely happy).")
+            appendLine("   - anxious: fear, paranoia, losing control, overstimulation, tension.")
+            appendLine("   - rebellious / angry: protest, defiance, rage, gritty attitude — NEVER tag defiant/edgy rock as sad or dreamy.")
+            appendLine("   - chaotic: manic, unhinged, glitchy, frantic, weird high-energy.")
+            appendLine("   - confident: swagger, flex, bold, cool, self-assured.")
+            appendLine("   - playful: ironic, sarcastic, quirky, cheeky, fun without being generic happy.")
+            appendLine("   - romantic / dreamy / nostalgic / chill / focus / dark / epic / uplifting / happy / hype: only when genuinely fitting.")
+            appendLine("3. If lyrics are absent and you do not know the song, NEVER guess sad/heartbreak purely from a dramatic title — use genre, energy, and minor/major key.")
             appendLine("Fields per item:")
             appendLine("- i: integer track index")
-            appendLine("- v: valence float 0.00..1.00 (0.05-0.25 crying/bleak/devastated, 0.25-0.42 sad/melancholic/dark, 0.42-0.60 neutral/chill/nostalgic/dreamy, 0.60-0.80 warm/uplifting/hype, 0.80-0.98 joyful/euphoric)")
+            appendLine("- v: valence float 0.00..1.00 (0.05-0.25 bleak/tearful, 0.25-0.42 sad/anxious/dark/angry, 0.42-0.58 bittersweet/neutral/chill/rebellious, 0.58-0.78 confident/playful/warm/uplifting, 0.78-0.98 joyful/euphoric)")
             appendLine("- m: 1 to 3 tags STRICTLY from this exact list: ${ALLOWED_MOODS.joinToString(", ")}")
-            appendLine("""Return ONLY raw JSON (no markdown, no explanation): {"items":[{"i":0,"v":0.24,"m":["sad","heartbreak"]}]}""")
+            appendLine("""Return ONLY raw JSON (no markdown, no explanation): {"items":[{"i":0,"v":0.32,"m":["anxious","dark"]}]}""")
         }
 
         val user = buildString {
