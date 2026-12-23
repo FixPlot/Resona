@@ -84,14 +84,6 @@ fun TrackActionMenuSheet(
         contentColor = rc.ink
     ) {
         BindWindowVolumeKeys(accent = accent)
-        if (showMoodEditor) {
-            TrackMoodEditorDialog(
-                track = track,
-                initialMood = trackMood,
-                accent = accent,
-                onDismiss = { showMoodEditor = false }
-            )
-        }
         Column(
             Modifier.fillMaxWidth().navigationBarsPadding()
                 .verticalScroll(rememberScrollState())
@@ -516,6 +508,14 @@ fun TrackInfoDetailsSheet(
         contentColor = rc.ink
     ) {
         BindWindowVolumeKeys(accent = accent)
+        if (showMoodEditor) {
+            TrackMoodEditorDialog(
+                track = track,
+                initialMood = trackMood,
+                accent = accent,
+                onDismiss = { showMoodEditor = false }
+            )
+        }
         Column(
             Modifier.fillMaxWidth().fillMaxHeight(0.88f).navigationBarsPadding()
                 .padding(horizontal = 18.dp).padding(bottom = 16.dp)
