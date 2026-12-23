@@ -286,9 +286,9 @@ object TrackMoodStore {
             var lastErr = ""
             var consecutiveFails = 0
 
-            _scanState.value = MoodScanState(true, 0, total, "$stageLabel 0/${(total + 21) / 22}", "")
+            _scanState.value = MoodScanState(true, 0, total, "$stageLabel 0/${(total + 14) / 15}", "")
             try {
-                val batches = todo.chunked(22)
+                val batches = todo.chunked(15)
                 for ((bIdx, batch) in batches.withIndex()) {
                     ensureActive()
                     val stage = "$stageLabel ${bIdx + 1}/${batches.size}"
@@ -319,7 +319,7 @@ object TrackMoodStore {
                             _scanState.value = MoodScanState(true, d.coerceAtMost(total), total, stage, lastErr)
                         }
                     }
-                    if (consecutiveFails >= 2) break
+                    if (consecutiveFails >= 4) break
                     if (bIdx < batches.lastIndex) delay(350L)
                 }
             } finally {
@@ -367,7 +367,6 @@ object TrackMoodStore {
             }
         }
 
-        var rawText = ""
         var lastErr: String? = null
         for (attempt in 0 until 2) {
             val res = LibraryAiClient.complete(
@@ -375,14 +374,21 @@ object TrackMoodStore {
                 userPrompt = user,
                 expectJson = true,
                 temperature = 0.08,
-                maxTokens = 3072,
+                maxTokens = 4096,
                 overrideConfig = cfg,
                 timeoutSec = 95
             )
             if (res.isSuccess) {
-                rawText = res.text.orEmpty()
-                lastErr = null
-                break
+                val rawText = res.text.orEmpty()
+                if (rawText.isNotBlank()) {
+                    val parsed = parseAiMoodBatch(rawText, batch, snippets)
+                    if (parsed.isNotEmpty()) return AiMoodBatchResult(parsed, null)
+                    lastErr = "Bad AI JSON (${rawText.length}ch): " + rawText.replace('\n', ' ').trim().take(70)
+                } else {
+                    lastErr = "Empty AI response"
+                }
+                if (attempt == 0) delay(1500L)
+                continue
             }
             lastErr = cfg.provider.shortLabel + " (" + res.code + "): " + (res.error ?: "error")
             val errLow = res.error.orEmpty().lowercase(Locale.ROOT)
@@ -394,14 +400,7 @@ object TrackMoodStore {
                 break
             }
         }
-        if (rawText.isBlank()) return AiMoodBatchResult(emptyMap(), lastErr ?: "Empty AI response")
-
-        val parsed = parseAiMoodBatch(rawText, batch, snippets)
-        return if (parsed.isEmpty()) {
-            AiMoodBatchResult(emptyMap(), "Bad AI JSON: " + rawText.replace('\n', ' ').trim().take(70))
-        } else {
-            AiMoodBatchResult(parsed, null)
-        }
+        return AiMoodBatchResult(emptyMap(), lastErr ?: "Empty AI response")
     }
 
     private fun parseAiMoodBatch(
@@ -409,7 +408,9 @@ object TrackMoodStore {
         batch: List<Pair<String, Track>>,
         snippets: Map<String, String>
     ): Map<String, TrackMood> {
-        val cleaned = rawText.trim()
+        val cleaned = rawText
+            .replace(Regex("""<think>[\s\S]*?</think>""", RegexOption.IGNORE_CASE), "")
+            .trim()
             .removePrefix("```json").removePrefix("```JSON").removePrefix("```")
             .removeSuffix("```").trim()
         val out = LinkedHashMap<String, TrackMood>(batch.size)
@@ -479,8 +480,8 @@ object TrackMoodStore {
             if (out.isNotEmpty()) return out
         }
 
-        // Recovery scanner for truncated JSON
-        var inStr = false; var esc = false; var depth = 0; var start = -1
+        // Recovery scanner for truncated JSON: extracts every completed flat {...} item even when outer {"items":[ is unclosed
+        var inStr = false; var esc = false; var start = -1
         for (p in cleaned.indices) {
             val ch = cleaned[p]
             if (inStr) {
@@ -491,15 +492,10 @@ object TrackMoodStore {
             }
             when (ch) {
                 '"' -> inStr = true
-                '{' -> { if (depth == 0) start = p; depth++ }
-                '}' -> {
-                    if (depth > 0) {
-                        depth--
-                        if (depth == 0 && start >= 0) {
-                            runCatching { JSONObject(cleaned.substring(start, p + 1)) }.getOrNull()?.let { consumeEntry(it) }
-                            start = -1
-                        }
-                    }
+                '{' -> start = p
+                '}' -> if (start >= 0) {
+                    runCatching { JSONObject(cleaned.substring(start, p + 1)) }.getOrNull()?.let { consumeEntry(it) }
+                    start = -1
                 }
             }
         }
