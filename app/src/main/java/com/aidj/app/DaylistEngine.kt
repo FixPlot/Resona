@@ -115,7 +115,7 @@ object DaylistEngine {
         val dayKey = cal.get(Calendar.YEAR) * 400 + cal.get(Calendar.DAY_OF_YEAR)
         val dow = cal.get(Calendar.DAY_OF_WEEK)
         val slot = DaylistSlot.forHour(hour)
-        val cacheKey = "$dayKey|${slot.ordinal}\vert{}$seedOffset|${allTracks.size}\vert{}${events.size}|${moodMap.size}\vert{}$en"
+        val cacheKey = "$dayKey|${slot.ordinal}vert{}$seedOffset|${allTracks.size}vert{}${events.size}|${moodMap.size}vert{}$en"
         lastCacheSnap?.let { if (lastCacheKey == cacheKey) return it }
 
         val built = runCatching {
