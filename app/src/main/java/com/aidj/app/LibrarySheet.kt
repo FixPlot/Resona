@@ -94,13 +94,26 @@ internal sealed class LibDrillDown {
 @Immutable
 private data class GroupCardInfo(val key: String, val title: String, val subtitle: String, val tracks: List<Track>)
 
+private object LibraryTabCache {
+    @Volatile var sortedKey: String = ""
+    @Volatile var sortedTracks: List<Track> = emptyList()
+    @Volatile var artistsKey: String = ""
+    @Volatile var artists: List<GroupCardInfo> = emptyList()
+    @Volatile var albumsKey: String = ""
+    @Volatile var albums: List<GroupCardInfo> = emptyList()
+    @Volatile var genresKey: String = ""
+    @Volatile var genres: List<GroupCardInfo> = emptyList()
+    @Volatile var foldersKey: String = ""
+    @Volatile var folders: List<GroupCardInfo> = emptyList()
+}
+
 @Composable
 fun TrackThumb(track: Track, accent: Color, size: Dp = 44.dp) {
     val rc = LocalResonaColors.current
     val ctx = LocalContext.current
     val artRev by TrackMetaStore.artworkRevision.collectAsState()
     var bmp by remember(track.id, artRev) { mutableStateOf(ArtworkLoader.getCachedThumb(track.id)) }
-    LaunchedEffect(track.id, artRev) { if (bmp == null) bmp = ArtworkLoader.loadThumb(ctx, track) }
+    LaunchedEffect(track.id, artRev) { if (bmp == null) { delay(28L); bmp = ArtworkLoader.loadThumb(ctx, track) } }
     Box(Modifier.size(size).clip(RoundedCornerShape(10.dp)).background(accent.copy(alpha = 0.16f)), contentAlignment = Alignment.Center) {
         val b = bmp
         if (b != null) Image(b, null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
@@ -296,32 +309,17 @@ fun LibraryScreenContent(
         AnimatedContent(
             targetState = cat to drill,
             transitionSpec = {
-                val (fromCat, fromDrill) = initialState
-                val (toCat, toDrill) = targetState
+                val (_, fromDrill) = initialState
+                val (_, toDrill) = targetState
                 when {
                     fromDrill == null && toDrill != null -> {
-                        (slideInHorizontally(tween(240, easing = FastOutSlowInEasing)) { it / 5 } +
-                            fadeIn(tween(210))) togetherWith
-                            (slideOutHorizontally(tween(180, easing = FastOutSlowInEasing)) { -it / 10 } +
-                                scaleOut(tween(180, easing = FastOutSlowInEasing), targetScale = 0.95f) +
-                                fadeOut(tween(125)))
+                        (slideInHorizontally(tween(175, easing = FastOutSlowInEasing)) { it / 7 } + fadeIn(tween(150))) togetherWith fadeOut(tween(80))
                     }
                     fromDrill != null && toDrill == null -> {
-                        (slideInHorizontally(tween(240, easing = FastOutSlowInEasing)) { -it / 10 } +
-                            scaleIn(tween(240, easing = FastOutSlowInEasing), initialScale = 0.95f) +
-                            fadeIn(tween(210))) togetherWith
-                            (slideOutHorizontally(tween(180, easing = FastOutSlowInEasing)) { it / 5 } +
-                                fadeOut(tween(120)))
-                    }
-                    fromDrill == null && toDrill == null && fromCat != toCat -> {
-                        val forward = toCat.ordinal > fromCat.ordinal
-                        (slideInHorizontally(tween(210, easing = FastOutSlowInEasing)) { if (forward) it / 10 else -it / 10 } +
-                            fadeIn(tween(180))) togetherWith
-                            (slideOutHorizontally(tween(140, easing = FastOutSlowInEasing)) { if (forward) -it / 14 else it / 14 } +
-                                fadeOut(tween(100)))
+                        fadeIn(tween(150)) togetherWith (slideOutHorizontally(tween(145, easing = FastOutSlowInEasing)) { it / 7 } + fadeOut(tween(90)))
                     }
                     else -> {
-                        fadeIn(tween(180)) togetherWith fadeOut(tween(110))
+                        fadeIn(tween(115)) togetherWith fadeOut(tween(75))
                     }
                 }
             },
@@ -337,9 +335,15 @@ fun LibraryScreenContent(
             val daylistSeed by DaylistEngine.refreshSeed.collectAsState()
             val drillDaylist = if (curDrill is LibDrillDown.DaylistView) {
                 val daylistEvs by LocalStatsStore.events.collectAsState()
-                remember(st.allTracks, daylistEvs, drillStats, genreMap, moodMap, favIds, daylistSeed, en) {
-                    DaylistEngine.getOrBuild(st.allTracks, daylistEvs, drillStats, genreMap, moodMap, favIds, en, daylistSeed)
+                val dlState by produceState(
+                    initialValue = DaylistEngine.peekCached(),
+                    keys = arrayOf(st.allTracks, daylistEvs, drillStats, genreMap, moodMap, favIds, daylistSeed, en)
+                ) {
+                    value = withContext(Dispatchers.Default) {
+                        DaylistEngine.getOrBuild(st.allTracks, daylistEvs, drillStats, genreMap, moodMap, favIds, en, daylistSeed)
+                    }
                 }
+                dlState
             } else null
             val (hdrTitle, hdrSub, list) = remember(curDrill, st.allTracks, playlists, drillStats, genreMap, moodMap, drillDaylist, sortBy, sortAsc, en) {
                 when (curDrill) {
@@ -543,8 +547,21 @@ fun LibraryScreenContent(
                     onOpenPlayer = onOpenPlayer
                 )
                 LibCategory.TRACKS -> {
-                    val sortedAll = remember(st.allTracks, sortBy, sortAsc) {
-                        smartTracksList(TracksSmartKind.ALL, st.allTracks, emptyMap(), sortBy, sortAsc)
+                    val sortedAll by produceState(
+                        initialValue = LibraryTabCache.sortedTracks.ifEmpty { st.allTracks },
+                        keys = arrayOf(st.allTracks, sortBy, sortAsc)
+                    ) {
+                        val k = "${st.allTracks.size}|${st.allTracks.firstOrNull()?.id}|${st.allTracks.lastOrNull()?.id}|$sortBy|$sortAsc"
+                        if (LibraryTabCache.sortedKey == k && LibraryTabCache.sortedTracks.isNotEmpty()) {
+                            value = LibraryTabCache.sortedTracks
+                        } else {
+                            val res = withContext(Dispatchers.Default) {
+                                smartTracksList(TracksSmartKind.ALL, st.allTracks, emptyMap(), sortBy, sortAsc)
+                            }
+                            LibraryTabCache.sortedKey = k
+                            LibraryTabCache.sortedTracks = res
+                            value = res
+                        }
                     }
                     val zoomLevel by TrackZoomStore.levelState
                     LaunchedEffect(Unit) { TrackZoomStore.ensureInit(ctx) }
@@ -695,36 +712,66 @@ fun LibraryScreenContent(
                         GroupList(groups, accent, "lib_playlists") { drill = LibDrillDown.PlaylistView(it.key) }
                     }
                 }
-                LibCategory.ARTISTS -> GroupList(remember(st.allTracks, en) {
-                    val byKey = LinkedHashMap<String, MutableList<Track>>(); val names = HashMap<String, String>()
-                    for (tr in st.allTracks) for (art in splitTrackArtists(tr.artist)) { val k = art.lowercase(); names.putIfAbsent(k, art); byKey.getOrPut(k) { ArrayList() }.add(tr) }
-                    byKey.map { (k, l) -> val n = names[k] ?: k; GroupCardInfo(n, n, "${l.size} $tracksWord", l) }.sortedWith(compareByDescending<GroupCardInfo> { it.tracks.size }.thenBy { it.title.lowercase() })
-                }, accent, "lib_artists", isArtist = true) { drill = LibDrillDown.ArtistView(it.key) }
-                LibCategory.ALBUMS -> GroupList(remember(st.allTracks, en) {
-                    val noAlb = if (en) "Single" else "Без альбома"; val byKey = LinkedHashMap<String, MutableList<Track>>(); val names = HashMap<String, String>()
-                    for (tr in st.allTracks) { val raw = tr.album.trim(); val k = raw.lowercase(); if (raw.isNotEmpty()) names.putIfAbsent(k, raw); byKey.getOrPut(k) { ArrayList() }.add(tr) }
-                    byKey.map { (k, l) ->
-                        val title = if (k.isEmpty()) noAlb else (names[k] ?: k)
-                        val seenA = HashSet<String>(4); val topA = ArrayList<String>(4); var extraA = 0
-                        for (t in l) for (a in splitTrackArtists(t.artist)) {
-                            if (seenA.add(a.lowercase())) { if (topA.size < 3) topA.add(a) else extraA++ }
+                LibCategory.ARTISTS -> {
+                    val artGroups by produceState(initialValue = LibraryTabCache.artists, keys = arrayOf(st.allTracks, en)) {
+                        val k = "${st.allTracks.size}|${st.allTracks.firstOrNull()?.id}|$en"
+                        if (LibraryTabCache.artistsKey == k && LibraryTabCache.artists.isNotEmpty()) {
+                            value = LibraryTabCache.artists
+                        } else {
+                            val res = withContext(Dispatchers.Default) {
+                                val byKey = LinkedHashMap<String, MutableList<Track>>(); val names = HashMap<String, String>()
+                                for (tr in st.allTracks) for (art in splitTrackArtists(tr.artist)) { val ak = art.lowercase(); names.putIfAbsent(ak, art); byKey.getOrPut(ak) { ArrayList() }.add(tr) }
+                                byKey.map { (ak, l) -> val n = names[ak] ?: ak; GroupCardInfo(n, n, "${l.size} $tracksWord", l) }.sortedWith(compareByDescending<GroupCardInfo> { it.tracks.size }.thenBy { it.title.lowercase() })
+                            }
+                            LibraryTabCache.artistsKey = k; LibraryTabCache.artists = res; value = res
                         }
-                        val artStr = if (extraA == 0) topA.joinToString(", ") else "${topA[0]}, ${topA[1]} +${extraA + 1}"
-                        GroupCardInfo(if (k.isEmpty()) "" else title, title, if (k.isEmpty()) "${l.size} $tracksWord" else "$artStr · ${l.size} $tracksWord", l)
-                    }.sortedBy { it.title.lowercase() }
-                }, accent, "lib_albums") { g -> drill = LibDrillDown.AlbumView(g.key, g.subtitle) }
+                    }
+                    GroupList(artGroups, accent, "lib_artists", isArtist = true) { drill = LibDrillDown.ArtistView(it.key) }
+                }
+                LibCategory.ALBUMS -> {
+                    val albGroups by produceState(initialValue = LibraryTabCache.albums, keys = arrayOf(st.allTracks, en)) {
+                        val k = "${st.allTracks.size}|${st.allTracks.firstOrNull()?.id}|$en"
+                        if (LibraryTabCache.albumsKey == k && LibraryTabCache.albums.isNotEmpty()) {
+                            value = LibraryTabCache.albums
+                        } else {
+                            val res = withContext(Dispatchers.Default) {
+                                val noAlb = if (en) "Single" else "Без альбома"; val byKey = LinkedHashMap<String, MutableList<Track>>(); val names = HashMap<String, String>()
+                                for (tr in st.allTracks) { val raw = tr.album.trim(); val ak = raw.lowercase(); if (raw.isNotEmpty()) names.putIfAbsent(ak, raw); byKey.getOrPut(ak) { ArrayList() }.add(tr) }
+                                byKey.map { (ak, l) ->
+                                    val title = if (ak.isEmpty()) noAlb else (names[ak] ?: ak)
+                                    val seenA = HashSet<String>(4); val topA = ArrayList<String>(4); var extraA = 0
+                                    for (t in l) for (a in splitTrackArtists(t.artist)) {
+                                        if (seenA.add(a.lowercase())) { if (topA.size < 3) topA.add(a) else extraA++ }
+                                    }
+                                    val artStr = if (extraA == 0) topA.joinToString(", ") else "${topA[0]}, ${topA[1]} +${extraA + 1}"
+                                    GroupCardInfo(if (ak.isEmpty()) "" else title, title, if (ak.isEmpty()) "${l.size} $tracksWord" else "$artStr · ${l.size} $tracksWord", l)
+                                }.sortedBy { it.title.lowercase() }
+                            }
+                            LibraryTabCache.albumsKey = k; LibraryTabCache.albums = res; value = res
+                        }
+                    }
+                    GroupList(albGroups, accent, "lib_albums") { g -> drill = LibDrillDown.AlbumView(g.key, g.subtitle) }
+                }
                 LibCategory.GENRES -> {
                     LaunchedEffect(st.allTracks) { if (st.allTracks.isNotEmpty()) GenreStore.ensureResolved(ctx, st.allTracks) }
                     val untagged = if (en) "Untagged" else "Без жанра"
-                    val groups = remember(st.allTracks, genreMap, en) {
-                        val map = LinkedHashMap<String, MutableList<Track>>()
-                        for (tr in st.allTracks) {
-                            val g = GenreStore.genreFor(tr, genreMap)
-                            map.getOrPut(g) { ArrayList() }.add(tr)
+                    val groups by produceState(initialValue = LibraryTabCache.genres, keys = arrayOf(st.allTracks, genreMap, en)) {
+                        val k = "${st.allTracks.size}|${genreMap.size}|$en"
+                        if (LibraryTabCache.genresKey == k && LibraryTabCache.genres.isNotEmpty()) {
+                            value = LibraryTabCache.genres
+                        } else {
+                            val res = withContext(Dispatchers.Default) {
+                                val map = LinkedHashMap<String, MutableList<Track>>()
+                                for (tr in st.allTracks) {
+                                    val g = GenreStore.genreFor(tr, genreMap)
+                                    map.getOrPut(g) { ArrayList() }.add(tr)
+                                }
+                                map.entries.map { (g, l) ->
+                                    GroupCardInfo(g, if (g.isBlank()) untagged else GenreStore.displayGenre(g, en), "${l.size} $tracksWord", l)
+                                }.sortedWith(compareBy<GroupCardInfo> { it.key.isEmpty() }.thenByDescending { it.tracks.size }.thenBy { it.title.lowercase() })
+                            }
+                            LibraryTabCache.genresKey = k; LibraryTabCache.genres = res; value = res
                         }
-                        map.entries.map { (g, l) ->
-                            GroupCardInfo(g, if (g.isBlank()) untagged else GenreStore.displayGenre(g, en), "${l.size} $tracksWord", l)
-                        }.sortedWith(compareBy<GroupCardInfo> { it.key.isEmpty() }.thenByDescending { it.tracks.size }.thenBy { it.title.lowercase() })
                     }
                     Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
                         Column(Modifier.weight(1f).padding(end = 8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -762,7 +809,24 @@ fun LibraryScreenContent(
                     }
                     GroupList(groups, accent, "lib_genres") { drill = LibDrillDown.GenreView(it.key) }
                 }
-                LibCategory.FOLDERS -> GroupList(remember(st.allTracks, s.internalStorage) { st.allTracks.groupBy { it.folderPath }.map { (p, l) -> val title = p.ifBlank { s.internalStorage }.substringAfterLast('/'); val sub = if (p.isBlank()) "${l.size} $tracksWord" else "${l.size} $tracksWord · $p"; GroupCardInfo(p, title, sub, l) }.sortedByDescending { it.tracks.size } }, accent, "lib_folders") { drill = LibDrillDown.FolderView(it.key) }
+                LibCategory.FOLDERS -> {
+                    val fldGroups by produceState(initialValue = LibraryTabCache.folders, keys = arrayOf(st.allTracks, s.internalStorage, tracksWord)) {
+                        val k = "${st.allTracks.size}|${s.internalStorage}|$tracksWord"
+                        if (LibraryTabCache.foldersKey == k && LibraryTabCache.folders.isNotEmpty()) {
+                            value = LibraryTabCache.folders
+                        } else {
+                            val res = withContext(Dispatchers.Default) {
+                                st.allTracks.groupBy { it.folderPath }.map { (fp, l) ->
+                                    val title = fp.ifBlank { s.internalStorage }.substringAfterLast('/')
+                                    val sub = if (fp.isBlank()) "${l.size} $tracksWord" else "${l.size} $tracksWord · $fp"
+                                    GroupCardInfo(fp, title, sub, l)
+                                }.sortedByDescending { it.tracks.size }
+                            }
+                            LibraryTabCache.foldersKey = k; LibraryTabCache.folders = res; value = res
+                        }
+                    }
+                    GroupList(fldGroups, accent, "lib_folders") { drill = LibDrillDown.FolderView(it.key) }
+                }
                 LibCategory.FAVORITES -> {
                     val favList = remember(st.allTracks, favIds) { st.allTracks.filter { it.id in favIds } }
                     val favCtx = if (en) "Favorites" else "Избранное"

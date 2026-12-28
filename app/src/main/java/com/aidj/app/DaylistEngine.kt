@@ -63,8 +63,10 @@ object DaylistEngine {
     private val _refreshSeed = MutableStateFlow(0)
     val refreshSeed = _refreshSeed.asStateFlow()
 
-    private var lastCacheKey: String = ""
-    private var lastCacheSnap: DaylistSnapshot? = null
+    @Volatile private var lastCacheKey: String = ""
+    @Volatile private var lastCacheSnap: DaylistSnapshot? = null
+
+    fun peekCached(): DaylistSnapshot? = lastCacheSnap
 
     fun reroll() {
         _refreshSeed.value += 1
@@ -113,10 +115,17 @@ object DaylistEngine {
         val dayKey = cal.get(Calendar.YEAR) * 400 + cal.get(Calendar.DAY_OF_YEAR)
         val dow = cal.get(Calendar.DAY_OF_WEEK)
         val slot = DaylistSlot.forHour(hour)
-        val cacheKey = "$dayKey|${slot.ordinal}|$seedOffset|${allTracks.size}|${events.size}|${moodMap.size}|$en"
+        val cacheKey = "$dayKey|${slot.ordinal}\vert{}$seedOffset|${allTracks.size}\vert{}${events.size}|${moodMap.size}\vert{}$en"
         lastCacheSnap?.let { if (lastCacheKey == cacheKey) return it }
 
-        val built = buildInternal(allTracks, events, stats, genreMap, moodMap, favIds, en, dayKey, dow, slot, seedOffset)
+        val built = runCatching {
+            buildInternal(allTracks, events, stats, genreMap, moodMap, favIds, en, dayKey, dow, slot, seedOffset)
+        }.getOrElse {
+            val slotText = if (en) slot.enLabel else slot.ruLabel
+            val nextTxt = if (en) "Next at ${slot.nextHourLabel}" else "Обновится в ${slot.nextHourLabel}"
+            val fallback = allTracks.take(30)
+            DaylistSnapshot(slot, "Daylist", slotText, nextTxt, emptyList(), fallback, fallback.take(4), 0, nextTxt)
+        }
         lastCacheKey = cacheKey
         lastCacheSnap = built
         return built
@@ -146,7 +155,6 @@ object DaylistEngine {
         val byId = HashMap<Long, Track>(allTracks.size)
         for (t in allTracks) byId[t.id] = t
 
-        // 1. Mine time-of-day taste from LocalStatsStore
         val artW = HashMap<String, Float>()
         val genreW = HashMap<String, Float>()
         val moodW = HashMap<String, Float>()
@@ -184,12 +192,11 @@ object DaylistEngine {
             }
         }
 
-        // If user re-rolled or has sparse history, rotate the focal pocket slightly
         val sortedGenres = genreW.entries.sortedByDescending { it.value }.map { it.key }
         val sortedMoods = moodW.entries.sortedByDescending { it.value }.map { it.key }
         val focusGenre = if (sortedGenres.isNotEmpty()) sortedGenres[seedOffset % minOf(3, sortedGenres.size)] else ""
         val focusMoods = if (sortedMoods.isNotEmpty()) {
-            val start = (seedOffset % minOf(4, sortedMoods.size))
+            val start = seedOffset % minOf(4, sortedMoods.size)
             val primary = sortedMoods[start]
             val second = sortedMoods.firstOrNull { it != primary && TrackMoodStore.moodTagCompatibility(primary, it) >= 0.45f }
             listOfNotNull(primary, second)
@@ -199,24 +206,26 @@ object DaylistEngine {
         val targetEnergy = if (energyCnt > 0.5f) (energyAcc / energyCnt).coerceIn(0.15f, 0.92f) else slot.defaultEnergy
         val targetValence = if (valCnt > 0.5f) (valAcc / valCnt).coerceIn(0.12f, 0.88f) else slot.defaultValence
 
-        // 2. Pick anchor seeds for TasteGraph
-        val seedCandidates = allTracks.sortedByDescending { tr ->
+        // Precompute seed scores ONCE before sorting (never call rng inside comparator!)
+        val seedScored = ArrayList<Pair<Track, Float>>(allTracks.size)
+        for (tr in allTracks) {
             val hw = trackHistW[tr.id] ?: 0f
             val gHit = if (focusGenre.isNotEmpty() && GenreStore.genreFor(tr, genreMap).equals(focusGenre, true)) 2.5f else 0f
             val mHit = TrackMoodStore.moodFor(tr, moodMap)?.let { tm ->
                 if (focusMoods.any { it in tm.tags }) 2.2f else 0f
             } ?: 0f
-            hw + gHit + mHit + rng.nextFloat() * 1.4f
+            val sc = hw + gHit + mHit + rng.nextFloat() * 1.4f
+            seedScored.add(tr to (if (sc.isFinite()) sc else 0f))
         }
-        val leadSeed = seedCandidates.first()
-        val anchors = seedCandidates.drop(1).take(4)
+        seedScored.sortByDescending { it.second }
+        val leadSeed = seedScored.first().first
+        val anchors = seedScored.drop(1).take(4).map { it.first }
         val graphQ = TasteGraph.prepareQuery(leadSeed, anchors, allTracks)
 
         val maxArtW = artW.values.maxOrNull()?.coerceAtLeast(0.5f) ?: 1f
         val twelveHrsAgo = now - 12L * 3_600_000L
         val sevenDaysAgo = now - 7L * 86_400_000L
 
-        // 3. Score every track for this Daylist
         val scored = ArrayList<Pair<Track, Float>>(allTracks.size)
         for (tr in allTracks) {
             var s = rng.nextFloat() * 14f
@@ -230,8 +239,7 @@ object DaylistEngine {
                 if (aw > 0f) s += ((aw / maxArtW) * 18f).coerceAtMost(18f)
             }
             if (focusGenre.isNotEmpty() && trGenre.isNotEmpty()) {
-                val gc = GenreStore.genreCompatibility(focusGenre, trGenre)
-                s += gc * 24f
+                s += GenreStore.genreCompatibility(focusGenre, trGenre) * 24f
             }
             if (tm != null) {
                 val vDiff = abs(tm.valence - targetValence)
@@ -252,19 +260,19 @@ object DaylistEngine {
                 val bDiff = abs(tr.bpm - targetBpm) / targetBpm
                 if (bDiff <= 0.22f) s += (1f - bDiff / 0.22f) * 10f
             }
-            s += TasteGraph.scoreCandidate(graphQ, tr, allowDrift = false) * 0.9f
+            val gScore = TasteGraph.scoreCandidate(graphQ, tr, allowDrift = false) * 0.9f
+            if (gScore.isFinite()) s += gScore
             if (tr.id in favIds) s += 7f
             val lp = st?.lastPlayedMs ?: 0L
             when {
                 lp > twelveHrsAgo -> s -= 16f
-                lp in 1L..sevenDaysAgo -> s += 8f // forgotten gem lift
-                lp == 0L -> s += 5f // fresh discovery lift
+                lp in 1L..sevenDaysAgo -> s += 8f
+                lp == 0L -> s += 5f
             }
-            scored.add(tr to s)
+            scored.add(tr to (if (s.isFinite()) s else 0f))
         }
         scored.sortByDescending { it.second }
 
-        // 4. Select up to 30 tracks with max 2 per artist
         val targetCount = minOf(30, allTracks.size)
         val picked = ArrayList<Track>(targetCount)
         val artCounts = HashMap<String, Int>()
@@ -284,7 +292,6 @@ object DaylistEngine {
             }
         }
 
-        // 5. Smooth flow ordering (greedy nearest-neighbor by valence + energy + BPM)
         val ordered = ArrayList<Track>(picked.size)
         if (picked.isNotEmpty()) {
             val rem = picked.toMutableList()
@@ -310,7 +317,6 @@ object DaylistEngine {
             }
         }
 
-        // 6. Derive authentic title, tags & 4 distinct-artist covers from actual selected tracks
         val selMoodCounts = LinkedHashMap<String, Int>()
         val selGenreCounts = LinkedHashMap<String, Int>()
         for (tr in ordered) {
@@ -323,8 +329,8 @@ object DaylistEngine {
 
         val dowName = dayOfWeekLabel(dow, en)
         val title = buildDynamicTitle(topMoods, topGenre, slot, dowName, en)
-        val badge = if (en) "$dowName ${slot.enLabel.lowercase(Locale.ROOT)}".replaceFirstChar { it.uppercase() }
-        else "${slot.ruLabel} $dowName"
+        val badge = if (en) "$dowName${slot.enLabel.lowercase(Locale.ROOT)}".replaceFirstChar { it.uppercase() }
+        else "${slot.ruLabel}$dowName"
 
         val displayTags = ArrayList<String>(3)
         topMoods.forEach { displayTags.add(TrackMoodStore.displayMood(it, en)) }
@@ -337,8 +343,15 @@ object DaylistEngine {
         val covArts = HashSet<String>()
         for (tr in ordered) {
             val a = splitTrackArtists(tr.artist).firstOrNull()?.trim()?.lowercase(Locale.ROOT).orEmpty()
-            if (covArts.add(a) || covers.size < 4) covers.add(tr)
+            if (a.isEmpty() || covArts.add(a)) covers.add(tr)
             if (covers.size >= 4) break
+        }
+        if (covers.size < 4) {
+            val usedCov = covers.mapTo(HashSet()) { it.id }
+            for (tr in ordered) {
+                if (usedCov.add(tr.id)) covers.add(tr)
+                if (covers.size >= 4) break
+            }
         }
 
         val sub = buildString {
@@ -363,17 +376,17 @@ object DaylistEngine {
             val a1 = m1?.let { MOOD_ADJ_EN[it] }.orEmpty()
             val a2 = m2?.let { MOOD_ADJ_EN[it] }.orEmpty()
             val core = when {
-                a1.isNotEmpty() && gDisp.isNotEmpty() -> "$a1 ${gDisp.lowercase(Locale.ROOT)}"
+                a1.isNotEmpty() && gDisp.isNotEmpty() -> "$a1${gDisp.lowercase(Locale.ROOT)}"
                 a1.isNotEmpty() && a2.isNotEmpty() -> "$a1 & $a2"
                 gDisp.isNotEmpty() -> gDisp.lowercase(Locale.ROOT)
                 else -> "personal mix"
             }
-            "$core $dowName ${slot.enLabel.lowercase(Locale.ROOT)}".replaceFirstChar { it.uppercase() }
+            "$core $dowName${slot.enLabel.lowercase(Locale.ROOT)}".replaceFirstChar { it.uppercase() }
         } else {
             val a1 = m1?.let { MOOD_ADJ_RU[it] }.orEmpty()
             val m2Disp = m2?.let { TrackMoodStore.displayMood(it, false).lowercase(Locale.ROOT) }.orEmpty()
             when {
-                a1.isNotEmpty() && gDisp.isNotEmpty() -> "$a1 $gDisp"
+                a1.isNotEmpty() && gDisp.isNotEmpty() -> "$a1$gDisp"
                 a1.isNotEmpty() && m2Disp.isNotEmpty() -> "$a1 вайб и $m2Disp"
                 gDisp.isNotEmpty() -> "$gDisp · ${slot.ruLabel.lowercase(Locale.ROOT)}"
                 else -> "${slot.ruLabel} · твой микс"

@@ -40,7 +40,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.launch
 import java.util.Calendar
 import java.util.Locale
@@ -110,7 +112,7 @@ internal fun TrackArtSquare(
     val ctx = LocalContext.current
     val artRev by TrackMetaStore.artworkRevision.collectAsState()
     var bmp by remember(track.id, artRev) { mutableStateOf(ArtworkLoader.getCachedThumb(track.id)) }
-    LaunchedEffect(track.id, artRev) { if (bmp == null) bmp = ArtworkLoader.loadThumb(ctx, track) }
+    LaunchedEffect(track.id, artRev) { if (bmp == null) { delay(28L); bmp = ArtworkLoader.loadThumb(ctx, track) } }
     Box(
         modifier
             .clip(RoundedCornerShape(cornerRadius))
@@ -630,6 +632,21 @@ private sealed class HomeQuickTile {
 private data class HomeArtistEntry(val name: String, val trackCount: Int, val plays: Int, val sample: Track)
 private data class HomeAlbumEntry(val title: String, val artist: String, val count: Int, val sample: Track, val lastPlayed: Long)
 
+@Immutable
+private data class LibraryHomeBundle(
+    val quickRows: List<List<HomeQuickTile>> = emptyList(),
+    val daylist: DaylistSnapshot? = null,
+    val recentTracks: List<Track> = emptyList(),
+    val topMoodChips: List<Pair<String, Int>> = emptyList(),
+    val topArtists: List<HomeArtistEntry> = emptyList(),
+    val topAlbums: List<HomeAlbumEntry> = emptyList()
+)
+
+private object LibraryHomeCache {
+    @Volatile var lastKey: String = ""
+    @Volatile var lastBundle: LibraryHomeBundle? = null
+}
+
 @Composable
 internal fun LibraryHomeContent(
     st: DjUiState,
@@ -652,175 +669,154 @@ internal fun LibraryHomeContent(
     val events by LocalStatsStore.events.collectAsState()
     val genreMap by GenreStore.artistGenres.collectAsState()
     val daylistSeed by DaylistEngine.refreshSeed.collectAsState()
-    val daylist = remember(st.allTracks, events, stats, genreMap, moodMap, favIds, daylistSeed, en) {
-        DaylistEngine.getOrBuild(st.allTracks, events, stats, genreMap, moodMap, favIds, en, daylistSeed)
-    }
     val tracksWord = if (en) "tracks" else "треков"
 
-    val quickTiles = remember(st.allTracks, favIds, playlists, stats, en) {
-        val out = ArrayList<HomeQuickTile>(8)
-        val favSample = st.allTracks.firstOrNull { it.id in favIds }
-        out.add(
-            HomeQuickTile.Smart(
-                key = "q_fav",
-                title = if (en) "Favorites" else "Избранное",
-                subtitle = "${favIds.size}",
-                kind = null,
-                isFavorites = true,
-                sampleTrack = favSample
-            )
-        )
-
-        val top100 = smartTracksList(TracksSmartKind.TOP_100, st.allTracks, stats, TrackSort.TITLE, true)
-        out.add(
-            HomeQuickTile.Smart(
-                key = "q_top",
-                title = if (en) "Top 100" else "Топ 100",
-                subtitle = "${top100.size}",
-                kind = TracksSmartKind.TOP_100,
-                sampleTrack = top100.firstOrNull()
-            )
-        )
-
-        val newList = smartTracksList(TracksSmartKind.NEW, st.allTracks, stats, TrackSort.DATE_ADDED, false)
-        out.add(
-            HomeQuickTile.Smart(
-                key = "q_new",
-                title = if (en) "New tracks" else "Новые треки",
-                subtitle = "${newList.size}",
-                kind = TracksSmartKind.NEW,
-                sampleTrack = newList.firstOrNull()
-            )
-        )
-
-        val forgCnt = smartTracksCount(TracksSmartKind.FORGOTTEN, st.allTracks, stats)
-        val forgSample = if (forgCnt > 0) smartTracksList(TracksSmartKind.FORGOTTEN, st.allTracks, stats, TrackSort.TITLE, true).firstOrNull() else null
-        out.add(
-            HomeQuickTile.Smart(
-                key = "q_forg",
-                title = if (en) "Forgotten" else "Забытые",
-                subtitle = "$forgCnt",
-                kind = TracksSmartKind.FORGOTTEN,
-                sampleTrack = forgSample
-            )
-        )
-
-        val unplayedCnt = smartTracksCount(TracksSmartKind.NOT_PLAYED, st.allTracks, stats)
-        if (unplayedCnt > 0) {
-            val unpSample = smartTracksList(TracksSmartKind.NOT_PLAYED, st.allTracks, stats, TrackSort.TITLE, true).firstOrNull()
+    val bundle by produceState(
+        initialValue = LibraryHomeCache.lastBundle ?: LibraryHomeBundle(),
+        keys = arrayOf(st.allTracks, favIds, playlists, stats, events, genreMap, moodMap, daylistSeed, en)
+    ) {
+        val hourKey = Calendar.getInstance().let { "${it.get(Calendar.DAY_OF_YEAR)}_${it.get(Calendar.HOUR_OF_DAY)}" }
+        val key = "$hourKey|${st.allTracks.size}|${favIds.size}|${playlists.size}|${stats.size}|${events.size}|${genreMap.size}|${moodMap.size}|$daylistSeed|$en"
+        val cached = LibraryHomeCache.lastBundle
+        if (cached != null && LibraryHomeCache.lastKey == key) {
+            value = cached
+            return@produceState
+        }
+        val computed = withContext(Dispatchers.Default) {
+            val all = st.allTracks
+            val out = ArrayList<HomeQuickTile>(8)
             out.add(
                 HomeQuickTile.Smart(
-                    key = "q_unp",
-                    title = if (en) "Unplayed" else "Не слушал",
-                    subtitle = "$unplayedCnt",
-                    kind = TracksSmartKind.NOT_PLAYED,
-                    sampleTrack = unpSample
+                    key = "q_fav",
+                    title = if (en) "Favorites" else "Избранное",
+                    subtitle = "${favIds.size}",
+                    kind = null,
+                    isFavorites = true,
+                    sampleTrack = all.firstOrNull { it.id in favIds }
                 )
             )
-        }
-
-        for (pl in playlists.filter { it.tracks.isNotEmpty() }.take(2)) {
-            if (out.size >= 8) break
+            val top100 = smartTracksList(TracksSmartKind.TOP_100, all, stats, TrackSort.TITLE, true)
             out.add(
-                HomeQuickTile.PlaylistTile(
-                    key = "q_pl_${pl.id}",
-                    title = pl.name,
-                    subtitle = "${pl.tracks.size}",
-                    playlistId = pl.id,
-                    sampleTrack = pl.tracks.firstOrNull()
+                HomeQuickTile.Smart(
+                    key = "q_top",
+                    title = if (en) "Top 100" else "Топ 100",
+                    subtitle = "${top100.size}",
+                    kind = TracksSmartKind.TOP_100,
+                    sampleTrack = top100.firstOrNull()
                 )
             )
-        }
-
-        if (out.size < 8 && st.allTracks.isNotEmpty()) {
-            val artPlays = HashMap<String, Int>()
-            val artCanon = HashMap<String, String>()
-            val artSample = HashMap<String, Track>()
-            for (tr in st.allTracks) {
-                val p = splitTrackArtists(tr.artist).firstOrNull()?.trim().orEmpty()
-                if (p.isEmpty() || p.equals("Unknown", true)) continue
-                val k = p.lowercase(Locale.ROOT)
-                artCanon.putIfAbsent(k, p)
-                val cnt = (stats[tr.id]?.playCount ?: 0)
-                artPlays[k] = (artPlays[k] ?: 0) + cnt + 1
-                if (k !in artSample || cnt > (stats[artSample[k]?.id]?.playCount ?: 0)) {
-                    artSample[k] = tr
-                }
-            }
-            val topArts = artPlays.entries.sortedByDescending { it.value }.take(4)
-            for ((k, _) in topArts) {
-                if (out.size >= 8) break
-                val name = artCanon[k] ?: continue
+            val newList = smartTracksList(TracksSmartKind.NEW, all, stats, TrackSort.DATE_ADDED, false)
+            out.add(
+                HomeQuickTile.Smart(
+                    key = "q_new",
+                    title = if (en) "New tracks" else "Новые треки",
+                    subtitle = "${newList.size}",
+                    kind = TracksSmartKind.NEW,
+                    sampleTrack = newList.firstOrNull()
+                )
+            )
+            val forgList = smartTracksList(TracksSmartKind.FORGOTTEN, all, stats, TrackSort.TITLE, true)
+            out.add(
+                HomeQuickTile.Smart(
+                    key = "q_forg",
+                    title = if (en) "Forgotten" else "Забытые",
+                    subtitle = "${forgList.size}",
+                    kind = TracksSmartKind.FORGOTTEN,
+                    sampleTrack = forgList.firstOrNull()
+                )
+            )
+            val unpList = smartTracksList(TracksSmartKind.NOT_PLAYED, all, stats, TrackSort.TITLE, true)
+            if (unpList.isNotEmpty()) {
                 out.add(
-                    HomeQuickTile.ArtistTile(
-                        key = "q_art_$k",
-                        title = name,
-                        subtitle = if (en) "Artist" else "Артист",
-                        artistName = name,
-                        sampleTrack = artSample[k]
+                    HomeQuickTile.Smart(
+                        key = "q_unp",
+                        title = if (en) "Unplayed" else "Не слушал",
+                        subtitle = "${unpList.size}",
+                        kind = TracksSmartKind.NOT_PLAYED,
+                        sampleTrack = unpList.firstOrNull()
                     )
                 )
             }
-        }
+            for (pl in playlists.filter { it.tracks.isNotEmpty() }.take(2)) {
+                if (out.size >= 8) break
+                out.add(
+                    HomeQuickTile.PlaylistTile(
+                        key = "q_pl_${pl.id}",
+                        title = pl.name,
+                        subtitle = "${pl.tracks.size}",
+                        playlistId = pl.id,
+                        sampleTrack = pl.tracks.firstOrNull()
+                    )
+                )
+            }
 
-        if (out.size % 2 == 1 && out.size > 4) out.removeAt(out.lastIndex)
-        out
-    }
-
-    val recentTracks = remember(st.allTracks, stats) {
-        smartTracksList(TracksSmartKind.RECENTLY_PLAYED, st.allTracks, stats, TrackSort.TITLE, true).take(16)
-    }
-
-    val topMoodChips = remember(st.allTracks, moodMap) {
-        if (moodMap.isEmpty()) emptyList()
-        else {
-            val counts = LinkedHashMap<String, Int>()
-            for (tr in st.allTracks) {
-                TrackMoodStore.moodFor(tr, moodMap)?.tags?.forEach { tag ->
-                    counts[tag] = (counts[tag] ?: 0) + 1
+            // Single pass over all tracks for artists, albums & moods
+            val artMap = LinkedHashMap<String, MutableList<Track>>()
+            val artNames = HashMap<String, String>()
+            val albMap = LinkedHashMap<String, MutableList<Track>>()
+            val albNames = HashMap<String, String>()
+            val moodCounts = LinkedHashMap<String, Int>()
+            for (tr in all) {
+                for (a in splitTrackArtists(tr.artist)) {
+                    if (a.equals("Unknown", true)) continue
+                    val k = a.lowercase(Locale.ROOT)
+                    artNames.putIfAbsent(k, a)
+                    artMap.getOrPut(k) { ArrayList() }.add(tr)
+                }
+                val rawAlb = tr.album.trim()
+                if (rawAlb.isNotEmpty()) {
+                    val ak = rawAlb.lowercase(Locale.ROOT)
+                    albNames.putIfAbsent(ak, rawAlb)
+                    albMap.getOrPut(ak) { ArrayList() }.add(tr)
+                }
+                if (moodMap.isNotEmpty()) {
+                    TrackMoodStore.moodFor(tr, moodMap)?.tags?.forEach { tag ->
+                        moodCounts[tag] = (moodCounts[tag] ?: 0) + 1
+                    }
                 }
             }
-            counts.entries.filter { it.value >= 3 }.sortedByDescending { it.value }.take(14).map { it.key to it.value }
-        }
-    }
 
-    val topArtists = remember(st.allTracks, stats) {
-        val map = LinkedHashMap<String, MutableList<Track>>()
-        val names = HashMap<String, String>()
-        for (tr in st.allTracks) {
-            for (a in splitTrackArtists(tr.artist)) {
-                if (a.equals("Unknown", true)) continue
-                val k = a.lowercase(Locale.ROOT)
-                names.putIfAbsent(k, a)
-                map.getOrPut(k) { ArrayList() }.add(tr)
+            val topArtists = artMap.entries.map { (k, list) ->
+                val plays = list.sumOf { stats[it.id]?.playCount ?: 0 }
+                val bestSample = list.maxByOrNull { stats[it.id]?.playCount ?: 0 } ?: list.first()
+                HomeArtistEntry(artNames[k] ?: k, list.size, plays, bestSample)
+            }.sortedWith(compareByDescending<HomeArtistEntry> { it.plays }.thenByDescending { it.trackCount }).take(14)
+
+            if (out.size < 8) {
+                for (a in topArtists) {
+                    if (out.size >= 8) break
+                    out.add(
+                        HomeQuickTile.ArtistTile(
+                            key = "q_art_${a.name.lowercase(Locale.ROOT)}",
+                            title = a.name,
+                            subtitle = if (en) "Artist" else "Артист",
+                            artistName = a.name,
+                            sampleTrack = a.sample
+                        )
+                    )
+                }
             }
+            if (out.size % 2 == 1 && out.size > 4) out.removeAt(out.lastIndex)
+
+            val topAlbums = albMap.entries.filter { it.value.size >= 2 }.map { (k, list) ->
+                val lastTs = list.maxOf { stats[it.id]?.lastPlayedMs ?: 0L }
+                val leadArt = splitTrackArtists(list.first().artist).firstOrNull().orEmpty()
+                HomeAlbumEntry(albNames[k] ?: k, leadArt, list.size, list.first(), lastTs)
+            }.sortedWith(compareByDescending<HomeAlbumEntry> { it.lastPlayed > 0L }.thenByDescending { it.lastPlayed }.thenByDescending { it.count }).take(14)
+
+            val topMoodChips = moodCounts.entries.filter { it.value >= 3 }.sortedByDescending { it.value }.take(14).map { it.key to it.value }
+            val recentTracks = smartTracksList(TracksSmartKind.RECENTLY_PLAYED, all, stats, TrackSort.TITLE, true).take(16)
+            val dl = DaylistEngine.getOrBuild(all, events, stats, genreMap, moodMap, favIds, en, daylistSeed)
+
+            LibraryHomeBundle(out.chunked(2), dl, recentTracks, topMoodChips, topArtists, topAlbums)
         }
-        map.entries.map { (k, list) ->
-            val plays = list.sumOf { stats[it.id]?.playCount ?: 0 }
-            val bestSample = list.maxByOrNull { stats[it.id]?.playCount ?: 0 } ?: list.first()
-            HomeArtistEntry(names[k] ?: k, list.size, plays, bestSample)
-        }.sortedWith(compareByDescending<HomeArtistEntry> { it.plays }.thenByDescending { it.trackCount }).take(14)
+        LibraryHomeCache.lastKey = key
+        LibraryHomeCache.lastBundle = computed
+        value = computed
     }
 
-    val topAlbums = remember(st.allTracks, stats) {
-        val map = LinkedHashMap<String, MutableList<Track>>()
-        val names = HashMap<String, String>()
-        for (tr in st.allTracks) {
-            val raw = tr.album.trim()
-            if (raw.isEmpty()) continue
-            val k = raw.lowercase(Locale.ROOT)
-            names.putIfAbsent(k, raw)
-            map.getOrPut(k) { ArrayList() }.add(tr)
-        }
-        map.entries.filter { it.value.size >= 2 }.map { (k, list) ->
-            val lastTs = list.maxOf { stats[it.id]?.lastPlayedMs ?: 0L }
-            val leadArt = splitTrackArtists(list.first().artist).firstOrNull().orEmpty()
-            HomeAlbumEntry(names[k] ?: k, leadArt, list.size, list.first(), lastTs)
-        }.sortedWith(compareByDescending<HomeAlbumEntry> { it.lastPlayed > 0L }.thenByDescending { it.lastPlayed }.thenByDescending { it.count }).take(14)
-    }
-
-    val quickRows = remember(quickTiles) { quickTiles.chunked(2) }
     val homeListState = rememberSessionLazyListState("lib_home_hub")
+    val daylist = bundle.daylist
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -828,42 +824,44 @@ internal fun LibraryHomeContent(
         contentPadding = PaddingValues(bottom = 18.dp + miniPad),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        item(key = "home_quick_grid") {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                quickRows.forEach { pair ->
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        HomeQuickTileCard(pair[0], accent, Modifier.weight(1f)) {
-                            Haptics.tick(ctx, view)
-                            when (val t = pair[0]) {
-                                is HomeQuickTile.Smart -> {
-                                    if (t.isFavorites) onSelectCategory(LibCategory.FAVORITES)
-                                    else if (t.kind != null) onOpenDrill(LibDrillDown.TracksHubView(t.kind))
-                                }
-                                is HomeQuickTile.PlaylistTile -> onOpenDrill(LibDrillDown.PlaylistView(t.playlistId))
-                                is HomeQuickTile.ArtistTile -> onOpenDrill(LibDrillDown.ArtistView(t.artistName))
-                            }
-                        }
-                        if (pair.size > 1) {
-                            HomeQuickTileCard(pair[1], accent, Modifier.weight(1f)) {
+        if (bundle.quickRows.isNotEmpty()) {
+            item(key = "home_quick_grid") {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    bundle.quickRows.forEach { pair ->
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            HomeQuickTileCard(pair[0], accent, Modifier.weight(1f)) {
                                 Haptics.tick(ctx, view)
-                                when (val t = pair[1]) {
+                                when (val tile = pair[0]) {
                                     is HomeQuickTile.Smart -> {
-                                        if (t.isFavorites) onSelectCategory(LibCategory.FAVORITES)
-                                        else if (t.kind != null) onOpenDrill(LibDrillDown.TracksHubView(t.kind))
+                                        if (tile.isFavorites) onSelectCategory(LibCategory.FAVORITES)
+                                        else if (tile.kind != null) onOpenDrill(LibDrillDown.TracksHubView(tile.kind))
                                     }
-                                    is HomeQuickTile.PlaylistTile -> onOpenDrill(LibDrillDown.PlaylistView(t.playlistId))
-                                    is HomeQuickTile.ArtistTile -> onOpenDrill(LibDrillDown.ArtistView(t.artistName))
+                                    is HomeQuickTile.PlaylistTile -> onOpenDrill(LibDrillDown.PlaylistView(tile.playlistId))
+                                    is HomeQuickTile.ArtistTile -> onOpenDrill(LibDrillDown.ArtistView(tile.artistName))
                                 }
                             }
-                        } else {
-                            Spacer(Modifier.weight(1f))
+                            if (pair.size > 1) {
+                                HomeQuickTileCard(pair[1], accent, Modifier.weight(1f)) {
+                                    Haptics.tick(ctx, view)
+                                    when (val tile = pair[1]) {
+                                        is HomeQuickTile.Smart -> {
+                                            if (tile.isFavorites) onSelectCategory(LibCategory.FAVORITES)
+                                            else if (tile.kind != null) onOpenDrill(LibDrillDown.TracksHubView(tile.kind))
+                                        }
+                                        is HomeQuickTile.PlaylistTile -> onOpenDrill(LibDrillDown.PlaylistView(tile.playlistId))
+                                        is HomeQuickTile.ArtistTile -> onOpenDrill(LibDrillDown.ArtistView(tile.artistName))
+                                    }
+                                }
+                            } else {
+                                Spacer(Modifier.weight(1f))
+                            }
                         }
                     }
                 }
             }
         }
 
-        if (daylist.tracks.isNotEmpty()) {
+        if (daylist != null && daylist.tracks.isNotEmpty()) {
             item(key = "home_daylist") {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Row(
@@ -875,12 +873,7 @@ internal fun LibraryHomeContent(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Text(
-                                "Daylist",
-                                color = rc.ink,
-                                fontSize = 18.sp,
-                                fontWeight = FontWeight.Bold
-                            )
+                            Text("Daylist", color = rc.ink, fontSize = 18.sp, fontWeight = FontWeight.Bold)
                             Text(
                                 daylist.nextUpdateLabel,
                                 color = rc.ink.copy(alpha = 0.50f),
@@ -924,7 +917,7 @@ internal fun LibraryHomeContent(
             }
         }
 
-        if (recentTracks.isNotEmpty()) {
+        if (bundle.recentTracks.isNotEmpty()) {
             item(key = "home_recents") {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Row(
@@ -932,28 +925,18 @@ internal fun LibraryHomeContent(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        Text(
-                            if (en) "Recents" else "Недавно слушал",
-                            color = rc.ink,
-                            fontSize = 18.sp,
-                            fontWeight = FontWeight.Bold
-                        )
+                        Text(if (en) "Recents" else "Недавно слушал", color = rc.ink, fontSize = 18.sp, fontWeight = FontWeight.Bold)
                         Text(
                             if (en) "Show all" else "Показать все",
-                            color = accent,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Bold,
+                            color = accent, fontSize = 12.sp, fontWeight = FontWeight.Bold,
                             modifier = Modifier
                                 .clip(RoundedCornerShape(8.dp))
-                                .clickable {
-                                    Haptics.tick(ctx, view)
-                                    onOpenDrill(LibDrillDown.TracksHubView(TracksSmartKind.RECENTLY_PLAYED))
-                                }
+                                .clickable { Haptics.tick(ctx, view); onOpenDrill(LibDrillDown.TracksHubView(TracksSmartKind.RECENTLY_PLAYED)) }
                                 .padding(horizontal = 6.dp, vertical = 2.dp)
                         )
                     }
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        items(recentTracks, key = { "rec_${it.id}" }) { tr ->
+                        items(bundle.recentTracks, key = { "rec_${it.id}" }) { tr ->
                             val isCur = st.current?.id == tr.id
                             Column(
                                 Modifier
@@ -970,31 +953,13 @@ internal fun LibraryHomeContent(
                                     TrackArtSquare(tr, accent, Modifier.fillMaxSize(), cornerRadius = 12.dp)
                                     if (isCur) {
                                         Box(
-                                            Modifier
-                                                .align(Alignment.BottomEnd)
-                                                .padding(6.dp)
-                                                .size(26.dp)
-                                                .clip(CircleShape)
-                                                .background(accent),
+                                            Modifier.align(Alignment.BottomEnd).padding(6.dp).size(26.dp).clip(CircleShape).background(accent),
                                             contentAlignment = Alignment.Center
                                         ) { IconPlay(onAccentColor(accent), 12.dp) }
                                     }
                                 }
-                                Text(
-                                    tr.title,
-                                    color = if (isCur) accent else rc.ink,
-                                    fontSize = 12.5.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Text(
-                                    tr.artist,
-                                    color = rc.ink.copy(alpha = 0.56f),
-                                    fontSize = 11.sp,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
+                                Text(tr.title, color = if (isCur) accent else rc.ink, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(tr.artist, color = rc.ink.copy(alpha = 0.56f), fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
                         }
                     }
@@ -1002,42 +967,24 @@ internal fun LibraryHomeContent(
             }
         }
 
-        if (topMoodChips.isNotEmpty()) {
+        if (bundle.topMoodChips.isNotEmpty()) {
             item(key = "home_moods") {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        if (en) "By Mood" else "По настроению",
-                        color = rc.ink,
-                        fontSize = 18.sp,
-                        fontWeight = FontWeight.Bold
-                    )
+                    Text(if (en) "By Mood" else "По настроению", color = rc.ink, fontSize = 18.sp, fontWeight = FontWeight.Bold)
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        items(topMoodChips, key = { "mood_${it.first}" }) { (tag, cnt) ->
+                        items(bundle.topMoodChips, key = { "mood_${it.first}" }) { (tag, cnt) ->
                             Row(
                                 Modifier
                                     .clip(RoundedCornerShape(50))
                                     .background(accent.copy(alpha = 0.14f))
                                     .border(0.7.dp, accent.copy(alpha = 0.36f), RoundedCornerShape(50))
-                                    .clickable {
-                                        Haptics.tick(ctx, view)
-                                        onOpenDrill(LibDrillDown.MoodView(tag))
-                                    }
+                                    .clickable { Haptics.tick(ctx, view); onOpenDrill(LibDrillDown.MoodView(tag)) }
                                     .padding(horizontal = 13.dp, vertical = 8.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
-                                Text(
-                                    TrackMoodStore.displayMood(tag, en),
-                                    color = rc.ink,
-                                    fontSize = 12.5.sp,
-                                    fontWeight = FontWeight.Bold
-                                )
-                                Text(
-                                    "$cnt",
-                                    color = accent,
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.SemiBold
-                                )
+                                Text(TrackMoodStore.displayMood(tag, en), color = rc.ink, fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
+                                Text("$cnt", color = accent, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
                             }
                         }
                     }
@@ -1045,60 +992,26 @@ internal fun LibraryHomeContent(
             }
         }
 
-        if (topArtists.isNotEmpty()) {
+        if (bundle.topArtists.isNotEmpty()) {
             item(key = "home_artists") {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Row(
-                        Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text(if (en) "Your artists" else "Твои артисты", color = rc.ink, fontSize = 18.sp, fontWeight = FontWeight.Bold)
                         Text(
-                            if (en) "Your artists" else "Твои артисты",
-                            color = rc.ink,
-                            fontSize = 18.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Text(
-                            if (en) "All" else "Все",
-                            color = accent,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Bold,
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(8.dp))
-                                .clickable { Haptics.tick(ctx, view); onSelectCategory(LibCategory.ARTISTS) }
-                                .padding(horizontal = 6.dp, vertical = 2.dp)
+                            if (en) "All" else "Все", color = accent, fontSize = 12.sp, fontWeight = FontWeight.Bold,
+                            modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable { Haptics.tick(ctx, view); onSelectCategory(LibCategory.ARTISTS) }.padding(horizontal = 6.dp, vertical = 2.dp)
                         )
                     }
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        items(topArtists, key = { "hart_${it.name}" }) { art ->
+                        items(bundle.topArtists, key = { "hart_${it.name}" }) { art ->
                             Column(
-                                Modifier
-                                    .width(92.dp)
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .clickable {
-                                        Haptics.tick(ctx, view)
-                                        onOpenDrill(LibDrillDown.ArtistView(art.name))
-                                    },
+                                Modifier.width(92.dp).clip(RoundedCornerShape(12.dp)).clickable { Haptics.tick(ctx, view); onOpenDrill(LibDrillDown.ArtistView(art.name)) },
                                 horizontalAlignment = Alignment.CenterHorizontally,
                                 verticalArrangement = Arrangement.spacedBy(5.dp)
                             ) {
                                 ArtistAvatarThumb(art.name, art.sample, accent, 86.dp)
-                                Text(
-                                    art.name,
-                                    color = rc.ink,
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    textAlign = TextAlign.Center
-                                )
-                                Text(
-                                    "${art.trackCount} $tracksWord",
-                                    color = rc.ink.copy(alpha = 0.50f),
-                                    fontSize = 10.sp,
-                                    maxLines = 1
-                                )
+                                Text(art.name, color = rc.ink, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
+                                Text("${art.trackCount} $tracksWord", color = rc.ink.copy(alpha = 0.50f), fontSize = 10.sp, maxLines = 1)
                             }
                         }
                     }
@@ -1106,59 +1019,25 @@ internal fun LibraryHomeContent(
             }
         }
 
-        if (topAlbums.isNotEmpty()) {
+        if (bundle.topAlbums.isNotEmpty()) {
             item(key = "home_albums") {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Row(
-                        Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text(if (en) "Albums" else "Альбомы", color = rc.ink, fontSize = 18.sp, fontWeight = FontWeight.Bold)
                         Text(
-                            if (en) "Albums" else "Альбомы",
-                            color = rc.ink,
-                            fontSize = 18.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Text(
-                            if (en) "All" else "Все",
-                            color = accent,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Bold,
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(8.dp))
-                                .clickable { Haptics.tick(ctx, view); onSelectCategory(LibCategory.ALBUMS) }
-                                .padding(horizontal = 6.dp, vertical = 2.dp)
+                            if (en) "All" else "Все", color = accent, fontSize = 12.sp, fontWeight = FontWeight.Bold,
+                            modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable { Haptics.tick(ctx, view); onSelectCategory(LibCategory.ALBUMS) }.padding(horizontal = 6.dp, vertical = 2.dp)
                         )
                     }
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        items(topAlbums, key = { "halb_${it.title}" }) { alb ->
+                        items(bundle.topAlbums, key = { "halb_${it.title}" }) { alb ->
                             Column(
-                                Modifier
-                                    .width(124.dp)
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .clickable {
-                                        Haptics.tick(ctx, view)
-                                        onOpenDrill(LibDrillDown.AlbumView(alb.title, "${alb.artist} · ${alb.count} $tracksWord"))
-                                    },
+                                Modifier.width(124.dp).clip(RoundedCornerShape(12.dp)).clickable { Haptics.tick(ctx, view); onOpenDrill(LibDrillDown.AlbumView(alb.title, "${alb.artist} · ${alb.count} $tracksWord")) },
                                 verticalArrangement = Arrangement.spacedBy(5.dp)
                             ) {
                                 TrackArtSquare(alb.sample, accent, Modifier.size(124.dp), cornerRadius = 12.dp)
-                                Text(
-                                    alb.title,
-                                    color = rc.ink,
-                                    fontSize = 12.5.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Text(
-                                    alb.artist.ifBlank { "${alb.count} $tracksWord" },
-                                    color = rc.ink.copy(alpha = 0.56f),
-                                    fontSize = 11.sp,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
+                                Text(alb.title, color = rc.ink, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(alb.artist.ifBlank { "${alb.count} $tracksWord" }, color = rc.ink.copy(alpha = 0.56f), fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
                         }
                     }
