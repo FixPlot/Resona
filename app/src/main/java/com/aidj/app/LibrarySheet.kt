@@ -88,6 +88,7 @@ internal sealed class LibDrillDown {
     data class GenreView(val name: String) : LibDrillDown()
     data class FolderView(val path: String) : LibDrillDown()
     data class MoodView(val tag: String) : LibDrillDown()
+    object DaylistView : LibDrillDown()
 }
 
 @Immutable
@@ -332,8 +333,15 @@ fun LibraryScreenContent(
                 val activeCustomPlaylist = remember(curDrill, playlists) {
                     (curDrill as? LibDrillDown.PlaylistView)?.let { pv -> playlists.firstOrNull { it.id == pv.id && it.isCustom } }
                 }
-            val drillStats = if (curDrill is LibDrillDown.TracksHubView) PlaybackStatsStore.stats.collectAsState().value else emptyMap()
-            val (hdrTitle, hdrSub, list) = remember(curDrill, st.allTracks, playlists, drillStats, genreMap, moodMap, sortBy, sortAsc, en) {
+            val drillStats = if (curDrill is LibDrillDown.TracksHubView || curDrill is LibDrillDown.DaylistView) PlaybackStatsStore.stats.collectAsState().value else emptyMap()
+            val daylistSeed by DaylistEngine.refreshSeed.collectAsState()
+            val drillDaylist = if (curDrill is LibDrillDown.DaylistView) {
+                val daylistEvs by LocalStatsStore.events.collectAsState()
+                remember(st.allTracks, daylistEvs, drillStats, genreMap, moodMap, favIds, daylistSeed, en) {
+                    DaylistEngine.getOrBuild(st.allTracks, daylistEvs, drillStats, genreMap, moodMap, favIds, en, daylistSeed)
+                }
+            } else null
+            val (hdrTitle, hdrSub, list) = remember(curDrill, st.allTracks, playlists, drillStats, genreMap, moodMap, drillDaylist, sortBy, sortAsc, en) {
                 when (curDrill) {
                     is LibDrillDown.TracksHubView -> {
                         val items = smartTracksList(curDrill.kind, st.allTracks, drillStats, sortBy, sortAsc)
@@ -362,6 +370,10 @@ fun LibraryScreenContent(
                         }.sortedBy { TrackMoodStore.moodFor(it, moodMap)?.valence ?: 0.5f }
                         Triple(TrackMoodStore.displayMood(curDrill.tag, en), "${items.size} $tracksWord", items)
                     }
+                    is LibDrillDown.DaylistView -> {
+                        val dl = drillDaylist
+                        Triple(dl?.title ?: "Daylist", dl?.subtitle ?: "Daylist", dl?.tracks ?: emptyList())
+                    }
                 }
             }
             val drillCtxLabel = if (curDrill is LibDrillDown.TracksHubView && curDrill.kind == TracksSmartKind.ALL) "" else hdrTitle
@@ -379,6 +391,7 @@ fun LibraryScreenContent(
                     contentAlignment = Alignment.Center
                 ) { IconBack(rc.ink, 18.dp) }
                 if (curDrill is LibDrillDown.ArtistView) ArtistAvatarThumb(curDrill.name, list.firstOrNull(), accent, 38.dp)
+                if (curDrill is LibDrillDown.DaylistView && drillDaylist != null) DaylistMosaicCover(drillDaylist.covers, accent, size = 38.dp, corner = 9.dp)
                 Column(Modifier.weight(1f)) {
                     Text(hdrTitle, color = rc.ink, fontSize = 17.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text(hdrSub, color = rc.ink.copy(alpha = 0.56f), fontSize = 11.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -395,6 +408,28 @@ fun LibraryScreenContent(
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
                         modifier = Modifier.height(34.dp)
                     ) { IconShuffle(rc.ink, 14.dp); Spacer(Modifier.width(5.dp)); Text(if (en) "Shuffle" else "Микс", color = rc.ink, fontSize = 12.sp, fontWeight = FontWeight.SemiBold) }
+                }
+                if (curDrill is LibDrillDown.DaylistView && drillDaylist != null) {
+                    Box(
+                        Modifier.size(34.dp).clip(CircleShape).background(accent.copy(alpha = 0.18f))
+                            .border(0.6.dp, accent.copy(alpha = 0.45f), CircleShape)
+                            .clickable(enabled = drillDaylist.tracks.isNotEmpty()) {
+                                Haptics.snap(ctx, view)
+                                val plName = "Daylist · ${drillDaylist.title}".take(48)
+                                val saved = PlaylistStore.createCustomPlaylist(ctx, plName, drillDaylist.tracks, st.allTracks)
+                                if (saved != null) AppToast.show(if (en) "Saved «${saved.name}»" else "Сохранено в «${saved.name}»")
+                            },
+                        contentAlignment = Alignment.Center
+                    ) { IconPlus(accent, 17.dp) }
+                    Box(
+                        Modifier.size(34.dp).clip(CircleShape).background(rc.ink.copy(alpha = 0.08f))
+                            .clickable {
+                                Haptics.tick(ctx, view)
+                                DaylistEngine.reroll()
+                                AppToast.show(if (en) "Daylist refreshed" else "Daylist обновлён")
+                            },
+                        contentAlignment = Alignment.Center
+                    ) { IconRefresh(rc.ink, 16.dp) }
                 }
                 if (activeCustomPlaylist != null) {
                     Box(

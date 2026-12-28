@@ -649,6 +649,12 @@ internal fun LibraryHomeContent(
     val ctx = LocalContext.current
     val view = LocalView.current
     val stats by PlaybackStatsStore.stats.collectAsState()
+    val events by LocalStatsStore.events.collectAsState()
+    val genreMap by GenreStore.artistGenres.collectAsState()
+    val daylistSeed by DaylistEngine.refreshSeed.collectAsState()
+    val daylist = remember(st.allTracks, events, stats, genreMap, moodMap, favIds, daylistSeed, en) {
+        DaylistEngine.getOrBuild(st.allTracks, events, stats, genreMap, moodMap, favIds, en, daylistSeed)
+    }
     val tracksWord = if (en) "tracks" else "треков"
 
     val quickTiles = remember(st.allTracks, favIds, playlists, stats, en) {
@@ -857,34 +863,64 @@ internal fun LibraryHomeContent(
             }
         }
 
-        item(key = "home_dj_hero") {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(
-                    if (en) "Your own personal DJ" else "Твой персональный DJ",
-                    color = rc.ink,
-                    fontSize = 18.sp,
-                    fontWeight = FontWeight.Bold
-                )
-                HomePersonalDjCard(
-                    accent = accent,
-                    trackCount = st.allTracks.size,
-                    activeMood = DjEngine.activeMoodPrompt(),
-                    en = en,
-                    onVibeMix = {
-                        Haptics.snap(ctx, view)
-                        if (st.allTracks.isNotEmpty()) {
-                            onVibe()
-                            onOpenPlayer()
+        if (daylist.tracks.isNotEmpty()) {
+            item(key = "home_daylist") {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                "Daylist",
+                                color = rc.ink,
+                                fontSize = 18.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                daylist.nextUpdateLabel,
+                                color = rc.ink.copy(alpha = 0.50f),
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Medium
+                            )
                         }
-                    },
-                    onSmartPlay = {
-                        Haptics.tick(ctx, view)
-                        if (st.allTracks.isNotEmpty()) {
-                            PlaybackRouter.playCollection(st.allTracks, shuffle = true, label = "")
-                            onOpenPlayer()
-                        }
+                        Box(
+                            Modifier
+                                .size(30.dp)
+                                .clip(CircleShape)
+                                .background(rc.ink.copy(alpha = 0.08f))
+                                .clickable {
+                                    Haptics.tick(ctx, view)
+                                    DaylistEngine.reroll()
+                                    AppToast.show(if (en) "Daylist refreshed" else "Daylist обновлён")
+                                },
+                            contentAlignment = Alignment.Center
+                        ) { IconRefresh(accent, 15.dp) }
                     }
-                )
+                    HomeDaylistCard(
+                        daylist = daylist,
+                        accent = accent,
+                        en = en,
+                        onOpen = {
+                            Haptics.tick(ctx, view)
+                            onOpenDrill(LibDrillDown.DaylistView)
+                        },
+                        onPlay = {
+                            Haptics.snap(ctx, view)
+                            PlaybackRouter.playCollection(daylist.tracks, shuffle = false, label = daylist.title)
+                            onOpenPlayer()
+                        },
+                        onShuffle = {
+                            Haptics.tick(ctx, view)
+                            PlaybackRouter.playCollection(daylist.tracks, shuffle = true, label = daylist.title)
+                            onOpenPlayer()
+                        }
+                    )
+                }
             }
         }
 
@@ -1218,144 +1254,162 @@ private fun HomeQuickTileCard(
 }
 
 @Composable
-private fun HomePersonalDjCard(
+internal fun DaylistMosaicCover(
+    covers: List<Track>,
     accent: Color,
-    trackCount: Int,
-    activeMood: String,
-    en: Boolean,
-    onVibeMix: () -> Unit,
-    onSmartPlay: () -> Unit
+    size: Dp = 96.dp,
+    corner: Dp = 14.dp
 ) {
-    val hr = remember { Calendar.getInstance().get(Calendar.HOUR_OF_DAY) }
-    val dayBadge = when (hr) {
-        in 5..11 -> if (en) "Morning wave" else "Утренняя волна"
-        in 12..17 -> if (en) "Afternoon mix" else "Дневной микс"
-        in 18..21 -> if (en) "Evening vibe" else "Вечерний вайб"
-        else -> if (en) "Late night set" else "Ночной сет"
+    Box(
+        Modifier
+            .size(size)
+            .clip(RoundedCornerShape(corner))
+            .background(Color.Black.copy(alpha = 0.28f))
+            .border(0.8.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(corner))
+    ) {
+        if (covers.size >= 4) {
+            Column(Modifier.fillMaxSize()) {
+                Row(Modifier.weight(1f).fillMaxWidth()) {
+                    TrackArtSquare(covers[0], accent, Modifier.weight(1f).fillMaxHeight(), cornerRadius = 0.dp)
+                    TrackArtSquare(covers[1], accent, Modifier.weight(1f).fillMaxHeight(), cornerRadius = 0.dp)
+                }
+                Row(Modifier.weight(1f).fillMaxWidth()) {
+                    TrackArtSquare(covers[2], accent, Modifier.weight(1f).fillMaxHeight(), cornerRadius = 0.dp)
+                    TrackArtSquare(covers[3], accent, Modifier.weight(1f).fillMaxHeight(), cornerRadius = 0.dp)
+                }
+            }
+        } else if (covers.isNotEmpty()) {
+            TrackArtSquare(covers.first(), accent, Modifier.fillMaxSize(), cornerRadius = corner)
+        } else {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                IconMusicNote(Color.White, 28.dp)
+            }
+        }
     }
-    val headline = activeMood.trim().takeIf { it.isNotEmpty() }
-        ?: if (en) "Mix today." else "Собрать волну."
-    val subline = if (en) "$trackCount tracks · TasteGraph & Auto-Mix" else "$trackCount треков · TasteGraph и Auto-Mix"
+}
 
-    val deepStart = Color(
-        red = (accent.red * 0.42f + 0.05f).coerceIn(0f, 1f),
-        green = (accent.green * 0.42f + 0.08f).coerceIn(0f, 1f),
-        blue = (accent.blue * 0.55f + 0.22f).coerceIn(0f, 1f),
-        alpha = 1f
-    )
-    val deepEnd = Color(
-        red = (accent.red * 0.72f + 0.04f).coerceIn(0f, 1f),
-        green = (accent.green * 0.62f + 0.14f).coerceIn(0f, 1f),
-        blue = (accent.blue * 0.85f + 0.12f).coerceIn(0f, 1f),
-        alpha = 1f
-    )
-
+@Composable
+private fun HomeDaylistCard(
+    daylist: DaylistSnapshot,
+    accent: Color,
+    en: Boolean,
+    onOpen: () -> Unit,
+    onPlay: () -> Unit,
+    onShuffle: () -> Unit
+) {
+    val slot = daylist.slot
     Box(
         Modifier
             .fillMaxWidth()
-            .height(166.dp)
             .clip(RoundedCornerShape(18.dp))
-            .background(Brush.linearGradient(listOf(deepStart, deepEnd)))
-            .border(0.8.dp, Color.White.copy(alpha = 0.18f), RoundedCornerShape(18.dp))
-            .clickable { onVibeMix() }
+            .background(Brush.linearGradient(listOf(slot.gradStart, slot.gradMid, slot.gradEnd)))
+            .border(0.8.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(18.dp))
+            .clickable { onOpen() }
+            .padding(14.dp)
     ) {
-        Canvas(Modifier.fillMaxSize()) {
-            val r = minOf(size.width, size.height) * 0.42f
-            val center = Offset(size.width * 0.60f, size.height * 0.48f)
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(accent.copy(alpha = 0.34f), Color.Transparent),
-                    center = center,
-                    radius = r * 1.65f
-                ),
-                radius = r * 1.65f,
-                center = center
-            )
-            drawArc(
-                brush = Brush.sweepGradient(
-                    colors = listOf(
-                        Color(0xFF34D399).copy(alpha = 0.05f),
-                        Color(0xFF34D399).copy(alpha = 0.92f),
-                        Color.White.copy(alpha = 0.88f),
-                        accent.copy(alpha = 0.92f),
-                        Color(0xFF34D399).copy(alpha = 0.05f)
-                    ),
-                    center = center
-                ),
-                startAngle = -150f,
-                sweepAngle = 290f,
-                useCenter = false,
-                topLeft = Offset(center.x - r, center.y - r),
-                size = Size(r * 2f, r * 2f),
-                style = Stroke(width = 16.dp.toPx(), cap = StrokeCap.Round)
-            )
-        }
-
-        Row(
-            Modifier
-                .align(Alignment.TopStart)
-                .padding(14.dp),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Box(
-                Modifier
-                    .clip(RoundedCornerShape(50))
-                    .background(Color.Black.copy(alpha = 0.34f))
-                    .padding(horizontal = 10.dp, vertical = 4.dp)
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(
+                Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(13.dp)
             ) {
-                Text(dayBadge, color = Color.White, fontSize = 10.5.sp, fontWeight = FontWeight.Bold)
+                DaylistMosaicCover(daylist.covers, accent, size = 94.dp, corner = 13.dp)
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Box(
+                        Modifier
+                            .clip(RoundedCornerShape(50))
+                            .background(Color.Black.copy(alpha = 0.30f))
+                            .padding(horizontal = 9.dp, vertical = 3.dp)
+                    ) {
+                        Text(
+                            daylist.badge,
+                            color = Color.White.copy(alpha = 0.94f),
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Text(
+                        daylist.title,
+                        color = Color.White,
+                        fontSize = 17.sp,
+                        lineHeight = 20.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    if (daylist.tags.isNotEmpty()) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                            daylist.tags.take(3).forEach { tag ->
+                                Box(
+                                    Modifier
+                                        .clip(RoundedCornerShape(50))
+                                        .background(Color.White.copy(alpha = 0.16f))
+                                        .padding(horizontal = 7.dp, vertical = 2.dp)
+                                ) {
+                                    Text(
+                                        tag,
+                                        color = Color.White.copy(alpha = 0.92f),
+                                        fontSize = 9.5.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
             }
-            Box(
-                Modifier
-                    .clip(RoundedCornerShape(50))
-                    .background(Color.White.copy(alpha = 0.16f))
-                    .clickable { onSmartPlay() }
-                    .padding(horizontal = 10.dp, vertical = 4.dp)
+
+            Row(
+                Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
+                Row(
+                    Modifier
+                        .clip(RoundedCornerShape(50))
+                        .background(Color.White)
+                        .clickable { onPlay() }
+                        .padding(horizontal = 15.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    IconPlay(slot.gradStart, 14.dp)
+                    Text(
+                        if (en) "Play" else "Слушать",
+                        color = slot.gradStart,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.ExtraBold
+                    )
+                }
+                Row(
+                    Modifier
+                        .clip(RoundedCornerShape(50))
+                        .background(Color.Black.copy(alpha = 0.28f))
+                        .border(0.6.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(50))
+                        .clickable { onShuffle() }
+                        .padding(horizontal = 13.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    IconShuffle(Color.White, 13.dp)
+                    Text(
+                        if (en) "Mix" else "Микс",
+                        color = Color.White,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+                Spacer(Modifier.weight(1f))
                 Text(
-                    if (en) "Smart Shuffle" else "Умный микс",
-                    color = Color.White,
-                    fontSize = 10.5.sp,
+                    "${daylist.tracks.size} ${if (en) "tracks" else "треков"}",
+                    color = Color.White.copy(alpha = 0.80f),
+                    fontSize = 11.sp,
                     fontWeight = FontWeight.SemiBold
                 )
-            }
-        }
-
-        Row(
-            Modifier
-                .align(Alignment.BottomStart)
-                .fillMaxWidth()
-                .padding(14.dp),
-            verticalAlignment = Alignment.Bottom,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Column(Modifier.weight(1f).padding(end = 10.dp)) {
-                Text(
-                    headline,
-                    color = Color.White,
-                    fontSize = 23.sp,
-                    fontWeight = FontWeight.ExtraBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    subline,
-                    color = Color.White.copy(alpha = 0.80f),
-                    fontSize = 11.5.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-            Box(
-                Modifier
-                    .size(44.dp)
-                    .clip(CircleShape)
-                    .background(Color.White)
-                    .clickable { onVibeMix() },
-                contentAlignment = Alignment.Center
-            ) {
-                IconSparkle(deepStart, 21.dp)
+                IconChevronRight(Color.White.copy(alpha = 0.85f), 16.dp)
             }
         }
     }
