@@ -60,6 +60,7 @@ internal enum class TrackSort {
 }
 
 internal enum class LibCategory(val ru: String, val en: String) {
+    HOME("Главная", "Home"),
     TRACKS("Треки", "Tracks"),
     PLAYLISTS("Плейлисты", "Playlists"),
     ARTISTS("Артисты", "Artists"),
@@ -86,6 +87,7 @@ internal sealed class LibDrillDown {
     data class AlbumView(val title: String, val artist: String) : LibDrillDown()
     data class GenreView(val name: String) : LibDrillDown()
     data class FolderView(val path: String) : LibDrillDown()
+    data class MoodView(val tag: String) : LibDrillDown()
 }
 
 @Immutable
@@ -140,7 +142,7 @@ internal fun splitTrackArtists(raw: String): List<String> {
     return res
 }
 
-private fun fastScrollLetter(raw: String): String {
+internal fun fastScrollLetter(raw: String): String {
     val ch = raw.trim().firstOrNull { it.isLetterOrDigit() } ?: return "#"
     return if (ch.isDigit()) "#" else ch.uppercase()
 }
@@ -150,7 +152,7 @@ private val EN_MONTHS_SHORT = arrayOf("Jan", "Feb", "Mar", "Apr", "May", "Jun", 
 
 private val fastScrollCal = ThreadLocal.withInitial { java.util.Calendar.getInstance() }
 
-private fun fastScrollMonthYear(sec: Long, en: Boolean): String {
+internal fun fastScrollMonthYear(sec: Long, en: Boolean): String {
     if (sec <= 0L) return "—"
     val cal = fastScrollCal.get() ?: java.util.Calendar.getInstance()
     cal.timeInMillis = sec * 1000L
@@ -160,13 +162,13 @@ private fun fastScrollMonthYear(sec: Long, en: Boolean): String {
     return "$name %02d".format(y)
 }
 
-private fun trackSubLine(tr: Track): String = buildString {
+internal fun trackSubLine(tr: Track): String = buildString {
     append(tr.artist); append(" · "); append(fmtTime(tr.durationMs))
     if (tr.bpm > 0f) append(" · ${tr.bpm.toInt()} BPM")
     if (tr.key.isNotEmpty()) append(" · ${tr.key}")
 }
 
-private fun smartTracksCount(
+internal fun smartTracksCount(
     kind: TracksSmartKind,
     allTracks: List<Track>,
     stats: Map<Long, TrackPlayStat>
@@ -180,14 +182,14 @@ private fun smartTracksCount(
             val cnt = allTracks.count { it.dateAddedSec >= thirtyDaysAgoSec }
             if (cnt > 0) cnt else minOf(100, allTracks.size)
         }
-        TracksSmartKind.RECENTLY_PLAYED -> allTracks.count { (stats[it.id]?.lastPlayedMs ?: 0L) > 0L }
+        TracksSmartKind.RECENTLY_PLAYED -> allTracks.count { (stats[it.id]?.lastPlayedMs ?: 0L) > 0L }.coerceAtMost(100)
         TracksSmartKind.NOT_PLAYED -> allTracks.count { (stats[it.id]?.playCount ?: 0) == 0 && (stats[it.id]?.lastPlayedMs ?: 0L) == 0L }
         TracksSmartKind.FORGOTTEN -> allTracks.count { val lp = stats[it.id]?.lastPlayedMs ?: 0L; lp in 1L..sevenDaysAgoMs }
         TracksSmartKind.TOP_100 -> allTracks.count { (stats[it.id]?.playCount ?: 0) > 0 }.coerceAtMost(100)
     }
 }
 
-private fun smartTracksList(
+internal fun smartTracksList(
     kind: TracksSmartKind,
     allTracks: List<Track>,
     stats: Map<Long, TrackPlayStat>,
@@ -216,6 +218,7 @@ private fun smartTracksList(
         TracksSmartKind.RECENTLY_PLAYED ->
             allTracks.filter { (stats[it.id]?.lastPlayedMs ?: 0L) > 0L }
                 .sortedByDescending { stats[it.id]?.lastPlayedMs ?: 0L }
+                .take(100)
         TracksSmartKind.NOT_PLAYED ->
             allTracks.filter { (stats[it.id]?.playCount ?: 0) == 0 && (stats[it.id]?.lastPlayedMs ?: 0L) == 0L }
                 .sortedBy { it.title.lowercase() }
@@ -249,6 +252,7 @@ fun LibraryScreenContent(
     val customPlCnt by PlaylistStore.customCount.collectAsState()
     val genreMap by GenreStore.artistGenres.collectAsState()
     val genreScan by GenreStore.scanState.collectAsState()
+    val moodMap by TrackMoodStore.trackMoods.collectAsState()
     var cat by UiSessionState.libCategoryState
     var drill by UiSessionState.libDrillState
     var sortBy by UiSessionState.libSortByState
@@ -329,7 +333,7 @@ fun LibraryScreenContent(
                     (curDrill as? LibDrillDown.PlaylistView)?.let { pv -> playlists.firstOrNull { it.id == pv.id && it.isCustom } }
                 }
             val drillStats = if (curDrill is LibDrillDown.TracksHubView) PlaybackStatsStore.stats.collectAsState().value else emptyMap()
-            val (hdrTitle, hdrSub, list) = remember(curDrill, st.allTracks, playlists, drillStats, genreMap, sortBy, sortAsc, en) {
+            val (hdrTitle, hdrSub, list) = remember(curDrill, st.allTracks, playlists, drillStats, genreMap, moodMap, sortBy, sortAsc, en) {
                 when (curDrill) {
                     is LibDrillDown.TracksHubView -> {
                         val items = smartTracksList(curDrill.kind, st.allTracks, drillStats, sortBy, sortAsc)
@@ -352,6 +356,12 @@ fun LibraryScreenContent(
                         Triple(title, "${items.size} $tracksWord", items)
                     }
                     is LibDrillDown.FolderView -> st.allTracks.filter { it.folderPath == curDrill.path }.let { Triple(curDrill.path.ifBlank { s.internalStorage }.substringAfterLast('/'), "${it.size} $tracksWord", it) }
+                    is LibDrillDown.MoodView -> {
+                        val items = st.allTracks.filter { tr ->
+                            TrackMoodStore.moodFor(tr, moodMap)?.tags?.contains(curDrill.tag) == true
+                        }.sortedBy { TrackMoodStore.moodFor(it, moodMap)?.valence ?: 0.5f }
+                        Triple(TrackMoodStore.displayMood(curDrill.tag, en), "${items.size} $tracksWord", items)
+                    }
                 }
             }
             val drillCtxLabel = if (curDrill is LibDrillDown.TracksHubView && curDrill.kind == TracksSmartKind.ALL) "" else hdrTitle
@@ -449,82 +459,152 @@ fun LibraryScreenContent(
                 }
             } else {
                 val isTop100 = curDrill is LibDrillDown.TracksHubView && curDrill.kind == TracksSmartKind.TOP_100
-                val drillListState = rememberSessionLazyListState("lib_drill_$curDrill")
-                Box(Modifier.fillMaxWidth().weight(1f)) {
-                    LazyColumn(Modifier.fillMaxSize().padding(end = 9.dp), state = drillListState, contentPadding = PaddingValues(bottom = 10.dp + miniPad), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        itemsIndexed(list, key = { _, tr -> tr.id }, contentType = { _, _ -> "track" }) { idx, tr ->
-                            val plays = if (isTop100) (drillStats[tr.id]?.playCount ?: 0) else 0
-                            TrackListRow(tr, st.current?.id == tr.id, tr.id in favIds, accent, { openTrack(list, idx, tr, drillCtxLabel) }, { FavoritesStore.toggle(tr.id) }, { Haptics.tick(ctx, view); onOpenTrackMenu(tr, activeCustomPlaylist) }, playCount = plays)
-                        }
-                    }
-                    LazyListFastScrollbar(
-                        state = drillListState,
-                        itemCount = list.size,
-                        accent = accent,
-                        modifier = Modifier.padding(bottom = miniPad),
-                        labelForIndex = { idx ->
-                            val tr = list.getOrNull(idx)
-                            if (tr == null) ""
-                            else if (curDrill is LibDrillDown.TracksHubView) {
-                                when (curDrill.kind) {
-                                    TracksSmartKind.ALL -> when (sortBy) {
-                                        TrackSort.TITLE -> fastScrollLetter(tr.title)
-                                        TrackSort.ARTIST -> fastScrollLetter(splitTrackArtists(tr.artist).first())
-                                        TrackSort.BPM -> if (tr.bpm > 0f) "${tr.bpm.toInt()} BPM" else "—"
-                                        TrackSort.ENERGY -> "${(tr.energy * 100).toInt()}%"
-                                        TrackSort.DURATION -> fmtTime(tr.durationMs)
-                                        TrackSort.DATE_ADDED -> fastScrollMonthYear(tr.dateAddedSec, en)
-                                    }
-                                    TracksSmartKind.NOT_PLAYED -> fastScrollLetter(tr.title)
-                                    TracksSmartKind.NEW -> fastScrollMonthYear(tr.dateAddedSec, en)
-                                    else -> "#${idx + 1}"
+                ZoomableTracksList(
+                    tracks = list,
+                    currentId = st.current?.id,
+                    favIds = favIds,
+                    accent = accent,
+                    stateKey = "lib_drill_$curDrill",
+                    miniPad = miniPad,
+                    labelForTrackIndex = { idx ->
+                        val tr = list.getOrNull(idx)
+                        if (tr == null) ""
+                        else if (curDrill is LibDrillDown.TracksHubView) {
+                            when (curDrill.kind) {
+                                TracksSmartKind.ALL -> when (sortBy) {
+                                    TrackSort.TITLE -> fastScrollLetter(tr.title)
+                                    TrackSort.ARTIST -> fastScrollLetter(splitTrackArtists(tr.artist).first())
+                                    TrackSort.BPM -> if (tr.bpm > 0f) "${tr.bpm.toInt()} BPM" else "—"
+                                    TrackSort.ENERGY -> "${(tr.energy * 100).toInt()}%"
+                                    TrackSort.DURATION -> fmtTime(tr.durationMs)
+                                    TrackSort.DATE_ADDED -> fastScrollMonthYear(tr.dateAddedSec, en)
                                 }
-                            } else "#${idx + 1}"
-                        }
-                    )
-                }
+                                TracksSmartKind.NOT_PLAYED -> fastScrollLetter(tr.title)
+                                TracksSmartKind.NEW -> fastScrollMonthYear(tr.dateAddedSec, en)
+                                else -> "#${idx + 1}"
+                            }
+                        } else "#${idx + 1}"
+                    },
+                    onOpenTrack = { idx, tr -> openTrack(list, idx, tr, drillCtxLabel) },
+                    onToggleFav = { FavoritesStore.toggle(it) },
+                    onMore = { tr -> Haptics.tick(ctx, view); onOpenTrackMenu(tr, activeCustomPlaylist) },
+                    playCountFor = { tr -> if (isTop100) (drillStats[tr.id]?.playCount ?: 0) else 0 },
+                    modifier = Modifier.fillMaxWidth().weight(1f)
+                )
             }
         } else {
             when (curCat) {
+                LibCategory.HOME -> LibraryHomeContent(
+                    st = st,
+                    accent = accent,
+                    favIds = favIds,
+                    playlists = playlists,
+                    moodMap = moodMap,
+                    miniPad = miniPad,
+                    onSelectCategory = { nextCat -> drill = null; cat = nextCat },
+                    onOpenDrill = { nextDrill -> drill = nextDrill },
+                    onPlayTrack = onPlayTrack,
+                    onVibe = onVibe,
+                    onOpenPlayer = onOpenPlayer
+                )
                 LibCategory.TRACKS -> {
-                    val hubStats by PlaybackStatsStore.stats.collectAsState()
-                    val hubRows = remember(st.allTracks, hubStats) {
-                        TracksSmartKind.entries.map { kind -> kind to smartTracksCount(kind, st.allTracks, hubStats) }
+                    val sortedAll = remember(st.allTracks, sortBy, sortAsc) {
+                        smartTracksList(TracksSmartKind.ALL, st.allTracks, emptyMap(), sortBy, sortAsc)
                     }
-                    val hubLand = isLandscapeLayout()
-                    val chunkedHub = remember(hubRows) { hubRows.chunked(2) }
-                    LazyColumn(Modifier.fillMaxSize(), state = rememberSessionLazyListState("lib_tracks_hub"), contentPadding = PaddingValues(bottom = 12.dp + miniPad), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        if (hubLand) {
-                            items(chunkedHub, key = { it.first().first.name }, contentType = { "hub_pair" }) { pair ->
-                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    val k0 = pair[0].first; val c0 = pair[0].second
-                                    val rc0 = if (k0 == TracksSmartKind.ALL) "" else (if (en) k0.en else k0.ru)
-                                    TracksHubCard(k0, c0, accent, en, Modifier.weight(1f),
-                                        onOpen = { Haptics.tick(ctx, view); drill = LibDrillDown.TracksHubView(k0) },
-                                        onPlayOrder = { PlaybackRouter.playCollection(smartTracksList(k0, st.allTracks, hubStats, TrackSort.TITLE, true), shuffle = false, label = rc0); onOpenPlayer() },
-                                        onPlayShuffle = { PlaybackRouter.playCollection(smartTracksList(k0, st.allTracks, hubStats, TrackSort.TITLE, true), shuffle = true, label = rc0); onOpenPlayer() }
+                    val zoomLevel by TrackZoomStore.levelState
+                    LaunchedEffect(Unit) { TrackZoomStore.ensureInit(ctx) }
+                    Row(
+                        Modifier.fillMaxWidth().padding(bottom = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        LazyRow(
+                            horizontalArrangement = Arrangement.spacedBy(7.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            items(TrackSort.entries, key = { it.name }) { opt ->
+                                val sel = sortBy == opt
+                                Box(
+                                    Modifier.clip(RoundedCornerShape(50))
+                                        .background(if (sel) accent else rc.ink.copy(alpha = 0.09f))
+                                        .clickable {
+                                            Haptics.tick(ctx, view)
+                                            if (sortBy == opt) sortAsc = !sortAsc
+                                            else { sortBy = opt; sortAsc = opt != TrackSort.BPM && opt != TrackSort.ENERGY && opt != TrackSort.DATE_ADDED }
+                                        }
+                                        .padding(horizontal = 11.dp, vertical = 6.dp)
+                                ) {
+                                    Text(
+                                        "${opt.label(s)}${if (sel) (if (sortAsc) " ↑" else " ↓") else ""}",
+                                        color = if (sel) onAccentColor(accent) else rc.ink.copy(alpha = 0.84f),
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold
                                     )
-                                    if (pair.size > 1) {
-                                        val k1 = pair[1].first; val c1 = pair[1].second
-                                        val rc1 = if (k1 == TracksSmartKind.ALL) "" else (if (en) k1.en else k1.ru)
-                                        TracksHubCard(k1, c1, accent, en, Modifier.weight(1f),
-                                            onOpen = { Haptics.tick(ctx, view); drill = LibDrillDown.TracksHubView(k1) },
-                                            onPlayOrder = { PlaybackRouter.playCollection(smartTracksList(k1, st.allTracks, hubStats, TrackSort.TITLE, true), shuffle = false, label = rc1); onOpenPlayer() },
-                                            onPlayShuffle = { PlaybackRouter.playCollection(smartTracksList(k1, st.allTracks, hubStats, TrackSort.TITLE, true), shuffle = true, label = rc1); onOpenPlayer() }
-                                        )
-                                    } else Spacer(Modifier.weight(1f))
                                 }
                             }
-                        } else {
-                            items(hubRows, key = { it.first.name }, contentType = { "hub" }) { (kind, count) ->
-                                val rowCtx = if (kind == TracksSmartKind.ALL) "" else (if (en) kind.en else kind.ru)
-                                TracksHubCard(kind, count, accent, en, Modifier.fillMaxWidth(),
-                                    onOpen = { Haptics.tick(ctx, view); drill = LibDrillDown.TracksHubView(kind) },
-                                    onPlayOrder = { PlaybackRouter.playCollection(smartTracksList(kind, st.allTracks, hubStats, TrackSort.TITLE, true), shuffle = false, label = rowCtx); onOpenPlayer() },
-                                    onPlayShuffle = { PlaybackRouter.playCollection(smartTracksList(kind, st.allTracks, hubStats, TrackSort.TITLE, true), shuffle = true, label = rowCtx); onOpenPlayer() }
-                                )
+                        }
+                        Box(
+                            Modifier
+                                .height(30.dp)
+                                .clip(RoundedCornerShape(50))
+                                .background(rc.ink.copy(alpha = 0.09f))
+                                .border(0.6.dp, rc.cardBorder, RoundedCornerShape(50))
+                                .clickable {
+                                    Haptics.tick(ctx, view)
+                                    val next = (zoomLevel + 1) % (TrackZoomStore.MAX_LEVEL + 1)
+                                    TrackZoomStore.setLevel(ctx, next)
+                                    AppToast.show(TrackZoomStore.label(next, en))
+                                }
+                                .padding(horizontal = 9.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                IconGrid(accent, 13.dp)
+                                Text(TrackZoomStore.shortBadge(zoomLevel), color = rc.ink.copy(alpha = 0.86f), fontSize = 10.5.sp, fontWeight = FontWeight.Bold)
                             }
                         }
+                        Box(
+                            Modifier
+                                .size(30.dp)
+                                .clip(CircleShape)
+                                .background(accent.copy(alpha = 0.18f))
+                                .clickable(enabled = sortedAll.isNotEmpty()) {
+                                    Haptics.snap(ctx, view)
+                                    PlaybackRouter.playCollection(sortedAll, shuffle = true, label = "")
+                                    onOpenPlayer()
+                                },
+                            contentAlignment = Alignment.Center
+                        ) { IconShuffle(accent, 14.dp) }
+                    }
+                    if (sortedAll.isEmpty()) {
+                        Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
+                            Text(if (en) "No tracks found" else "Треки не найдены", color = rc.ink.copy(alpha = 0.52f), fontSize = 13.sp)
+                        }
+                    } else {
+                        ZoomableTracksList(
+                            tracks = sortedAll,
+                            currentId = st.current?.id,
+                            favIds = favIds,
+                            accent = accent,
+                            stateKey = "lib_all_tracks",
+                            miniPad = miniPad,
+                            labelForTrackIndex = { idx ->
+                                val tr = sortedAll.getOrNull(idx)
+                                if (tr == null) ""
+                                else when (sortBy) {
+                                    TrackSort.TITLE -> fastScrollLetter(tr.title)
+                                    TrackSort.ARTIST -> fastScrollLetter(splitTrackArtists(tr.artist).first())
+                                    TrackSort.BPM -> if (tr.bpm > 0f) "${tr.bpm.toInt()} BPM" else "—"
+                                    TrackSort.ENERGY -> "${(tr.energy * 100).toInt()}%"
+                                    TrackSort.DURATION -> fmtTime(tr.durationMs)
+                                    TrackSort.DATE_ADDED -> fastScrollMonthYear(tr.dateAddedSec, en)
+                                }
+                            },
+                            onOpenTrack = { idx, tr -> openTrack(sortedAll, idx, tr, "") },
+                            onToggleFav = { FavoritesStore.toggle(it) },
+                            onMore = { tr -> Haptics.tick(ctx, view); onOpenTrackMenu(tr, null) },
+                            modifier = Modifier.fillMaxWidth().weight(1f)
+                        )
                     }
                 }
                 LibCategory.PLAYLISTS -> {
@@ -653,21 +733,19 @@ fun LibraryScreenContent(
                     val favCtx = if (en) "Favorites" else "Избранное"
                     if (favList.isEmpty()) Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Text(if (en) "Tap the heart on any track to save it here" else "Нажми сердечко на треке, чтобы добавить сюда", color = rc.ink.copy(alpha = 0.55f), fontSize = 13.sp) }
                     else {
-                        val favListState = rememberSessionLazyListState("lib_favs")
-                        Box(Modifier.fillMaxWidth().weight(1f)) {
-                            LazyColumn(Modifier.fillMaxSize().padding(end = 9.dp), state = favListState, contentPadding = PaddingValues(bottom = 10.dp + miniPad), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                itemsIndexed(favList, key = { _, tr -> tr.id }, contentType = { _, _ -> "track" }) { idx, tr ->
-                                    TrackListRow(tr, st.current?.id == tr.id, true, accent, { openTrack(favList, idx, tr, favCtx) }, { FavoritesStore.toggle(tr.id) }, { Haptics.tick(ctx, view); onOpenTrackMenu(tr, null) })
-                                }
-                            }
-                            LazyListFastScrollbar(
-                                state = favListState,
-                                itemCount = favList.size,
-                                accent = accent,
-                                modifier = Modifier.padding(bottom = miniPad),
-                                labelForIndex = { idx -> "#${idx + 1}" }
-                            )
-                        }
+                        ZoomableTracksList(
+                            tracks = favList,
+                            currentId = st.current?.id,
+                            favIds = favIds,
+                            accent = accent,
+                            stateKey = "lib_favs",
+                            miniPad = miniPad,
+                            labelForTrackIndex = { idx -> "#${idx + 1}" },
+                            onOpenTrack = { idx, tr -> openTrack(favList, idx, tr, favCtx) },
+                            onToggleFav = { FavoritesStore.toggle(it) },
+                            onMore = { tr -> Haptics.tick(ctx, view); onOpenTrackMenu(tr, null) },
+                            modifier = Modifier.fillMaxWidth().weight(1f)
+                        )
                     }
                 }
                 LibCategory.STATS -> LocalStatsScreenContent(
@@ -998,56 +1076,6 @@ private fun PickTracksForPlaylistSheet(
 }
 
 @Composable
-private fun TracksHubCard(
-    kind: TracksSmartKind,
-    count: Int,
-    accent: Color,
-    en: Boolean,
-    modifier: Modifier,
-    onOpen: () -> Unit,
-    onPlayOrder: () -> Unit,
-    onPlayShuffle: () -> Unit
-) {
-    val rc = LocalResonaColors.current
-    val ctx = LocalContext.current
-    val view = LocalView.current
-    var rowMenu by remember { mutableStateOf(false) }
-    Row(
-        modifier.clip(RoundedCornerShape(14.dp))
-            .background(rc.cardBg)
-            .border(0.5.dp, rc.cardBorder, RoundedCornerShape(14.dp))
-            .clickable { onOpen() }
-            .padding(start = 12.dp, end = 6.dp, top = 12.dp, bottom = 12.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Box(Modifier.size(38.dp).clip(RoundedCornerShape(10.dp)).background(accent.copy(alpha = 0.14f)), contentAlignment = Alignment.Center) {
-            when (kind) {
-                TracksSmartKind.ALL -> IconMusicNote(accent, 18.dp)
-                TracksSmartKind.NEW -> IconSparkle(accent, 18.dp)
-                TracksSmartKind.RECENTLY_PLAYED -> IconClock(accent, 18.dp)
-                TracksSmartKind.NOT_PLAYED -> IconPlayOutline(accent, 17.dp)
-                TracksSmartKind.FORGOTTEN -> IconRefresh(accent, 17.dp)
-                TracksSmartKind.TOP_100 -> IconStar(accent, filled = true, size = 17.dp)
-            }
-        }
-        Spacer(Modifier.width(12.dp))
-        Column(Modifier.weight(1f)) {
-            Text(if (en) kind.en else kind.ru, color = rc.ink, fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text((if (en) "Tracks: " else "Треков: ") + count, color = rc.ink.copy(alpha = 0.56f), fontSize = 11.5.sp)
-        }
-        Box {
-            Box(Modifier.size(34.dp).clip(CircleShape).clickable(enabled = count > 0) { Haptics.tick(ctx, view); rowMenu = true }, contentAlignment = Alignment.Center) {
-                IconMoreVert(rc.ink.copy(alpha = if (count > 0) 0.72f else 0.24f), 18.dp)
-            }
-            DropdownMenu(expanded = rowMenu, onDismissRequest = { rowMenu = false }, containerColor = rc.menuBg, shape = RoundedCornerShape(14.dp)) {
-                DropdownMenuItem(text = { Text(if (en) "Play in order" else "Играть по порядку", color = rc.ink, fontSize = 13.sp) }, onClick = { rowMenu = false; onPlayOrder() })
-                DropdownMenuItem(text = { Text(if (en) "Shuffle" else "Перемешать", color = accent, fontSize = 13.sp, fontWeight = FontWeight.SemiBold) }, onClick = { rowMenu = false; onPlayShuffle() })
-            }
-        }
-    }
-}
-
-@Composable
 private fun LibraryGroupRowCard(g: GroupCardInfo, isArtist: Boolean, accent: Color, modifier: Modifier, onClick: (GroupCardInfo) -> Unit) {
     val rc = LocalResonaColors.current
     val first = g.tracks.firstOrNull()
@@ -1106,7 +1134,7 @@ private fun GroupList(groups: List<GroupCardInfo>, accent: Color, stateKey: Stri
 }
 
 @Composable
-private fun TrackListRow(tr: Track, isCur: Boolean, isFav: Boolean, accent: Color, onPlay: () -> Unit, onToggleFav: () -> Unit, onMore: () -> Unit, playCount: Int = 0) {
+internal fun TrackListRow(tr: Track, isCur: Boolean, isFav: Boolean, accent: Color, onPlay: () -> Unit, onToggleFav: () -> Unit, onMore: () -> Unit, playCount: Int = 0) {
     val rc = LocalResonaColors.current
     Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(if (isCur) accent.copy(alpha = 0.16f) else rc.cardBg).clickable { onPlay() }.padding(start = 10.dp, end = 4.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         TrackThumb(tr, accent, 44.dp)

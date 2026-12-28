@@ -5,7 +5,7 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.*
 
 internal object UiSessionState {
-    val libCategoryState = mutableStateOf(LibCategory.TRACKS)
+    val libCategoryState = mutableStateOf(LibCategory.HOME)
     val libDrillState = mutableStateOf<LibDrillDown?>(null)
     var libReturnToSearch by mutableStateOf(false)
     val libSortByState = mutableStateOf(TrackSort.TITLE)
