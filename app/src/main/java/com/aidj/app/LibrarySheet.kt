@@ -255,6 +255,7 @@ fun LibraryScreenContent(
     onEnqueueNext: (Track) -> Unit, onVibe: () -> Unit, onRegenQueue: () -> Unit,
     onAddPlaylistFolder: () -> Unit, onAddPlaylistFile: () -> Unit, onOpenPlayer: () -> Unit,
     onBackToSearch: () -> Unit = {},
+    onNavigateBack: () -> Unit = {},
     onOpenTrackModal: (Track, TrackModalKind) -> Unit = { _, _ -> },
     onOpenTrackMenu: (Track, UserPlaylist?) -> Unit = { tr, _ -> onOpenTrackModal(tr, TrackModalKind.MENU) }
 ) {
@@ -279,6 +280,10 @@ fun LibraryScreenContent(
     var deleteTarget by remember { mutableStateOf<UserPlaylist?>(null) }
     var pickTracksForPlaylist by remember { mutableStateOf<UserPlaylist?>(null) }
 
+    fun pushLibNav() {
+        UiSessionState.pushNav(NavEntry(ActiveScreen.LIBRARY, cat, drill, null))
+    }
+
     fun openTrack(list: List<Track>, idx: Int, tr: Track, ctxLabel: String) {
         if (st.current?.id == tr.id) { PlaybackRouter.syncPlayContext(list, ctxLabel); onOpenPlayer() }
         else onPlayFromList(list, idx, ctxLabel)
@@ -299,7 +304,7 @@ fun LibraryScreenContent(
                 }
                 val chipBg by animateColorAsState(if (sel) accent else rc.ink.copy(alpha = 0.08f), tween(180), label = "libChipBg")
                 val chipTxt by animateColorAsState(if (sel) onAccentColor(accent) else rc.ink.copy(alpha = 0.86f), tween(180), label = "libChipTxt")
-                Box(Modifier.clip(RoundedCornerShape(50)).background(chipBg).clickable { Haptics.tick(ctx, view); UiSessionState.libReturnToSearch = false; drill = null; cat = c }.padding(horizontal = 13.dp, vertical = 7.dp)) {
+                Box(Modifier.clip(RoundedCornerShape(50)).background(chipBg).clickable { Haptics.tick(ctx, view); if (drill != null || cat != c) { pushLibNav(); UiSessionState.libReturnToSearch = false; drill = null; cat = c } }.padding(horizontal = 13.dp, vertical = 7.dp)) {
                     Text((if (en) c.en else c.ru) + suf, color = chipTxt, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                 }
             }
@@ -332,15 +337,14 @@ fun LibraryScreenContent(
                     (curDrill as? LibDrillDown.PlaylistView)?.let { pv -> playlists.firstOrNull { it.id == pv.id && it.isCustom } }
                 }
             val drillStats = if (curDrill is LibDrillDown.TracksHubView || curDrill is LibDrillDown.DaylistView) PlaybackStatsStore.stats.collectAsState().value else emptyMap()
-            val daylistSeed by DaylistEngine.refreshSeed.collectAsState()
             val drillDaylist = if (curDrill is LibDrillDown.DaylistView) {
                 val daylistEvs by LocalStatsStore.events.collectAsState()
                 val dlState by produceState(
                     initialValue = DaylistEngine.peekCached(),
-                    keys = arrayOf(st.allTracks, daylistEvs, drillStats, genreMap, moodMap, favIds, daylistSeed, en)
+                    keys = arrayOf(st.allTracks, daylistEvs, drillStats, genreMap, moodMap, favIds, en)
                 ) {
                     value = withContext(Dispatchers.Default) {
-                        DaylistEngine.getOrBuild(st.allTracks, daylistEvs, drillStats, genreMap, moodMap, favIds, en, daylistSeed)
+                        DaylistEngine.getOrBuild(ctx, st.allTracks, daylistEvs, drillStats, genreMap, moodMap, favIds, en)
                     }
                 }
                 dlState
@@ -386,11 +390,8 @@ fun LibraryScreenContent(
             Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Box(
                     Modifier.size(34.dp).clip(CircleShape).background(rc.ink.copy(alpha = 0.08f)).clickable {
-                        drill = null
-                        if (UiSessionState.libReturnToSearch) {
-                            UiSessionState.libReturnToSearch = false
-                            onBackToSearch()
-                        }
+                        Haptics.tick(ctx, view)
+                        onNavigateBack()
                     },
                     contentAlignment = Alignment.Center
                 ) { IconBack(rc.ink, 18.dp) }
@@ -425,15 +426,7 @@ fun LibraryScreenContent(
                             },
                         contentAlignment = Alignment.Center
                     ) { IconPlus(accent, 17.dp) }
-                    Box(
-                        Modifier.size(34.dp).clip(CircleShape).background(rc.ink.copy(alpha = 0.08f))
-                            .clickable {
-                                Haptics.tick(ctx, view)
-                                DaylistEngine.reroll()
-                                AppToast.show(if (en) "Daylist refreshed" else "Daylist обновлён")
-                            },
-                        contentAlignment = Alignment.Center
-                    ) { IconRefresh(rc.ink, 16.dp) }
+
                 }
                 if (activeCustomPlaylist != null) {
                     Box(
@@ -540,8 +533,8 @@ fun LibraryScreenContent(
                     playlists = playlists,
                     moodMap = moodMap,
                     miniPad = miniPad,
-                    onSelectCategory = { nextCat -> drill = null; cat = nextCat },
-                    onOpenDrill = { nextDrill -> drill = nextDrill },
+                    onSelectCategory = { nextCat -> if (drill != null || cat != nextCat) { pushLibNav(); drill = null; cat = nextCat } },
+                    onOpenDrill = { nextDrill -> if (drill != nextDrill) { pushLibNav(); drill = nextDrill } },
                     onPlayTrack = onPlayTrack,
                     onVibe = onVibe,
                     onOpenPlayer = onOpenPlayer
@@ -709,7 +702,7 @@ fun LibraryScreenContent(
                                 GroupCardInfo(pl.id, pl.name, "$cnt $tracksWord · ${pl.sourceLabel}", pl.tracks)
                             }
                         }
-                        GroupList(groups, accent, "lib_playlists") { drill = LibDrillDown.PlaylistView(it.key) }
+                        GroupList(groups, accent, "lib_playlists") { pushLibNav(); drill = LibDrillDown.PlaylistView(it.key) }
                     }
                 }
                 LibCategory.ARTISTS -> {
@@ -726,7 +719,7 @@ fun LibraryScreenContent(
                             LibraryTabCache.artistsKey = k; LibraryTabCache.artists = res; value = res
                         }
                     }
-                    GroupList(artGroups, accent, "lib_artists", isArtist = true) { drill = LibDrillDown.ArtistView(it.key) }
+                    GroupList(artGroups, accent, "lib_artists", isArtist = true) { pushLibNav(); drill = LibDrillDown.ArtistView(it.key) }
                 }
                 LibCategory.ALBUMS -> {
                     val albGroups by produceState(initialValue = LibraryTabCache.albums, keys = arrayOf(st.allTracks, en)) {
@@ -750,7 +743,7 @@ fun LibraryScreenContent(
                             LibraryTabCache.albumsKey = k; LibraryTabCache.albums = res; value = res
                         }
                     }
-                    GroupList(albGroups, accent, "lib_albums") { g -> drill = LibDrillDown.AlbumView(g.key, g.subtitle) }
+                    GroupList(albGroups, accent, "lib_albums") { g -> pushLibNav(); drill = LibDrillDown.AlbumView(g.key, g.subtitle) }
                 }
                 LibCategory.GENRES -> {
                     LaunchedEffect(st.allTracks) { if (st.allTracks.isNotEmpty()) GenreStore.ensureResolved(ctx, st.allTracks) }
@@ -807,7 +800,7 @@ fun LibraryScreenContent(
                             else IconRefresh(rc.ink.copy(alpha = 0.88f), 17.dp)
                         }
                     }
-                    GroupList(groups, accent, "lib_genres") { drill = LibDrillDown.GenreView(it.key) }
+                    GroupList(groups, accent, "lib_genres") { pushLibNav(); drill = LibDrillDown.GenreView(it.key) }
                 }
                 LibCategory.FOLDERS -> {
                     val fldGroups by produceState(initialValue = LibraryTabCache.folders, keys = arrayOf(st.allTracks, s.internalStorage, tracksWord)) {
@@ -825,7 +818,7 @@ fun LibraryScreenContent(
                             LibraryTabCache.foldersKey = k; LibraryTabCache.folders = res; value = res
                         }
                     }
-                    GroupList(fldGroups, accent, "lib_folders") { drill = LibDrillDown.FolderView(it.key) }
+                    GroupList(fldGroups, accent, "lib_folders") { pushLibNav(); drill = LibDrillDown.FolderView(it.key) }
                 }
                 LibCategory.FAVORITES -> {
                     val favList = remember(st.allTracks, favIds) { st.allTracks.filter { it.id in favIds } }
@@ -870,6 +863,7 @@ fun LibraryScreenContent(
                 showCreatePlaylist = false
                 if (created != null) {
                     AppToast.show(if (en) "Created «${created.name}»" else "Создан «${created.name}»")
+                    pushLibNav()
                     cat = LibCategory.PLAYLISTS
                     drill = LibDrillDown.PlaylistView(created.id)
                 }

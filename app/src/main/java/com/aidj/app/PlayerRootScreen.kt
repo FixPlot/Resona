@@ -356,27 +356,115 @@ internal fun DjScreen(
         }
     }
 
-    fun openSettings(sec: SettingsSection? = null) {
-        settingsSection = sec
-        activeScreen = ActiveScreen.SETTINGS
+    var lastBackExitMs by remember { mutableLongStateOf(0L) }
+
+    fun currentNavEntry(): NavEntry = when (activeScreen) {
+        ActiveScreen.LIBRARY -> NavEntry(ActiveScreen.LIBRARY, UiSessionState.libCategoryState.value, UiSessionState.libDrillState.value, null)
+        ActiveScreen.SETTINGS -> NavEntry(ActiveScreen.SETTINGS, LibCategory.HOME, null, settingsSection)
+        else -> NavEntry(activeScreen)
     }
 
-    BackHandler(enabled = showDeskMode || isVisStageOpen || showLyricsEditor || showSpotlightTour || showInlineLyrics || activeScreen != ActiveScreen.PLAYER) {
+    fun navigateTo(
+        target: ActiveScreen,
+        libCat: LibCategory? = null,
+        libDrill: LibDrillDown? = null,
+        clearLibDrill: Boolean = false,
+        settingsSec: SettingsSection? = null,
+        clearSettingsSec: Boolean = false,
+        recordHistory: Boolean = true
+    ) {
+        val cur = currentNavEntry()
+        val nextCat = if (target == ActiveScreen.LIBRARY) (libCat ?: UiSessionState.libCategoryState.value) else LibCategory.HOME
+        val nextDrill = if (target == ActiveScreen.LIBRARY) {
+            if (clearLibDrill) null else (libDrill ?: UiSessionState.libDrillState.value)
+        } else null
+        val nextSec = if (target == ActiveScreen.SETTINGS) {
+            if (clearSettingsSec) null else (settingsSec ?: settingsSection)
+        } else null
+        val next = NavEntry(target, nextCat, nextDrill, nextSec)
+        if (cur == next) return
+        if (recordHistory) {
+            if (UiSessionState.navBackStack.lastOrNull() == next) {
+                UiSessionState.navBackStack.removeLast()
+            } else {
+                UiSessionState.pushNav(cur)
+            }
+        }
+        if (target == ActiveScreen.LIBRARY) {
+            if (libCat != null) UiSessionState.libCategoryState.value = libCat
+            if (clearLibDrill) UiSessionState.libDrillState.value = null
+            else if (libDrill != null) UiSessionState.libDrillState.value = libDrill
+        }
+        if (target == ActiveScreen.SETTINGS) {
+            if (clearSettingsSec) settingsSection = null
+            else if (settingsSec != null) settingsSection = settingsSec
+        }
+        activeScreen = target
+    }
+
+    fun popBack(): Boolean {
+        val cur = currentNavEntry()
+        while (UiSessionState.navBackStack.isNotEmpty()) {
+            val prev = UiSessionState.navBackStack.removeLast()
+            if (prev != cur) {
+                when (prev.screen) {
+                    ActiveScreen.LIBRARY -> {
+                        UiSessionState.libCategoryState.value = prev.libCat
+                        UiSessionState.libDrillState.value = prev.libDrill
+                    }
+                    ActiveScreen.SETTINGS -> {
+                        settingsSection = prev.settingsSec
+                    }
+                    else -> {}
+                }
+                activeScreen = prev.screen
+                return true
+            }
+        }
+        return when {
+            activeScreen == ActiveScreen.SETTINGS && settingsSection != null && !isLand -> {
+                settingsSection = null; true
+            }
+            activeScreen == ActiveScreen.LIBRARY && UiSessionState.libDrillState.value != null -> {
+                UiSessionState.libDrillState.value = null; true
+            }
+            activeScreen == ActiveScreen.LIBRARY && UiSessionState.libCategoryState.value != LibCategory.HOME -> {
+                UiSessionState.libCategoryState.value = LibCategory.HOME; true
+            }
+            activeScreen != ActiveScreen.PLAYER -> {
+                activeScreen = ActiveScreen.PLAYER; true
+            }
+            else -> false
+        }
+    }
+
+    fun openSettings(sec: SettingsSection? = null) {
+        navigateTo(ActiveScreen.SETTINGS, settingsSec = sec, clearSettingsSec = (sec == null))
+    }
+
+    BackHandler(enabled = !showOnboarding) {
         when {
             showDeskMode -> showDeskMode = false
             isVisStageOpen -> VisualizerStore.exitImmersive()
             showLyricsEditor -> showLyricsEditor = false
             showSpotlightTour -> { showSpotlightTour = false; activeScreen = ActiveScreen.PLAYER }
             activeScreen == ActiveScreen.PLAYER && showInlineLyrics -> showInlineLyrics = false
-            activeScreen == ActiveScreen.SETTINGS && settingsSection != null && !isLand -> settingsSection = null
-            activeScreen == ActiveScreen.LIBRARY && UiSessionState.libDrillState.value != null -> {
-                UiSessionState.libDrillState.value = null
-                if (UiSessionState.libReturnToSearch) {
-                    UiSessionState.libReturnToSearch = false
-                    activeScreen = ActiveScreen.SEARCH
+            else -> {
+                if (!popBack()) {
+                    val now = System.currentTimeMillis()
+                    if (now - lastBackExitMs <= 2200L) {
+                        lastBackExitMs = 0L
+                        var c = ctx
+                        while (c is android.content.ContextWrapper && c !is android.app.Activity) c = c.baseContext
+                        val act = c as? android.app.Activity
+                        if (act != null && !act.moveTaskToBack(true)) act.finish()
+                    } else {
+                        lastBackExitMs = now
+                        Haptics.tick(ctx, view)
+                        AppToast.show(if (s.isEn) "Press back again to exit" else "Нажми ещё раз для выхода")
+                    }
                 }
             }
-            else -> activeScreen = ActiveScreen.PLAYER
         }
     }
 
@@ -658,7 +746,7 @@ internal fun DjScreen(
                                     onMix = { PlaybackRouter.mixNow(ctx) },
                                     onVibe = { PlaybackRouter.vibe(ctx) },
                                     onSeek = { PlaybackRouter.seekTo(it) },
-                                    onOpenLibrary = { libraryTab = 1; activeScreen = ActiveScreen.LIBRARY },
+                                    onOpenLibrary = { libraryTab = 1; navigateTo(ActiveScreen.LIBRARY) },
                                     onOpenOutputSheet = { Haptics.tick(ctx, view); showOutputSheet = true },
                                     onOpenTrackMenu = { tr -> trackModal = Triple(tr, TrackModalKind.MENU, null) },
                                     onOpenDjRequest = { showDjRequest = true },
@@ -668,7 +756,7 @@ internal fun DjScreen(
                                     onOpenDeskMode = { showDeskMode = true },
                                     eqActive = eqActive,
                                     pcConnected = pcConnected,
-                                    onOpenEqualizer = { activeScreen = ActiveScreen.EQUALIZER },
+                                    onOpenEqualizer = { navigateTo(ActiveScreen.EQUALIZER) },
                                     onOpenPcSettings = { openSettings(SettingsSection.PC_CONNECT) },
                                     visCfg = visCfg,
                                     visPreset = activeVisPreset,
@@ -734,7 +822,7 @@ internal fun DjScreen(
                                                             onDragEnd = {
                                                                 if (dy < -100f) {
                                                                     libraryTab = 1
-                                                                    activeScreen = ActiveScreen.LIBRARY
+                                                                    navigateTo(ActiveScreen.LIBRARY)
                                                                 } else if (dy > 100f) {
                                                                     AppToast.show(if (s.isEn) "Lyrics are available on phone playback" else "Тексты доступны при игре на телефоне")
                                                                 }
@@ -831,10 +919,10 @@ internal fun DjScreen(
                                                         onDragEnd = {
                                                             if (dy < -100f) {
                                                                 libraryTab = 1
-                                                                activeScreen = ActiveScreen.LIBRARY
+                                                                navigateTo(ActiveScreen.LIBRARY)
                                                             } else if (dy > 100f) {
                                                                 Haptics.tick(ctx, view)
-                                                                activeScreen = ActiveScreen.LYRICS
+                                                                navigateTo(ActiveScreen.LYRICS)
                                                             }
                                                         }
                                                     )
@@ -909,7 +997,7 @@ internal fun DjScreen(
                                                                 Box(
                                                                     modifier = Modifier.size(34.dp).clip(CircleShape)
                                                                         .background(Color.Black.copy(alpha = 0.30f))
-                                                                        .clickable { activeScreen = ActiveScreen.LYRICS },
+                                                                        .clickable { navigateTo(ActiveScreen.LYRICS) },
                                                                     contentAlignment = Alignment.Center
                                                                 ) { IconLyrics(Color.White, 17.dp) }
                                                             }
@@ -963,8 +1051,8 @@ internal fun DjScreen(
                                             onVibe = { PlaybackRouter.vibe(ctx) }, onOpenDjRequest = { showDjRequest = true },
                                             onOpenAddToPlaylist = { addToPlaylistTrack = it }, onOpenQueue = { showQueueSheet = true },
                                             onOpenSleepTimer = { showSleepTimer = true }, onMix = { PlaybackRouter.mixNow(ctx) },
-                                            onOpenDeskMode = { showDeskMode = true }, onOpenLyrics = { activeScreen = ActiveScreen.LYRICS },
-                                            onOpenEqualizer = { activeScreen = ActiveScreen.EQUALIZER },
+                                            onOpenDeskMode = { showDeskMode = true }, onOpenLyrics = { navigateTo(ActiveScreen.LYRICS) },
+                                            onOpenEqualizer = { navigateTo(ActiveScreen.EQUALIZER) },
                                             onOpenOutputSheet = { showOutputSheet = true }, onOpenPcSettings = { openSettings(SettingsSection.PC_CONNECT) },
                                             modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp)
                                         )
@@ -1024,8 +1112,9 @@ internal fun DjScreen(
                                     onRegenQueue = { DjEngine.regenerateQueue() },
                                     onAddPlaylistFolder = onAddPlaylistFolder,
                                     onAddPlaylistFile = onAddPlaylistFile,
-                                    onOpenPlayer = { activeScreen = ActiveScreen.PLAYER },
-                                    onBackToSearch = { activeScreen = ActiveScreen.SEARCH },
+                                    onOpenPlayer = { navigateTo(ActiveScreen.PLAYER) },
+                                    onBackToSearch = { popBack() },
+                                    onNavigateBack = { popBack() },
                                     onOpenTrackModal = { tr, kind -> trackModal = Triple(tr, kind, null) },
                                     onOpenTrackMenu = { tr, pl -> trackModal = Triple(tr, TrackModalKind.MENU, pl) }
                                 )
@@ -1052,18 +1141,12 @@ internal fun DjScreen(
                                             AppToast.show("${s.upNextPrefix}${tr.title}")
                                         }
                                     },
-                                    onOpenPlayer = { activeScreen = ActiveScreen.PLAYER },
+                                    onOpenPlayer = { navigateTo(ActiveScreen.PLAYER) },
                                     onOpenArtist = { artName ->
-                                        UiSessionState.libCategoryState.value = LibCategory.ARTISTS
-                                        UiSessionState.libDrillState.value = LibDrillDown.ArtistView(artName)
-                                        UiSessionState.libReturnToSearch = true
-                                        activeScreen = ActiveScreen.LIBRARY
+                                        navigateTo(ActiveScreen.LIBRARY, libCat = LibCategory.ARTISTS, libDrill = LibDrillDown.ArtistView(artName))
                                     },
                                     onOpenAlbum = { albName, albSub ->
-                                        UiSessionState.libCategoryState.value = LibCategory.ALBUMS
-                                        UiSessionState.libDrillState.value = LibDrillDown.AlbumView(albName, albSub)
-                                        UiSessionState.libReturnToSearch = true
-                                        activeScreen = ActiveScreen.LIBRARY
+                                        navigateTo(ActiveScreen.LIBRARY, libCat = LibCategory.ALBUMS, libDrill = LibDrillDown.AlbumView(albName, albSub))
                                     },
                                     onOpenTrackMenu = { tr -> trackModal = Triple(tr, TrackModalKind.MENU, null) }
                                 )
@@ -1087,7 +1170,7 @@ internal fun DjScreen(
                                         onRefresh = { LyricsLoader.invalidateForRefresh(ctx, tr.id, hardClear = false) },
                                         onHardRefresh = { LyricsLoader.invalidateForRefresh(ctx, tr.id, hardClear = true) },
                                         onOpenEditor = { showLyricsEditor = true },
-                                        onClose = { activeScreen = ActiveScreen.PLAYER }
+                                        onClose = { popBack() }
                                     )
                                 }
                             }
@@ -1098,7 +1181,17 @@ internal fun DjScreen(
                                     theme = theme,
                                     accent = accent,
                                     section = settingsSection,
-                                    onSelectSection = { settingsSection = it },
+                                    onSelectSection = { sec ->
+                                        if (sec == null) {
+                                            if (UiSessionState.navBackStack.lastOrNull() == NavEntry(ActiveScreen.SETTINGS, settingsSec = null)) {
+                                                UiSessionState.navBackStack.removeLast()
+                                            }
+                                            settingsSection = null
+                                        } else if (settingsSection != sec) {
+                                            UiSessionState.pushNav(currentNavEntry())
+                                            settingsSection = sec
+                                        }
+                                    },
                                     onRescan = onRescan,
                                     onImportIndex = onImportIndex,
                                     onOpenFolders = { showFolders = true },
@@ -1109,7 +1202,7 @@ internal fun DjScreen(
                                     onOpenUpdateSheet = { showUpdateSheet = true },
                                     onPickIconImage = onPickCoverImage,
                                     onOpenVisualizer = { showVisualizerSheet = true },
-                                    onOpenPlayer = { activeScreen = ActiveScreen.PLAYER }
+                                    onOpenPlayer = { navigateTo(ActiveScreen.PLAYER) }
                                 )
                             }
                         }
@@ -1146,14 +1239,14 @@ internal fun DjScreen(
                             onSelectScreen = { target ->
                                 UiSessionState.libReturnToSearch = false
                                 if (activeScreen == target) {
-                                    activeScreen = ActiveScreen.PLAYER
+                                    navigateTo(ActiveScreen.PLAYER)
                                 } else {
                                     if (target == ActiveScreen.LIBRARY) libraryTab = 1
-                                    activeScreen = target
+                                    navigateTo(target)
                                 }
                             },
                             onLongSettings = { openSettings(SettingsSection.APPEARANCE) },
-                            onOpenPlayer = { activeScreen = ActiveScreen.PLAYER },
+                            onOpenPlayer = { navigateTo(ActiveScreen.PLAYER) },
                             onTogglePlay = { PlaybackRouter.togglePlay(ctx) },
                             onOpenPcSettings = { openSettings(SettingsSection.PC_CONNECT) },
                             onOpenJamHub = { showOutputSheet = true },
@@ -1215,7 +1308,7 @@ internal fun DjScreen(
                                 allowInlineVolume = inlineVolumeInMiniPlayer,
                                 accent = accent,
                                 onToggle = { PlaybackRouter.togglePlay(ctx) },
-                                onExpand = { activeScreen = ActiveScreen.PLAYER }
+                                onExpand = { navigateTo(ActiveScreen.PLAYER) }
                             )
                         }
                     }
@@ -1242,10 +1335,10 @@ CompositionLocalProvider(LocalResonaColors provides dockResonaColors) {
                                 onClick = {
                                     UiSessionState.libReturnToSearch = false
                                     if (activeScreen == ActiveScreen.LIBRARY) {
-                                        activeScreen = ActiveScreen.PLAYER
+                                        navigateTo(ActiveScreen.PLAYER)
                                     } else {
                                         libraryTab = 1
-                                        activeScreen = ActiveScreen.LIBRARY
+                                        navigateTo(ActiveScreen.LIBRARY)
                                     }
                                 }
                             ) { tint -> IconGrid(tint, 22.dp) }
@@ -1256,7 +1349,7 @@ CompositionLocalProvider(LocalResonaColors provides dockResonaColors) {
                                 accent = accent,
                                 modifier = Modifier.weight(1f),
                                 onClick = {
-                                    activeScreen = if (activeScreen == ActiveScreen.EQUALIZER) ActiveScreen.PLAYER else ActiveScreen.EQUALIZER
+                                    navigateTo(if (activeScreen == ActiveScreen.EQUALIZER) ActiveScreen.PLAYER else ActiveScreen.EQUALIZER)
                                 }
                             ) { tint -> IconEqBars(tint, 22.dp) }
 
@@ -1265,7 +1358,7 @@ CompositionLocalProvider(LocalResonaColors provides dockResonaColors) {
                                 accent = accent,
                                 modifier = Modifier.weight(1f),
                                 onClick = {
-                                    activeScreen = if (activeScreen == ActiveScreen.SEARCH) ActiveScreen.PLAYER else ActiveScreen.SEARCH
+                                    navigateTo(if (activeScreen == ActiveScreen.SEARCH) ActiveScreen.PLAYER else ActiveScreen.SEARCH)
                                 }
                             ) { tint -> IconSearch(tint, 22.dp) }
 
@@ -1275,7 +1368,7 @@ CompositionLocalProvider(LocalResonaColors provides dockResonaColors) {
                                 accent = accent,
                                 modifier = Modifier.weight(1f),
                                 onClick = {
-                                    activeScreen = if (activeScreen == ActiveScreen.SETTINGS) ActiveScreen.PLAYER else ActiveScreen.SETTINGS
+                                    navigateTo(if (activeScreen == ActiveScreen.SETTINGS) ActiveScreen.PLAYER else ActiveScreen.SETTINGS)
                                 },
                                 onLongClick = { openSettings(SettingsSection.APPEARANCE) }
                             ) { tint -> IconMenu(tint, 22.dp) }
@@ -1515,9 +1608,7 @@ CompositionLocalProvider(LocalResonaColors provides dockResonaColors) {
             fun openLibDrill(cat: LibCategory, drill: LibDrillDown) {
                 trackModal = null
                 UiSessionState.libReturnToSearch = false
-                UiSessionState.libCategoryState.value = cat
-                UiSessionState.libDrillState.value = drill
-                activeScreen = ActiveScreen.LIBRARY
+                navigateTo(ActiveScreen.LIBRARY, libCat = cat, libDrill = drill)
             }
             when (modalKind) {
                 TrackModalKind.MENU -> TrackActionMenuSheet(
@@ -1530,10 +1621,10 @@ CompositionLocalProvider(LocalResonaColors provides dockResonaColors) {
                         trackModal = null
                         if (liveTr.id != st.current?.id) PlaybackRouter.playTrackFromLibrary(liveTr)
                         if (isLand) {
-                            activeScreen = ActiveScreen.PLAYER
+                            navigateTo(ActiveScreen.PLAYER)
                             showInlineLyrics = true
                         } else {
-                            activeScreen = ActiveScreen.LYRICS
+                            navigateTo(ActiveScreen.LYRICS)
                         }
                     },
                     onGoArtist = { a -> openLibDrill(LibCategory.ARTISTS, LibDrillDown.ArtistView(a)) },

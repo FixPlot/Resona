@@ -668,15 +668,14 @@ internal fun LibraryHomeContent(
     val stats by PlaybackStatsStore.stats.collectAsState()
     val events by LocalStatsStore.events.collectAsState()
     val genreMap by GenreStore.artistGenres.collectAsState()
-    val daylistSeed by DaylistEngine.refreshSeed.collectAsState()
     val tracksWord = if (en) "tracks" else "треков"
 
     val bundle by produceState(
         initialValue = LibraryHomeCache.lastBundle ?: LibraryHomeBundle(),
-        keys = arrayOf(st.allTracks, favIds, playlists, stats, events, genreMap, moodMap, daylistSeed, en)
+        keys = arrayOf(st.allTracks, favIds, playlists, stats, events, genreMap, moodMap, en)
     ) {
         val hourKey = Calendar.getInstance().let { "${it.get(Calendar.DAY_OF_YEAR)}_${it.get(Calendar.HOUR_OF_DAY)}" }
-        val key = "$hourKey|${st.allTracks.size}|${favIds.size}|${playlists.size}|${stats.size}|${events.size}|${genreMap.size}|${moodMap.size}|$daylistSeed|$en"
+        val key = "$hourKey|${st.allTracks.size}|${favIds.size}|${playlists.size}|${stats.size}|${events.size}|${genreMap.size}|${moodMap.size}|$en"
         val cached = LibraryHomeCache.lastBundle
         if (cached != null && LibraryHomeCache.lastKey == key) {
             value = cached
@@ -806,7 +805,7 @@ internal fun LibraryHomeContent(
 
             val topMoodChips = moodCounts.entries.filter { it.value >= 3 }.sortedByDescending { it.value }.take(14).map { it.key to it.value }
             val recentTracks = smartTracksList(TracksSmartKind.RECENTLY_PLAYED, all, stats, TrackSort.TITLE, true).take(16)
-            val dl = DaylistEngine.getOrBuild(all, events, stats, genreMap, moodMap, favIds, en, daylistSeed)
+            val dl = DaylistEngine.getOrBuild(ctx, all, events, stats, genreMap, moodMap, favIds, en)
 
             LibraryHomeBundle(out.chunked(2), dl, recentTracks, topMoodChips, topArtists, topAlbums)
         }
@@ -881,18 +880,7 @@ internal fun LibraryHomeContent(
                                 fontWeight = FontWeight.Medium
                             )
                         }
-                        Box(
-                            Modifier
-                                .size(30.dp)
-                                .clip(CircleShape)
-                                .background(rc.ink.copy(alpha = 0.08f))
-                                .clickable {
-                                    Haptics.tick(ctx, view)
-                                    DaylistEngine.reroll()
-                                    AppToast.show(if (en) "Daylist refreshed" else "Daylist обновлён")
-                                },
-                            contentAlignment = Alignment.Center
-                        ) { IconRefresh(accent, 15.dp) }
+
                     }
                     HomeDaylistCard(
                         daylist = daylist,

@@ -1,9 +1,11 @@
 package com.aidj.app
 
+import android.content.Context
 import androidx.compose.runtime.Immutable
 import androidx.compose.ui.graphics.Color
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.asStateFlow
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
 import java.util.Calendar
 import java.util.Locale
 import kotlin.math.abs
@@ -60,17 +62,13 @@ data class DaylistSnapshot(
 )
 
 object DaylistEngine {
-    private val _refreshSeed = MutableStateFlow(0)
-    val refreshSeed = _refreshSeed.asStateFlow()
+    private const val CACHE_FILE = "daylist_cache_v1.json"
+    private val fileLock = Any()
 
-    @Volatile private var lastCacheKey: String = ""
-    @Volatile private var lastCacheSnap: DaylistSnapshot? = null
+    @Volatile private var lastMemKey: String = ""
+    @Volatile private var lastMemSnap: DaylistSnapshot? = null
 
-    fun peekCached(): DaylistSnapshot? = lastCacheSnap
-
-    fun reroll() {
-        _refreshSeed.value += 1
-    }
+    fun peekCached(): DaylistSnapshot? = lastMemSnap
 
     private val MOOD_ADJ_RU = mapOf(
         "sad" to "Грустный", "heartbreak" to "Надрывный", "lonely" to "Одинокий",
@@ -101,59 +99,99 @@ object DaylistEngine {
     }
 
     fun getOrBuild(
+        ctx: Context,
         allTracks: List<Track>,
         events: List<ListenEvent>,
         stats: Map<Long, TrackPlayStat>,
         genreMap: Map<String, String>,
         moodMap: Map<String, TrackMood>,
         favIds: Set<Long>,
-        en: Boolean,
-        seedOffset: Int = _refreshSeed.value
+        en: Boolean
     ): DaylistSnapshot {
         val cal = Calendar.getInstance()
         val hour = cal.get(Calendar.HOUR_OF_DAY)
         val dayKey = cal.get(Calendar.YEAR) * 400 + cal.get(Calendar.DAY_OF_YEAR)
         val dow = cal.get(Calendar.DAY_OF_WEEK)
         val slot = DaylistSlot.forHour(hour)
-        val cacheKey = "$dayKey|${slot.ordinal}vert{}$seedOffset|${allTracks.size}vert{}${events.size}|${moodMap.size}vert{}$en"
-        lastCacheSnap?.let { if (lastCacheKey == cacheKey) return it }
 
-        val built = runCatching {
-            buildInternal(allTracks, events, stats, genreMap, moodMap, favIds, en, dayKey, dow, slot, seedOffset)
-        }.getOrElse {
-            val slotText = if (en) slot.enLabel else slot.ruLabel
-            val nextTxt = if (en) "Next at ${slot.nextHourLabel}" else "Обновится в ${slot.nextHourLabel}"
-            val fallback = allTracks.take(30)
-            DaylistSnapshot(slot, "Daylist", slotText, nextTxt, emptyList(), fallback, fallback.take(4), 0, nextTxt)
+        val memKey = "$dayKey|${slot.ordinal}|$en|${allTracks.isNotEmpty()}"
+        lastMemSnap?.let { if (lastMemKey == memKey) return it }
+
+        val slotText = if (en) slot.enLabel else slot.ruLabel
+        val nextTxt = if (en) "Next at " + slot.nextHourLabel else "Обновится в " + slot.nextHourLabel
+        if (allTracks.isEmpty()) {
+            return DaylistSnapshot(slot, "Daylist", slotText, nextTxt, emptyList(), emptyList(), emptyList(), 0, nextTxt)
         }
-        lastCacheKey = cacheKey
-        lastCacheSnap = built
-        return built
+
+        val app = ctx.applicationContext
+        val byId = HashMap<Long, Track>(allTracks.size)
+        for (t in allTracks) byId[t.id] = t
+
+        val savedIds = loadDiskIds(app, dayKey, slot.ordinal)
+        val restored = if (savedIds != null) savedIds.mapNotNull { byId[it] } else emptyList()
+        val minKeep = minOf(6, allTracks.size)
+
+        val ordered = if (restored.size >= minKeep) {
+            restored
+        } else {
+            val fresh = runCatching {
+                selectTracksForSlot(allTracks, byId, events, stats, genreMap, moodMap, favIds, dayKey, slot)
+            }.getOrElse { allTracks.take(30) }
+            if (fresh.isNotEmpty()) saveDiskIds(app, dayKey, slot.ordinal, fresh.map { it.id })
+            fresh
+        }
+
+        val snap = composeSnapshot(ordered, slot, dow, genreMap, moodMap, en)
+        lastMemKey = memKey
+        lastMemSnap = snap
+        return snap
     }
 
-    private fun buildInternal(
+    private fun loadDiskIds(app: Context, dayKey: Int, slotOrd: Int): List<Long>? = synchronized(fileLock) {
+        runCatching {
+            val f = File(app.filesDir, CACHE_FILE)
+            if (!f.exists() || f.length() < 8L) return@runCatching null
+            val o = JSONObject(f.readText(Charsets.UTF_8))
+            if (o.optInt("dayKey", -1) != dayKey || o.optInt("slot", -1) != slotOrd) return@runCatching null
+            val arr = o.optJSONArray("ids") ?: return@runCatching null
+            val ids = ArrayList<Long>(arr.length())
+            for (i in 0 until arr.length()) {
+                val id = arr.optLong(i, -1L)
+                if (id >= 0L) ids.add(id)
+            }
+            ids.takeIf { it.isNotEmpty() }
+        }.getOrNull()
+    }
+
+    private fun saveDiskIds(app: Context, dayKey: Int, slotOrd: Int, ids: List<Long>) {
+        synchronized(fileLock) {
+            runCatching {
+                val arr = JSONArray().apply { ids.forEach { put(it) } }
+                val root = JSONObject()
+                    .put("dayKey", dayKey)
+                    .put("slot", slotOrd)
+                    .put("ids", arr)
+                val f = File(app.filesDir, CACHE_FILE)
+                val tmp = File(app.filesDir, "$CACHE_FILE.tmp")
+                tmp.writeText(root.toString(), Charsets.UTF_8)
+                if (!tmp.renameTo(f)) { tmp.copyTo(f, overwrite = true); tmp.delete() }
+            }
+        }
+    }
+
+    private fun selectTracksForSlot(
         allTracks: List<Track>,
+        byId: Map<Long, Track>,
         events: List<ListenEvent>,
         stats: Map<Long, TrackPlayStat>,
         genreMap: Map<String, String>,
         moodMap: Map<String, TrackMood>,
         favIds: Set<Long>,
-        en: Boolean,
         dayKey: Int,
-        dow: Int,
-        slot: DaylistSlot,
-        seedOffset: Int
-    ): DaylistSnapshot {
-        val slotText = if (en) slot.enLabel else slot.ruLabel
-        val nextTxt = if (en) "Next at ${slot.nextHourLabel}" else "Обновится в ${slot.nextHourLabel}"
-        if (allTracks.isEmpty()) {
-            return DaylistSnapshot(slot, "Daylist", slotText, nextTxt, emptyList(), emptyList(), emptyList(), 0, nextTxt)
-        }
-
+        slot: DaylistSlot
+    ): List<Track> {
         val now = System.currentTimeMillis()
-        val rng = Random(dayKey.toLong() * 131L + slot.ordinal * 37L + seedOffset.toLong() * 997L)
-        val byId = HashMap<Long, Track>(allTracks.size)
-        for (t in allTracks) byId[t.id] = t
+        val rng = Random(dayKey.toLong() * 131L + slot.ordinal * 37L)
 
         val artW = HashMap<String, Float>()
         val genreW = HashMap<String, Float>()
@@ -194,10 +232,9 @@ object DaylistEngine {
 
         val sortedGenres = genreW.entries.sortedByDescending { it.value }.map { it.key }
         val sortedMoods = moodW.entries.sortedByDescending { it.value }.map { it.key }
-        val focusGenre = if (sortedGenres.isNotEmpty()) sortedGenres[seedOffset % minOf(3, sortedGenres.size)] else ""
+        val focusGenre = sortedGenres.firstOrNull().orEmpty()
         val focusMoods = if (sortedMoods.isNotEmpty()) {
-            val start = seedOffset % minOf(4, sortedMoods.size)
-            val primary = sortedMoods[start]
+            val primary = sortedMoods.first()
             val second = sortedMoods.firstOrNull { it != primary && TrackMoodStore.moodTagCompatibility(primary, it) >= 0.45f }
             listOfNotNull(primary, second)
         } else emptyList()
@@ -206,7 +243,6 @@ object DaylistEngine {
         val targetEnergy = if (energyCnt > 0.5f) (energyAcc / energyCnt).coerceIn(0.15f, 0.92f) else slot.defaultEnergy
         val targetValence = if (valCnt > 0.5f) (valAcc / valCnt).coerceIn(0.12f, 0.88f) else slot.defaultValence
 
-        // Precompute seed scores ONCE before sorting (never call rng inside comparator!)
         val seedScored = ArrayList<Pair<Track, Float>>(allTracks.size)
         for (tr in allTracks) {
             val hw = trackHistW[tr.id] ?: 0f
@@ -316,7 +352,18 @@ object DaylistEngine {
                 ordered.add(cur)
             }
         }
+        return ordered
+    }
 
+    private fun composeSnapshot(
+        ordered: List<Track>,
+        slot: DaylistSlot,
+        dow: Int,
+        genreMap: Map<String, String>,
+        moodMap: Map<String, TrackMood>,
+        en: Boolean
+    ): DaylistSnapshot {
+        val nextTxt = if (en) "Next at " + slot.nextHourLabel else "Обновится в " + slot.nextHourLabel
         val selMoodCounts = LinkedHashMap<String, Int>()
         val selGenreCounts = LinkedHashMap<String, Int>()
         for (tr in ordered) {
@@ -329,8 +376,8 @@ object DaylistEngine {
 
         val dowName = dayOfWeekLabel(dow, en)
         val title = buildDynamicTitle(topMoods, topGenre, slot, dowName, en)
-        val badge = if (en) "$dowName${slot.enLabel.lowercase(Locale.ROOT)}".replaceFirstChar { it.uppercase() }
-        else "${slot.ruLabel}$dowName"
+        val badge = if (en) (dowName + " " + slot.enLabel.lowercase(Locale.ROOT)).replaceFirstChar { it.uppercase() }
+        else slot.ruLabel + " " + dowName
 
         val displayTags = ArrayList<String>(3)
         topMoods.forEach { displayTags.add(TrackMoodStore.displayMood(it, en)) }
@@ -376,20 +423,20 @@ object DaylistEngine {
             val a1 = m1?.let { MOOD_ADJ_EN[it] }.orEmpty()
             val a2 = m2?.let { MOOD_ADJ_EN[it] }.orEmpty()
             val core = when {
-                a1.isNotEmpty() && gDisp.isNotEmpty() -> "$a1${gDisp.lowercase(Locale.ROOT)}"
-                a1.isNotEmpty() && a2.isNotEmpty() -> "$a1 & $a2"
+                a1.isNotEmpty() && gDisp.isNotEmpty() -> a1 + " " + gDisp.lowercase(Locale.ROOT)
+                a1.isNotEmpty() && a2.isNotEmpty() -> a1 + " & " + a2
                 gDisp.isNotEmpty() -> gDisp.lowercase(Locale.ROOT)
                 else -> "personal mix"
             }
-            "$core $dowName${slot.enLabel.lowercase(Locale.ROOT)}".replaceFirstChar { it.uppercase() }
+            (core + " · " + dowName + " " + slot.enLabel.lowercase(Locale.ROOT)).replaceFirstChar { it.uppercase() }
         } else {
             val a1 = m1?.let { MOOD_ADJ_RU[it] }.orEmpty()
             val m2Disp = m2?.let { TrackMoodStore.displayMood(it, false).lowercase(Locale.ROOT) }.orEmpty()
             when {
-                a1.isNotEmpty() && gDisp.isNotEmpty() -> "$a1$gDisp"
-                a1.isNotEmpty() && m2Disp.isNotEmpty() -> "$a1 вайб и $m2Disp"
-                gDisp.isNotEmpty() -> "$gDisp · ${slot.ruLabel.lowercase(Locale.ROOT)}"
-                else -> "${slot.ruLabel} · твой микс"
+                a1.isNotEmpty() && gDisp.isNotEmpty() -> a1 + " " + gDisp
+                a1.isNotEmpty() && m2Disp.isNotEmpty() -> a1 + " вайб и " + m2Disp
+                gDisp.isNotEmpty() -> gDisp + " · " + slot.ruLabel.lowercase(Locale.ROOT)
+                else -> slot.ruLabel + " · твой микс"
             }
         }
     }

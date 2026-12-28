@@ -4,6 +4,13 @@ import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.*
 
+internal data class NavEntry(
+    val screen: ActiveScreen,
+    val libCat: LibCategory = LibCategory.HOME,
+    val libDrill: LibDrillDown? = null,
+    val settingsSec: SettingsSection? = null
+)
+
 internal object UiSessionState {
     val libCategoryState = mutableStateOf(LibCategory.HOME)
     val libDrillState = mutableStateOf<LibDrillDown?>(null)
@@ -18,6 +25,14 @@ internal object UiSessionState {
     var eqSelectedBandId by mutableLongStateOf(-1L)
 
     val settingsSectionState = mutableStateOf<SettingsSection?>(null)
+
+    val navBackStack = ArrayDeque<NavEntry>()
+
+    fun pushNav(entry: NavEntry) {
+        if (navBackStack.lastOrNull() == entry) return
+        navBackStack.addLast(entry)
+        while (navBackStack.size > 28) navBackStack.removeFirst()
+    }
 
     val listScrolls = object : LinkedHashMap<String, Pair<Int, Int>>(32, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Pair<Int, Int>>?): Boolean = size > 40
