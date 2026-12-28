@@ -358,12 +358,6 @@ internal fun DjScreen(
 
     var lastBackExitMs by remember { mutableLongStateOf(0L) }
 
-    fun currentNavEntry(): NavEntry = when (activeScreen) {
-        ActiveScreen.LIBRARY -> NavEntry(ActiveScreen.LIBRARY, UiSessionState.libCategoryState.value, UiSessionState.libDrillState.value, null)
-        ActiveScreen.SETTINGS -> NavEntry(ActiveScreen.SETTINGS, LibCategory.HOME, null, settingsSection)
-        else -> NavEntry(activeScreen)
-    }
-
     fun navigateTo(
         target: ActiveScreen,
         libCat: LibCategory? = null,
@@ -373,69 +367,141 @@ internal fun DjScreen(
         clearSettingsSec: Boolean = false,
         recordHistory: Boolean = true
     ) {
-        val cur = currentNavEntry()
-        val nextCat = if (target == ActiveScreen.LIBRARY) (libCat ?: UiSessionState.libCategoryState.value) else LibCategory.HOME
-        val nextDrill = if (target == ActiveScreen.LIBRARY) {
-            if (clearLibDrill) null else (libDrill ?: UiSessionState.libDrillState.value)
-        } else null
-        val nextSec = if (target == ActiveScreen.SETTINGS) {
-            if (clearSettingsSec) null else (settingsSec ?: settingsSection)
-        } else null
-        val next = NavEntry(target, nextCat, nextDrill, nextSec)
-        if (cur == next) return
-        if (recordHistory) {
-            if (UiSessionState.navBackStack.lastOrNull() == next) {
-                UiSessionState.navBackStack.removeLast()
+        val fromScreen = activeScreen
+
+        if (target == ActiveScreen.LIBRARY) {
+            if (libDrill != null && fromScreen != ActiveScreen.LIBRARY) {
+                UiSessionState.libSavedBeforeReturn = LibNavEntry(
+                    UiSessionState.libCategoryState.value,
+                    UiSessionState.libDrillState.value
+                )
+                UiSessionState.libReturnScreen = fromScreen
+                UiSessionState.libReturnDrill = libDrill
+                if (libCat != null) UiSessionState.libCategoryState.value = libCat
+                UiSessionState.libDrillState.value = libDrill
+            } else if (libDrill != null && fromScreen == ActiveScreen.LIBRARY) {
+                if (recordHistory && (UiSessionState.libCategoryState.value != (libCat ?: UiSessionState.libCategoryState.value) || UiSessionState.libDrillState.value != libDrill)) {
+                    UiSessionState.pushLibNav(UiSessionState.libCategoryState.value, UiSessionState.libDrillState.value)
+                }
+                UiSessionState.clearLibReturn()
+                if (libCat != null) UiSessionState.libCategoryState.value = libCat
+                UiSessionState.libDrillState.value = libDrill
             } else {
-                UiSessionState.pushNav(cur)
+                if (fromScreen != ActiveScreen.LIBRARY) UiSessionState.clearLibReturn()
+                if (libCat != null) UiSessionState.libCategoryState.value = libCat
+                if (clearLibDrill) UiSessionState.libDrillState.value = null
             }
         }
-        if (target == ActiveScreen.LIBRARY) {
-            if (libCat != null) UiSessionState.libCategoryState.value = libCat
-            if (clearLibDrill) UiSessionState.libDrillState.value = null
-            else if (libDrill != null) UiSessionState.libDrillState.value = libDrill
-        }
+
         if (target == ActiveScreen.SETTINGS) {
-            if (clearSettingsSec) settingsSection = null
-            else if (settingsSec != null) settingsSection = settingsSec
+            if (settingsSec != null && fromScreen != ActiveScreen.SETTINGS) {
+                UiSessionState.settingsReturnScreen = fromScreen
+                UiSessionState.settingsReturnSection = settingsSec
+                settingsSection = settingsSec
+            } else {
+                if (fromScreen != ActiveScreen.SETTINGS) UiSessionState.clearSettingsReturn()
+                if (clearSettingsSec) settingsSection = null
+                else if (settingsSec != null) settingsSection = settingsSec
+            }
         }
+
         activeScreen = target
     }
 
-    fun popBack(): Boolean {
-        val cur = currentNavEntry()
-        while (UiSessionState.navBackStack.isNotEmpty()) {
-            val prev = UiSessionState.navBackStack.removeLast()
-            if (prev != cur) {
-                when (prev.screen) {
-                    ActiveScreen.LIBRARY -> {
-                        UiSessionState.libCategoryState.value = prev.libCat
-                        UiSessionState.libDrillState.value = prev.libDrill
-                    }
-                    ActiveScreen.SETTINGS -> {
-                        settingsSection = prev.settingsSec
-                    }
-                    else -> {}
+    fun popBack(): Boolean = when (activeScreen) {
+        ActiveScreen.LYRICS -> {
+            activeScreen = ActiveScreen.PLAYER
+            true
+        }
+        ActiveScreen.LIBRARY -> {
+            val retScreen = UiSessionState.libReturnScreen
+            val retDrill = UiSessionState.libReturnDrill
+            if (retScreen != null && UiSessionState.libDrillState.value == retDrill) {
+                val saved = UiSessionState.libSavedBeforeReturn
+                UiSessionState.clearLibReturn()
+                if (saved != null) {
+                    UiSessionState.libCategoryState.value = saved.cat
+                    UiSessionState.libDrillState.value = saved.drill
+                } else {
+                    UiSessionState.libDrillState.value = null
                 }
-                activeScreen = prev.screen
-                return true
+                activeScreen = retScreen
+                true
+            } else {
+                val cur = LibNavEntry(UiSessionState.libCategoryState.value, UiSessionState.libDrillState.value)
+                var popped = false
+                while (UiSessionState.libBackStack.isNotEmpty()) {
+                    val prev = UiSessionState.libBackStack.removeLast()
+                    if (prev != cur) {
+                        UiSessionState.libCategoryState.value = prev.cat
+                        UiSessionState.libDrillState.value = prev.drill
+                        popped = true
+                        break
+                    }
+                }
+                when {
+                    popped -> true
+                    UiSessionState.libDrillState.value != null -> {
+                        UiSessionState.libDrillState.value = null
+                        true
+                    }
+                    UiSessionState.libCategoryState.value != LibCategory.HOME -> {
+                        UiSessionState.libCategoryState.value = LibCategory.HOME
+                        true
+                    }
+                    else -> {
+                        activeScreen = ActiveScreen.PLAYER
+                        true
+                    }
+                }
             }
         }
-        return when {
-            activeScreen == ActiveScreen.SETTINGS && settingsSection != null && !isLand -> {
-                settingsSection = null; true
+        ActiveScreen.SETTINGS -> {
+            val retScreen = UiSessionState.settingsReturnScreen
+            val retSec = UiSessionState.settingsReturnSection
+            if (retScreen != null && settingsSection == retSec) {
+                UiSessionState.clearSettingsReturn()
+                settingsSection = null
+                activeScreen = retScreen
+                true
+            } else if (!isLand && settingsSection != null) {
+                var popped = false
+                while (UiSessionState.settingsBackStack.isNotEmpty()) {
+                    val prev = UiSessionState.settingsBackStack.removeLast()
+                    if (prev != settingsSection) {
+                        settingsSection = prev
+                        popped = true
+                        break
+                    }
+                }
+                if (!popped) settingsSection = null
+                true
+            } else {
+                UiSessionState.settingsBackStack.clear()
+                activeScreen = ActiveScreen.PLAYER
+                true
             }
-            activeScreen == ActiveScreen.LIBRARY && UiSessionState.libDrillState.value != null -> {
-                UiSessionState.libDrillState.value = null; true
-            }
-            activeScreen == ActiveScreen.LIBRARY && UiSessionState.libCategoryState.value != LibCategory.HOME -> {
-                UiSessionState.libCategoryState.value = LibCategory.HOME; true
-            }
-            activeScreen != ActiveScreen.PLAYER -> {
-                activeScreen = ActiveScreen.PLAYER; true
-            }
-            else -> false
         }
+        ActiveScreen.EQUALIZER -> {
+            if (UiSessionState.eqPage != 0) {
+                UiSessionState.eqPage = 0
+                true
+            } else {
+                activeScreen = ActiveScreen.PLAYER
+                true
+            }
+        }
+        ActiveScreen.SEARCH -> {
+            if (UiSessionState.searchQueryState.value.isNotEmpty() || UiSessionState.searchFilterState.value != null) {
+                UiSessionState.searchQueryState.value = ""
+                UiSessionState.searchFilterState.value = null
+                true
+            } else {
+                activeScreen = ActiveScreen.PLAYER
+                true
+            }
+        }
+        ActiveScreen.PLAYER -> false
     }
 
     fun openSettings(sec: SettingsSection? = null) {
@@ -1182,13 +1248,12 @@ internal fun DjScreen(
                                     accent = accent,
                                     section = settingsSection,
                                     onSelectSection = { sec ->
+                                        UiSessionState.clearSettingsReturn()
                                         if (sec == null) {
-                                            if (UiSessionState.navBackStack.lastOrNull() == NavEntry(ActiveScreen.SETTINGS, settingsSec = null)) {
-                                                UiSessionState.navBackStack.removeLast()
-                                            }
+                                            UiSessionState.settingsBackStack.clear()
                                             settingsSection = null
                                         } else if (settingsSection != sec) {
-                                            UiSessionState.pushNav(currentNavEntry())
+                                            UiSessionState.pushSettingsNav(settingsSection)
                                             settingsSection = sec
                                         }
                                     },

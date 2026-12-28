@@ -4,11 +4,9 @@ import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.*
 
-internal data class NavEntry(
-    val screen: ActiveScreen,
-    val libCat: LibCategory = LibCategory.HOME,
-    val libDrill: LibDrillDown? = null,
-    val settingsSec: SettingsSection? = null
+internal data class LibNavEntry(
+    val cat: LibCategory = LibCategory.HOME,
+    val drill: LibDrillDown? = null
 )
 
 internal object UiSessionState {
@@ -18,6 +16,25 @@ internal object UiSessionState {
     val libSortByState = mutableStateOf(TrackSort.TITLE)
     val libSortAscState = mutableStateOf(true)
 
+    val libBackStack = ArrayDeque<LibNavEntry>()
+    var libReturnScreen by mutableStateOf<ActiveScreen?>(null)
+    var libReturnDrill by mutableStateOf<LibDrillDown?>(null)
+    var libSavedBeforeReturn by mutableStateOf<LibNavEntry?>(null)
+
+    fun pushLibNav(cat: LibCategory, drill: LibDrillDown?) {
+        val entry = LibNavEntry(cat, drill)
+        if (libBackStack.lastOrNull() == entry) return
+        libBackStack.addLast(entry)
+        while (libBackStack.size > 24) libBackStack.removeFirst()
+    }
+
+    fun clearLibReturn() {
+        libReturnScreen = null
+        libReturnDrill = null
+        libSavedBeforeReturn = null
+        libReturnToSearch = false
+    }
+
     val searchQueryState = mutableStateOf("")
     val searchFilterState = mutableStateOf<String?>(null)
 
@@ -25,13 +42,19 @@ internal object UiSessionState {
     var eqSelectedBandId by mutableLongStateOf(-1L)
 
     val settingsSectionState = mutableStateOf<SettingsSection?>(null)
+    val settingsBackStack = ArrayDeque<SettingsSection?>()
+    var settingsReturnScreen by mutableStateOf<ActiveScreen?>(null)
+    var settingsReturnSection by mutableStateOf<SettingsSection?>(null)
 
-    val navBackStack = ArrayDeque<NavEntry>()
+    fun pushSettingsNav(sec: SettingsSection?) {
+        if (settingsBackStack.lastOrNull() == sec) return
+        settingsBackStack.addLast(sec)
+        while (settingsBackStack.size > 12) settingsBackStack.removeFirst()
+    }
 
-    fun pushNav(entry: NavEntry) {
-        if (navBackStack.lastOrNull() == entry) return
-        navBackStack.addLast(entry)
-        while (navBackStack.size > 28) navBackStack.removeFirst()
+    fun clearSettingsReturn() {
+        settingsReturnScreen = null
+        settingsReturnSection = null
     }
 
     val listScrolls = object : LinkedHashMap<String, Pair<Int, Int>>(32, 0.75f, true) {

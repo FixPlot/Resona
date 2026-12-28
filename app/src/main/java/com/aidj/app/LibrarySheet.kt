@@ -122,14 +122,28 @@ fun TrackThumb(track: Track, accent: Color, size: Dp = 44.dp) {
 }
 
 @Composable
-fun ArtistAvatarThumb(artistName: String, fallbackTrack: Track?, accent: Color, size: Dp = 44.dp) {
+fun ArtistAvatarThumb(
+    artistName: String,
+    fallbackTrack: Track?,
+    accent: Color,
+    size: Dp = 44.dp,
+    cornerRadius: Dp = 10.dp
+) {
     val rc = LocalResonaColors.current
     val ctx = LocalContext.current
     var avatar by remember(artistName) { mutableStateOf(ArtistAvatarLoader.getCached(artistName)) }
     var fb by remember(fallbackTrack?.id) { mutableStateOf(fallbackTrack?.let { ArtworkLoader.getCachedThumb(it.id) }) }
     LaunchedEffect(artistName) { if (avatar == null) avatar = ArtistAvatarLoader.load(ctx, artistName) }
-    LaunchedEffect(fallbackTrack?.id) { if (fb == null && fallbackTrack != null) fb = ArtworkLoader.loadThumb(ctx, fallbackTrack) }
-    Box(Modifier.size(size).clip(CircleShape).background(accent.copy(alpha = 0.16f)).border(0.6.dp, rc.ink.copy(alpha = 0.14f), CircleShape), contentAlignment = Alignment.Center) {
+    LaunchedEffect(fallbackTrack?.id) { if (fb == null && fallbackTrack != null) { delay(28L); fb = ArtworkLoader.loadThumb(ctx, fallbackTrack) } }
+    val shape = RoundedCornerShape(cornerRadius)
+    Box(
+        Modifier
+            .size(size)
+            .clip(shape)
+            .background(accent.copy(alpha = 0.16f))
+            .then(if (cornerRadius > 0.dp) Modifier.border(0.6.dp, rc.ink.copy(alpha = 0.12f), shape) else Modifier),
+        contentAlignment = Alignment.Center
+    ) {
         val img = avatar ?: fb
         if (img != null) Image(img, artistName, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
         else Text(artistName.take(1).uppercase(), color = accent, fontSize = 15.sp, fontWeight = FontWeight.Bold)
@@ -281,7 +295,8 @@ fun LibraryScreenContent(
     var pickTracksForPlaylist by remember { mutableStateOf<UserPlaylist?>(null) }
 
     fun pushLibNav() {
-        UiSessionState.pushNav(NavEntry(ActiveScreen.LIBRARY, cat, drill, null))
+        UiSessionState.clearLibReturn()
+        UiSessionState.pushLibNav(cat, drill)
     }
 
     fun openTrack(list: List<Track>, idx: Int, tr: Track, ctxLabel: String) {

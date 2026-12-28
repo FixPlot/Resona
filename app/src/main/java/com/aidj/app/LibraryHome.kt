@@ -997,7 +997,7 @@ internal fun LibraryHomeContent(
                                 horizontalAlignment = Alignment.CenterHorizontally,
                                 verticalArrangement = Arrangement.spacedBy(5.dp)
                             ) {
-                                ArtistAvatarThumb(art.name, art.sample, accent, 86.dp)
+                                ArtistAvatarThumb(art.name, art.sample, accent, size = 92.dp, cornerRadius = 12.dp)
                                 Text(art.name, color = rc.ink, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
                                 Text("${art.trackCount} $tracksWord", color = rc.ink.copy(alpha = 0.50f), fontSize = 10.sp, maxLines = 1)
                             }
@@ -1058,9 +1058,33 @@ private fun HomeQuickTileCard(
                     Box(
                         Modifier
                             .size(54.dp)
-                            .background(Brush.linearGradient(listOf(Color(0xFF5B4BF6), Color(0xFFA78BFA), Color(0xFFE0E7FF)))),
+                            .background(Brush.linearGradient(listOf(Color(0xFF521127), Color(0xFF9F1239)))),
                         contentAlignment = Alignment.Center
-                    ) { IconHeart(Color.White, filled = true, size = 22.dp) }
+                    ) {
+                        if (tile.sampleTrack != null) {
+                            TrackArtSquare(tile.sampleTrack, accent, Modifier.fillMaxSize(), cornerRadius = 0.dp)
+                            Box(
+                                Modifier
+                                    .fillMaxSize()
+                                    .background(
+                                        Brush.linearGradient(
+                                            listOf(
+                                                Color(0xFF881337).copy(alpha = 0.56f),
+                                                Color(0xFF14090E).copy(alpha = 0.46f)
+                                            )
+                                        )
+                                    )
+                            )
+                        }
+                        Box(
+                            Modifier
+                                .size(30.dp)
+                                .clip(CircleShape)
+                                .background(Color.Black.copy(alpha = 0.34f))
+                                .border(0.8.dp, Color(0xFFFF6B8B).copy(alpha = 0.58f), CircleShape),
+                            contentAlignment = Alignment.Center
+                        ) { IconHeart(Color(0xFFFF4D6D), filled = true, size = 16.dp) }
+                    }
                 } else {
                     Box(
                         Modifier
@@ -1092,9 +1116,7 @@ private fun HomeQuickTileCard(
                 }
             }
             is HomeQuickTile.ArtistTile -> {
-                Box(Modifier.size(54.dp).background(accent.copy(alpha = 0.14f)), contentAlignment = Alignment.Center) {
-                    ArtistAvatarThumb(tile.artistName, tile.sampleTrack, accent, 42.dp)
-                }
+                ArtistAvatarThumb(tile.artistName, tile.sampleTrack, accent, size = 54.dp, cornerRadius = 0.dp)
             }
         }
         Spacer(Modifier.width(9.dp))
