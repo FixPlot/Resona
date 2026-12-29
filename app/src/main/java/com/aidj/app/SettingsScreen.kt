@@ -1358,7 +1358,7 @@ private fun SettingsSocialLinksRow(accent: Color) {
 }
 
 @Composable
-private fun IconGitHubMark(tint: Color, size: Dp = 20.dp) {
+private fun IconGitHubMark(tint: Color, size: androidx.compose.ui.unit.Dp = 20.dp) {
     androidx.compose.foundation.Canvas(Modifier.size(size)) {
         val sx = this.size.width / 24f
         val sy = this.size.height / 24f
@@ -1396,7 +1396,7 @@ private fun IconGitHubMark(tint: Color, size: Dp = 20.dp) {
 }
 
 @Composable
-private fun IconTelegramMark(tint: Color, size: Dp = 19.dp) {
+private fun IconTelegramMark(tint: Color, size: androidx.compose.ui.unit.Dp = 19.dp) {
     androidx.compose.foundation.Canvas(Modifier.size(size)) {
         val sx = this.size.width / 24f
         val sy = this.size.height / 24f
