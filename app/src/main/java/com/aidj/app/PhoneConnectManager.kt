@@ -55,6 +55,17 @@ data class PcQueueItem(
 )
 
 @Immutable
+data class PcClockSnapshot(
+    val trackId: Long = 0L,
+    val posMs: Long = 0L,
+    val durMs: Long = 0L,
+    val isPlaying: Boolean = false,
+    val isMixing: Boolean = false,
+    val hwLatencyMs: Int = 0,
+    val syncedAtMs: Long = 0L
+)
+
+@Immutable
 data class PcRemoteState(
     val deviceName: String = "AI DJ PC",
     val isPlaying: Boolean = false,
@@ -81,7 +92,8 @@ data class PcRemoteState(
     val bgTop: Color = Color(0xFF1F2A44),
     val bgMid: Color = Color(0xFF101522),
     val accent: Color = Color(0xFF38BDF8),
-    val queue: List<PcQueueItem> = emptyList()
+    val queue: List<PcQueueItem> = emptyList(),
+    val hwLatencyMs: Int = 0
 )
 
 private data class PcArtBundle(
@@ -137,6 +149,13 @@ object PhoneConnectManager {
     private var multicastLock: WifiManager.MulticastLock? = null
     private var wifiLock: WifiManager.WifiLock? = null
     private var pollJob: Job? = null
+    private var streamJob: Job? = null
+    private var artFetchJob: Job? = null
+    val liveClock = MutableStateFlow(PcClockSnapshot())
+    @Volatile var pcSupportsStream: Boolean = false
+    @Volatile var isStreamActive: Boolean = false
+    @Volatile private var cachedArtId: Long = -1L
+    @Volatile private var cachedArtBundle: PcArtBundle? = null
     private val pollWake = Channel<Unit>(Channel.CONFLATED)
     @Volatile private var appForeground = true
     @Volatile private var lastVolumeCmdAtMs = 0L
@@ -146,6 +165,7 @@ object PhoneConnectManager {
         if (appForeground == fg) return
         appForeground = fg
         if (!fg) {
+            stopStreamLoop()
             if (!_state.value.controlPcMode) {
                 pollJob?.cancel()
                 pollJob = null
@@ -156,6 +176,7 @@ object PhoneConnectManager {
             if (addr.isNotBlank() && pollJob?.isActive != true) {
                 startPollingPc(addr, silent = true)
             } else if (pollJob?.isActive == true) {
+                if (_state.value.controlPcMode && pcSupportsStream) ensureStreamLoop(addr)
                 pollWake.trySend(Unit)
             }
         }
@@ -234,9 +255,11 @@ object PhoneConnectManager {
         if (enabled) {
             val addr = _state.value.pcAddress
             if (addr.isNotBlank() && pollJob?.isActive != true) startPollingPc(addr, silent = true)
+            if (addr.isNotBlank() && pcSupportsStream) ensureStreamLoop(addr)
             pollWake.trySend(Unit)
             appCtx?.let { DjService.send(it, DjService.ACT_CONNECT_KEEPALIVE) }
         } else {
+            stopStreamLoop()
             if (!appForeground) {
                 pollJob?.cancel(); pollJob = null
             }
@@ -336,6 +359,7 @@ object PhoneConnectManager {
     fun disconnectPc() {
         val wasUsb = _state.value.isUsbConnection
         if (wasUsb) usbAutoSuppressed = true else savedWifiPcAddr = ""
+        stopStreamLoop(); artFetchJob?.cancel(); pcSupportsStream = false
         pollJob?.cancel(); pollJob = null
         if (!wasUsb) {
             appCtx?.getSharedPreferences("ai_dj_connect", Context.MODE_PRIVATE)?.edit()?.remove("pc_addr")?.apply()
@@ -371,15 +395,95 @@ object PhoneConnectManager {
         }
     }
 
+    private fun stopStreamLoop() {
+        streamJob?.cancel()
+        streamJob = null
+        isStreamActive = false
+    }
+
+    private fun readFullyBytes(ins: java.io.InputStream, buf: ByteArray, offset: Int, len: Int): Boolean {
+        var got = 0
+        while (got < len) {
+            val n = ins.read(buf, offset + got, len - got)
+            if (n <= 0) return false
+            got += n
+        }
+        return true
+    }
+
+    private fun ensureStreamLoop(addr: String) {
+        if (!appForeground || !_state.value.controlPcMode || !pcSupportsStream) return
+        if (streamJob?.isActive == true) return
+        streamJob = scope.launch {
+            val streamClient = lanClient.newBuilder().readTimeout(5, TimeUnit.SECONDS).build()
+            val frame = ByteArray(148)
+            val bb = java.nio.ByteBuffer.wrap(frame).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+            val bars = FloatArray(AudioSpectrumBus.BARS)
+            val wave = FloatArray(AudioSpectrumBus.WAVE_POINTS)
+            var backoffMs = 600L
+            while (isActive && appForeground && _state.value.controlPcMode && _state.value.pcConnected && _state.value.pcAddress == addr) {
+                try {
+                    val rb = Request.Builder().url("http://$addr/api/stream").get()
+                    if (isUsbAddr(addr)) rb.header("X-Resona-Transport", "usb")
+                    streamClient.newCall(rb.build()).execute().use { resp ->
+                        if (!resp.isSuccessful) {
+                            if (resp.code == 404) { pcSupportsStream = false; return@launch }
+                            error("Stream HTTP ${resp.code}")
+                        }
+                        val ins = resp.body?.byteStream() ?: error("Empty stream")
+                        isStreamActive = true
+                        backoffMs = 600L
+                        var lastTid = Long.MIN_VALUE
+                        var lastPlaying = false
+                        var lastMixing = false
+                        while (isActive && appForeground && _state.value.controlPcMode && _state.value.pcConnected && _state.value.pcAddress == addr) {
+                            if (!readFullyBytes(ins, frame, 0, 2)) break
+                            if (frame[0] != 0x52.toByte() || frame[1] != 0x53.toByte()) break
+                            if (!readFullyBytes(ins, frame, 2, frame.size - 2)) break
+                            if (frame[3] != 1.toByte()) break
+                            val flags = frame[2].toInt() and 0xFF
+                            val playing = (flags and 1) != 0
+                            val mixing = (flags and 2) != 0
+                            val tid = bb.getLong(8)
+                            val posMs = bb.getLong(16)
+                            val durMs = bb.getLong(24)
+                            val hwLat = bb.getShort(32).toInt() and 0xFFFF
+                            for (i in 0 until AudioSpectrumBus.BARS) {
+                                bars[i] = (frame[36 + i].toInt() and 0xFF) / 255f
+                            }
+                            for (w in 0 until AudioSpectrumBus.WAVE_POINTS) {
+                                wave[w] = ((frame[84 + w].toInt() and 0xFF) - 128) / 100f
+                            }
+                            AudioSpectrumBus.pushRemoteBars(bars, wave)
+                            liveClock.value = PcClockSnapshot(tid, posMs, durMs, playing, mixing, hwLat, System.currentTimeMillis())
+                            if (tid != lastTid || playing != lastPlaying || mixing != lastMixing) {
+                                lastTid = tid; lastPlaying = playing; lastMixing = mixing
+                                pollWake.trySend(Unit)
+                            }
+                        }
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                } finally {
+                    isStreamActive = false
+                }
+                if (!isActive || !pcSupportsStream || !appForeground || !_state.value.controlPcMode) break
+                delay(backoffMs)
+                backoffMs = (backoffMs * 2L).coerceAtMost(2500L)
+            }
+        }
+    }
+
     private fun startPollingPc(addr: String, silent: Boolean) {
         pollJob?.cancel()
         if (!appForeground && !_state.value.controlPcMode) return
         pollJob = scope.launch {
             val prevPc = _state.value.pcState
-            var lastArtId = if (prevPc.art != null && prevPc.trackId != 0L) prevPc.trackId else -1L
-            var artBundle: PcArtBundle? = if (lastArtId != -1L) {
-                PcArtBundle(prevPc.art!!, prevPc.artBitmap, prevPc.bgBitmap, prevPc.bgTop, prevPc.bgMid, prevPc.accent)
-            } else null
+            if (prevPc.art != null && prevPc.trackId != 0L) {
+                cachedArtId = prevPc.trackId
+                cachedArtBundle = PcArtBundle(prevPc.art!!, prevPc.artBitmap, prevPc.bgBitmap, prevPc.bgTop, prevPc.bgMid, prevPc.accent)
+            }
             var failCount = 0
             while (isActive) {
                 if (!appForeground && !_state.value.controlPcMode) break
@@ -394,37 +498,63 @@ object PhoneConnectManager {
                             rb.header("X-Resona-Pin", stNow.lanPin)
                         }
                     }
+                    val reqStartMs = System.currentTimeMillis()
                     val body = lanClient.newCall(rb.build()).execute().use { r ->
                         if (!r.isSuccessful) error("HTTP ${r.code}")
                         r.body?.string().orEmpty()
                     }
+                    val stateMidMs = (reqStartMs + System.currentTimeMillis()) / 2L
                     val o = JSONObject(body)
-                    o.optJSONArray("spectrum")?.takeIf { it.length() >= 8 }?.let { sArr ->
-                        val bars = FloatArray(sArr.length()) { i -> sArr.optDouble(i, 0.0).toFloat() }
-                        AudioSpectrumBus.pushRemoteBars(bars)
+                    if (!isStreamActive) {
+                        o.optJSONArray("spectrum")?.takeIf { it.length() >= 8 }?.let { sArr ->
+                            val sBars = FloatArray(sArr.length()) { i -> sArr.optDouble(i, 0.0).toFloat() }
+                            AudioSpectrumBus.pushRemoteBars(sBars)
+                        }
                     }
+                    val hasStream = o.optBoolean("stream", false)
+                    val hwLat = o.optInt("hwLatencyMs", 0).coerceIn(0, 1000)
+                    pcSupportsStream = hasStream
+
                     val tr = o.optJSONObject("track")
                     val tid = tr?.optLong("id", 0L) ?: 0L
-                    if (tid != 0L && tid != lastArtId) {
-                        lastArtId = tid
-                        artBundle = fetchPcArt(addr, tid)
-                    } else if (tid == 0L) {
-                        lastArtId = -1L
-                        artBundle = null
+                    if (tid == 0L) {
+                        artFetchJob?.cancel(); cachedArtId = -1L; cachedArtBundle = null
+                    } else if (tid != cachedArtId) {
+                        cachedArtId = tid
+                        cachedArtBundle = null
+                        artFetchJob?.cancel()
+                        artFetchJob = scope.launch {
+                            val fetched = fetchPcArt(addr, tid)
+                            if (isActive && cachedArtId == tid && fetched != null) {
+                                cachedArtBundle = fetched
+                                _state.update { stCur ->
+                                    if (stCur.pcState.trackId != tid) stCur
+                                    else stCur.copy(
+                                        pcState = stCur.pcState.copy(
+                                            art = fetched.art, artBitmap = fetched.artBitmap, bgBitmap = fetched.bgBitmap,
+                                            bgTop = fetched.bgTop, bgMid = fetched.bgMid, accent = fetched.accent
+                                        )
+                                    )
+                                }
+                            }
+                        }
                     }
+                    val artNow = if (cachedArtId == tid) cachedArtBundle else null
                     val qArr = o.optJSONArray("queue")
                     val qList = if (qArr != null) List(qArr.length()) { i ->
                         val q = qArr.getJSONObject(i)
                         PcQueueItem(q.optInt("idx", i), q.optString("title"), q.optString("artist"), q.optBoolean("cur", false))
                     } else emptyList()
 
+                    val playing = o.optBoolean("isPlaying", false)
+                    val mixing = o.optBoolean("isMixing", false)
+                    val posMs = o.optLong("posMs", 0L)
+                    val durMs = o.optLong("durMs", 0L)
+
                     val nextPc = PcRemoteState(
                         deviceName = o.optString("deviceName", "AI DJ PC"),
-                        isPlaying = o.optBoolean("isPlaying", false),
-                        isMixing = o.optBoolean("isMixing", false),
-                        posMs = o.optLong("posMs", 0L),
-                        durMs = o.optLong("durMs", 0L),
-                        syncedAtMs = System.currentTimeMillis(),
+                        isPlaying = playing, isMixing = mixing, posMs = posMs, durMs = durMs,
+                        syncedAtMs = stateMidMs,
                         volume = if (System.currentTimeMillis() - lastVolumeCmdAtMs < 900L) _state.value.pcState.volume else o.optDouble("volume", 0.85).toFloat().coerceIn(0f, 1f),
                         muted = if (System.currentTimeMillis() - lastVolumeCmdAtMs < 900L) _state.value.pcState.muted else o.optBoolean("muted", false),
                         autoMix = o.optBoolean("autoMix", true),
@@ -438,33 +568,29 @@ object PhoneConnectManager {
                         matchKey = tr?.optString("matchKey", "") ?: "",
                         bpm = tr?.optDouble("bpm", 0.0)?.toFloat() ?: 0f,
                         key = tr?.optString("key", "") ?: "",
-                        art = artBundle?.art,
-                        artBitmap = artBundle?.artBitmap,
-                        bgBitmap = artBundle?.bgBitmap,
-                        bgTop = artBundle?.bgTop ?: Color(0xFF1F2A44),
-                        bgMid = artBundle?.bgMid ?: Color(0xFF101522),
-                        accent = artBundle?.accent ?: Color(0xFF38BDF8),
-                        queue = qList
+                        art = artNow?.art, artBitmap = artNow?.artBitmap, bgBitmap = artNow?.bgBitmap,
+                        bgTop = artNow?.bgTop ?: Color(0xFF1F2A44), bgMid = artNow?.bgMid ?: Color(0xFF101522),
+                        accent = artNow?.accent ?: Color(0xFF38BDF8), queue = qList, hwLatencyMs = hwLat
                     )
                     failCount = 0
                     val prevSt = _state.value
                     val changed = !prevSt.pcConnected || prevSt.lastError != null || nextPc.isPlaying ||
                         nextPc.copy(syncedAtMs = prevSt.pcState.syncedAtMs) != prevSt.pcState
-                    if (changed) {
-                        _state.update { it.copy(pcConnected = true, pcState = nextPc, lastError = null) }
+                    if (changed) _state.update { it.copy(pcConnected = true, pcState = nextPc, lastError = null) }
+                    if (!isStreamActive) {
+                        liveClock.value = PcClockSnapshot(tid, posMs, durMs, playing, mixing, hwLat, stateMidMs)
                     }
+                    if (hasStream && appForeground && _state.value.controlPcMode) ensureStreamLoop(addr)
+                    else stopStreamLoop()
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
                     failCount++
                     if (failCount >= 3) {
+                        stopStreamLoop()
                         val wasControl = _state.value.controlPcMode
                         _state.update {
-                            it.copy(
-                                pcConnected = false,
-                                controlPcMode = false,
-                                lastError = if (silent) null else (e.message ?: "PC unreachable")
-                            )
+                            it.copy(pcConnected = false, controlPcMode = false, lastError = if (silent) null else (e.message ?: "PC unreachable"))
                         }
                         if (wasControl) appCtx?.let { DjService.send(it, DjService.ACT_SYNC) }
                     }
@@ -474,7 +600,8 @@ object PhoneConnectManager {
                     failCount >= 8 -> 30_000L
                     failCount >= 5 -> 15_000L
                     failCount >= 3 -> 5_000L
-                    _state.value.controlPcMode && appForeground -> 650L
+                    _state.value.controlPcMode && appForeground && isStreamActive -> 2_000L
+                    _state.value.controlPcMode && appForeground -> 550L
                     _state.value.controlPcMode -> 1_600L
                     else -> 2_200L
                 }
@@ -528,6 +655,9 @@ object PhoneConnectManager {
                     pc.copy(volume = v, muted = v <= 0.001f)
                 }
                 else -> pc
+            }
+            if (upd !== pc && (cmd == "play" || cmd == "pause" || cmd == "toggle" || cmd == "seek")) {
+                liveClock.value = PcClockSnapshot(upd.trackId, upd.posMs, upd.durMs, upd.isPlaying, upd.isMixing, upd.hwLatencyMs, now)
             }
             if (upd === pc) st else st.copy(pcState = upd)
         }
@@ -1223,6 +1353,7 @@ object PhoneConnectManager {
             usbServerNeeded.set(false)
             if (!_state.value.serverEnabled && !jamServerNeeded.get()) stopLibraryServer()
             if (_state.value.isUsbConnection) {
+                stopStreamLoop()
                 pollJob?.cancel(); pollJob = null
                 val fallbackWifi = savedWifiPcAddr
                 _state.update {

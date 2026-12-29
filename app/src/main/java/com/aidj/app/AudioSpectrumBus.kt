@@ -279,7 +279,7 @@ object AudioSpectrumBus {
                     val pc = PhoneConnectManager.state.value.pcState
                     if (pc.isPlaying) {
                         val nowEl = SystemClock.elapsedRealtime()
-                        if (nowEl - lastRemotePushMs > 350L) {
+                        if (!PhoneConnectManager.pcSupportsStream && !PhoneConnectManager.isStreamActive && nowEl - lastRemotePushMs > 350L) {
                             synthesizePcFrame(pc, nowEl)
                         }
                         delay(22L)
@@ -338,7 +338,7 @@ object AudioSpectrumBus {
 
     fun sampleAt(nowMs: Long, dst: FloatArray): Boolean {
         val n = min(dst.size, BARS)
-        val targetMs = nowMs - userDelayOffsetMs.coerceIn(-400L, 600L)
+        val targetMs = if (PlaybackRouter.isPcRemote()) nowMs else nowMs - userDelayOffsetMs.coerceIn(-400L, 600L)
         synchronized(ringLock) {
             if (ringCount <= 0) return false
             while (ringCount >= 2) {
@@ -371,7 +371,7 @@ object AudioSpectrumBus {
     fun sampleFrameAt(nowMs: Long, dstBars: FloatArray, dstWave: FloatArray): Boolean {
         val nb = min(dstBars.size, BARS)
         val nw = min(dstWave.size, WAVE_POINTS)
-        val targetMs = nowMs - userDelayOffsetMs.coerceIn(-400L, 600L)
+        val targetMs = if (PlaybackRouter.isPcRemote()) nowMs else nowMs - userDelayOffsetMs.coerceIn(-400L, 600L)
         synchronized(ringLock) {
             if (ringCount <= 0) return false
             while (ringCount >= 2) {

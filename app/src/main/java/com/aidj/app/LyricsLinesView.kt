@@ -188,12 +188,16 @@ private class LyricsClockState(initialMs: Long) {
 private fun currentActiveLyricsPosMs(): Long {
     val conn = PhoneConnectManager.state.value
     if (!JamManager.state.value.isActive && conn.controlPcMode && conn.pcConnected) {
-        val pc = conn.pcState
-        val elapsed = if (pc.isPlaying && pc.syncedAtMs > 0L) {
-            (System.currentTimeMillis() - pc.syncedAtMs).coerceIn(0L, 4000L)
-        } else 0L
-        val pos = pc.posMs + elapsed
-        return if (pc.durMs > 0L) pos.coerceIn(0L, pc.durMs) else pos.coerceAtLeast(0L)
+        val lc = PhoneConnectManager.liveClock.value
+        val useLive = lc.syncedAtMs > 0L && (PhoneConnectManager.isStreamActive || lc.syncedAtMs >= conn.pcState.syncedAtMs)
+        val basePos = if (useLive) lc.posMs else conn.pcState.posMs
+        val dur = if (useLive) lc.durMs else conn.pcState.durMs
+        val playing = if (useLive) lc.isPlaying else conn.pcState.isPlaying
+        val syncMs = if (useLive) lc.syncedAtMs else conn.pcState.syncedAtMs
+        val hwLat = if (useLive) lc.hwLatencyMs else conn.pcState.hwLatencyMs
+        val elapsed = if (playing && syncMs > 0L) (System.currentTimeMillis() - syncMs).coerceIn(0L, 4000L) else 0L
+        val pos = basePos + elapsed - hwLat
+        return if (dur > 0L) pos.coerceIn(0L, dur) else pos.coerceAtLeast(0L)
     }
     return DjEngine.currentPositionMs()
 }
@@ -207,9 +211,13 @@ private fun rememberLyricsClock(
     offsetMs: Long
 ): LyricsClockState {
     val curOffset by rememberUpdatedState(offsetMs)
-    val conn by PhoneConnectManager.state.collectAsState()
-    val jam by JamManager.state.collectAsState()
-    val isPcRemote = !jam.isActive && conn.controlPcMode && conn.pcConnected
+    val pcModeOn by remember {
+        PhoneConnectManager.state.map { it.controlPcMode && it.pcConnected }.distinctUntilChanged()
+    }.collectAsState(initial = PhoneConnectManager.state.value.let { it.controlPcMode && it.pcConnected })
+    val jamOn by remember {
+        JamManager.state.map { it.isActive }.distinctUntilChanged()
+    }.collectAsState(initial = JamManager.state.value.isActive)
+    val isPcRemote = !jamOn && pcModeOn
 
     val clock = remember(trackId, isPcRemote) {
         LyricsClockState((currentActiveLyricsPosMs() - curOffset).coerceAtLeast(0L))
@@ -225,18 +233,18 @@ private fun rememberLyricsClock(
         clock.snap((currentActiveLyricsPosMs() - curOffset).coerceAtLeast(0L))
 
         if (isPcRemote) {
-            PhoneConnectManager.state.collect { c ->
-                val pc = c.pcState
-                val el = if (pc.isPlaying && pc.syncedAtMs > 0L) {
-                    (System.currentTimeMillis() - pc.syncedAtMs).coerceIn(0L, 4000L)
-                } else 0L
-                val rawPos = (pc.posMs + el).let { if (pc.durMs > 0L) it.coerceIn(0L, pc.durMs) else it.coerceAtLeast(0L) }
+            PhoneConnectManager.liveClock.collect { lc ->
+                if (lc.syncedAtMs <= 0L) return@collect
+                val el = if (lc.isPlaying) (System.currentTimeMillis() - lc.syncedAtMs).coerceIn(0L, 4000L) else 0L
+                val rawPos = (lc.posMs + el - lc.hwLatencyMs).let {
+                    if (lc.durMs > 0L) it.coerceIn(0L, lc.durMs) else it.coerceAtLeast(0L)
+                }
                 val targetPos = (rawPos - curOffset).coerceAtLeast(0L)
                 val diff = targetPos - clock.posMs.longValue
-                if (!playingState || abs(diff) > 320L) {
+                if (!playingState || abs(diff) > 140L) {
                     clock.snap(targetPos)
-                } else if (abs(diff) > 28L) {
-                    clock.anchorPosMs = clock.posMs.longValue + (diff * 0.40f).toLong()
+                } else if (abs(diff) > 16L) {
+                    clock.anchorPosMs = clock.posMs.longValue + (diff * 0.58f).toLong()
                     clock.anchorNs = System.nanoTime()
                 }
             }
@@ -300,7 +308,13 @@ internal fun SpicyLyricsLinesView(
     val spectrumDelayMs by remember { EqStore.config.map { it.spectrumDelayMs }.distinctUntilChanged() }
         .collectAsState(initial = EqStore.config.value.spectrumDelayMs)
     val trCfg by LyricsTranslateStore.config.collectAsState()
-    val totalOffsetMs = spectrumDelayMs.toLong().coerceIn(-400L, 600L) + theme.lyricsOffsetMs.toLong()
+    val pcOffOn by remember {
+        PhoneConnectManager.state.map { it.controlPcMode && it.pcConnected }.distinctUntilChanged()
+    }.collectAsState(initial = PhoneConnectManager.state.value.let { it.controlPcMode && it.pcConnected })
+    val jamOffOn by remember {
+        JamManager.state.map { it.isActive }.distinctUntilChanged()
+    }.collectAsState(initial = JamManager.state.value.isActive)
+    val totalOffsetMs = (if (!jamOffOn && pcOffOn) 0L else spectrumDelayMs.toLong().coerceIn(-400L, 600L)) + theme.lyricsOffsetMs.toLong()
     val clock = rememberLyricsClock(trackId, isPlaying, lyrics.isSynced, lyrics.isRichSynced, totalOffsetMs)
     val smoothPos = clock.posMs
     val waveState = remember(trackId) { CascadeWaveState() }
