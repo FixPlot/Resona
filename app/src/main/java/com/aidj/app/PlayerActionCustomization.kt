@@ -107,8 +107,7 @@ internal fun PlayerActionRow(
                     accent = accent, btnSize = btnSize, iconSize = iconSize,
                     modifier = if (enableTourTargets) Modifier.tourTarget("sleep") else Modifier,
                     onOpenSleepTimer = {
-                        if (unified.isPcRemote) AppToast.show(if (s.isEn) "Sleep timer works on phone" else "Таймер сна работает на телефоне")
-                        else onOpenSleepTimer()
+                        onOpenSleepTimer()
                     }
                 )
                 PlayerActionSlot.SHUFFLE -> Box {
@@ -143,17 +142,16 @@ internal fun PlayerActionRow(
                     OrderOptionsDropdownMenu(showOrderMenu, st, accent, { showOrderMenu = false }, onMix, onOpenDeskMode)
                 }
                 PlayerActionSlot.LYRICS -> {
-                    val hasLyr = !unified.isPcRemote && lyrics?.hasLyrics == true
+                    val hasLyr = lyrics?.hasLyrics == true
                     Box(
                         Modifier.size(btnSize).clip(CircleShape)
                             .then(if (showInlineLyrics) Modifier.background(accent.copy(alpha = 0.22f)).border(0.8.dp, accent.copy(alpha = 0.55f), CircleShape) else Modifier)
                             .clickable {
                                 Haptics.tick(ctx, view)
-                                if (unified.isPcRemote) AppToast.show(if (s.isEn) "Lyrics are available on phone playback" else "Тексты доступны при игре на телефоне")
-                                else onOpenLyrics()
+                                onOpenLyrics()
                             },
                         contentAlignment = Alignment.Center
-                    ) { IconLyrics(when { unified.isPcRemote -> rc.ink.copy(alpha = 0.30f); showInlineLyrics || hasLyr -> accent; else -> rc.ink.copy(alpha = 0.72f) }, iconSize - 1.dp) }
+                    ) { IconLyrics(when { showInlineLyrics || hasLyr -> accent; else -> rc.ink.copy(alpha = 0.72f) }, iconSize - 1.dp) }
                 }
                 PlayerActionSlot.EQUALIZER -> Box(
                     Modifier.size(btnSize).clip(CircleShape)

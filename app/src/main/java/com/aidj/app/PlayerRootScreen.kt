@@ -627,32 +627,47 @@ internal fun DjScreen(
     val inlineVolumeInMiniPlayer = miniPlayerVisible && !hudImeOpen &&
         dialogHostCount == 0 && !showDeskMode && !isVisStageOpen && !showOnboarding && !showLyricsEditor
     val floatingVolumeAtBottom = !isLand
-    LaunchedEffect(effPcRemote) {
-        if (effPcRemote) {
-            showInlineLyrics = false
-            if (activeScreen == ActiveScreen.LYRICS) activeScreen = ActiveScreen.PLAYER
-        }
-    }
     val shownTrack = if (activeScreen == ActiveScreen.PLAYER && !showDeskMode && !effPcRemote) {
         st.queue.getOrNull(pagerState.currentPage) ?: st.current
     } else {
         st.current
     }
     val unified = rememberUnifiedPlayerState(st, conn, jam, shownTrack)
+    val lyricsTrack = remember(unified.isPcRemote, unified.matchedLocalTrack, unified.trackId, unified.title, unified.artist, unified.durMs, shownTrack) {
+        if (!unified.isPcRemote) shownTrack
+        else unified.matchedLocalTrack ?: if (unified.title.isNotBlank()) {
+            val keyHash = "${unified.artist.trim().lowercase()}::${unified.title.trim().lowercase()}".hashCode().toLong()
+            val rawId = if (unified.trackId != 0L) unified.trackId else keyHash
+            val safeId = -1_000_000L - abs(if (rawId == Long.MIN_VALUE) 1L else rawId)
+            Track(
+                id = safeId,
+                uri = Uri.EMPTY,
+                title = unified.title,
+                artist = unified.artist,
+                durationMs = unified.durMs,
+                fileName = ""
+            )
+        } else null
+    }
     val lyricsRev by LyricsLoader.revision.collectAsState()
     val artRev by TrackMetaStore.artworkRevision.collectAsState()
     var localVisuals by remember(shownTrack?.id, artRev) { mutableStateOf(shownTrack?.let { ArtworkLoader.getCached(it.id) } ?: TrackVisuals()) }
-    var lyrics by remember(shownTrack?.id, lyricsRev) { mutableStateOf(shownTrack?.let { LyricsLoader.getCached(it.id) }) }
+    var lyrics by remember(lyricsTrack?.id, lyricsRev) { mutableStateOf(lyricsTrack?.let { LyricsLoader.getCached(it.id) }) }
 
-    LaunchedEffect(shownTrack?.id, artRev, lyricsRev, theme.lyricsOnlineRich) {
-        if (shownTrack != null) {
-            val visDef = async { ArtworkLoader.load(ctx, shownTrack) }
-            val localLyr = LyricsLoader.load(ctx, shownTrack, allowOnline = false)
-            localVisuals = visDef.await()
+    LaunchedEffect(shownTrack?.id, artRev, unified.isPcRemote) {
+        if (!unified.isPcRemote && shownTrack != null) {
+            localVisuals = ArtworkLoader.load(ctx, shownTrack)
+        }
+    }
+    LaunchedEffect(lyricsTrack?.id, lyricsRev, theme.lyricsOnlineRich, unified.isPcRemote) {
+        val lt = lyricsTrack
+        if (lt != null) {
+            val localLyr = LyricsLoader.load(ctx, lt, allowOnline = false)
             lyrics = localLyr
-            if (theme.lyricsOnlineRich && !localLyr.isRichSynced) {
-                if (shownTrack.id != st.current?.id) kotlinx.coroutines.delay(450L)
-                lyrics = LyricsLoader.load(ctx, shownTrack, allowOnline = true)
+            val allowOnlineNow = theme.lyricsOnlineRich || (unified.isPcRemote && unified.matchedLocalTrack == null)
+            if (allowOnlineNow && !localLyr.isRichSynced) {
+                if (!unified.isPcRemote && lt.id != st.current?.id) kotlinx.coroutines.delay(450L)
+                lyrics = LyricsLoader.load(ctx, lt, allowOnline = true)
             }
         } else {
             lyrics = TrackLyrics()
@@ -790,7 +805,7 @@ internal fun DjScreen(
                                 LandscapePlayerView(
                                     st = st,
                                     unified = unified,
-                                    shownTrack = shownTrack,
+                                    shownTrack = if (unified.isPcRemote) lyricsTrack else shownTrack,
                                     lyrics = lyrics,
                                     theme = theme,
                                     favIds = favIds,
@@ -890,7 +905,8 @@ internal fun DjScreen(
                                                                     libraryTab = 1
                                                                     navigateTo(ActiveScreen.LIBRARY)
                                                                 } else if (dy > 100f) {
-                                                                    AppToast.show(if (s.isEn) "Lyrics are available on phone playback" else "Тексты доступны при игре на телефоне")
+                                                                    Haptics.tick(ctx, view)
+                                                                    navigateTo(ActiveScreen.LYRICS)
                                                                 }
                                                             }
                                                         )
@@ -940,6 +956,9 @@ internal fun DjScreen(
                                                         else Box(Modifier.fillMaxSize().background(Brush.linearGradient(listOf(bgTop, Color(0xFF10131C)))), contentAlignment = Alignment.Center) {
                                                             Text("RESONA PC", color = Color.White.copy(alpha = 0.28f), fontSize = 28.sp, fontWeight = FontWeight.Black, letterSpacing = 4.sp)
                                                         }
+                                                        if (visCfg.placement == VisualizerPlacement.COVER) {
+                                                            VisualizerSurfaceView(activeVisPreset, visCfg, accent, bgTop, unified.isPlaying, playerUiActive, showVisualizerSheet, Modifier.fillMaxSize().graphicsLayer { alpha = visCfg.opacity.coerceIn(0.35f, 1f) })
+                                                        }
                                                         if (isFullBleed) Box(Modifier.fillMaxWidth().height(92.dp).background(Brush.verticalGradient(0f to Color.Black.copy(alpha = 0.45f), 1f to Color.Transparent)))
                                                     }
 
@@ -958,17 +977,35 @@ internal fun DjScreen(
                                                     if (unified.isMixing) {
                                                         MixBadge(accent, unified.mixStyleLabel, Modifier.align(Alignment.BottomStart).padding(12.dp), showPercent = false)
                                                     }
-                                                    Box(
-                                                        modifier = Modifier.align(Alignment.BottomEnd).padding(10.dp).size(34.dp).clip(CircleShape)
-                                                            .background(Color.Black.copy(alpha = 0.30f))
-                                                            .clickable {
-                                                                Haptics.tick(ctx, view)
-                                                                val m = unified.matchedLocalTrack
-                                                                if (m != null) trackModal = Triple(m, TrackModalKind.MENU, null)
-                                                                else showOutputSheet = true
-                                                            },
-                                                        contentAlignment = Alignment.Center
-                                                    ) { IconMoreVert(Color.White, 18.dp) }
+                                                    Row(
+                                                        modifier = Modifier.align(Alignment.BottomEnd).padding(10.dp),
+                                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                                        verticalAlignment = Alignment.CenterVertically
+                                                    ) {
+                                                        AnimatedVisibility(
+                                                            visible = lyrics?.hasLyrics == true,
+                                                            enter = fadeIn(tween(200)) + scaleIn(tween(200), initialScale = 0.85f),
+                                                            exit = fadeOut(tween(140)) + scaleOut(tween(140), targetScale = 0.85f)
+                                                        ) {
+                                                            Box(
+                                                                modifier = Modifier.size(34.dp).clip(CircleShape)
+                                                                    .background(Color.Black.copy(alpha = 0.30f))
+                                                                    .clickable { Haptics.tick(ctx, view); navigateTo(ActiveScreen.LYRICS) },
+                                                                contentAlignment = Alignment.Center
+                                                            ) { IconLyrics(Color.White, 17.dp) }
+                                                        }
+                                                        Box(
+                                                            modifier = Modifier.size(34.dp).clip(CircleShape)
+                                                                .background(Color.Black.copy(alpha = 0.30f))
+                                                                .clickable {
+                                                                    Haptics.tick(ctx, view)
+                                                                    val m = unified.matchedLocalTrack
+                                                                    if (m != null) trackModal = Triple(m, TrackModalKind.MENU, null)
+                                                                    else showOutputSheet = true
+                                                                },
+                                                            contentAlignment = Alignment.Center
+                                                        ) { IconMoreVert(Color.White, 18.dp) }
+                                                    }
                                                 }
                                             }
                                         } else {
@@ -1189,7 +1226,7 @@ internal fun DjScreen(
                             ActiveScreen.EQUALIZER -> {
                                 EqualizerScreenContent(
                                     accent = accent,
-                                    isPlaying = st.isPlaying,
+                                    isPlaying = unified.isPlaying,
                                     onOpenExternalEq = { openEqualizer(ctx) },
                                     onImportPreset = onImportEqPreset,
                                     onOpenAudioSettings = { openSettings(SettingsSection.AUDIO_OUTPUT) }
@@ -1219,23 +1256,31 @@ internal fun DjScreen(
                             }
 
                             ActiveScreen.LYRICS -> {
-                                val tr = shownTrack ?: st.current
+                                val tr = lyricsTrack ?: shownTrack ?: st.current
                                 if (tr != null) {
                                     LyricsOverlay(
                                         track = tr,
                                         visuals = visuals,
                                         lyrics = lyrics,
                                         theme = theme,
-                                        isPlaying = st.isPlaying,
+                                        isPlaying = unified.isPlaying,
                                         bgTop = bgTop,
                                         bgMid = bgMid,
                                         accent = accent,
                                         isUiActive = playerUiActive,
                                         onSeek = { PlaybackRouter.seekTo(it) },
-                                        onImportLrc = { onImportLrc(tr) },
+                                        onImportLrc = {
+                                            if (unified.isPcRemote && unified.matchedLocalTrack == null) {
+                                                AppToast.show(if (s.isEn) "Import requires local track" else "Импорт доступен для локальных треков")
+                                            } else onImportLrc(tr)
+                                        },
                                         onRefresh = { LyricsLoader.invalidateForRefresh(ctx, tr.id, hardClear = false) },
                                         onHardRefresh = { LyricsLoader.invalidateForRefresh(ctx, tr.id, hardClear = true) },
-                                        onOpenEditor = { showLyricsEditor = true },
+                                        onOpenEditor = {
+                                            if (unified.isPcRemote && unified.matchedLocalTrack == null) {
+                                                AppToast.show(if (s.isEn) "Editor requires local track" else "Редактор доступен для локальных треков")
+                                            } else showLyricsEditor = true
+                                        },
                                         onClose = { popBack() }
                                     )
                                 }

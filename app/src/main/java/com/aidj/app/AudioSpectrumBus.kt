@@ -3,6 +3,7 @@ package com.aidj.app
 import android.os.SystemClock
 import kotlinx.coroutines.*
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.Locale
 import kotlin.math.*
 
 object AudioSpectrumBus {
@@ -54,6 +55,11 @@ object AudioSpectrumBus {
     private val rawBars = FloatArray(BARS)
     private val smoothBars = FloatArray(BARS)
     private val rawWave = FloatArray(WAVE_POINTS)
+    @Volatile private var lastRemotePushMs: Long = 0L
+    private var cachedPcTrackId: Long = Long.MIN_VALUE
+    private var cachedPcEnv: FloatArray = FloatArray(0)
+    private var cachedPcEnergy: Float = 0.65f
+    private val pcSmoothBars = FloatArray(BARS)
     private var cachedFs = -1.0
     private val barK0 = IntArray(BARS)
     private val barK1 = IntArray(BARS)
@@ -114,10 +120,150 @@ object AudioSpectrumBus {
 
     fun clear() {
         synchronized(ringLock) { ringRead = 0; ringWrite = 0; ringCount = 0 }
-        compGrDb = 0f; limGrDb = 0f; clipPeakDb = 0f
+        compGrDb = 0f; limGrDb = 0f; clipPeakDb = 0f; lastRemotePushMs = 0L; pcSmoothBars.fill(0f)
     }
 
     fun clearLane(@Suppress("UNUSED_PARAMETER") lane: Int) = clear()
+
+    fun pushRemoteBars(bars: FloatArray, wave: FloatArray? = null) {
+        if (bars.isEmpty()) return
+        val nowMs = SystemClock.elapsedRealtime()
+        lastRemotePushMs = nowMs
+        for (i in 0 until BARS) {
+            val srcIdx = ((i.toFloat() / BARS) * bars.size).toInt().coerceIn(0, bars.lastIndex)
+            rawBars[i] = bars[srcIdx].coerceIn(0f, 1f)
+        }
+        if (wave != null && wave.isNotEmpty()) {
+            for (w in 0 until WAVE_POINTS) {
+                val wi = ((w.toFloat() / WAVE_POINTS) * wave.size).toInt().coerceIn(0, wave.lastIndex)
+                rawWave[w] = wave[wi].coerceIn(-1.5f, 1.5f)
+            }
+        } else {
+            val ph = (nowMs % 60000L) * 0.012
+            val low = (rawBars[1] + rawBars[3] + rawBars[6]) / 3f
+            val mid = (rawBars[14] + rawBars[20] + rawBars[26]) / 3f
+            for (w in 0 until WAVE_POINTS) {
+                val u = w.toDouble() / WAVE_POINTS
+                val v = sin(u * 2.0 * PI * 2.0 + ph) * (0.20 + low * 0.65) +
+                    sin(u * 2.0 * PI * 6.0 - ph * 1.4) * (0.10 + mid * 0.35)
+                rawWave[w] = v.toFloat().coerceIn(-1.2f, 1.2f)
+            }
+        }
+        synchronized(ringLock) {
+            System.arraycopy(rawBars, 0, ring[ringWrite], 0, BARS)
+            System.arraycopy(rawWave, 0, waveRing[ringWrite], 0, WAVE_POINTS)
+            ringTime[ringWrite] = nowMs
+            ringWrite = (ringWrite + 1) % RING_CAP
+            if (ringCount < RING_CAP) ringCount++ else ringRead = (ringRead + 1) % RING_CAP
+        }
+    }
+
+    private fun decodeWaveformEnv(raw: String): FloatArray {
+        if (raw.isBlank()) return FloatArray(0)
+        if (',' in raw) {
+            val nums = raw.split(',').mapNotNull { it.trim().toFloatOrNull() }
+            if (nums.isEmpty()) return FloatArray(0)
+            val mx = nums.maxOrNull()?.coerceAtLeast(1e-4f) ?: 1f
+            val scale = if (mx > 1.05f) mx else 1f
+            return FloatArray(nums.size) { i -> (nums[i] / scale).coerceIn(0.05f, 1f) }
+        }
+        val arr = FloatArray(raw.length)
+        var mn = Float.MAX_VALUE
+        var mx = -Float.MAX_VALUE
+        for (i in raw.indices) {
+            val v = raw[i].code.toFloat()
+            arr[i] = v
+            if (v < mn) mn = v
+            if (v > mx) mx = v
+        }
+        val span = (mx - mn).coerceAtLeast(1f)
+        for (i in arr.indices) arr[i] = ((arr[i] - mn) / span).coerceIn(0.06f, 1f)
+        return arr
+    }
+
+    private fun synthesizePcFrame(pc: PcRemoteState, nowElapsedMs: Long) {
+        if (pc.trackId != cachedPcTrackId) {
+            cachedPcTrackId = pc.trackId
+            val all = DjEngine.state.value.allTracks
+            val matched = all.firstOrNull { pc.fileName.isNotBlank() && it.fileName.equals(pc.fileName, true) }
+                ?: all.firstOrNull {
+                    pc.matchKey.isNotBlank() &&
+                        "${it.artist.trim().lowercase(Locale.ROOT)}::${it.title.trim().lowercase(Locale.ROOT)}" == pc.matchKey
+                }
+            cachedPcEnv = matched?.waveform?.let { decodeWaveformEnv(it) } ?: FloatArray(0)
+            cachedPcEnergy = (matched?.energy ?: 0.65f).coerceIn(0.28f, 0.96f)
+        }
+
+        val elapsed = if (pc.syncedAtMs > 0L) (System.currentTimeMillis() - pc.syncedAtMs).coerceIn(0L, 4000L) else 0L
+        val posMs = (pc.posMs + elapsed).coerceAtLeast(0L)
+        val tSec = posMs / 1000.0
+
+        val env = if (cachedPcEnv.size >= 4 && pc.durMs > 1000L) {
+            val f = (posMs.toDouble() / pc.durMs.toDouble()).coerceIn(0.0, 0.999) * (cachedPcEnv.size - 1)
+            val i0 = f.toInt().coerceIn(0, cachedPcEnv.lastIndex)
+            val i1 = (i0 + 1).coerceAtMost(cachedPcEnv.lastIndex)
+            val fr = (f - i0).toFloat()
+            (cachedPcEnv[i0] + (cachedPcEnv[i1] - cachedPcEnv[i0]) * fr).coerceIn(0.14f, 1f)
+        } else {
+            (0.55 + 0.25 * sin(tSec * 0.72) + 0.14 * sin(tSec * 1.93 + 1.1)).toFloat().coerceIn(0.22f, 0.95f)
+        }
+
+        val bpm = if (pc.bpm in 55f..215f) pc.bpm.toDouble() else 124.0
+        val beatPos = tSec * (bpm / 60.0)
+        val beatFrac = beatPos - floor(beatPos)
+        val kick = exp(-beatFrac * 6.2).toFloat()
+        val halfFrac = (beatPos * 0.5 + 0.5).let { it - floor(it) }
+        val snare = exp(-halfFrac * 8.5).toFloat()
+        val hatFrac = (beatPos * 2.0).let { it - floor(it) }
+        val hat = exp(-hatFrac * 10.0).toFloat()
+        val drive = (0.34f + env * 0.72f) * (0.72f + cachedPcEnergy * 0.34f)
+
+        for (b in 0 until BARS) {
+            val u = b.toFloat() / (BARS - 1)
+            val bassWeight = exp(-((u - 0.08f) / 0.13f).pow(2))
+            val lowMidWeight = exp(-((u - 0.28f) / 0.19f).pow(2))
+            val highMidWeight = exp(-((u - 0.56f) / 0.22f).pow(2))
+            val airWeight = exp(-((u - 0.84f) / 0.20f).pow(2))
+
+            val ripple = 0.5f + 0.5f * sin(tSec * (3.1 + b * 0.23) + b * 0.78).toFloat()
+            val detail = 0.5f + 0.5f * cos(tSec * (5.4 + b * 0.17) - b * 1.13).toFloat()
+
+            val target = (
+                bassWeight * (0.28f + kick * 0.68f) +
+                lowMidWeight * (0.22f + kick * 0.24f + snare * 0.44f + ripple * 0.24f) +
+                highMidWeight * (0.16f + snare * 0.36f + ripple * 0.34f + detail * 0.16f) +
+                airWeight * (0.10f + hat * 0.42f + detail * 0.30f)
+            ) * drive
+
+            val clamped = target.coerceIn(0f, 0.96f)
+            val cur = pcSmoothBars[b]
+            pcSmoothBars[b] = cur + (clamped - cur) * (if (clamped > cur) 0.58f else 0.26f)
+            rawBars[b] = pcSmoothBars[b]
+        }
+
+        for (b in 0 until BARS) {
+            val p = rawBars[(b - 1).coerceAtLeast(0)]
+            val c = rawBars[b]
+            val nx = rawBars[(b + 1).coerceAtMost(BARS - 1)]
+            smoothBars[b] = p * 0.18f + c * 0.64f + nx * 0.18f
+        }
+
+        for (w in 0 until WAVE_POINTS) {
+            val x = w.toDouble() / WAVE_POINTS
+            val s1 = sin(x * 2.0 * PI * 2.0 + tSec * 14.0) * (0.26 + kick * 0.52)
+            val s2 = sin(x * 2.0 * PI * 5.0 - tSec * 23.0) * (0.12 + snare * 0.30)
+            val s3 = cos(x * 2.0 * PI * 11.0 + tSec * 37.0) * (0.06 + hat * 0.18)
+            rawWave[w] = ((s1 + s2 + s3) * drive).toFloat().coerceIn(-1.35f, 1.35f)
+        }
+
+        synchronized(ringLock) {
+            System.arraycopy(smoothBars, 0, ring[ringWrite], 0, BARS)
+            System.arraycopy(rawWave, 0, waveRing[ringWrite], 0, WAVE_POINTS)
+            ringTime[ringWrite] = nowElapsedMs
+            ringWrite = (ringWrite + 1) % RING_CAP
+            if (ringCount < RING_CAP) ringCount++ else ringRead = (ringRead + 1) % RING_CAP
+        }
+    }
 
     private fun startWorker() {
         workerJob?.cancel()
@@ -125,9 +271,24 @@ object AudioSpectrumBus {
             filled = 0
             lastStamped = -1.0
             sampleBuf.fill(0f)
+            pcSmoothBars.fill(0f)
             var metaTick = 0
             var cachedHwLeadMs = 45.0
             while (isActive && observers.get() > 0) {
+                if (PlaybackRouter.isPcRemote()) {
+                    val pc = PhoneConnectManager.state.value.pcState
+                    if (pc.isPlaying) {
+                        val nowEl = SystemClock.elapsedRealtime()
+                        if (nowEl - lastRemotePushMs > 350L) {
+                            synthesizePcFrame(pc, nowEl)
+                        }
+                        delay(22L)
+                    } else {
+                        pcSmoothBars.fill(0f)
+                        delay(120L)
+                    }
+                    continue
+                }
                 if (NativeAudioEngine.loaded) {
                     val refreshMeta = (metaTick++ and 7) == 0
                     if (refreshMeta) {

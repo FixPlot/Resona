@@ -185,6 +185,19 @@ private class LyricsClockState(initialMs: Long) {
     }
 }
 
+private fun currentActiveLyricsPosMs(): Long {
+    val conn = PhoneConnectManager.state.value
+    if (!JamManager.state.value.isActive && conn.controlPcMode && conn.pcConnected) {
+        val pc = conn.pcState
+        val elapsed = if (pc.isPlaying && pc.syncedAtMs > 0L) {
+            (System.currentTimeMillis() - pc.syncedAtMs).coerceIn(0L, 4000L)
+        } else 0L
+        val pos = pc.posMs + elapsed
+        return if (pc.durMs > 0L) pos.coerceIn(0L, pc.durMs) else pos.coerceAtLeast(0L)
+    }
+    return DjEngine.currentPositionMs()
+}
+
 @Composable
 private fun rememberLyricsClock(
     trackId: Long,
@@ -194,32 +207,54 @@ private fun rememberLyricsClock(
     offsetMs: Long
 ): LyricsClockState {
     val curOffset by rememberUpdatedState(offsetMs)
-    val clock = remember(trackId) {
-        LyricsClockState((DjEngine.currentPositionMs() - curOffset).coerceAtLeast(0L))
+    val conn by PhoneConnectManager.state.collectAsState()
+    val jam by JamManager.state.collectAsState()
+    val isPcRemote = !jam.isActive && conn.controlPcMode && conn.pcConnected
+
+    val clock = remember(trackId, isPcRemote) {
+        LyricsClockState((currentActiveLyricsPosMs() - curOffset).coerceAtLeast(0L))
     }
     val playingState by rememberUpdatedState(isPlaying)
 
-    LaunchedEffect(trackId, offsetMs) {
-        clock.snap((DjEngine.currentPositionMs() - offsetMs).coerceAtLeast(0L))
+    LaunchedEffect(trackId, offsetMs, isPcRemote) {
+        clock.snap((currentActiveLyricsPosMs() - offsetMs).coerceAtLeast(0L))
     }
 
-    LaunchedEffect(trackId, isSynced) {
+    LaunchedEffect(trackId, isSynced, isPcRemote) {
         if (!isSynced) return@LaunchedEffect
-        clock.snap((DjEngine.currentPositionMs() - curOffset).coerceAtLeast(0L))
+        clock.snap((currentActiveLyricsPosMs() - curOffset).coerceAtLeast(0L))
 
-        DjEngine.playbackPosMs.collect { enginePos ->
-            val targetPos = (enginePos - curOffset).coerceAtLeast(0L)
-            val diff = targetPos - clock.posMs.longValue
-            if (!playingState || abs(diff) > 220L) {
-                clock.snap(targetPos)
-            } else if (abs(diff) > 16L) {
-                clock.anchorPosMs = clock.posMs.longValue + (diff * 0.42f).toLong()
-                clock.anchorNs = System.nanoTime()
+        if (isPcRemote) {
+            PhoneConnectManager.state.collect { c ->
+                val pc = c.pcState
+                val el = if (pc.isPlaying && pc.syncedAtMs > 0L) {
+                    (System.currentTimeMillis() - pc.syncedAtMs).coerceIn(0L, 4000L)
+                } else 0L
+                val rawPos = (pc.posMs + el).let { if (pc.durMs > 0L) it.coerceIn(0L, pc.durMs) else it.coerceAtLeast(0L) }
+                val targetPos = (rawPos - curOffset).coerceAtLeast(0L)
+                val diff = targetPos - clock.posMs.longValue
+                if (!playingState || abs(diff) > 320L) {
+                    clock.snap(targetPos)
+                } else if (abs(diff) > 28L) {
+                    clock.anchorPosMs = clock.posMs.longValue + (diff * 0.40f).toLong()
+                    clock.anchorNs = System.nanoTime()
+                }
+            }
+        } else {
+            DjEngine.playbackPosMs.collect { enginePos ->
+                val targetPos = (enginePos - curOffset).coerceAtLeast(0L)
+                val diff = targetPos - clock.posMs.longValue
+                if (!playingState || abs(diff) > 220L) {
+                    clock.snap(targetPos)
+                } else if (abs(diff) > 16L) {
+                    clock.anchorPosMs = clock.posMs.longValue + (diff * 0.42f).toLong()
+                    clock.anchorNs = System.nanoTime()
+                }
             }
         }
     }
 
-    LaunchedEffect(trackId, isPlaying, isSynced, isRichSynced) {
+    LaunchedEffect(trackId, isPlaying, isSynced, isRichSynced, isPcRemote) {
         if (!isPlaying || !isSynced) return@LaunchedEffect
         clock.anchorPosMs = clock.posMs.longValue
         clock.anchorNs = System.nanoTime()
@@ -450,7 +485,8 @@ internal fun SpicyLyricsLinesView(
                     clearBlur = clearAllBlur,
                     posState = smoothPos,
                     onClick = {
-                        if (lyrics.isSynced && line.startMs >= 0L && !DjEngine.state.value.isMixing) {
+                        val mixingNow = if (PlaybackRouter.isPcRemote()) PhoneConnectManager.state.value.pcState.isMixing else DjEngine.state.value.isMixing
+                        if (lyrics.isSynced && line.startMs >= 0L && !mixingNow) {
                             Haptics.tick(ctx, view)
                             userBrowsing = false
                             resumeAutoScrollAt = 0L

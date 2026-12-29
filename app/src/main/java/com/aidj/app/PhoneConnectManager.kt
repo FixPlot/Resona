@@ -399,6 +399,10 @@ object PhoneConnectManager {
                         r.body?.string().orEmpty()
                     }
                     val o = JSONObject(body)
+                    o.optJSONArray("spectrum")?.takeIf { it.length() >= 8 }?.let { sArr ->
+                        val bars = FloatArray(sArr.length()) { i -> sArr.optDouble(i, 0.0).toFloat() }
+                        AudioSpectrumBus.pushRemoteBars(bars)
+                    }
                     val tr = o.optJSONObject("track")
                     val tid = tr?.optLong("id", 0L) ?: 0L
                     if (tid != 0L && tid != lastArtId) {

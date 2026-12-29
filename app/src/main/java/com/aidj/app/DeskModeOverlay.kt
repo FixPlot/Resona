@@ -496,7 +496,7 @@ internal fun DeskModeOverlay(
 
                                 DeskPanelMode.LYRICS -> {
                                     DeskLiveLyricsPane(
-                                        lyrics = if (isPcRemote) null else lyrics,
+                                        lyrics = lyrics,
                                         track = effTrack,
                                         theme = theme,
                                         isPlaying = effPlaying && isForeground,

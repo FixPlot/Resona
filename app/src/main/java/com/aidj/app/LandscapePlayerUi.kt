@@ -623,8 +623,7 @@ internal fun LandscapePlayerView(
                             onDragEnd = {
                                 if (dy < -80f) onOpenLibrary()
                                 else if (dy > 80f) {
-                                    if (unified.isPcRemote) AppToast.show(if (s.isEn) "Lyrics are available on phone playback" else "Тексты доступны при игре на телефоне")
-                                    else { Haptics.tick(ctx, view); onToggleInlineLyrics() }
+                                    { Haptics.tick(ctx, view); onToggleInlineLyrics() }
                                 }
                             }
                         )
