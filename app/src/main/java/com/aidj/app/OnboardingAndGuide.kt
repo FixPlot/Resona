@@ -37,6 +37,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 
 object TourAnchors {
@@ -336,8 +337,8 @@ fun OnboardingOverlay(
                             )
                             Spacer(Modifier.height(6.dp))
                             Text(
-                                if (en) "Hi-Res local player with C++ 64-bit DSP,\nAuto-Mix DJ engine and Spicy Lyrics"
-                                else "Локальный плеер с C++ 64-bit DSP,\nумным Auto-Mix и послоговыми текстами",
+                                if (en) "Offline Hi-Res player with C++ 64-bit DSP,\nDaylist, Auto-Mix and Spicy Lyrics"
+                                else "Офлайн Hi-Res плеер с C++ 64-bit DSP,\nDaylist, Auto-Mix и послоговыми текстами",
                                 color = rc.ink.copy(alpha = 0.68f),
                                 fontSize = 13.5.sp,
                                 lineHeight = 20.sp,
@@ -346,7 +347,7 @@ fun OnboardingOverlay(
 
                             Spacer(Modifier.height(18.dp))
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                                listOf("64-bit DSP", "Auto-Mix", "Spicy Lyrics").forEach { tag ->
+                                listOf("64-bit DSP", "Daylist", "Auto-Mix", "Spicy Lyrics").forEach { tag ->
                                     Box(
                                         Modifier
                                             .clip(RoundedCornerShape(50))
@@ -627,9 +628,11 @@ private fun LanguageChoiceCard(
     }
 }
 
+enum class TourTargetScreen { PLAYER, LIBRARY_HOME, LIBRARY_TRACKS, EQUALIZER }
+
 private data class SpotlightStep(
     val anchorKey: String,
-    val isEqualizer: Boolean,
+    val screen: TourTargetScreen,
     val cornerDp: Float,
     val padDp: Float,
     val sectionRu: String,
@@ -639,96 +642,121 @@ private data class SpotlightStep(
     val descRu: String,
     val descEn: String,
     val holdHintRu: String? = null,
-    val holdHintEn: String? = null
+    val holdHintEn: String? = null,
+    val optional: Boolean = false
 )
 
 private val SPOTLIGHT_STEPS = listOf(
     SpotlightStep(
-        anchorKey = "cover", isEqualizer = false, cornerDp = 24f, padDp = 4f,
+        anchorKey = "cover", screen = TourTargetScreen.PLAYER, cornerDp = 24f, padDp = 4f,
         sectionRu = "ПЛЕЕР", sectionEn = "PLAYER",
         titleRu = "Жесты по обложке", titleEn = "Cover Artwork Gestures",
-        descRu = "Свайпай влево или вправо для смены трека. Свайп вверх открывает Библиотеку, а свайп вниз — Тексты песен.",
-        descEn = "Swipe left or right to switch tracks. Swipe up for Library, or swipe down for Lyrics.",
-        holdHintRu = "Кнопки в углу обложки: послоговые тексты и инфо о треке",
-        holdHintEn = "Corner icons open syllable lyrics and track details"
+        descRu = "Свайпай влево или вправо для смены трека. Свайп вверх открывает Библиотеку, а свайп вниз — послоговые тексты.",
+        descEn = "Swipe left or right to switch tracks. Swipe up for Library, or swipe down for synced lyrics.",
+        holdHintRu = "Кнопки в углу обложки: тексты и инфо о треке (включая Valence и теги настроения)",
+        holdHintEn = "Corner buttons open lyrics and track info (including Valence & mood editor)"
     ),
     SpotlightStep(
-        anchorKey = "vibe", isEqualizer = false, cornerDp = 26f, padDp = 5f,
+        anchorKey = "vibe", screen = TourTargetScreen.PLAYER, cornerDp = 26f, padDp = 5f,
         sectionRu = "ПЛЕЕР", sectionEn = "PLAYER",
         titleRu = "Вайб, AI DJ и Радио", titleEn = "Vibe, AI DJ & Radio",
-        descRu = "Короткий тап резко меняет волну и подбирает свежий контрастный трек.",
+        descRu = "Короткий тап резко меняет волну и подбирает свежий контрастный трек под настроение.",
         descEn = "Tap to shift the vibe and jump into a fresh contrasting track.",
-        holdHintRu = "Зажать: текстовый/голосовой запрос AI DJ и Discovery Радио",
-        holdHintEn = "Hold: open AI DJ request prompt & Discovery Radio"
+        holdHintRu = "Зажать: запрос к AI DJ (по жанру, артисту или настроению) и Discovery Радио",
+        holdHintEn = "Hold: open AI DJ mood/vibe requests & Discovery Radio",
+        optional = true
     ),
     SpotlightStep(
-        anchorKey = "fav", isEqualizer = false, cornerDp = 26f, padDp = 5f,
+        anchorKey = "fav", screen = TourTargetScreen.PLAYER, cornerDp = 26f, padDp = 5f,
         sectionRu = "ПЛЕЕР", sectionEn = "PLAYER",
         titleRu = "Избранное и плейлисты", titleEn = "Favorites & Playlists",
         descRu = "Один тап добавляет или убирает текущий трек из Избранного.",
         descEn = "Tap to add or remove the current track from Favorites.",
         holdHintRu = "Зажать: сразу добавить трек в любой свой плейлист",
-        holdHintEn = "Hold: add this track directly to any custom playlist"
+        holdHintEn = "Hold: add this track directly to any custom playlist",
+        optional = true
     ),
     SpotlightStep(
-        anchorKey = "queue", isEqualizer = false, cornerDp = 20f, padDp = 6f,
+        anchorKey = "queue", screen = TourTargetScreen.PLAYER, cornerDp = 20f, padDp = 6f,
         sectionRu = "ПЛЕЕР", sectionEn = "PLAYER",
         titleRu = "Счётчик и очередь", titleEn = "Play Queue",
-        descRu = "Показывает позицию в текущей очереди или плейлисте. Тап открывает список следующих треков, где их можно двигать и удалять.",
-        descEn = "Shows your position in the active queue or playlist. Tap to reorder, jump or rebuild upcoming tracks."
+        descRu = "Показывает позицию в текущей очереди. Тап открывает список следующих треков, где их можно переставлять и удалять.",
+        descEn = "Shows your position in the active queue. Tap to reorder, jump or rebuild upcoming tracks.",
+        optional = true
     ),
     SpotlightStep(
-        anchorKey = "sleep", isEqualizer = false, cornerDp = 26f, padDp = 5f,
+        anchorKey = "sleep", screen = TourTargetScreen.PLAYER, cornerDp = 26f, padDp = 5f,
         sectionRu = "ПЛЕЕР", sectionEn = "PLAYER",
         titleRu = "Таймер сна", titleEn = "Sleep Timer",
-        descRu = "Гибкий таймер: в заданное время, через любые часы/минуты, до конца трека, плейлиста или очереди — с 10с плавным затуханием.",
-        descEn = "Flexible timer: at a chosen clock time, after custom hours/minutes, or at end of track, playlist or queue with 10s fade-out.",
+        descRu = "Гибкий таймер: в заданное время, через минуты или до конца трека/очереди — с плавным 10с затуханием.",
+        descEn = "Flexible timer: at a clock time, custom duration, or end of track/queue with a 10s fade-out.",
         holdHintRu = "Зажать при активном таймере: мгновенный сброс",
-        holdHintEn = "Hold while active: cancel timer immediately"
+        holdHintEn = "Hold while active: cancel timer immediately",
+        optional = true
     ),
     SpotlightStep(
-        anchorKey = "shuffle", isEqualizer = false, cornerDp = 26f, padDp = 5f,
+        anchorKey = "shuffle", screen = TourTargetScreen.PLAYER, cornerDp = 26f, padDp = 5f,
         sectionRu = "ПЛЕЕР", sectionEn = "PLAYER",
-        titleRu = "Шафл, Повтор и Auto-Mix", titleEn = "Shuffle, Repeat & Auto-Mix",
-        descRu = "Короткий тап переключает порядок: По порядку → Шафл → Умный шафл (по BPM и ключу).",
-        descEn = "Tap cycles: In Order → Shuffle → Smart Shuffle (matched by BPM & key).",
+        titleRu = "Умный шафл и Auto-Mix", titleEn = "Smart Shuffle & Auto-Mix",
+        descRu = "Тап переключает: По порядку → Шафл → Умный шафл (учитывает TasteGraph, BPM, ключ и эмоциональный Valence).",
+        descEn = "Tap cycles: In Order → Shuffle → Smart Shuffle (powered by TasteGraph, BPM, key & mood valence).",
         holdHintRu = "Зажать: Повтор трека, вкл/выкл Auto-Mix и «Свести сейчас»",
-        holdHintEn = "Hold: Repeat Track, Auto-Mix toggle & Mix Now"
+        holdHintEn = "Hold: Repeat Track, Auto-Mix toggle & Mix Now",
+        optional = true
     ),
     SpotlightStep(
-        anchorKey = "wave", isEqualizer = false, cornerDp = 20f, padDp = 3f,
+        anchorKey = "wave", screen = TourTargetScreen.PLAYER, cornerDp = 20f, padDp = 3f,
         sectionRu = "ПЛЕЕР", sectionEn = "PLAYER",
-        titleRu = "Лента-волна Poweramp", titleEn = "Poweramp Tape Waveform",
-        descRu = "Тяни волну пальцем влево или вправо для точной перемотки до секунды. По центру — Play/Pause, по краям — пред./след. трек.",
-        descEn = "Drag the moving waveform left or right for exact seeking. Center pill toggles Play/Pause; side icons skip tracks."
+        titleRu = "Лента-волна", titleEn = "Tape Waveform",
+        descRu = "Тяни волну пальцем влево или вправо для точной перемотки до секунды. По центру — Play/Pause, по краям — переключение треков.",
+        descEn = "Drag the moving waveform left or right for exact seeking. Center toggles Play/Pause; side buttons skip tracks."
     ),
     SpotlightStep(
-        anchorKey = "nav", isEqualizer = false, cornerDp = 16f, padDp = 2f,
+        anchorKey = "nav", screen = TourTargetScreen.PLAYER, cornerDp = 16f, padDp = 2f,
         sectionRu = "НАВИГАЦИЯ", sectionEn = "NAVIGATION",
-        titleRu = "Нижняя панель", titleEn = "Bottom Navigation",
-        descRu = "Библиотека, 64-битный Эквалайзер, Поиск и Настройки. На всех экранах над панелью остаётся свайпаемый мини-плеер.",
-        descEn = "Library, 64-bit Equalizer, Search and Settings. A swipeable mini-player stays pinned above on every screen.",
+        titleRu = "Нижняя панель и «Назад»", titleEn = "Bottom Bar & Back History",
+        descRu = "Библиотека, 64-битный Эквалайзер, Поиск и Настройки. У каждого раздела своя история «Назад», а на плеере — защита от случайного выхода.",
+        descEn = "Library, 64-bit Equalizer, Search and Settings. Each section keeps its own Back history, with double-back exit guard.",
         holdHintRu = "Зажать иконку меню справа: быстрый вход в тему и внешний вид",
         holdHintEn = "Hold the menu icon on the right: jump straight to Theme settings"
     ),
     SpotlightStep(
-        anchorKey = "eq_pills", isEqualizer = true, cornerDp = 22f, padDp = 5f,
+        anchorKey = "lib_daylist", screen = TourTargetScreen.LIBRARY_HOME, cornerDp = 18f, padDp = 4f,
+        sectionRu = "БИБЛИОТЕКА", sectionEn = "LIBRARY",
+        titleRu = "Главная и офлайн Daylist", titleEn = "Home & Offline Daylist",
+        descRu = "Быстрые плитки, недавние треки, чипы настроений и личный Daylist, который сам меняется 6 раз в день по твоей истории и вкусу — полностью офлайн.",
+        descEn = "Quick tiles, recents, mood chips, and a personal Daylist that updates across 6 daily slots from your local taste — 100% offline.",
+        holdHintRu = "Нажми на Daylist, чтобы открыть все 30 треков и сохранить удачный сет кнопкой «+»",
+        holdHintEn = "Tap Daylist to browse all 30 tracks and save your favorite mix with '+'",
+        optional = true
+    ),
+    SpotlightStep(
+        anchorKey = "lib_tracks_bar", screen = TourTargetScreen.LIBRARY_TRACKS, cornerDp = 14f, padDp = 4f,
+        sectionRu = "БИБЛИОТЕКА", sectionEn = "LIBRARY",
+        titleRu = "Пинч-зум и сортировка", titleEn = "Pinch-to-Zoom & Sorting",
+        descRu = "Своди и разводи двумя пальцами на любом списке треков, чтобы плавно переключаться между 6 масштабами — от компактного списка в 2 колонки до крупной сетки обложек.",
+        descEn = "Pinch with two fingers on any track list to switch between 6 layouts — from 2-column compact text to large artwork grids.",
+        holdHintRu = "Кнопка сетки справа переключает масштаб одной рукой",
+        holdHintEn = "Tap the grid pill on the right to cycle layouts one-handed"
+    ),
+    SpotlightStep(
+        anchorKey = "eq_pills", screen = TourTargetScreen.EQUALIZER, cornerDp = 22f, padDp = 5f,
         sectionRu = "ЭКВАЛАЙЗЕР · C++ DSP", sectionEn = "EQUALIZER · C++ DSP",
         titleRu = "Лимитер, Тембр и EQ", titleEn = "Limiter, Tone & EQ",
         descRu = "Включай отдельно Лимитер (защита от хрипа на любом бусте), ручки Бас/Верха и сам 64-битный эквалайзер.",
         descEn = "Toggle Lookahead Limiter (zero clipping), Bass/Treble tone shelves, and the 64-bit equalizer independently."
     ),
     SpotlightStep(
-        anchorKey = "eq_bank", isEqualizer = true, cornerDp = 16f, padDp = 3f,
+        anchorKey = "eq_bank", screen = TourTargetScreen.EQUALIZER, cornerDp = 16f, padDp = 3f,
         sectionRu = "ЭКВАЛАЙЗЕР · C++ DSP", sectionEn = "EQUALIZER · C++ DSP",
         titleRu = "Точная настройка полос", titleEn = "Precision Band Control",
-        descRu = "Веди пальцем прямо по полосам, чтобы нарисовать кривую. Доступен Графический (10 полос) и Параметрик с импортом Poweramp/AutoEQ.",
-        descEn = "Drag across faders to sculpt your curve. Switch between 10-band Graphic and Parametric with Poweramp/AutoEQ import.",
+        descRu = "Веди пальцем прямо по полосам, чтобы нарисовать кривую. Доступен Графический (10 полос) и Параметрик (до 32 полос) с импортом JSON/AutoEQ.",
+        descEn = "Drag across faders to sculpt your curve. Switch between 10-band Graphic and 32-band Parametric with JSON/AutoEQ import.",
         holdHintRu = "Двойной тап по полосе — сброс в 0 dB · Тап по цифре — ручной ввод",
         holdHintEn = "Double-tap a fader to reset to 0 dB · Tap any value badge to type exact numbers"
     ),
     SpotlightStep(
-        anchorKey = "eq_tabs", isEqualizer = true, cornerDp = 24f, padDp = 5f,
+        anchorKey = "eq_tabs", screen = TourTargetScreen.EQUALIZER, cornerDp = 24f, padDp = 5f,
         sectionRu = "ЭКВАЛАЙЗЕР · C++ DSP", sectionEn = "EQUALIZER · C++ DSP",
         titleRu = "Динамика и DVC", titleEn = "Dynamics & DVC",
         descRu = "Свайпни на вторую вкладку: там Компрессор, баланс, усиление выхода и DVC — обход системных эффектов Android.",
@@ -740,7 +768,7 @@ private val SPOTLIGHT_STEPS = listOf(
 fun SpotlightTourOverlay(
     accent: Color,
     coverCornerDp: Float = 22f,
-    onSwitchScreen: (isEqualizer: Boolean) -> Unit,
+    onSwitchScreen: (TourTargetScreen) -> Unit,
     onClose: () -> Unit
 ) {
     val rc = LocalResonaColors.current
@@ -750,11 +778,21 @@ fun SpotlightTourOverlay(
     val density = LocalDensity.current
 
     var index by remember { mutableIntStateOf(0) }
+    var lastDir by remember { mutableIntStateOf(1) }
     val step = SPOTLIGHT_STEPS[index]
 
     LaunchedEffect(index) {
-        if (step.isEqualizer) TourAnchors.requestedEqPage.intValue = 0
-        onSwitchScreen(step.isEqualizer)
+        if (step.screen == TourTargetScreen.EQUALIZER) TourAnchors.requestedEqPage.intValue = 0
+        onSwitchScreen(step.screen)
+        if (step.optional) {
+            delay(230L)
+            if (TourAnchors.rects[step.anchorKey] == null) {
+                val next = index + lastDir
+                if (next in SPOTLIGHT_STEPS.indices) index = next
+                else if (lastDir > 0) onClose()
+                else index = 0
+            }
+        }
     }
     DisposableEffect(Unit) {
         TourAnchors.isTracking = true
@@ -793,9 +831,9 @@ fun SpotlightTourOverlay(
         val targetRect = rawRect?.let {
             val l = (it.left - padPx).coerceIn(safeMargin, (screenW - safeMargin - 24f).coerceAtLeast(safeMargin))
             val r = (it.right + padPx).coerceIn(l + 16f, (screenW - safeMargin).coerceAtLeast(l + 16f))
-            val t = (it.top - padPx).coerceIn(safeMargin, (screenH - safeMargin - 24f).coerceAtLeast(safeMargin))
-            val b = (it.bottom + padPx).coerceIn(t + 16f, (screenH - safeMargin).coerceAtLeast(t + 16f))
-            Rect(l, t, r, b)
+            val tTop = (it.top - padPx).coerceIn(safeMargin, (screenH - safeMargin - 24f).coerceAtLeast(safeMargin))
+            val bBot = (it.bottom + padPx).coerceIn(tTop + 16f, (screenH - safeMargin).coerceAtLeast(tTop + 16f))
+            Rect(l, tTop, r, bBot)
         }
 
         val desiredCornerDp = if (step.anchorKey == "cover") (coverCornerDp + 2f) else step.cornerDp
@@ -941,7 +979,7 @@ fun SpotlightTourOverlay(
                 ) {
                     if (index > 0) {
                         OutlinedButton(
-                            onClick = { Haptics.tick(ctx, view); index-- },
+                            onClick = { Haptics.tick(ctx, view); lastDir = -1; index-- },
                             shape = RoundedCornerShape(12.dp),
                             contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
                             modifier = Modifier.height(40.dp)
@@ -952,7 +990,7 @@ fun SpotlightTourOverlay(
                     Button(
                         onClick = {
                             Haptics.snap(ctx, view)
-                            if (isLast) onClose() else index++
+                            if (isLast) onClose() else { lastDir = 1; index++ }
                         },
                         colors = ButtonDefaults.buttonColors(containerColor = accent),
                         shape = RoundedCornerShape(12.dp),

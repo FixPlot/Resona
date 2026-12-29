@@ -2,14 +2,15 @@
 
 # Resona
 
-**Open-source Android local music player with a custom C++ 64-bit DSP engine, Auto-Mix DJ transitions, syllable-synced lyrics, and ListenBrainz charts.**
+**Open-source, offline-first Android music player with a custom C++ 64-bit DSP engine, Auto-Mix DJ transitions, offline Daylist, syllable-synced lyrics, and rich audio personalization.**
 
 [![Latest Release](https://img.shields.io/github/v/release/FixPlot/Resona?style=for-the-badge&color=38bdf8)](https://github.com/FixPlot/Resona/releases/latest)
+[![Telegram](https://img.shields.io/badge/Telegram-@resona__player-26A5E4?style=for-the-badge&logo=telegram&logoColor=white)](https://t.me/resona_player)
 [![Android](https://img.shields.io/badge/Android-8.0%2B-34d399?style=for-the-badge&logo=android&logoColor=white)](https://github.com/FixPlot/Resona/releases)
 [![Kotlin & C++](https://img.shields.io/badge/Kotlin%20%2B%20C%2B%2B17-7f52ff?style=for-the-badge)](https://github.com/FixPlot/Resona)
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-f59e0b?style=for-the-badge)](LICENSE)
 
-[Download APK](https://github.com/FixPlot/Resona/releases/latest) · [Features](#-features) · [Audio Engine](#-audio-engine--dsp) · [Build from Source](#-build-from-source)
+[Download APK](https://github.com/FixPlot/Resona/releases/latest) · [Telegram Channel](https://t.me/resona_player) · [Features](#features) · [Audio Engine](#audio-engine--dsp) · [Build from Source](#build-from-source)
 
 </div>
 
@@ -21,7 +22,7 @@
   <img src="screenshots/player.jpg" width="23%" alt="Player" />
   <img src="screenshots/eq.jpg" width="23%" alt="64-bit Equalizer" />
   <img src="screenshots/lyrics.jpg" width="23%" alt="Syllable Lyrics" />
-  <img src="screenshots/stats.jpg" width="23%" alt="ListenBrainz Stats" />
+  <img src="screenshots/stats.jpg" width="23%" alt="Listening Stats" />
 </p>
 
 ---
@@ -34,28 +35,32 @@
 * **Graphic & Parametric Equalizer** — 10-band graphic and up to 32-band parametric EQ with **Classic (RBJ)** and **Analog (Vicanek)** filter curves, live 120Hz mirrored spectrum, and **Poweramp JSON / AutoEQ `.txt`** preset import.
 * **Dynamics, Limiter & DVC** — soft-knee compressor with live GR meter, true-peak lookahead limiter, auto-preamp headroom, Direct Volume Control (system FX bypass + dynamic float headroom), and automatic per-device profiles (Speaker / Wired / Bluetooth).
 
-### DJ Mixer & Smart Library
-* **Auto-Mix Engine** — dual-deck transitions with beat-phase alignment, tempo matching, Bass Swap, HPF/LPF filter sweeps, dub echo tails, and integrated LUFS loudness normalization.
-* **On-Device Audio Analyzer** — automatically extracts BPM, Camelot harmonic key, energy, LUFS, cue points, and 240-bar waveforms right on your phone.
-* **Library & Playlists** — Tracks smart hub (New, Recently Played, Unplayed, Forgotten, Top 100), Artists with fetched avatars, Albums, Genres, Folders, Favorites, custom playlists, and `.m3u8` support.
+### Smart Library, Daylist & Auto-Mix
+* **Offline Daylist & Home Hub** — personalized time-of-day mixes across 6 daily slots built offline from your listening history, TasteGraph, genres, and track moods, with one-tap save as playlist.
+* **Pinch-to-Zoom Track Lists** — two-finger pinch smoothly switches between 6 layouts (from 2-column compact lists to large artwork grids), plus instant fast-scroll and custom `.m3u8` / in-app playlists.
+* **TasteGraph & Smart Shuffle** — offline track-relation graph, time-of-day taste profile, session steering, and 36-hour anti-repeat cooldown.
+* **Auto-Mix DJ Engine** — dual-deck transitions with beat-phase alignment, tempo matching, Bass Swap, HPF/LPF filter sweeps, dub echo tails, and integrated LUFS loudness normalization.
+* **On-Device Audio Analyzer** — extracts BPM, Camelot harmonic key, energy, LUFS, cue points, and 240-bar waveforms locally on your device.
+* **Track Moods & Valence (21 tags)** — view and manually edit each track's emotional valence and mood tags (or apply artist-wide with overwrite lock), with optional batch AI indexing from cached lyrics.
 
-### Lyrics & Personalization
-* **Spicy Lyrics** — word- and syllable-synced canvas lyrics with background vocals, elastic cascade scroll, fluid cover artwork background, `.lrc` / `.ttml` import, and optional AI translation with word-by-word breakdown.
-* **Poweramp-Style Tape Waveform** — smooth moving waveform scrubbing, classic waveform mode, Cover / Material You / AMOLED palettes, customizable blur & bottom gradient, and a flexible Sleep Timer (clock time, custom duration, end of track/playlist/queue with 10s fade-out).
+### Lyrics, Visuals & Navigation
+* **Spicy Lyrics** — word- and syllable-synced canvas lyrics with background vocals, elastic cascade scroll, fluid artwork background, built-in `.lrc` / `.ttml` editor & import, and optional AI translation.
+* **Visualizers & Themes** — live visualizers (background, immersive stage, and Desk Mode), moving Tape / Static / Squiggly / Minimal waveforms, Cover / Material You / AMOLED / Monochrome palettes, custom app icon & name, and per-section Back navigation with double-back exit protection.
 
 ### Optional Integrations (100% Offline-First)
-Resona works completely offline out of the box. All online features are optional:
-* **ListenBrainz** — native scrobbling with offline queue + Pano-style Scrobbles feed, period charts (1 week to Overall), listening activity graph, and genre tag cloud.
-* **Voice AI DJ (Deck C)** — optional radio host powered by Gemini + Gemini TTS / Edge Neural TTS / local Android TTS with broadcast voice EQ & compression and text/voice vibe requests.
-* **Discovery Radio & PC Connect** — mix similar tracks into Auto-Mix or stream your phone's FLAC library over local Wi-Fi.
+Resona works completely offline out of the box — no account, no subscription, and no API keys required. Optional features include:
+* **Local Listening Stats & ListenBrainz** — full on-device playback charts & history plus optional ListenBrainz scrobbling.
+* **Discovery Radio & Plugins** — mix similar tracks into Auto-Mix via NewPipeExtractor + YT Music Automix, with extensible companion APK plugin support.
+* **Voice AI DJ (Deck C)** — optional radio host supporting Gemini, OpenAI, Claude, and OpenAI-compatible proxies with mood-aware text/voice requests and neural/local TTS.
+* **PC Connect & Jam** — stream and control playback across devices over local Wi-Fi.
 * **Backup & In-App Updates** — single-file `.json` backup/restore (with optional API key stripping) and built-in GitHub Releases updater.
 
 ---
 
 ## Installation
 
-1. Download the latest `Resona-v*.apk` from [**GitHub Releases**](https://github.com/FixPlot/Resona/releases/latest).
-2. Install the APK on Android 8.0+ (arm64-v8a / armeabi-v7a).
+1. Download the latest `Resona-v*.apk` from [**GitHub Releases**](https://github.com/FixPlot/Resona/releases/latest) or the [**Telegram channel**](https://t.me/resona_player).
+2. Install the APK on Android 8.0+ (`arm64-v8a` / `armeabi-v7a`).
 3. Future updates can be downloaded and installed directly inside **Settings → Backup & Updates**.
 
 ---

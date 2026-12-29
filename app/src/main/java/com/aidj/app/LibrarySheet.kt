@@ -574,7 +574,7 @@ fun LibraryScreenContent(
                     val zoomLevel by TrackZoomStore.levelState
                     LaunchedEffect(Unit) { TrackZoomStore.ensureInit(ctx) }
                     Row(
-                        Modifier.fillMaxWidth().padding(bottom = 8.dp),
+                        Modifier.fillMaxWidth().padding(bottom = 8.dp).tourTarget("lib_tracks_bar"),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {

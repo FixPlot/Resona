@@ -1190,6 +1190,7 @@ private fun HomeDaylistCard(
     Box(
         Modifier
             .fillMaxWidth()
+            .tourTarget("lib_daylist")
             .clip(RoundedCornerShape(18.dp))
             .background(Brush.linearGradient(listOf(slot.gradStart, slot.gradMid, slot.gradEnd)))
             .border(0.8.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(18.dp))

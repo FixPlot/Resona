@@ -1461,8 +1461,21 @@ CompositionLocalProvider(LocalResonaColors provides dockResonaColors) {
                 SpotlightTourOverlay(
                     accent = accent,
                     coverCornerDp = theme.coverCornerDp,
-                    onSwitchScreen = { isEq ->
-                        activeScreen = if (isEq) ActiveScreen.EQUALIZER else ActiveScreen.PLAYER
+                    onSwitchScreen = { target ->
+                        when (target) {
+                            TourTargetScreen.PLAYER -> activeScreen = ActiveScreen.PLAYER
+                            TourTargetScreen.LIBRARY_HOME -> {
+                                UiSessionState.libDrillState.value = null
+                                UiSessionState.libCategoryState.value = LibCategory.HOME
+                                activeScreen = ActiveScreen.LIBRARY
+                            }
+                            TourTargetScreen.LIBRARY_TRACKS -> {
+                                UiSessionState.libDrillState.value = null
+                                UiSessionState.libCategoryState.value = LibCategory.TRACKS
+                                activeScreen = ActiveScreen.LIBRARY
+                            }
+                            TourTargetScreen.EQUALIZER -> activeScreen = ActiveScreen.EQUALIZER
+                        }
                     },
                     onClose = {
                         showSpotlightTour = false

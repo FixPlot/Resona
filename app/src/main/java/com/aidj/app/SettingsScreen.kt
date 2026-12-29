@@ -360,6 +360,8 @@ private fun SettingsRootMenu(
             lineHeight = 16.sp,
             modifier = Modifier.padding(horizontal = 6.dp)
         )
+        Spacer(Modifier.height(4.dp))
+        SettingsSocialLinksRow(accent = accent)
         Spacer(Modifier.height(8.dp + LocalMiniPlayerBottomInset.current))
     }
 }
@@ -1307,5 +1309,114 @@ private fun AppSystemSettingsContent(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun SettingsSocialLinksRow(accent: Color) {
+    val rc = LocalResonaColors.current
+    val ctx = LocalContext.current
+    val view = LocalView.current
+
+    fun openUrl(url: String) {
+        Haptics.tick(ctx, view)
+        runCatching {
+            val intent = android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url))
+                .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+            ctx.startActivity(intent)
+        }
+    }
+
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 6.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(
+            modifier = Modifier
+                .size(40.dp)
+                .clip(CircleShape)
+                .background(rc.cardBg)
+                .border(0.7.dp, rc.cardBorder, CircleShape)
+                .clickable { openUrl("https://github.com/FixPlot/Resona") },
+            contentAlignment = Alignment.Center
+        ) {
+            IconGitHubMark(rc.ink.copy(alpha = 0.86f), 20.dp)
+        }
+        Box(
+            modifier = Modifier
+                .size(40.dp)
+                .clip(CircleShape)
+                .background(rc.cardBg)
+                .border(0.7.dp, rc.cardBorder, CircleShape)
+                .clickable { openUrl("https://t.me/resona_player") },
+            contentAlignment = Alignment.Center
+        ) {
+            IconTelegramMark(accent, 19.dp)
+        }
+    }
+}
+
+@Composable
+private fun IconGitHubMark(tint: Color, size: Dp = 20.dp) {
+    androidx.compose.foundation.Canvas(Modifier.size(size)) {
+        val sx = this.size.width / 24f
+        val sy = this.size.height / 24f
+        val p = androidx.compose.ui.graphics.Path().apply {
+            moveTo(12f * sx, 2f * sy)
+            cubicTo(6.48f * sx, 2f * sy, 2f * sx, 6.48f * sy, 2f * sx, 12.02f * sy)
+            cubicTo(2f * sx, 16.44f * sy, 4.86f * sx, 20.20f * sy, 8.84f * sx, 21.52f * sy)
+            cubicTo(9.34f * sx, 21.61f * sy, 9.52f * sx, 21.30f * sy, 9.52f * sx, 21.04f * sy)
+            cubicTo(9.52f * sx, 20.80f * sy, 9.51f * sx, 20.17f * sy, 9.51f * sx, 19.34f * sy)
+            cubicTo(6.73f * sx, 19.94f * sy, 6.14f * sx, 17.99f * sy, 6.14f * sx, 17.99f * sy)
+            cubicTo(5.68f * sx, 16.84f * sy, 5.03f * sx, 16.53f * sy, 5.03f * sx, 16.53f * sy)
+            cubicTo(4.12f * sx, 15.91f * sy, 5.10f * sx, 15.92f * sy, 5.10f * sx, 15.92f * sy)
+            cubicTo(6.10f * sx, 15.99f * sy, 6.63f * sx, 16.95f * sy, 6.63f * sx, 16.95f * sy)
+            cubicTo(7.52f * sx, 18.48f * sy, 8.97f * sx, 18.04f * sy, 9.54f * sx, 17.78f * sy)
+            cubicTo(9.63f * sx, 17.14f * sy, 9.89f * sx, 16.70f * sy, 10.18f * sx, 16.45f * sy)
+            cubicTo(7.96f * sx, 16.19f * sy, 5.62f * sx, 15.33f * sy, 5.62f * sx, 11.49f * sy)
+            cubicTo(5.62f * sx, 10.40f * sy, 6.01f * sx, 9.51f * sy, 6.65f * sx, 8.81f * sy)
+            cubicTo(6.55f * sx, 8.55f * sy, 6.20f * sx, 7.53f * sy, 6.75f * sx, 6.16f * sy)
+            cubicTo(6.75f * sx, 6.16f * sy, 7.59f * sx, 5.89f * sy, 9.50f * sx, 7.18f * sy)
+            cubicTo(10.30f * sx, 6.96f * sy, 11.15f * sx, 6.84f * sy, 12.00f * sx, 6.84f * sy)
+            cubicTo(12.85f * sx, 6.84f * sy, 13.70f * sx, 6.96f * sy, 14.50f * sx, 7.18f * sy)
+            cubicTo(16.41f * sx, 5.89f * sy, 17.25f * sx, 6.15f * sy, 17.25f * sx, 6.15f * sy)
+            cubicTo(17.80f * sx, 7.53f * sy, 17.45f * sx, 8.55f * sy, 17.35f * sx, 8.81f * sy)
+            cubicTo(17.99f * sx, 9.51f * sy, 18.38f * sx, 10.40f * sy, 18.38f * sx, 11.49f * sy)
+            cubicTo(18.38f * sx, 15.34f * sy, 16.04f * sx, 16.19f * sy, 13.81f * sx, 16.44f * sy)
+            cubicTo(14.17f * sx, 16.75f * sy, 14.49f * sx, 17.36f * sy, 14.49f * sx, 18.29f * sy)
+            cubicTo(14.49f * sx, 19.63f * sy, 14.48f * sx, 20.71f * sy, 14.48f * sx, 21.04f * sy)
+            cubicTo(14.48f * sx, 21.31f * sy, 14.66f * sx, 21.62f * sy, 15.17f * sx, 21.52f * sy)
+            cubicTo(19.14f * sx, 20.20f * sy, 22f * sx, 16.44f * sy, 22f * sx, 12.02f * sy)
+            cubicTo(22f * sx, 6.48f * sy, 17.52f * sx, 2f * sy, 12f * sx, 2f * sy)
+            close()
+        }
+        drawPath(p, color = tint)
+    }
+}
+
+@Composable
+private fun IconTelegramMark(tint: Color, size: Dp = 19.dp) {
+    androidx.compose.foundation.Canvas(Modifier.size(size)) {
+        val sx = this.size.width / 24f
+        val sy = this.size.height / 24f
+        val p = androidx.compose.ui.graphics.Path().apply {
+            moveTo(21.2f * sx, 4.4f * sy)
+            lineTo(2.7f * sx, 11.5f * sy)
+            cubicTo(1.7f * sx, 11.9f * sy, 1.7f * sx, 12.5f * sy, 2.6f * sx, 12.8f * sy)
+            lineTo(7.3f * sx, 14.3f * sy)
+            lineTo(18.2f * sx, 7.4f * sy)
+            cubicTo(18.7f * sx, 7.1f * sy, 19.1f * sx, 7.3f * sy, 18.8f * sx, 7.6f * sy)
+            lineTo(9.9f * sx, 15.6f * sy)
+            lineTo(9.6f * sx, 20.2f * sy)
+            cubicTo(10.1f * sx, 20.2f * sy, 10.3f * sx, 20.0f * sy, 10.6f * sx, 19.7f * sy)
+            lineTo(12.9f * sx, 17.5f * sy)
+            lineTo(17.6f * sx, 20.9f * sy)
+            cubicTo(18.5f * sx, 21.4f * sy, 19.1f * sx, 21.1f * sy, 19.3f * sx, 20.1f * sy)
+            lineTo(22.4f * sx, 5.7f * sy)
+            cubicTo(22.7f * sx, 4.5f * sy, 22.0f * sx, 4.0f * sy, 21.2f * sx, 4.4f * sy)
+            close()
+        }
+        drawPath(p, color = tint)
     }
 }
