@@ -784,9 +784,6 @@ object BackupManager {
                 LibraryAiStore.update { cur -> cur.copy(apiKey = s.optString("libraryAiKey", cur.apiKey)) }
                 ThemeStore.update { cur -> cur.copy(spicyLyricsKey = s.optString("spicyLyricsKey", cur.spicyLyricsKey)) }
                 s.optJSONObject("lyricsTrKeys")?.let { LyricsTranslateStore.importSecretsJson(it) }
-                RadioStore.update { cur ->
-                    cur.copy(serverUrl = s.optString("radioServerUrl", cur.serverUrl), serverKey = s.optString("radioServerKey", cur.serverKey))
-                }
                 val u = s.optString("lfmUser", ""); val k = s.optString("lfmKey", "")
                 val sec = s.optString("lfmSecret", ""); val sk = s.optString("lfmSession", "")
                 if (u.isNotBlank() || k.isNotBlank() || sk.isNotBlank()) {

@@ -178,7 +178,7 @@ object RadioEngine {
         }
     }
 
-    private fun materializeFromPlugin(ctx: Context, got: PluginRadioTrackResult): Track? {
+    private suspend fun materializeFromPlugin(ctx: Context, got: PluginRadioTrackResult): Track? {
         val tid = stableRadioId(got.artist, got.title)
         val absId = abs(tid)
         val dir = cacheDir(ctx)

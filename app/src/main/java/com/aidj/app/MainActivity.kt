@@ -438,7 +438,7 @@ class MainActivity : ComponentActivity() {
                         val stamp = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(java.util.Date())
                         backupExportLauncher.launch("Resona-backup-$stamp.resona")
                     },
-                    onImportBackup = { backupImportLauncher.launch(arrayOf("*/*"))) },
+                    onImportBackup = { backupImportLauncher.launch(arrayOf("*/*")) },
                     pendingBackupImport = pendingBackupImportState.value,
                     onClearPendingBackup = { pendingBackupImportState.value = null },
                     onToggle = { DjService.send(this, DjService.ACT_TOGGLE) },
