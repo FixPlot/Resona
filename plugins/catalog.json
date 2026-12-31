@@ -32,7 +32,7 @@
     },
     {
       "id": "discovery_radio",
-      "version": "1.0.0",
+      "version": "1.0.1",
       "packageName": "com.aidj.plugin.radio",
       "name": "Resona Discovery Radio",
       "descRu": "Умная волна новых треков (YT Music Automix, Deezer, SoundCloud, Audius), анти-мусор фильтр, тексты и временный список лайков.",
@@ -42,7 +42,7 @@
         "radio_resolver"
       ],
       "size": "~11 MB",
-      "apkUrl": "https://github.com/FixPlot/Resona-Plugins/releases/download/discovery-radio-v1.0.0/Resona-DiscoveryRadio-v1.0.0.apk",
+      "apkUrl": "https://github.com/FixPlot/Resona-Plugins/releases/download/discovery-radio-v1.0.1/Resona-DiscoveryRadio-v1.0.1.apk",
       "pageUrl": "https://github.com/FixPlot/Resona-Plugins/releases"
     },
     {

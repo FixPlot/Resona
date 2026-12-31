@@ -174,7 +174,7 @@ object PluginManager {
             descEn = "Smart music discovery wave (YT Music, Deezer, SoundCloud, Audius), studio filter & saved likes.",
             capabilities = listOf(ResonaPluginContract.CAP_RADIO_ENGINE, ResonaPluginContract.CAP_RADIO_RESOLVER),
             sizeLabel = "~11 MB",
-            apkUrl = "https://github.com/FixPlot/Resona-Plugins/releases/download/discovery-radio-v1.0.0/Resona-DiscoveryRadio-v1.0.0.apk",
+            apkUrl = "https://github.com/FixPlot/Resona-Plugins/releases/download/discovery-radio-v1.0.1/Resona-DiscoveryRadio-v1.0.1.apk",
             pageUrl = "https://github.com/FixPlot/Resona-Plugins/releases",
             version = "1.0.0"
         ),
@@ -713,6 +713,7 @@ object PluginManager {
             putString("excludeKeysJson", excludeKeysJson)
             putString("audioQuality", audioQuality)
             putBoolean("clearQueue", clearQueue)
+            putBoolean("isEn", AppStrings.current().isEn)
         }
         val res = sendRadioIpc(ctx, ResonaPluginContract.MSG_RADIO_NEXT_TRACK, req, 55_000L, onStatus) ?: return null
         return res.mapCatching { b ->
