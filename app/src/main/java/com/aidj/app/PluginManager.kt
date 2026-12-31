@@ -174,9 +174,9 @@ object PluginManager {
             descEn = "Smart music discovery wave (YT Music, Deezer, SoundCloud, Audius), studio filter & saved likes.",
             capabilities = listOf(ResonaPluginContract.CAP_RADIO_ENGINE, ResonaPluginContract.CAP_RADIO_RESOLVER),
             sizeLabel = "~11 MB",
-            apkUrl = "https://github.com/FixPlot/Resona-Plugins/releases/download/discovery-radio-v1.0.1/Resona-DiscoveryRadio-v1.0.1.apk",
+            apkUrl = "https://github.com/FixPlot/Resona-Plugins/releases/download/discovery-radio-v1.1.0/Resona-DiscoveryRadio-v1.1.0.apk",
             pageUrl = "https://github.com/FixPlot/Resona-Plugins/releases",
-            version = "1.0.0"
+            version = "1.1.0"
         ),
         CatalogPlugin(
             id = "media_importer",
