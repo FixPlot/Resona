@@ -460,6 +460,19 @@ object TasteGraph {
         }
     }
 
+    fun reloadFromDisk(ctx: Context, clearFirst: Boolean = false) {
+        val app = ctx.applicationContext
+        appCtx = app
+        if (clearFirst) {
+            synchronized(manualLock) {
+                manualArtistEdges.clear()
+                manualTrackEdges.clear()
+            }
+        }
+        loadManualFile(app)
+        cachedSnap = null
+    }
+
     private fun loadManualFile(app: Context) {
         runCatching {
             val f = File(app.filesDir, MANUAL_FILE)

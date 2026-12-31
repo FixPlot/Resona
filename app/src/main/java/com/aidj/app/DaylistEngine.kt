@@ -70,6 +70,11 @@ object DaylistEngine {
 
     fun peekCached(): DaylistSnapshot? = lastMemSnap
 
+    fun clearMemoryCache() {
+        lastMemKey = ""
+        lastMemSnap = null
+    }
+
     private val MOOD_ADJ_RU = mapOf(
         "sad" to "Грустный", "heartbreak" to "Надрывный", "lonely" to "Одинокий",
         "melancholic" to "Меланхоличный", "bittersweet" to "Щемящий", "nostalgic" to "Ностальгический",

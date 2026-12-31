@@ -43,11 +43,16 @@ fun IconPlugin(tint: Color, size: Dp = 19.dp) {
     }
 }
 
+private fun isHeavyNeuralCaps(caps: Collection<String>): Boolean =
+    caps.any { it == ResonaPluginContract.CAP_LYRICS_ALIGN || it == ResonaPluginContract.CAP_STEM_SPLIT }
+
 private fun capabilityLabel(cap: String, en: Boolean): String = when (cap) {
     ResonaPluginContract.CAP_LYRICS_ALIGN -> if (en) "Neural Sync" else "Нейро-синк"
     ResonaPluginContract.CAP_DUET_SPLIT -> if (en) "Duet L/R" else "Дуэты Л/П"
     ResonaPluginContract.CAP_STEM_SPLIT -> if (en) "Stems" else "Стемы"
-    ResonaPluginContract.CAP_RADIO_RESOLVER -> if (en) "Radio yt-dlp" else "Радио yt-dlp"
+    ResonaPluginContract.CAP_RADIO_ENGINE -> if (en) "Discovery Radio" else "Discovery Радио"
+    ResonaPluginContract.CAP_MEDIA_IMPORTER -> if (en) "Library Importer" else "Импорт треков"
+    ResonaPluginContract.CAP_RADIO_RESOLVER -> if (en) "Radio Audio" else "Радио-аудио"
     else -> cap
 }
 
@@ -150,7 +155,8 @@ fun PluginsSettingsContent(accent: Color) {
                             checked = pl.enabled,
                             onCheckedChange = { on ->
                                 Haptics.tick(ctx, view)
-                                if (on) runWithHeavyWarning(pl.name) { PluginManager.setPluginEnabled(pl.id, true) }
+                                if (on && isHeavyNeuralCaps(pl.capabilities)) runWithHeavyWarning(pl.name) { PluginManager.setPluginEnabled(pl.id, true) }
+                                else if (on) PluginManager.setPluginEnabled(pl.id, true)
                                 else PluginManager.setPluginEnabled(pl.id, false)
                             },
                             colors = SwitchDefaults.colors(checkedTrackColor = accent, checkedThumbColor = onAccentColor(accent), uncheckedTrackColor = rc.chipBg, uncheckedThumbColor = rc.inkAlpha(0.55f), uncheckedBorderColor = rc.cardBorder)
@@ -249,6 +255,18 @@ fun PluginsSettingsContent(accent: Color) {
                             }
                         }
                     }
+                    if (ResonaPluginContract.CAP_MEDIA_IMPORTER in pl.capabilities && pl.enabled) {
+                        Button(
+                            onClick = {
+                                Haptics.snap(ctx, view)
+                                val argb = android.graphics.Color.argb((accent.alpha * 255).toInt(), (accent.red * 255).toInt(), (accent.green * 255).toInt(), (accent.blue * 255).toInt())
+                                PluginManager.launchMediaImporter(ctx, argb, rc.isLight, en)
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = accent),
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.fillMaxWidth().height(38.dp)
+                        ) { Text(if (en) "Open Library Importer" else "Открыть импортёр", color = onAccentColor(accent), fontSize = 12.sp, fontWeight = FontWeight.Bold) }
+                    }
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedButton(
                             onClick = {
@@ -343,9 +361,9 @@ fun PluginsSettingsContent(accent: Color) {
                                 Button(
                                     onClick = {
                                         Haptics.snap(ctx, view)
-                                        runWithHeavyWarning(item.name) {
+                                        if (isHeavyNeuralCaps(item.capabilities)) runWithHeavyWarning(item.name) {
                                             PluginManager.downloadAndInstallApk(ctx, item.id, item.apkUrl, item.id, item.sha256)
-                                        }
+                                        } else PluginManager.downloadAndInstallApk(ctx, item.id, item.apkUrl, item.id, item.sha256)
                                     },
                                     enabled = st.downloadingId == null,
                                     colors = ButtonDefaults.buttonColors(containerColor = accent),
@@ -362,9 +380,9 @@ fun PluginsSettingsContent(accent: Color) {
                                 OutlinedButton(
                                     onClick = {
                                         Haptics.snap(ctx, view)
-                                        runWithHeavyWarning(item.name) {
+                                        if (isHeavyNeuralCaps(item.capabilities)) runWithHeavyWarning(item.name) {
                                             PluginManager.downloadAndInstallApk(ctx, item.id, item.apkUrl, item.id, item.sha256)
-                                        }
+                                        } else PluginManager.downloadAndInstallApk(ctx, item.id, item.apkUrl, item.id, item.sha256)
                                     },
                                     enabled = st.downloadingId == null,
                                     shape = RoundedCornerShape(10.dp), modifier = Modifier.weight(1.25f).height(38.dp)
@@ -435,7 +453,7 @@ fun PluginsSettingsContent(accent: Color) {
                 Text(
                     text = "Action: ${ResonaPluginContract.ACTION_PLUGIN_SERVICE}\n" +
                         "Meta: ${ResonaPluginContract.META_ID}, ${ResonaPluginContract.META_NAME}, ${ResonaPluginContract.META_CAPABILITIES}\n" +
-                        "Caps: lyrics_align, duet_split, stem_separation\n" +
+                        "Caps: lyrics_align, duet_split, stem_separation, radio_engine, media_importer\n" +
                         "IPC: Messenger (PING=1, ALIGN=10 -> PROGRESS=11 / RESULT=12)",
                     color = rc.ink.copy(alpha = 0.62f),
                     fontSize = 10.5.sp,

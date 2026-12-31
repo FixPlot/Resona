@@ -101,6 +101,10 @@ object LyricsForcedAligner {
     private fun alignFile(ctx: Context, trackId: Long, engTag: String = activeEngineTag()): File =
         File(alignDir(ctx), "${trackId}_${engTag}.json")
 
+    fun clearMemoryCache() {
+        memCache.evictAll()
+    }
+
     fun getMemCached(trackId: Long, expectedHash: String): TrackLyrics? {
         val eng = activeEngineTag()
         val memKey = "$eng:$expectedHash"

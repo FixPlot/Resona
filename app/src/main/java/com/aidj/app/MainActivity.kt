@@ -68,19 +68,21 @@ class MainActivity : ComponentActivity() {
     private var pendingBackupSecrets = false
     private val pendingBackupImportState = mutableStateOf<Pair<String, BackupPreview>?>(null)
 
-    private val backupExportLauncher = registerForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+    private val backupExportLauncher = registerForActivityResult(ActivityResultContracts.CreateDocument("*/*")) { uri ->
         if (uri != null) {
-            val incSec = pendingBackupSecrets
+            val opts = BackupManager.pendingExportOptions.copy(secrets = pendingBackupSecrets)
             lifecycleScope.launch {
+                val en = AppStrings.current().isEn
+                AppToast.show(if (en) "Packing backup..." else "Собираю архив бэкапа...")
                 val ok = withContext(Dispatchers.IO) {
                     runCatching {
-                        val json = BackupManager.buildBackupJson(this@MainActivity, incSec)
-                        contentResolver.openOutputStream(uri)?.use { it.write(json.toByteArray(Charsets.UTF_8)) } != null
+                        contentResolver.openOutputStream(uri)?.use { out ->
+                            BackupManager.exportBackupToStream(this@MainActivity, out, opts)
+                        } == true
                     }.getOrDefault(false)
                 }
-                val en = AppStrings.current().isEn
                 AppToast.show(
-                    if (ok) (if (en) "Backup saved" else "Бэкап сохранён")
+                    if (ok) (if (en) "Backup saved (.resona)" else "Бэкап сохранён (.resona)")
                     else (if (en) "Failed to write backup" else "Не удалось сохранить бэкап"),
                     isError = !ok
                 )
@@ -93,10 +95,15 @@ class MainActivity : ComponentActivity() {
             lifecycleScope.launch {
                 val parsed = withContext(Dispatchers.IO) {
                     runCatching {
-                        val raw = contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
-                            ?: return@runCatching null
-                        val prev = BackupManager.inspectBackupJson(raw) ?: return@runCatching null
-                        raw to prev
+                        val tmp = java.io.File(cacheDir, "pending_backup_restore.tmp")
+                        contentResolver.openInputStream(uri)?.use { ins ->
+                            tmp.outputStream().use { out -> ins.copyTo(out, 65536) }
+                        } ?: return@runCatching null
+                        val prev = BackupManager.inspectBackupFile(tmp) ?: run {
+                            runCatching { tmp.delete() }
+                            return@runCatching null
+                        }
+                        tmp.absolutePath to prev
                     }.getOrNull()
                 }
                 if (parsed != null) {
@@ -429,9 +436,9 @@ class MainActivity : ComponentActivity() {
                     onExportBackup = { incSec ->
                         pendingBackupSecrets = incSec
                         val stamp = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(java.util.Date())
-                        backupExportLauncher.launch("Resona-backup-$stamp.json")
+                        backupExportLauncher.launch("Resona-backup-$stamp.resona")
                     },
-                    onImportBackup = { backupImportLauncher.launch(arrayOf("application/json", "text/*", "*/*")) },
+                    onImportBackup = { backupImportLauncher.launch(arrayOf("*/*"))) },
                     pendingBackupImport = pendingBackupImportState.value,
                     onClearPendingBackup = { pendingBackupImportState.value = null },
                     onToggle = { DjService.send(this, DjService.ACT_TOGGLE) },

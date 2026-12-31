@@ -1829,10 +1829,12 @@ CompositionLocalProvider(LocalResonaColors provides dockResonaColors) {
                         }
                         if (rep.needDeckRecreate) DjEngine.recreateDecksForAudioConfig()
                         if (rep.needLibraryRescan) DjEngine.loadLibrary(ctx, resetQueue = true)
+                        runCatching { val f = java.io.File(rawJson); if (f.exists() && f.parentFile == ctx.cacheDir) f.delete() }
                         val msg = buildString {
                             append(if (s.isEn) "Restored (${rep.sectionsApplied})" else "Восстановлено (${rep.sectionsApplied})")
                             if (rep.matchedFavorites > 0) append(" · ♥ ${rep.matchedFavorites}")
                             if (rep.playlistsImported > 0) append(if (s.isEn) " · PL ${rep.playlistsImported}" else " · ПЛ ${rep.playlistsImported}")
+                            if (rep.filesRestored > 0) append(if (s.isEn) " · ${rep.filesRestored} files" else " · файлов: ${rep.filesRestored}")
                         }
                         AppToast.show(msg)
                     }

@@ -85,6 +85,13 @@ object LyricsLoader {
         true
     }
 
+    fun clearMemoryCache() {
+        cache.evictAll()
+        emptyIds.clear()
+        prevBeforeRefresh.clear()
+        _revision.value += 1
+    }
+
     fun resetCustomLyrics(ctx: Context, trackId: Long) {
         val app = ctx.applicationContext
         runCatching {

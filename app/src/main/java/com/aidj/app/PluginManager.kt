@@ -39,6 +39,10 @@ object ResonaPluginContract {
     const val CAP_DUET_SPLIT = "duet_split"
     const val CAP_STEM_SPLIT = "stem_separation"
     const val CAP_RADIO_RESOLVER = "radio_resolver"
+    const val CAP_RADIO_ENGINE = "radio_engine"
+    const val CAP_MEDIA_IMPORTER = "media_importer"
+    const val ACTION_MEDIA_IMPORTER = "com.aidj.app.ACTION_MEDIA_IMPORTER"
+    const val ACTION_IMPORT_RESULT = "com.aidj.app.ACTION_IMPORT_RESULT"
 
     const val MSG_PING = 1
     const val MSG_ALIGN_LYRICS = 10
@@ -47,6 +51,10 @@ object ResonaPluginContract {
     const val MSG_SEPARATE_STEMS = 20
     const val MSG_CLEAR_STEM_CACHE = 21
     const val MSG_RESOLVE_RADIO_AUDIO = 30
+    const val MSG_RADIO_NEXT_TRACK = 31
+    const val MSG_RADIO_FEEDBACK = 32
+    const val MSG_RADIO_GET_LIKES = 33
+    const val MSG_RADIO_CLEAR_CACHE = 34
 }
 
 @Immutable
@@ -98,6 +106,40 @@ data class StemSeparationResult(
     val elapsedMs: Long
 )
 
+@Immutable
+data class PluginRadioTrackResult(
+    val artist: String,
+    val title: String,
+    val album: String,
+    val durationMs: Long,
+    val videoId: String,
+    val artworkUrl: String,
+    val sourceLabel: String,
+    val audioUri: Uri,
+    val audioExt: String,
+    val artUri: Uri?,
+    val lrcText: String
+)
+
+@Immutable
+data class PluginRadioSavedLike(
+    val id: String,
+    val artist: String,
+    val title: String,
+    val album: String,
+    val durationMs: Long,
+    val videoId: String,
+    val artworkUrl: String,
+    val likedAtMs: Long
+)
+
+data class PluginRadioLikesSnapshot(
+    val likes: List<PluginRadioSavedLike>,
+    val dislikedCount: Int,
+    val cacheBytes: Long,
+    val cacheFiles: Int
+)
+
 object PluginManager {
     private const val CATALOG_URL = "https://raw.githubusercontent.com/FixPlot/Resona/main/plugins/catalog.json"
 
@@ -123,6 +165,30 @@ object PluginManager {
             sizeLabel = "~45 MB",
             apkUrl = "",
             pageUrl = "${AppUpdater.REPO_URL}/releases"
+        ),
+        CatalogPlugin(
+            id = "discovery_radio",
+            packageName = "com.aidj.plugin.radio",
+            name = "Resona Discovery Radio",
+            descRu = "Умная волна новых треков (YT Music, Deezer, SoundCloud, Audius), фильтр студийных записей и список лайков.",
+            descEn = "Smart music discovery wave (YT Music, Deezer, SoundCloud, Audius), studio filter & saved likes.",
+            capabilities = listOf(ResonaPluginContract.CAP_RADIO_ENGINE, ResonaPluginContract.CAP_RADIO_RESOLVER),
+            sizeLabel = "~11 MB",
+            apkUrl = "https://github.com/FixPlot/Resona-Plugins/releases/download/discovery-radio-v1.0.0/Resona-DiscoveryRadio-v1.0.0.apk",
+            pageUrl = "https://github.com/FixPlot/Resona-Plugins/releases",
+            version = "1.0.0"
+        ),
+        CatalogPlugin(
+            id = "media_importer",
+            packageName = "com.aidj.plugin.importer",
+            name = "Resona Library Importer",
+            descRu = "Перенос плейлистов по ссылке (Spotify, YT Music, Deezer, SoundCloud, Яндекс), .csv/.m3u8 и лайков из Радио.",
+            descEn = "Import playlists by link (Spotify, YT Music, Deezer, SoundCloud, Yandex), .csv/.m3u8 & Radio likes.",
+            capabilities = listOf(ResonaPluginContract.CAP_MEDIA_IMPORTER),
+            sizeLabel = "~13 MB",
+            apkUrl = "https://github.com/FixPlot/Resona-Plugins/releases/download/media-importer-v1.0.0/Resona-LibraryImporter-v1.0.0.apk",
+            pageUrl = "https://github.com/FixPlot/Resona-Plugins/releases",
+            version = "1.0.0"
         )
     )
 
@@ -569,5 +635,246 @@ object PluginManager {
             runCatching { app.unbindService(conn) }
             if (granted) runCatching { app.revokeUriPermission(plugin.packageName, track.uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
         }
+    }
+
+    fun isRadioPluginActive(): Boolean = findActivePlugin(ResonaPluginContract.CAP_RADIO_ENGINE) != null
+
+    private suspend fun sendRadioIpc(
+        ctx: Context,
+        what: Int,
+        payload: Bundle,
+        timeoutMs: Long,
+        onStatus: ((String) -> Unit)? = null
+    ): Result<Bundle>? {
+        init(ctx)
+        val plugin = findActivePlugin(ResonaPluginContract.CAP_RADIO_ENGINE) ?: return null
+        val app = ctx.applicationContext
+        val done = CompletableDeferred<Result<Bundle>>()
+        val reply = Messenger(object : Handler(Looper.getMainLooper()) {
+            override fun handleMessage(msg: Message) {
+                when (msg.what) {
+                    ResonaPluginContract.MSG_PROGRESS -> {
+                        val note = msg.data.getString("note").orEmpty()
+                        if (note.isNotBlank()) onStatus?.invoke(note)
+                    }
+                    ResonaPluginContract.MSG_RESULT -> if (!done.isCompleted) {
+                        val b = Bundle(msg.data)
+                        if (b.getBoolean("ok", false)) done.complete(Result.success(b))
+                        else done.complete(Result.failure(IllegalStateException(b.getString("error") ?: "Radio plugin error")))
+                    }
+                }
+            }
+        })
+        val conn = object : ServiceConnection {
+            override fun onServiceConnected(name: ComponentName?, service: IBinder?) {
+                runCatching {
+                    payload.putInt("apiVersion", ResonaPluginContract.API_VERSION)
+                    payload.putString("callerPackage", app.packageName)
+                    val m = Message.obtain(null, what).apply { data = payload; replyTo = reply }
+                    Messenger(service).send(m)
+                }.onFailure { if (!done.isCompleted) done.complete(Result.failure(it)) }
+            }
+            override fun onServiceDisconnected(name: ComponentName?) {
+                if (!done.isCompleted) done.complete(Result.failure(IllegalStateException("Radio plugin disconnected")))
+            }
+        }
+        val intent = Intent(ResonaPluginContract.ACTION_PLUGIN_SERVICE).setClassName(plugin.packageName, plugin.serviceClass)
+        val bound = runCatching { app.bindService(intent, conn, Context.BIND_AUTO_CREATE) }.getOrDefault(false)
+        if (!bound) return Result.failure(IllegalStateException("Failed to bind ${plugin.name}"))
+        return try {
+            withTimeoutOrNull(timeoutMs) { done.await() } ?: Result.failure(IllegalStateException("Radio plugin timeout"))
+        } finally {
+            runCatching { app.unbindService(conn) }
+        }
+    }
+
+    suspend fun requestRadioNextTrack(
+        ctx: Context,
+        seedArtist: String,
+        seedTitle: String,
+        seedBpm: Float,
+        seedGenre: String,
+        moodPrompt: String,
+        extraSeedsJson: String,
+        aiCandidatesJson: String,
+        excludeKeysJson: String,
+        audioQuality: String,
+        clearQueue: Boolean,
+        onStatus: (String) -> Unit
+    ): Result<PluginRadioTrackResult>? {
+        val req = Bundle().apply {
+            putString("seedArtist", seedArtist)
+            putString("seedTitle", seedTitle)
+            putFloat("seedBpm", seedBpm)
+            putString("seedGenre", seedGenre)
+            putString("moodPrompt", moodPrompt)
+            putString("extraSeedsJson", extraSeedsJson)
+            putString("aiCandidatesJson", aiCandidatesJson)
+            putString("excludeKeysJson", excludeKeysJson)
+            putString("audioQuality", audioQuality)
+            putBoolean("clearQueue", clearQueue)
+        }
+        val res = sendRadioIpc(ctx, ResonaPluginContract.MSG_RADIO_NEXT_TRACK, req, 55_000L, onStatus) ?: return null
+        return res.mapCatching { b ->
+            val audioStr = b.getString("audioUri").orEmpty()
+            if (audioStr.isBlank()) error("Plugin returned empty audioUri")
+            PluginRadioTrackResult(
+                artist = b.getString("artist").orEmpty(),
+                title = b.getString("title").orEmpty(),
+                album = b.getString("album").orEmpty(),
+                durationMs = b.getLong("durationMs", 0L),
+                videoId = b.getString("videoId").orEmpty(),
+                artworkUrl = b.getString("artworkUrl").orEmpty(),
+                sourceLabel = b.getString("sourceLabel").orEmpty(),
+                audioUri = Uri.parse(audioStr),
+                audioExt = b.getString("audioExt").orEmpty().ifBlank { "m4a" },
+                artUri = b.getString("artUri")?.takeIf { it.isNotBlank() }?.let { Uri.parse(it) },
+                lrcText = b.getString("lrcText").orEmpty()
+            )
+        }
+    }
+
+    suspend fun sendRadioFeedback(
+        ctx: Context,
+        action: String,
+        artist: String = "",
+        title: String = "",
+        album: String = "",
+        artworkUrl: String = "",
+        videoId: String = "",
+        durationMs: Long = 0L
+    ): Result<Pair<Int, Int>>? {
+        val req = Bundle().apply {
+            putString("action", action)
+            putString("artist", artist)
+            putString("title", title)
+            putString("album", album)
+            putString("artworkUrl", artworkUrl)
+            putString("videoId", videoId)
+            putLong("durationMs", durationMs)
+        }
+        return sendRadioIpc(ctx, ResonaPluginContract.MSG_RADIO_FEEDBACK, req, 8_000L)?.map { b ->
+            b.getInt("likedCount", 0) to b.getInt("dislikedCount", 0)
+        }
+    }
+
+    suspend fun fetchRadioLikesSnapshot(ctx: Context): Result<PluginRadioLikesSnapshot>? {
+        val res = sendRadioIpc(ctx, ResonaPluginContract.MSG_RADIO_GET_LIKES, Bundle(), 8_000L) ?: return null
+        return res.map { b ->
+            val raw = b.getString("likesJson").orEmpty()
+            val list = runCatching {
+                val arr = JSONArray(raw)
+                List(arr.length()) { i ->
+                    val o = arr.getJSONObject(i)
+                    PluginRadioSavedLike(
+                        id = o.optString("id"),
+                        artist = o.optString("artist"),
+                        title = o.optString("title"),
+                        album = o.optString("album"),
+                        durationMs = o.optLong("durationMs", 0L),
+                        videoId = o.optString("videoId"),
+                        artworkUrl = o.optString("artworkUrl"),
+                        likedAtMs = o.optLong("ts", 0L)
+                    )
+                }.filter { it.artist.isNotBlank() && it.title.isNotBlank() }
+            }.getOrDefault(emptyList())
+            PluginRadioLikesSnapshot(
+                likes = list,
+                dislikedCount = b.getInt("dislikedCount", 0),
+                cacheBytes = b.getLong("cacheBytes", 0L),
+                cacheFiles = b.getInt("cacheFiles", 0)
+            )
+        }
+    }
+
+    suspend fun clearPluginRadioCache(ctx: Context): Boolean =
+        sendRadioIpc(ctx, ResonaPluginContract.MSG_RADIO_CLEAR_CACHE, Bundle(), 8_000L)?.isSuccess == true
+
+    fun isMediaImporterInstalled(): Boolean = findActivePlugin(ResonaPluginContract.CAP_MEDIA_IMPORTER) != null
+
+    fun launchMediaImporter(
+        ctx: Context,
+        accentArgb: Int,
+        isLight: Boolean,
+        isEn: Boolean,
+        initialUrl: String = "",
+        initialPlaylistName: String = "",
+        initialTracksJson: String = ""
+    ): Boolean {
+        init(ctx)
+        val app = ctx.applicationContext
+        val plugin = findActivePlugin(ResonaPluginContract.CAP_MEDIA_IMPORTER)
+        if (plugin == null) {
+            AppToast.show(
+                if (isEn) "Install «Resona Library Importer» in Settings → Plugins"
+                else "Установи плагин «Resona Library Importer» в Настройки → Плагины",
+                isError = true
+            )
+            return false
+        }
+        scope.launch {
+            val ipcDir = File(app.cacheDir, "plugin_ipc").apply { mkdirs() }
+            val knownFile = File(ipcDir, "known_tracks.json")
+            runCatching {
+                val arr = JSONArray()
+                DjEngine.state.value.allTracks.forEach { tr ->
+                    if (tr.isRadio || tr.isRemoteJam) return@forEach
+                    arr.put(
+                        JSONObject()
+                            .put("k", RadioStore.normKey(tr.artist, tr.title))
+                            .put("a", tr.artist)
+                            .put("t", tr.title)
+                            .put("fn", tr.fileName)
+                    )
+                }
+                knownFile.writeText(arr.toString(), Charsets.UTF_8)
+            }
+            val knownUri = runCatching {
+                androidx.core.content.FileProvider.getUriForFile(app, "${app.packageName}.fileprovider", knownFile)
+            }.getOrNull()
+
+            var tracksUri: Uri? = null
+            if (initialTracksJson.length > 2) {
+                val trFile = File(ipcDir, "import_tracks.json")
+                runCatching { trFile.writeText(initialTracksJson, Charsets.UTF_8) }
+                tracksUri = runCatching {
+                    androidx.core.content.FileProvider.getUriForFile(app, "${app.packageName}.fileprovider", trFile)
+                }.getOrNull()
+            }
+
+            val folderHint = if (TrackRepository.getFolderMode(app) == FolderMode.CUSTOM) {
+                TrackRepository.getSelectedFolders(app).firstOrNull().orEmpty()
+            } else "Music/Resona"
+
+            val intent = Intent(ResonaPluginContract.ACTION_MEDIA_IMPORTER).apply {
+                setPackage(plugin.packageName)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                putExtra("callerPackage", app.packageName)
+                putExtra("isEn", isEn)
+                putExtra("isLight", isLight)
+                putExtra("accentArgb", accentArgb)
+                putExtra("targetFolder", folderHint)
+                if (initialUrl.isNotBlank()) putExtra("initialUrl", initialUrl)
+                if (initialPlaylistName.isNotBlank()) putExtra("initialPlaylistName", initialPlaylistName)
+                if (knownUri != null) {
+                    putExtra("knownTracksUri", knownUri.toString())
+                    app.grantUriPermission(plugin.packageName, knownUri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    clipData = android.content.ClipData.newRawUri("ipc", knownUri)
+                }
+                if (tracksUri != null) {
+                    putExtra("initialTracksUri", tracksUri.toString())
+                    app.grantUriPermission(plugin.packageName, tracksUri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+            }
+            withContext(Dispatchers.Main) {
+                runCatching { app.startActivity(intent) }.onFailure {
+                    AppToast.show(
+                        if (isEn) "Failed to open Importer plugin" else "Не удалось открыть плагин импорта",
+                        isError = true
+                    )
+                }
+            }
+        }
+        return true
     }
 }

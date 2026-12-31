@@ -10,8 +10,8 @@ android {
         applicationId = "com.aidj.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 206
-        versionName = "6.3.11"
+        versionCode = 207
+        versionName = "6.4.0"
         ndk {
             abiFilters += listOf("arm64-v8a", "armeabi-v7a")
         }
@@ -101,6 +101,5 @@ dependencies {
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("com.google.zxing:core:3.5.3")
     coreLibraryDesugaring("com.android.tools:desugar_jdk_libs_nio:2.0.4")
-    implementation("com.github.TeamNewPipe:NewPipeExtractor:v0.24.6")
     testImplementation("junit:junit:4.13.2")
 }

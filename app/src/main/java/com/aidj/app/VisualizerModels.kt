@@ -447,6 +447,19 @@ object VisualizerStore {
         ioScope.launch { flushCustomPresets(app) }
     }
 
+    fun reloadFromDisk(ctx: Context) {
+        val app = ctx.applicationContext
+        prefs = null
+        customLoaded = false
+        init(app)
+        val loaded = loadCustomPresets(app)
+        synchronized(fileLock) {
+            customList = loaded
+            customLoaded = true
+        }
+        _presets.value = VisualizerShaders.builtInPresets + loaded
+    }
+
     private fun customFile(ctx: Context): File = File(ctx.filesDir, "visualizer_presets.json")
 
     private fun saveCustomPresets(ctx: Context, list: List<VisualizerPreset>) {

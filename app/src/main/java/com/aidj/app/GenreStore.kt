@@ -885,6 +885,12 @@ object GenreStore {
     private fun norm(s: String): String = s.lowercase(Locale.ROOT).replace('ё', 'е').filter { it.isLetterOrDigit() }
     private fun enc(s: String): String = URLEncoder.encode(s, "UTF-8")
 
+    fun reloadFromDisk(ctx: Context) {
+        val app = ctx.applicationContext
+        appCtx = app
+        _artistGenres.value = loadCache(app)
+    }
+
     private fun loadCache(ctx: Context): Map<String, String> = runCatching {
         val f = File(ctx.filesDir, CACHE_FILE)
         if (!f.exists() || f.length() < 4L) return emptyMap()

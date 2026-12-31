@@ -8,7 +8,10 @@
       "name": "Resona Neural Lyrics",
       "descRu": "Офлайн нейросетевой послоговый синк текстов (CavaAlign CTC, RU/EN) и автоматическое разделение дуэтов Лево/Право (CAM++).",
       "descEn": "Offline neural CTC syllable alignment (RU/EN) and automatic CAM++ Left/Right duet vocal separation.",
-      "capabilities": ["lyrics_align", "duet_split"],
+      "capabilities": [
+        "lyrics_align",
+        "duet_split"
+      ],
       "size": "~58 MB",
       "apkUrl": "https://github.com/FixPlot/Resona-Plugins/releases/download/neural-lyrics-v1.0.12/Resona-NeuralLyrics-v1.0.12.apk",
       "pageUrl": "https://github.com/FixPlot/Resona-Plugins/releases"
@@ -20,9 +23,40 @@
       "name": "Resona Stem Engine",
       "descRu": "Локальное отделение вокала и минуса (MDX-Net Fast + HQ) для Neural Lyrics, караоке и чистых DJ-переходов.",
       "descEn": "Local vocal & instrumental separation (MDX-Net Fast + HQ) for Neural Lyrics, karaoke and clean DJ transitions.",
-      "capabilities": ["stem_separation"],
+      "capabilities": [
+        "stem_separation"
+      ],
       "size": "~74 MB",
       "apkUrl": "https://github.com/FixPlot/Resona-Plugins/releases/download/stem-engine-v1.0.3/Resona-StemEngine-v1.0.3.apk",
+      "pageUrl": "https://github.com/FixPlot/Resona-Plugins/releases"
+    },
+    {
+      "id": "discovery_radio",
+      "version": "1.0.0",
+      "packageName": "com.aidj.plugin.radio",
+      "name": "Resona Discovery Radio",
+      "descRu": "Умная волна новых треков (YT Music Automix, Deezer, SoundCloud, Audius), анти-мусор фильтр, тексты и временный список лайков.",
+      "descEn": "Smart music discovery wave (YT Music Automix, Deezer, SoundCloud, Audius), studio-track filter, lyrics & saved radio likes.",
+      "capabilities": [
+        "radio_engine",
+        "radio_resolver"
+      ],
+      "size": "~11 MB",
+      "apkUrl": "https://github.com/FixPlot/Resona-Plugins/releases/download/discovery-radio-v1.0.0/Resona-DiscoveryRadio-v1.0.0.apk",
+      "pageUrl": "https://github.com/FixPlot/Resona-Plugins/releases"
+    },
+    {
+      "id": "media_importer",
+      "version": "1.0.0",
+      "packageName": "com.aidj.plugin.importer",
+      "name": "Resona Library Importer",
+      "descRu": "Перенос плейлистов по ссылке (Spotify, YT Music, Deezer, SoundCloud, Яндекс), импорт .csv/.m3u8 и скачивание лайков из Радио.",
+      "descEn": "Import playlists by link (Spotify, YT Music, Deezer, SoundCloud, Yandex), .csv/.m3u8 files, and Discovery Radio likes.",
+      "capabilities": [
+        "media_importer"
+      ],
+      "size": "~13 MB",
+      "apkUrl": "https://github.com/FixPlot/Resona-Plugins/releases/download/media-importer-v1.0.0/Resona-LibraryImporter-v1.0.0.apk",
       "pageUrl": "https://github.com/FixPlot/Resona-Plugins/releases"
     }
   ]

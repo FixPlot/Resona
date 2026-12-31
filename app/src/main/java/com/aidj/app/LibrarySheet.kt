@@ -706,6 +706,35 @@ fun LibraryScreenContent(
 
                         Box(Modifier.size(36.dp).clip(CircleShape).background(rc.ink.copy(alpha = 0.08f)).clickable { Haptics.tick(ctx, view); PlaylistStore.refresh(ctx, st.allTracks) }, contentAlignment = Alignment.Center) { IconRefresh(rc.ink.copy(alpha = 0.88f), 18.dp) }
                     }
+                    val importerPl = remember { PluginManager.isMediaImporterInstalled() }
+                    Row(
+                        Modifier.fillMaxWidth().padding(bottom = 10.dp)
+                            .clip(RoundedCornerShape(11.dp))
+                            .background(if (importerPl) accent.copy(alpha = 0.12f) else rc.cardBg)
+                            .border(0.6.dp, if (importerPl) accent.copy(alpha = 0.40f) else rc.cardBorder, RoundedCornerShape(11.dp))
+                            .clickable {
+                                Haptics.tick(ctx, view)
+                                val argb = android.graphics.Color.argb((accent.alpha * 255).toInt(), (accent.red * 255).toInt(), (accent.green * 255).toInt(), (accent.blue * 255).toInt())
+                                PluginManager.launchMediaImporter(ctx, argb, rc.isLight, en)
+                            }
+                            .padding(horizontal = 12.dp, vertical = 9.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                if (en) "Import playlist from streaming" else "Импорт плейлиста из сервисов",
+                                color = if (importerPl) accent else rc.ink,
+                                fontSize = 12.5.sp, fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                if (importerPl) (if (en) "Spotify, YT Music, Deezer, SoundCloud, .csv" else "Spotify, YT Music, Deezer, SoundCloud, .csv")
+                                else (if (en) "Requires Resona Library Importer plugin" else "Нужен плагин Resona Library Importer"),
+                                color = rc.ink.copy(alpha = 0.56f), fontSize = 10.5.sp
+                            )
+                        }
+                        Text("→", color = accent, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                    }
                     if (playlists.isEmpty()) {
                         Box(Modifier.fillMaxSize().padding(horizontal = 16.dp), contentAlignment = Alignment.Center) {
                             Text(if (en) "Create your own playlist or import .m3u8 playlists" else "Создай свой плейлист кнопкой выше или импортируй .m3u8", color = rc.ink.copy(alpha = 0.56f), fontSize = 13.sp)

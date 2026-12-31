@@ -497,12 +497,15 @@ private fun SettingsAiDjRowSlot(s: Strings, en: Boolean, accent: Color, selected
 private fun SettingsRadioRowSlot(en: Boolean, accent: Color, selected: Boolean, onClick: () -> Unit) {
     val rc = LocalResonaColors.current
     val radio by RadioStore.config.collectAsState()
-    val sub = when (radio.mode) {
-        RadioMode.MIX -> if (en) "Mix 1:${radio.mixEveryN}" else "Микс 1:${radio.mixEveryN}"
-        RadioMode.ONLY -> if (en) "Radio Only" else "Только радио"
-        RadioMode.OFF -> if (en) "Off · Similar tracks stream" else "Выкл · Поток похожих треков"
+    val plSt by PluginManager.state.collectAsState()
+    val hasPlugin = remember(plSt.installed) { plSt.installed.any { it.enabled && ResonaPluginContract.CAP_RADIO_ENGINE in it.capabilities } }
+    val sub = when {
+        !hasPlugin -> if (en) "Plugin module · Tap to install" else "Отдельный плагин · Нажми для установки"
+        radio.mode == RadioMode.MIX -> if (en) "Mix 1:${radio.mixEveryN}" else "Микс 1:${radio.mixEveryN}"
+        radio.mode == RadioMode.ONLY -> if (en) "Radio Only" else "Только радио"
+        else -> if (en) "Off · Similar tracks stream" else "Выкл · Поток похожих треков"
     }
-    SettingsMenuRow(sectionTitle(SettingsSection.RADIO, en), sub, accent, active = radio.mode != RadioMode.OFF, selected = selected, icon = { IconRadio(accent, 19.dp) }, onClick = onClick)
+    SettingsMenuRow(sectionTitle(SettingsSection.RADIO, en), sub, accent, active = hasPlugin && radio.mode != RadioMode.OFF, selected = selected, icon = { IconRadio(accent, 19.dp) }, onClick = onClick)
 }
 
 @Composable
@@ -542,8 +545,8 @@ private fun SettingsAppSystemRowSlot(en: Boolean, accent: Color, selected: Boole
     val rc = LocalResonaColors.current
     val upd by AppUpdater.state.collectAsState()
     val sub = when {
-        upd.hasUpdate && upd.latest != null -> if (en) "New version ${upd.latest!!.tagName} · Backup .json" else "Новое обновление ${upd.latest!!.tagName} · Бэкап"
-        else -> if (en) "Export/import .json & GitHub updates" else "Бэкап в один файл и обновления с GitHub"
+        upd.hasUpdate && upd.latest != null -> if (en) "New version ${upd.latest!!.tagName} · Backup .resona" else "Новое обновление ${upd.latest!!.tagName} · Бэкап"
+        else -> if (en) "Full .resona backup & GitHub updates" else "Бэкап в один файл и обновления с GitHub"
     }
     SettingsMenuRow(sectionTitle(SettingsSection.APP_SYSTEM, en), sub, accent, active = upd.hasUpdate, selected = selected, icon = { IconRefresh(accent, 18.dp) }, onClick = onClick)
 }
@@ -1209,7 +1212,7 @@ private fun AppSystemSettingsContent(
     val ctx = LocalContext.current
     val view = LocalView.current
     val upd by AppUpdater.state.collectAsState()
-    var includeSecrets by remember { mutableStateOf(false) }
+    var showExportDialog by remember { mutableStateOf(false) }
 
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         // 1. GitHub Releases Updater
@@ -1275,40 +1278,46 @@ private fun AppSystemSettingsContent(
         // 2. One-file Backup & Restore
         SettingsCard {
             Text(
-                if (en) "One-file Backup & Restore" else "Бэкап и восстановление в один файл",
+                if (en) "Full Backup & Restore (.resona)" else "Полный бэкап и восстановление (.resona)",
                 color = rc.ink, fontSize = 14.5.sp, fontWeight = FontWeight.Bold
             )
             Spacer(Modifier.height(4.dp))
             Text(
-                if (en) "Saves theme, EQ/DSP & device profiles, presets, mixer, folders, custom playlists, favorites, listening stats, AI DJ & Radio into a single portable .json file."
-                else "Сохраняет тему, EQ/DSP и профили устройств, пресеты, микшер, папки, свои плейлисты, избранное, статистику, AI DJ и Радио в один портативный .json файл.",
-                color = rc.ink.copy(alpha = 0.60f), fontSize = 11.5.sp, lineHeight = 16.sp
+                if (en) "Packs settings, EQ, visualizers, playlists, stats, moods, genres, BPM index, covers, fonts & lyrics into one .resona archive. Legacy .json backups are still supported."
+                else "Сохраняет настройки, EQ, визуализаторы, плейлисты, статистику, настроения, жанры, индекс BPM, обложки, шрифт и тексты в один архив .resona. Старые .json тоже поддерживаются.",
+                color = rc.ink.copy(alpha = 0.58f), fontSize = 11.5.sp, lineHeight = 16.sp
             )
-            Spacer(Modifier.height(6.dp))
-            ToggleRow(
-                if (en) "Include API keys & tokens" else "Включить API-ключи и токены",
-                if (includeSecrets) (if (en) "Personal migration: includes Gemini, Spicy, ListenBrainz & Radio keys" else "Для переезда на новый телефон: включит ключи Gemini, ListenBrainz и сервера")
-                else (if (en) "Safe to share: strips private keys and tokens" else "Безопасно делиться: личные ключи не попадут в файл"),
-                includeSecrets, if (includeSecrets) (if (rc.isLight) Color(0xFFD97706) else Color(0xFFF59E0B)) else accent
-            ) { includeSecrets = it }
-
-            Spacer(Modifier.height(8.dp))
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Spacer(Modifier.height(10.dp))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(
-                    onClick = { Haptics.snap(ctx, view); onExportBackup(includeSecrets) },
+                    onClick = { Haptics.snap(ctx, view); showExportDialog = true },
                     colors = ButtonDefaults.buttonColors(containerColor = accent),
+                    shape = RoundedCornerShape(12.dp),
                     modifier = Modifier.weight(1f)
                 ) {
-                    Text(if (en) "Export .json" else "Экспорт .json", color = onAccentColor(accent), fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
+                    Text(if (en) "Export..." else "Экспорт...", color = onAccentColor(accent), fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
                 }
                 OutlinedButton(
                     onClick = { Haptics.tick(ctx, view); onImportBackup() },
+                    shape = RoundedCornerShape(12.dp),
                     modifier = Modifier.weight(1f)
                 ) {
-                    Text(if (en) "Import .json" else "Импорт .json", color = rc.ink, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+                    Text(if (en) "Restore..." else "Восстановить...", color = rc.ink, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
                 }
             }
         }
+    }
+
+    if (showExportDialog) {
+        BackupExportDialog(
+            accent = accent,
+            onConfirm = { opts ->
+                showExportDialog = false
+                BackupManager.pendingExportOptions = opts
+                onExportBackup(opts.secrets)
+            },
+            onDismiss = { showExportDialog = false }
+        )
     }
 }
 

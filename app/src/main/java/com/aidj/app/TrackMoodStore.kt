@@ -725,6 +725,12 @@ object TrackMoodStore {
         return out
     }
 
+    fun reloadFromDisk(ctx: Context) {
+        val app = ctx.applicationContext
+        appCtx = app
+        _trackMoods.value = loadCache(app)
+    }
+
     private fun loadCache(ctx: Context): Map<String, TrackMood> = runCatching {
         val f = File(ctx.filesDir, CACHE_FILE)
         if (!f.exists() || f.length() < 4L) return emptyMap()
