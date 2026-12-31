@@ -715,7 +715,7 @@ object PluginManager {
             putBoolean("clearQueue", clearQueue)
             putBoolean("isEn", AppStrings.current().isEn)
         }
-        val res = sendRadioIpc(ctx, ResonaPluginContract.MSG_RADIO_NEXT_TRACK, req, 55_000L, onStatus) ?: return null
+        val res = sendRadioIpc(ctx, ResonaPluginContract.MSG_RADIO_NEXT_TRACK, req, 90_000L, onStatus) ?: return null
         return res.mapCatching { b ->
             val audioStr = b.getString("audioUri").orEmpty()
             if (audioStr.isBlank()) error("Plugin returned empty audioUri")
